@@ -28,9 +28,11 @@ import com.seizia.chromite.model.exec.DBCException;
 import com.seizia.chromite.model.exec.DBCResultSet;
 import com.seizia.chromite.model.exec.DBCSession;
 import com.seizia.chromite.model.exec.DBCStatement;
+import com.seizia.chromite.model.exec.jdbc.JDBCPreparedStatement;
 import com.seizia.chromite.model.exec.jdbc.JDBCResultSet;
 import com.seizia.chromite.model.exec.jdbc.JDBCSession;
 import com.seizia.chromite.model.impl.jdbc.data.handlers.JDBCTemporalAccessorValueHandler;
+import com.seizia.chromite.model.messages.ModelMessages;
 import com.seizia.chromite.model.struct.DBSTypedObject;
 
 import java.sql.SQLException;
@@ -43,6 +45,8 @@ import java.time.format.DateTimeFormatter;
  * 변경 이력:
  * - 2026-12-27 기원전 날짜의 리터럴과 드라이버의 글에 시대를 씀. 같은 해의 서기 날짜로 읽혔다 (작업 912, docs/chromite/bc-dates.md)
  * - 2026-12-28 드라이버가 만들지 못하거나 다른 날로 주는 1582년 전의 시각을 읽음 ({@link OracleTimestampConverter#readZonedTime}, 작업 1034)
+ * - 2026-12-29 시간대가 있는 두 형식의 NULL을 TIMESTAMP로 보냄({@link OracleTimestampConverter#bindNull}, 작업 1202, docs/chromite/model-fixes.md
+ *   "Oracle이 받지 않던 NULL")
  */
 public class OracleTemporalAccessorValueHandler extends JDBCTemporalAccessorValueHandler {
 
@@ -92,10 +96,16 @@ public class OracleTemporalAccessorValueHandler extends JDBCTemporalAccessorValu
         int index,
         @Nullable Object value
     ) throws DBCException {
-        if (value != null) {
+        if (value == null) {
+            try {
+                OracleTimestampConverter.bindNull((JDBCPreparedStatement) statement, index + 1, type);
+            } catch (SQLException e) {
+                throw new DBCException(ModelMessages.model_jdbc_exception_could_not_bind_statement_parameter, e);
+            }
+        } else {
             OracleTimestampConverter.checkSentValue(value, type);
+            super.bindValueObject(session, statement, type, index, value);
         }
-        super.bindValueObject(session, statement, type, index, value);
     }
 
     @Override

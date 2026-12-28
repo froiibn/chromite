@@ -245,6 +245,7 @@ public class OracleConstants {
     public static final String VAR_PATH = "PATH";
     public static final String VAR_ORACLE_NET_TNS_ADMIN = "oracle.net.tns_admin";
 
+    // The app's own numbers: the driver knows 101 as BINARY_DOUBLE and does not know 102 (see OracleTimestampConverter.bindNull)
     public static final int DATA_TYPE_TIMESTAMP_WITH_TIMEZONE = 101;
     public static final int DATA_TYPE_TIMESTAMP_WITH_LOCAL_TIMEZONE = 102;
     public static final int DATA_TYPE_REFCURSOR = -10;

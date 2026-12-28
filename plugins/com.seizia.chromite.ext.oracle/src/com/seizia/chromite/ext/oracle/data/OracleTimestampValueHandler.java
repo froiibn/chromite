@@ -79,6 +79,8 @@ import java.util.TimeZone;
  * - 2026-12-28 없는 날짜의 글을 서버에 보내 거절하게 함. java.sql의 valueOf는 2월 30일을 3월 2일로 읽는다 (작업 941, docs/chromite/date-input.md)
  * - 2026-12-28 서머타임이 건너뛴 시각을 WITH LOCAL TIME ZONE 열에 입력하면 거절함. 한 시간 뒤가 되었다 (작업 977, docs/chromite/date-input.md
  *   "순간을 담는 열")
+ * - 2026-12-29 시간대가 있는 두 형식의 NULL을 TIMESTAMP로 보냄({@link OracleTimestampConverter#bindNull}, 작업 1202, docs/chromite/model-fixes.md
+ *   "Oracle이 받지 않던 NULL")
  */
 public class OracleTimestampValueHandler extends JDBCDateTimeValueHandler {
 
@@ -212,9 +214,8 @@ public class OracleTimestampValueHandler extends JDBCDateTimeValueHandler {
         try {
             JDBCPreparedStatement dbStat = (JDBCPreparedStatement) statement;
             if (value == null) {
-                dbStat.setNull(index + 1, type.getTypeID());
-            }
-            if (value instanceof String) {
+                OracleTimestampConverter.bindNull(dbStat, index + 1, type);
+            } else if (value instanceof String) {
                 // It can be date/timestamp column. Check it and try to set date/timestamp value. Oracle driver doesn't want to receive a string as an argument #11685
                 int typeID = type.getTypeID();
                 if (typeID == Types.DATE) {
