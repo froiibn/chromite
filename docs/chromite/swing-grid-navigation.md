@@ -387,3 +387,5 @@ SWT: `GoToErrorAction`, `ErrorPresentation`.
   (`ResultSetGrid.replaceCellTexts`). 오른쪽 클릭 "바꾸기"(앱 변경 458, P42, `chromite/port-grid-find-replace`, 위 "결과 안 찾기와 바꾸기").
 - 2026-12-19 텍스트 보기의 정렬이 표의 숫자·날짜 오른쪽 정렬 설정을 따름: 숫자 열은 늘 오른쪽, 날짜는 늘 왼쪽이었다(결함 489,
   `chromite/defect-489-record-view-align`, 위 "텍스트 보기"). 회귀 테스트는 실행하지 않았다.
+- 2026-12-29 작업 1172(`chromite/task-1172-fk-column-pairs`): 참조되는 행·참조하는 행이 외래 키 자신의 열 짝을 씀. 키의 열을 다른 순서로 가리키는 외래 키에서 다른 행을 열었다([generic-keys.md](generic-keys.md) "외래 키의 참조 열").
+  회귀 테스트는 실행하지 않았다. 영향받을 수 있는 기능: 외래 키 따라가기, 참조 패널

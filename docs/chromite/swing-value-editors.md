@@ -68,7 +68,7 @@ SWT는 값 관리자 확장점이 형식마다 편집기를 골랐다. Swing에�
 
 - 값 목록은 모델의 사전 접근기(`DBSDictionary.getDictionaryAccessor`)가 읽는다. 어느 외래 키인지는 SWT처럼 `DBStructUtils.getEnumerableConstraint`,
   참조되는 열은 `DBUtils.getReferenceAttribute`. 설명 열·정렬·검색 SQL도 접근기가 만든다. 그래서 실제·가상 외래 키 모두이고 DB마다 다른 코드는 없다.
-- 여러 열 외래 키는 같은 행의 다른 키 열 값을 조건으로 준다(SWT `restColumns`).
+- 여러 열 외래 키는 같은 행의 다른 키 열 값을 조건으로 준다(SWT `restColumns`). 열의 짝은 외래 키의 것이다([generic-keys.md](generic-keys.md) "외래 키의 참조 열").
 - 한 번에 읽는 수는 연결 설정 `dictionary.max.rows`(기본 200). 검색어가 없으면 처음부터(`getValues`), 있으면 값·설명에서 대소문자 없이(`getSimilarValues`).
   "더 읽기"가 다음 묶음을 붙인다. SWT의 지금 값 주변 읽기(`getValuesNear`)는 접근기마다 지원이 달라 쓰지 않았고, 읽은 목록에 지금 값이 있으면 고른다.
 - **고른 값 유지:** "더 읽기"는 행을 끝에 붙였다고만 표에 알린다(`fireTableRowsInserted`). 데이터 전체가 바뀌었다는 알림(`fireTableDataChanged`)은 `JTable`이
@@ -916,3 +916,5 @@ SWT `GenerateUUIDHandler`처럼 고른 셀마다 새 무작위 UUID를 넣는다
   않았다. 영향받을 수 있는 기능: 외부 편집기
 - 2026-12-28 PostgreSQL 배열과 복합 칸에서 `bytea`, XML, JSON 요소를 서버 글자로 보이고 읽음(작업 1063, [swing-data-transfer.md](swing-data-transfer.md) "PostgreSQL 값의 글").
   회귀 테스트는 실행하지 않았다.
+- 2026-12-29 작업 1172(`chromite/task-1172-fk-column-pairs`): 참조 값 고르기가 외래 키 자신의 열 짝을 씀. 키의 열을 다른 순서로 가리키는 외래 키에서 다른 열의 값을 보이고 넣었다([generic-keys.md](generic-keys.md) "외래 키의 참조 열").
+  회귀 테스트는 실행하지 않았다. 영향받을 수 있는 기능: 참조 값 고르기
