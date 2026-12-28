@@ -103,6 +103,8 @@ import java.util.TreeMap;
  * - 2026-12-28 드라이버가 정확히 말하지 못하는 시각을 키로 받으면 거절함({@link #checkKeyTimes}): 다른 행의 시각일 수 있다
  *   (작업 983, docs/chromite/missing-times.md). SQL Server {@code datetimeoffset}의 1582년 10월도 거절함
  *   (작업 1028, docs/chromite/offset-seconds.md)
+ * - 2026-12-28 insertRows·updateRows가 서버가 말없이 바꿔 저장한 값을 거절함({@link MySQLWriteCheck}, {@link AgentValues#checkTextLength}): strict가
+ *   아닌 MySQL·MariaDB에서 잘린 글과 999.99가 된 수를 성공이라고 답했다 (작업 1067, docs/chromite/ai-agent.md "서버가 바꿔 저장한 값")
  */
 public class DataTools extends AgentTool implements AIToolOtherConnections, AIToolPreviewProvider {
 
@@ -502,12 +504,20 @@ public class DataTools extends AgentTool implements AIToolOtherConnections, AITo
             AgentNames.QName name = AgentNames.resolve(connection, family, table);
             String quoted = name.quoted(dataSource);
             AgentValues.TableColumns columns = AgentValues.columns(connection, dataSource, name);
-            int count = 0;
+            int rowNumber = 0;
             for (JsonElement r : rows) {
+                rowNumber++;
                 if (!r.isJsonObject()) {
                     throw new AIToolArgumentException("Each row must be a JSON object of column: value");
                 }
-                count += insertRow(connection, runner, dataSource, quoted, columns, r.getAsJsonObject());
+                checkTextLengths(r.getAsJsonObject(), columns, rowNumber);
+            }
+            int count = 0;
+            rowNumber = 0;
+            try (MySQLWriteCheck check = MySQLWriteCheck.begin(connection, runner, dataSource, name, columns, 0)) {
+                for (JsonElement r : rows) {
+                    count += insertRow(connection, runner, dataSource, quoted, columns, r.getAsJsonObject(), check, ++rowNumber);
+                }
             }
             return count;
         });
@@ -517,13 +527,23 @@ public class DataTools extends AgentTool implements AIToolOtherConnections, AITo
         return json;
     }
 
-    static int insertRow(
+    private static void checkTextLengths(@NotNull JsonObject row, @NotNull AgentValues.TableColumns columns, int rowNumber)
+        throws AIToolArgumentException {
+        for (Map.Entry<String, JsonElement> e : row.entrySet()) {
+            String column = columns.column(e.getKey());
+            AgentValues.checkTextLength(e.getValue(), column, columns.type(column), rowNumber, false);
+        }
+    }
+
+    private static int insertRow(
         @NotNull Connection connection,
         @NotNull AgentSql.Runner runner,
         @NotNull DBPDataSource dataSource,
         @NotNull String quotedTable,
         @NotNull AgentValues.TableColumns columns,
-        @NotNull JsonObject row
+        @NotNull JsonObject row,
+        @Nullable MySQLWriteCheck check,
+        int rowNumber
     ) throws SQLException, AIToolArgumentException {
         List<String> names = new ArrayList<>();
         List<Object> values = new ArrayList<>();
@@ -542,7 +562,11 @@ public class DataTools extends AgentTool implements AIToolOtherConnections, AITo
             }
             runner.track(statement, true);
             try {
-                return executeRowChange(dataSource, statement).count();
+                int count = executeRowChange(dataSource, statement).count();
+                if (check != null) {
+                    check.check(rowNumber, rowNumber);
+                }
+                return count;
             } finally {
                 runner.track(statement, false);
             }
@@ -609,106 +633,114 @@ public class DataTools extends AgentTool implements AIToolOtherConnections, AITo
             int count = 0;
             int keyNumber = 0;
             StoredRowKey storedRowKey = new StoredRowKey();
-            for (JsonElement k : keys) {
-                keyNumber++;
-                Map<String, JsonElement> key = AgentValues.keyColumns(k.getAsJsonObject(), columns);
-                Set<String> keyNames = new java.util.HashSet<>();
-                key.keySet().forEach(c -> keyNames.add(c.toLowerCase(Locale.ROOT)));
-                if (uniqueKeys.stream().noneMatch(keyNames::containsAll)) {
-                    throw new AIToolArgumentException("The key " + key.keySet() + " does not cover a primary key or unique index of " +
-                        name.display() + " (unique keys: " + uniqueKeys + "); refusing to change possibly many rows");
-                }
-                Map<String, Object> storedKey = findStoredKey(connection, runner, dataSource, storedRowKey, name, key, columns);
-                if (storedKey == null) {
-                    // No row shows the key. The statement must not run: the number of the key may be the stored one of another row
-                    continue;
-                }
-                StringBuilder sql = new StringBuilder(delete ? "DELETE FROM " : "UPDATE ").append(quoted);
-                List<Object> values = new ArrayList<>();
-                List<AgentValues.ColumnType> types = new ArrayList<>();
-                if (!delete) {
-                    sql.append(" SET ");
-                    boolean first = true;
-                    for (Map.Entry<String, JsonElement> e : valuesArg.getAsJsonObject().entrySet()) {
-                        String column = columns.column(e.getKey());
-                        sql.append(first ? "" : ", ").append(DBUtils.getQuotedIdentifier(dataSource, column)).append(" = ?");
-                        values.add(e.getValue());
-                        types.add(columns.type(column));
-                        first = false;
+            if (!delete) {
+                checkTextLengths(valuesArg.getAsJsonObject(), columns, 1);
+            }
+            try (MySQLWriteCheck check = delete ? null : MySQLWriteCheck.begin(connection, runner, dataSource, name, columns, 0)) {
+                for (JsonElement k : keys) {
+                    keyNumber++;
+                    Map<String, JsonElement> key = AgentValues.keyColumns(k.getAsJsonObject(), columns);
+                    Set<String> keyNames = new java.util.HashSet<>();
+                    key.keySet().forEach(c -> keyNames.add(c.toLowerCase(Locale.ROOT)));
+                    if (uniqueKeys.stream().noneMatch(keyNames::containsAll)) {
+                        throw new AIToolArgumentException("The key " + key.keySet() + " does not cover a primary key or unique index of " +
+                            name.display() + " (unique keys: " + uniqueKeys + "); refusing to change possibly many rows");
                     }
-                }
-                StringBuilder where = new StringBuilder(" WHERE ");
-                int firstKeyValue = values.size();
-                boolean first = true;
-                // The columns whose value is looked for as bytes and as the text that shows them
-                Map<String, String> bytesOrText = new LinkedHashMap<>();
-                for (Map.Entry<String, Object> e : storedKey.entrySet()) {
-                    where.append(first ? "" : " AND ").append(DBUtils.getQuotedIdentifier(dataSource, e.getKey()));
-                    byte[] shownBytes = AgentValues.getShownBytes(e.getValue(), columns.type(e.getKey()));
-                    if (e.getValue() instanceof JsonElement json && json.isJsonNull()) {
-                        where.append(" IS NULL");
-                    } else if (shownBytes != null) {
-                        String text = ((JsonElement) e.getValue()).getAsString();
-                        where.append(" IN (?, ?)");
-                        values.add(shownBytes);
-                        values.add(text);
-                        types.add(columns.type(e.getKey()).withShown(true));
-                        types.add(columns.type(e.getKey()).withShown(true));
-                        bytesOrText.put(e.getKey(), text);
-                    } else {
-                        where.append(" = ?");
-                        values.add(e.getValue());
-                        types.add(columns.type(e.getKey()).withShown(true));
+                    Map<String, Object> storedKey = findStoredKey(connection, runner, dataSource, storedRowKey, name, key, columns);
+                    if (storedKey == null) {
+                        // No row shows the key. The statement must not run: the number of the key may be the stored one of another row
+                        continue;
                     }
-                    first = false;
-                }
-                List<Object> keyValues = values.subList(firstKeyValue, values.size());
-                List<AgentValues.ColumnType> keyTypes = types.subList(firstKeyValue, types.size());
-                long rows = countRows(connection, runner, quoted + where, keyValues, keyTypes);
-                if (rows == 0 && keyTypes.stream().anyMatch(AgentValues.ColumnType::shown)) {
-                    AgentValues.toGivenKey(keyValues, keyTypes);
-                    rows = countRows(connection, runner, quoted + where, keyValues, keyTypes);
-                }
-                if (rows > 1) {
-                    for (Map.Entry<String, String> e : bytesOrText.entrySet()) {
-                        String isBytes = " AND typeof(" + DBUtils.getQuotedIdentifier(dataSource, e.getKey()) + ") = 'blob'";
-                        long rowsOfBytes = countRows(connection, runner, quoted + where + isBytes, keyValues, keyTypes);
-                        if (rowsOfBytes > 0 && rowsOfBytes < rows) {
-                            throw new AgentSql.PartialResultException("The key " + key.keySet() +
-                                (keys.size() > 1 ? " (" + keyNumber + " of " + keys.size() + ")" : "") + " matches " + rows + " rows of " +
-                                name.display() + ": " + e.getKey() + " holds the bytes " + e.getValue() + " in one and the text '" +
-                                e.getValue() + "' in another, and both are shown alike; refusing to choose. Use another unique key, or" +
-                                " runSql with typeof(" + e.getKey() + ") = 'blob' or 'text' in the condition.", null, new JsonObject());
+                    StringBuilder sql = new StringBuilder(delete ? "DELETE FROM " : "UPDATE ").append(quoted);
+                    List<Object> values = new ArrayList<>();
+                    List<AgentValues.ColumnType> types = new ArrayList<>();
+                    if (!delete) {
+                        sql.append(" SET ");
+                        boolean first = true;
+                        for (Map.Entry<String, JsonElement> e : valuesArg.getAsJsonObject().entrySet()) {
+                            String column = columns.column(e.getKey());
+                            sql.append(first ? "" : ", ").append(DBUtils.getQuotedIdentifier(dataSource, column)).append(" = ?");
+                            values.add(e.getValue());
+                            types.add(columns.type(column));
+                            first = false;
                         }
                     }
-                    Set<String> primaryKey = AgentValues.primaryKey(connection, name);
-                    String advice = "Add columns to the key that tell the rows apart; if none does, ask the user.";
-                    // SQLite's driver may name a primary key column with its collation, which is no column of the table
-                    if (!primaryKey.isEmpty() && !keyNames.containsAll(primaryKey)
-                        && columns.types().keySet().stream().map(c -> c.toLowerCase(Locale.ROOT)).toList().containsAll(primaryKey)) {
-                        advice = "Use the primary key " + primaryKey + ".";
-                    } else if (dataSource instanceof PostgreDataSource postgres && postgres.getServerType().supportsInheritance()
-                        && countRows(connection, runner, "ONLY " + quoted + where, keyValues, keyTypes) == 1) {
-                        advice = "The others are in tables that inherit from it: runSql with " +
-                            (delete ? "DELETE FROM ONLY" : "UPDATE ONLY") + " leaves them out.";
+                    StringBuilder where = new StringBuilder(" WHERE ");
+                    int firstKeyValue = values.size();
+                    boolean first = true;
+                    // The columns whose value is looked for as bytes and as the text that shows them
+                    Map<String, String> bytesOrText = new LinkedHashMap<>();
+                    for (Map.Entry<String, Object> e : storedKey.entrySet()) {
+                        where.append(first ? "" : " AND ").append(DBUtils.getQuotedIdentifier(dataSource, e.getKey()));
+                        byte[] shownBytes = AgentValues.getShownBytes(e.getValue(), columns.type(e.getKey()));
+                        if (e.getValue() instanceof JsonElement json && json.isJsonNull()) {
+                            where.append(" IS NULL");
+                        } else if (shownBytes != null) {
+                            String text = ((JsonElement) e.getValue()).getAsString();
+                            where.append(" IN (?, ?)");
+                            values.add(shownBytes);
+                            values.add(text);
+                            types.add(columns.type(e.getKey()).withShown(true));
+                            types.add(columns.type(e.getKey()).withShown(true));
+                            bytesOrText.put(e.getKey(), text);
+                        } else {
+                            where.append(" = ?");
+                            values.add(e.getValue());
+                            types.add(columns.type(e.getKey()).withShown(true));
+                        }
+                        first = false;
                     }
-                    // With the state of the transaction: an earlier key of the call may have changed its row
-                    throw new AgentSql.PartialResultException("The key " + key.keySet() +
-                        (keys.size() > 1 ? " (" + keyNumber + " of " + keys.size() + ")" : "") + " matches " + rows + " rows of " +
-                        name.display() + ", not one; refusing to change several rows. " + advice, null, new JsonObject());
-                }
-                if (rows == 1) {
-                    checkKeyTimes(connection, runner, dataSource, quoted + where, storedKey, columns, keyValues, keyTypes);
-                }
-                try (PreparedStatement statement = connection.prepareStatement(sql.append(where).toString())) {
-                    for (int i = 0; i < values.size(); i++) {
-                        AgentValues.bind(statement, i + 1, values.get(i), types.get(i));
+                    List<Object> keyValues = values.subList(firstKeyValue, values.size());
+                    List<AgentValues.ColumnType> keyTypes = types.subList(firstKeyValue, types.size());
+                    long rows = countRows(connection, runner, quoted + where, keyValues, keyTypes);
+                    if (rows == 0 && keyTypes.stream().anyMatch(AgentValues.ColumnType::shown)) {
+                        AgentValues.toGivenKey(keyValues, keyTypes);
+                        rows = countRows(connection, runner, quoted + where, keyValues, keyTypes);
                     }
-                    runner.track(statement, true);
-                    try {
-                        count += executeRowChange(dataSource, statement).count();
-                    } finally {
-                        runner.track(statement, false);
+                    if (rows > 1) {
+                        for (Map.Entry<String, String> e : bytesOrText.entrySet()) {
+                            String isBytes = " AND typeof(" + DBUtils.getQuotedIdentifier(dataSource, e.getKey()) + ") = 'blob'";
+                            long rowsOfBytes = countRows(connection, runner, quoted + where + isBytes, keyValues, keyTypes);
+                            if (rowsOfBytes > 0 && rowsOfBytes < rows) {
+                                throw new AgentSql.PartialResultException("The key " + key.keySet() +
+                                    (keys.size() > 1 ? " (" + keyNumber + " of " + keys.size() + ")" : "") + " matches " + rows + " rows of " +
+                                    name.display() + ": " + e.getKey() + " holds the bytes " + e.getValue() + " in one and the text '" +
+                                    e.getValue() + "' in another, and both are shown alike; refusing to choose. Use another unique key, or" +
+                                    " runSql with typeof(" + e.getKey() + ") = 'blob' or 'text' in the condition.", null, new JsonObject());
+                            }
+                        }
+                        Set<String> primaryKey = AgentValues.primaryKey(connection, name);
+                        String advice = "Add columns to the key that tell the rows apart; if none does, ask the user.";
+                        // SQLite's driver may name a primary key column with its collation, which is no column of the table
+                        if (!primaryKey.isEmpty() && !keyNames.containsAll(primaryKey)
+                            && columns.types().keySet().stream().map(c -> c.toLowerCase(Locale.ROOT)).toList().containsAll(primaryKey)) {
+                            advice = "Use the primary key " + primaryKey + ".";
+                        } else if (dataSource instanceof PostgreDataSource postgres && postgres.getServerType().supportsInheritance()
+                            && countRows(connection, runner, "ONLY " + quoted + where, keyValues, keyTypes) == 1) {
+                            advice = "The others are in tables that inherit from it: runSql with " +
+                                (delete ? "DELETE FROM ONLY" : "UPDATE ONLY") + " leaves them out.";
+                        }
+                        // With the state of the transaction: an earlier key of the call may have changed its row
+                        throw new AgentSql.PartialResultException("The key " + key.keySet() +
+                            (keys.size() > 1 ? " (" + keyNumber + " of " + keys.size() + ")" : "") + " matches " + rows + " rows of " +
+                            name.display() + ", not one; refusing to change several rows. " + advice, null, new JsonObject());
+                    }
+                    if (rows == 1) {
+                        checkKeyTimes(connection, runner, dataSource, quoted + where, storedKey, columns, keyValues, keyTypes);
+                    }
+                    try (PreparedStatement statement = connection.prepareStatement(sql.append(where).toString())) {
+                        for (int i = 0; i < values.size(); i++) {
+                            AgentValues.bind(statement, i + 1, values.get(i), types.get(i));
+                        }
+                        runner.track(statement, true);
+                        try {
+                            count += executeRowChange(dataSource, statement).count();
+                            if (check != null) {
+                                check.check(keyNumber, keyNumber);
+                            }
+                        } finally {
+                            runner.track(statement, false);
+                        }
                     }
                 }
             }

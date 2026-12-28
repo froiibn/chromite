@@ -1719,6 +1719,41 @@ aborted it at the error"라고 적어, 커밋할 수 있는 트랜잭션을 롤�
 
 확인: SQL Server 2022, 자동 커밋과 열린 에이전트 트랜잭션, 다른 연결에서 행을 읽음. 회귀 테스트는 실행하지 않았다.
 
+### 서버가 바꿔 저장한 값 (2026-12-28, 작업 1067)
+
+**문제.** strict가 아닌 `sql_mode`의 MySQL·MariaDB는 열에 들어가지 않는 값을 바꿔 저장하고 성공이라고 답한다. 바꾼 것은 경고로만 알린다. `insertRows`, `updateRows`, `importCsv`, `copyTable`은 경고를 읽지 않아 `SUCCESS`라고 답했다.
+
+| 준 값 → 열 | 저장된 값, 전에는 성공 | 지금 |
+|---|---|---|
+| `'abcdefgh'` → `VARCHAR(5)`, `CHAR(5)` | `abcde` | 거절 |
+| 5바이트 → `VARBINARY(3)` | 앞 3바이트 | 거절 |
+| `123456.78` → `DECIMAL(5,2)` | `999.99` | 거절 |
+| `1800` → `YEAR` | 0 | 거절 |
+| `'zz'` → `ENUM`, `'a,zz'` → `SET` | 빈 글, `a` | 거절 |
+| `가` → latin1 열 | `?` | 거절 |
+| `updateRows`의 NULL → `NOT NULL` | 빈 글, 0 | 거절 |
+| `'abcde  '` → `VARCHAR(5)` (모든 모드, PostgreSQL·SQL Server도) | `abcde` | 거절 |
+
+**고친 것.**
+
+- `MySQLWriteCheck`가 쓰기 전에 `@@sql_mode`와 테이블의 엔진을 한 번 묻는다. 서버가 스스로 거절하면(`STRICT_ALL_TABLES`, 또는 `STRICT_TRANS_TABLES`이고 트랜잭션이 있는 엔진) 전과 같다. `STRICT_TRANS_TABLES`만으로는 MyISAM 같은 엔진이 한 문장의 둘째
+  행부터 값을 바꾸므로 확인한다. 사용자의 `sql_mode`는 바꾸지 않는다.
+- 확인할 때는 문장마다 `SHOW WARNINGS`를 읽는다. 값을 잃은 경고(1048, 1263, 1264, 1265, 1292, 1366, 1406, 1411)만 본다. `Note`(소수 자리의 반올림)와 그 밖의 경고(주지 않은 열의 1364, 폐기 예정)는 보지 않는다.
+- `importCsv`와 `copyTable`은 이때 배치 대신 100행까지를 한 `INSERT`로 보낸다. 배치 뒤에는 MySQL이 마지막 행의 경고만 보이고, 한 행씩 보내면 왕복이 행마다 든다. 서버는 `max_error_count`개까지만 보이므로(MariaDB 64, MySQL 1024), 소수 열처럼 `Note`가 나올 수 있는 열이 있으면
+  그 수에 맞춰 행을 줄인다. 문장의 크기는 `max_allowed_packet`의 절반을 넘지 않게 하고(한 행이 더 크면 혼자 보낸다), 매개변수는 서버가 준비하는 문장의 한도 65,535개까지만 쓴다. 그래도 보이지 않는 경고가 남으면(`@@warning_count`, 예를 들어 `max_error_count=0`) 알 수 없다고 말하고 거절한다.
+- 서버가 이미 저장한 뒤에 알게 되므로 되돌린다. 자동 커밋이면 호출의 트랜잭션을 롤백한다. 열린 트랜잭션(수동 커밋의 에이전트, 공유 세션의 사용자)이면 호출 전에 둔 저장점까지만 롤백하고, 그동안 다른 창의 문장은 기다린다.
+- 되돌릴 수 없는 때는 `transactionNote`가 남은 행을 말한다: 트랜잭션이 없는 엔진, 문장마다 커밋하는 "단일 연결"의 자동 커밋. 뷰처럼 서버가 엔진을 알려 주지 않으면 그렇다고 말한다.
+- 오류 글에는 호출의 행 번호와 서버의 글(열 이름)이 있다. NULL의 경고에는 행 번호가 없어 문장의 행 범위를 쓴다.
+- 글의 길이는 어느 DB에서나 보내기 전에 본다(`AgentValues.checkTextLength`). 길이가 정해진 가변 길이 글자 열(`varchar`, `nvarchar`, `varchar2`)보다 길면 끝의 빈칸까지 세어 거절한다. SQL 표준은 넘치는 빈칸을 말없이 자르게 한다. 원본의 고정 길이 열(`CHAR(10)`)이 채운 빈칸은 잃는 값이 아니므로 전처럼
+  서버에 맡긴다. PostgreSQL의 `name`(63바이트)과 `"char"`(1바이트)는 어떤 글이든 말없이 자르므로 함께 거절한다. SQLite는 길이를 지키지 않으므로 보지 않는다.
+
+**남은 것**
+
+- 트리거가 바꾼 값: strict가 아니면 서버가 트리거 안에서 자른 값에 경고를 내지 않는다(`SET NEW.v`, 다른 테이블의 `INSERT`).
+- `DATETIME`의 소수 초와 `DECIMAL`의 소수 자리는 모든 모드에서 열에 맞춰 반올림하거나 자른다.
+- 고정 길이 열(`CHAR(5)`)에 넣은 글의 끝 빈칸은 전처럼 남지 않는다. 그 형식은 빈칸을 구별하지 않는다.
+- `runSql`과 `runScript`의 문장은 사용자가 쓴 SQL이라 거절하지 않는다. 데이터 전송과 표의 저장은 작업 1081에서 다룬다.
+
 ### 감사 기록
 
 모든 도구 호출(거부·막힘 포함)을 작업 공간 `.metadata/chromite-ai/audit.jsonl`에 JSON 한 줄씩 덧붙인다.
@@ -4421,6 +4456,8 @@ Oracle 진단 결과의 대문자 열 이름(소문자로 맞춤), PostgreSQL에
 ## 변경 이력
 - 2026-12-28 작업 1077(`chromite/task-1077-agent-alter-type`): `alterColumnType`이 호출에 없는 열의 성질을 지키거나 거절함(위 "열 형식 바꾸기"). Oracle 길이의 단위를
   형식에 적을 수 있음(`VARCHAR2(40 CHAR)`). 회귀 테스트는 실행하지 않았다.
+- 2026-12-28 작업 1067(`chromite/task-1067-silent-changes`): 행을 쓰는 도구가 서버가 말없이 바꿔 저장한 값을 성공이라고 답하지 않고 거절하고 되돌림(위 "서버가 바꿔 저장한 값"). `model.ai.tools`의 `MySQLWriteCheck`(새 클래스), `AgentSql`, `AgentValues`, `DataTools`, `TransferTools`. 회귀 테스트는 실행하지
+  않았다. 영향받을 수 있는 기능: `insertRows`, `updateRows`, `importCsv`, `copyTable`
 - 2026-12-28 작업 1068(`chromite/task-1068-shared-database-session`): "단일 연결" 연결에서 세션이 아직 없는 PostgreSQL DB를 부른 호출이 실패하고, 앱을 다시 시작할 때까지 그 DB의 모든 호출이 실패하던 것을 고침(위 "공유 세션의 DB·스키마"). `AgentSql.open`. 회귀 테스트는 실행하지
   않았다. 영향받을 수 있는 기능: "단일 연결" 연결의 Agent 호출이 세션을 처음 쓸 때
 - 2026-12-28 작업 1062(`chromite/task-1062-shared-transaction-state`): 공유 세션의 `transactionOpen`이 호출마다 적은 표시 대신 그 호출의 세션 상태를 읽음. 전에는 사용자가 커밋한 뒤에도 다른 `database`로 부른 호출이 열린 트랜잭션이 있다고 답했다. 사용자의 트랜잭션이 호출

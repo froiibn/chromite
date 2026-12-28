@@ -137,6 +137,8 @@ import java.util.regex.Pattern;
  *   "9999년 뒤의 연도")
  * - 2026-12-28 {@code copyTable}이 다른 DB의 글을 이진 열에 그 글의 바이트로 넣음({@link #getTextBytes}): Oracle에서 '12'가 0x12가 되고
  *   PostgreSQL과 SQL Server는 거절했다. 수도 그 숫자 글의 바이트로 넣음 (작업 1012, docs/chromite/ai-agent.md "복사하고 내보내는 값")
+ * - 2026-12-28 열보다 긴 글을 보내기 전에 거절함({@link #checkTextLength}): 서버는 끝의 빈칸을 말없이 자른다. PostgreSQL의 {@code name}과
+ *   {@code "char"}는 어떤 글이든 자른다 (작업 1067, docs/chromite/ai-agent.md "서버가 바꿔 저장한 값")
  */
 final class AgentValues {
 
@@ -156,6 +158,14 @@ final class AgentValues {
     private static final Pattern SQLITE_BINARY = Pattern.compile("(?i)BLOB|BINARY");
     private static final Pattern BINARY_NAME = Pattern.compile("(?i)BLOB|BINARY|RAW|BYTE|IMAGE|BIT DATA|ROWVERSION|TIMESTAMP");
     private static final String HEX_PREFIX = "0x";
+    // Not the types of a fixed length, which keep no spaces at the end
+    private static final Pattern VARYING_TEXT = Pattern.compile("(?i)n?varchar2?|character varying");
+    private static final String POSTGRESQL_NAME = "name";
+    private static final int POSTGRESQL_NAME_BYTES = 63;
+    private static final String POSTGRESQL_CHAR = "char";
+    private static final String POSTGRESQL_UTF8 = "UTF8";
+    // A byte of the type "char" as the server writes it
+    private static final Pattern POSTGRESQL_CHAR_OCTAL = Pattern.compile("\\\\[0-7]{3}");
     private static final String SQLITE_MAIN = "main";
     private static final Pattern SQLITE_NUMERIC = Pattern.compile("(?i)^(num|dec)");
 
@@ -172,6 +182,7 @@ final class AgentValues {
      * @param sqlServer  a column of SQL Server, whose driver rounds a time
      * @param ownText    whether the name of the type is no binary one. If the driver calls it binary, the server may read texts of
      *                   its own for it, such as /1/ for a hierarchyid of SQL Server
+     * @param limit      the longest text of the column, null for a column whose texts the server refuses itself or has no limit for
      */
     record ColumnType(
         int jdbcType,
@@ -183,7 +194,8 @@ final class AgentValues {
         boolean oracle,
         boolean postgresql,
         boolean sqlServer,
-        boolean ownText
+        boolean ownText,
+        @Nullable TextLimit limit
     ) {
         /**
          * Whether the database has only the years 1 to 9999. The drivers of those drop the era of a date BC, and MySQL without the
@@ -195,8 +207,14 @@ final class AgentValues {
 
         @NotNull
         ColumnType withShown(boolean shown) {
-            return sqliteType == null ? this : new ColumnType(jdbcType, precision, mysqlType, sqliteType, driverDate, shown, oracle, postgresql, sqlServer, ownText);
+            return sqliteType == null ? this : new ColumnType(jdbcType, precision, mysqlType, sqliteType, driverDate, shown, oracle, postgresql, sqlServer, ownText, limit);
         }
+    }
+
+    /**
+     * @param bytes whether the length is one of bytes in UTF-8, otherwise of characters
+     */
+    record TextLimit(int length, boolean bytes) {
     }
 
     /**
@@ -227,7 +245,7 @@ final class AgentValues {
 
         @NotNull
         ColumnType type(@NotNull String column) {
-            return types.getOrDefault(column, new ColumnType(Types.VARCHAR, 0, null, null, false, false, false, false, false, false));
+            return types.getOrDefault(column, new ColumnType(Types.VARCHAR, 0, null, null, false, false, false, false, false, false, null));
         }
     }
 
@@ -276,11 +294,62 @@ final class AgentValues {
                     oracle,
                     postgresql,
                     sqlServer,
-                    !BINARY_NAME.matcher(CommonUtils.notEmpty(meta.getColumnTypeName(i))).find()
+                    !BINARY_NAME.matcher(CommonUtils.notEmpty(meta.getColumnTypeName(i))).find(),
+                    sqlite ? null : getTextLimit(connection, meta, i, postgresql)
                 ));
             }
         }
         return new TableColumns(types);
+    }
+
+    /**
+     * The lengths that a server applies by cutting without an error: of spaces at the end by the SQL standard, of every text for two
+     * types of PostgreSQL. A length that the server counts in bytes is read as one of characters: no character takes less than a byte.
+     */
+    @Nullable
+    private static TextLimit getTextLimit(@NotNull Connection connection, @NotNull ResultSetMetaData meta, int column, boolean postgresql)
+        throws SQLException {
+        String type = CommonUtils.notEmpty(meta.getColumnTypeName(column));
+        if (postgresql && (type.equals(POSTGRESQL_NAME) || type.equals(POSTGRESQL_CHAR))) {
+            boolean utf8;
+            try (Statement statement = connection.createStatement(); ResultSet rs = statement.executeQuery("SHOW server_encoding")) {
+                utf8 = rs.next() && POSTGRESQL_UTF8.equalsIgnoreCase(rs.getString(1));
+            }
+            return new TextLimit(type.equals(POSTGRESQL_NAME) ? POSTGRESQL_NAME_BYTES : 1, utf8);
+        }
+        int length = meta.getPrecision(column);
+        return length > 0 && VARYING_TEXT.matcher(type).matches() ? new TextLimit(length, false) : null;
+    }
+
+    /**
+     * Refuses a text that the server would cut without an error, before the call writes anything.
+     *
+     * @param padded the value is of a column of a fixed length, whose spaces at the end are no part of the text
+     */
+    static void checkTextLength(@Nullable Object value, @NotNull String column, @NotNull ColumnType type, int row, boolean padded)
+        throws AIToolArgumentException {
+        TextLimit limit = type.limit();
+        String text = value instanceof String s ? s : value instanceof JsonPrimitive json && json.isString() ? json.getAsString() : null;
+        if (limit == null || text == null || getLength(text, limit) <= limit.length()) {
+            return;
+        }
+        String stripped = text;
+        while (stripped.endsWith(" ")) {
+            stripped = stripped.substring(0, stripped.length() - 1);
+        }
+        if (padded && getLength(stripped, limit) <= limit.length() ||
+            type.postgresql() && limit.length() == 1 && POSTGRESQL_CHAR_OCTAL.matcher(text).matches()
+        ) {
+            return;
+        }
+        String unit = limit.bytes() ? "bytes" : "characters";
+        throw new AIToolArgumentException("Row " + row + ", column " + column + ": the text '" + shorten(text) + "' has " +
+            getLength(text, limit) + " " + unit + (stripped.length() < text.length() ? " with the spaces at its end" : "") +
+            ", the column holds " + limit.length() + ". No row was written.");
+    }
+
+    private static int getLength(@NotNull String text, @NotNull TextLimit limit) {
+        return limit.bytes() ? text.getBytes(StandardCharsets.UTF_8).length : text.codePointCount(0, text.length());
     }
 
     static boolean isPostgreSQL(@NotNull Connection connection) throws SQLException {
