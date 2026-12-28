@@ -87,10 +87,10 @@ import java.util.Set;
  *     연결은 Object Explorer(펼치기·Connect)와 New Query로 하고, 끊기는 Object Explorer에서 한다(사용자 요청, 앱 변경 #48).</li>
  *     <li>서버 메뉴: New Query(필요하면 연결하고 그 연결의 SQL 편집기를 연다. SSMS처럼 Object Explorer에는 넣지 않는다),
  *     Object Explorer(더블클릭·Enter도 같음: Object Explorer에 넣고 골라 펼친다 = 연결), Move To,
- *     Properties…(연결 대화상자), Rename(F2), Delete(Delete, 확인), Export Connections…. 연결 명령은 Object Explorer와 같은 {@link ConnectionCommands}다.</li>
+ *     Properties…(연결 대화상자), Rename(F2), Delete(Delete, 확인), Import Connections…(그 서버의 그룹으로), Export Connections…. 연결 명령은 Object Explorer와 같은 {@link ConnectionCommands}다.</li>
  *     <li>그룹 메뉴: New Server Registration…(그 그룹을 고른 연결 대화상자), New Subgroup…(그 그룹 안), New Top-Level Group…(최상위),
  *     Expand All / Collapse All(그 그룹 아래), Move To, Rename(F2), Delete(Delete, 확인. 하위 그룹은 지우고 서버는 상위로 옮긴다는 것을 알린다),
- *     Export Connections…. 빈 곳의 메뉴에는 Import Connections… / Export Connections…(모든 연결)가 있다.</li>
+ *     Import Connections…(그 그룹 안으로), Export Connections…. 빈 곳의 메뉴에는 Import Connections… / Export Connections…(모든 연결)가 있다.</li>
  *     <li>그룹 만들 위치: 트리는 그룹이나 서버를 고르면 늘 무언가가 골라져 있어 최상위에 만들 길이 없었다(앱 변경 #47). 그래서 빈 곳을 누르면(어느 단추든)
  *     선택을 풀고, 그룹 메뉴는 하위 그룹과 최상위 그룹을 따로 두고, 도구 막대·빈 곳의 New Server Group…은 고른 그룹이 있으면 대화상자에서 위치
  *     (최상위 / 그 그룹 안, 기본은 그 그룹 안)를 고르게 한다({@link RegisteredServerCommands#newGroup}).</li>
@@ -124,6 +124,7 @@ import java.util.Set;
  *   docs/chromite/swing-sql-exec-safety.md "연결 메뉴의 읽기 전용 켜고 끄기")
  * - 2026-12-26 회사 정책으로 읽기 전용인 연결은 읽기 전용 항목을 끔 (작업 738, docs/chromite/company-policy.md)
  * - 2026-12-26 회사가 주는 연결과 그 그룹은 옮기기, 이름 바꾸기, 삭제, 내보내기를 끔 (작업 740, docs/chromite/company-policy.md "회사가 주는 연결")
+ * - 2026-12-29 서버와 그룹의 메뉴에 연결 가져오기: 그 그룹 안으로 가져오고, 가져온 연결의 그룹을 펼침 (작업 1159, docs/chromite/connection-transfer.md)
  */
 final class RegisteredServersPanel extends JPanel {
 
@@ -402,6 +403,8 @@ final class RegisteredServersPanel extends JPanel {
             addPolicyLocked(menuItem(CoreMessages.explorer_rename, KeyStroke.getKeyStroke(KeyEvent.VK_F2, 0), this::renameSelected), policyConnection);
             addPolicyLocked(menuItem(CoreMessages.explorer_delete, KeyStroke.getKeyStroke(KeyEvent.VK_DELETE, 0), this::deleteSelected), policyConnection);
             popupMenu.addSeparator();
+            // A group with connections of the company policy takes the user's own ones too, so this is never locked
+            popupMenu.add(menuItem(ConnectionTransferMessages.transfer_menu_import, null, () -> importConnections(container.getFolder())));
             addPolicyLocked(menuItem(ConnectionTransferMessages.transfer_menu_export, null,
                 () -> ConnectionTransferCommands.exportConnections(this, container)), policyConnection);
         } else if (selected instanceof DBPDataSourceFolder folder) {
@@ -418,6 +421,7 @@ final class RegisteredServersPanel extends JPanel {
             addPolicyLocked(menuItem(CoreMessages.explorer_rename, KeyStroke.getKeyStroke(KeyEvent.VK_F2, 0), this::renameSelected), policyGroup);
             addPolicyLocked(menuItem(CoreMessages.explorer_delete, KeyStroke.getKeyStroke(KeyEvent.VK_DELETE, 0), this::deleteSelected), policyGroup);
             popupMenu.addSeparator();
+            popupMenu.add(menuItem(ConnectionTransferMessages.transfer_menu_import, null, () -> importConnections(folder)));
             popupMenu.add(menuItem(ConnectionTransferMessages.transfer_menu_export, null, () -> ConnectionTransferCommands.exportConnections(this, folder)));
         } else {
             popupMenu.add(new JMenuItem(newServerAction));
@@ -426,7 +430,7 @@ final class RegisteredServersPanel extends JPanel {
             popupMenu.add(new JMenuItem(expandAllAction));
             popupMenu.add(new JMenuItem(collapseAllAction));
             popupMenu.addSeparator();
-            popupMenu.add(menuItem(ConnectionTransferMessages.transfer_menu_import, null, () -> ConnectionTransferCommands.importConnections(this)));
+            popupMenu.add(menuItem(ConnectionTransferMessages.transfer_menu_import, null, () -> importConnections(null)));
             popupMenu.add(menuItem(ConnectionTransferMessages.transfer_menu_export, null, () -> ConnectionTransferCommands.exportConnections(this, null)));
         }
     }
@@ -483,6 +487,31 @@ final class RegisteredServersPanel extends JPanel {
         if (created != null) {
             // SSMS: a new registration stays out of Object Explorer
             selectLater(created);
+        }
+    }
+
+    /**
+     * @param folder the group that takes the connections of the file; null puts them where the file has them
+     */
+    private void importConnections(@Nullable DBPDataSourceFolder folder) {
+        if (registry == null) {
+            return;
+        }
+        DBPDataSourceContainer first = null;
+        for (String id : ConnectionTransferCommands.importConnections(this, folder)) {
+            DBPDataSourceContainer container = registry.getDataSource(id);
+            if (container == null) {
+                continue;
+            }
+            if (container.getFolder() != null) {
+                expandParents(container.getFolder());
+            }
+            if (first == null) {
+                first = container;
+            }
+        }
+        if (first != null) {
+            selectLater(first);
         }
     }
 
