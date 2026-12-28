@@ -143,6 +143,28 @@ public class StreamTransferProducer implements IDataTransferProducer<StreamProdu
         return entityMapping == null ? null : entityMapping.getInputFile();
     }
 
+    /**
+     * Checks the file before the target is created, changed or emptied.
+     */
+    public void checkTransfer(
+        @NotNull DBRProgressMonitor monitor,
+        @NotNull IDataTransferConsumer<?, ?> consumer,
+        @Nullable IDataTransferProcessor processor,
+        @NotNull StreamProducerSettings settings
+    ) throws DBException {
+        if (!(processor instanceof IStreamDataImporter importer)) {
+            return;
+        }
+        importer.init(new StreamDataImporterSite(settings, entityMapping, settings.getProcessorProperties()));
+        try (InputStream is = Files.newInputStream(entityMapping.getInputFile())) {
+            importer.checkImport(monitor, is, consumer);
+        } catch (IOException e) {
+            throw new DBException("IO error", e);
+        } finally {
+            importer.dispose();
+        }
+    }
+
     @Override
     public void transferData(
         @NotNull DBRProgressMonitor monitor,

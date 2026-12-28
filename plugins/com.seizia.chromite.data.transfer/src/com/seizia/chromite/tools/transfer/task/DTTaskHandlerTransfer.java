@@ -45,7 +45,9 @@ import com.seizia.chromite.tools.transfer.internal.DTMessages;
 import com.seizia.chromite.tools.transfer.registry.DataTransferEventProcessorDescriptor;
 import com.seizia.chromite.tools.transfer.registry.DataTransferRegistry;
 import com.seizia.chromite.tools.transfer.stream.StreamConsumerSettings;
+import com.seizia.chromite.tools.transfer.stream.StreamProducerSettings;
 import com.seizia.chromite.tools.transfer.stream.StreamTransferConsumer;
+import com.seizia.chromite.tools.transfer.stream.StreamTransferProducer;
 import com.seizia.chromite.utils.GeneralUtils;
 import org.jkiss.utils.CommonUtils;
 
@@ -80,6 +82,8 @@ import java.util.stream.Collectors;
  * - 2026-12-28 계산하지 못해 NULL로 쓴 칸의 수도 말함 (작업 1026, docs/chromite/swing-saved-filters-virtual-columns.md "식의 결과")
  * - 2026-12-28 대상 테이블을 만들다 오류로 멈추면 이미 만들어져 빈 채로 남은 테이블들을 말함({@link #addCreatedTables}) (작업 1128,
  *   docs/chromite/swing-data-transfer.md "대상 테이블을 만들다 취소하면")
+ * - 2026-12-28 가져올 파일을 모두 검사한 뒤에 대상을 준비함({@link StreamTransferProducer#checkTransfer}) (작업 1007,
+ *   docs/chromite/swing-data-transfer.md "가져온 이진 값")
  */
 public class DTTaskHandlerTransfer implements DBTTaskHandler, DBTTaskInfoCollector, DBTTaskImportTransformer {
     private static final Log log = Log.getLog(DTTaskHandlerTransfer.class);
@@ -239,6 +243,18 @@ public class DTTaskHandlerTransfer implements DBTTaskHandler, DBTTaskInfoCollect
                 Object consumerRuntimeParameters = settings.getNodeSettings(settings.getConsumer()).prepareRuntimeParameters();
                 if (consumerRuntimeParameters instanceof StreamConsumerSettings.ConsumerRuntimeParameters streamParameters) {
                     streamParameters.fallbackFolderAllowed = task == null || task.isTemporary();
+                }
+                for (int i = 0; i < dataPipes.size(); i++) {
+                    DataTransferPipe pipe = dataPipes.get(i);
+                    if (pipe.getProducer() instanceof StreamTransferProducer producer) {
+                        // All files before the first target is prepared
+                        pipe.initPipe(settings, i, dataPipes.size());
+                        producer.checkTransfer(
+                            monitor,
+                            pipe.getConsumer(),
+                            settings.getProcessor() == null ? null : settings.getProcessor().getInstance(),
+                            (StreamProducerSettings) settings.getNodeSettings(producer));
+                    }
                 }
                 for (int i = 0; i < dataPipes.size(); i++) {
                     DataTransferPipe pipe = dataPipes.get(i);
