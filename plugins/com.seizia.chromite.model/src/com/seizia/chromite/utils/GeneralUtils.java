@@ -74,6 +74,8 @@ import java.util.regex.Pattern;
  * - 2026-12-21 Chromite: 글을 글자 수로 자르는 곳이 두 반쪽 문자(UTF-16 서로게이트 쌍)를 가르지 않게 하는 한 규칙 {@link #characterEnd}와
  *   그 규칙으로 자르는 {@link #truncateText}. AI 번들의 {@code AITextUtils.characterEnd}도 이것을 부른다(결함 656,
  *   docs/chromite/swing-frontend.md "화면 글을 자르는 곳의 두 반쪽 문자")
+ * - 2026-12-29 Chromite: {@link #replaceVariables}가 자기를 가리키는 변수에서 멈춤. 전에는 끝나지 않으며 글이 계속 길어졌다
+ *   (작업 1176, docs/chromite/variables.md)
  */
 public class GeneralUtils {
     private static final Log log = Log.getLog(GeneralUtils.class);
@@ -115,6 +117,10 @@ public class GeneralUtils {
 
     private static final Pattern VAR_PATTERN = Pattern.compile(
         "(\\$\\{([\\w\\.\\-]+)(\\:[^\\$\\{\\}]+)?\\})", Pattern.CASE_INSENSITIVE);
+
+    // Far more than settings need: a few values that each name the next one twice make a text that no memory holds
+    private static final int MAX_NESTED_VARIABLES = 1000;
+    private static final int MAX_NESTED_LENGTH = 1_000_000;
 
     private static final int MAX_EMAIL_LENGTH = 254;
     private static final int MAX_EMAIL_LOCAL_PART_LENGTH = 64;
@@ -658,6 +664,13 @@ public class GeneralUtils {
         return variables;
     }
 
+    /**
+     * Puts the values of the variables into a text. A value may name variables too, and a name may be put together from
+     * variables ({@code ${a${b}}}), so the text is searched again after each value.
+     * <p>
+     * A variable inside its own value, directly or through others, stays as it is written. When values name others without
+     * end in sight ({@link #MAX_NESTED_VARIABLES}, {@link #MAX_NESTED_LENGTH}), the text is returned as it was given.
+     */
     @NotNull
     public static String replaceVariables(@NotNull String string, @NotNull IVariableResolver resolver) {
         return replaceVariables(string, resolver, false);
@@ -668,8 +681,13 @@ public class GeneralUtils {
         if (CommonUtils.isEmpty(string)) {
             return string;
         }
-        // We save resolved vars here to avoid resolve recursive cycles
+        String original = string;
         Map<String, String> resolvedVars = null;
+        // Where the values stand in the text: the same name inside one of them would never end
+        List<VariableEntryInfo> values = new ArrayList<>();
+        // Of the variable of the text itself that is being replaced
+        int nested = 0;
+        int length = 0;
         try {
             Matcher matcher = VAR_PATTERN.matcher(string);
             int pos = 0;
@@ -677,32 +695,44 @@ public class GeneralUtils {
                 pos = matcher.end();
                 String matchedName = matcher.group(2);
                 String varName = isUpperCaseVarName ? matchedName.toUpperCase(Locale.ENGLISH) : matchedName;
-                String varValue;
-                if (resolvedVars != null) {
-                    varValue = resolvedVars.get(varName);
-                    if (varValue != null) {
-                        string = substituteVariable(string, matcher, varValue);
-                        matcher = VAR_PATTERN.matcher(string);
-                        pos = 0;
-                        continue;
+                boolean inValue = false;
+                boolean inOwnValue = false;
+                for (VariableEntryInfo value : values) {
+                    if (value.start < matcher.end() && value.end > matcher.start()) {
+                        inValue = true;
+                        inOwnValue |= value.name.equals(varName);
                     }
                 }
-                varValue = resolver.get(varName);
+                if (inOwnValue) {
+                    continue;
+                }
+                String varValue = resolvedVars == null ? null : resolvedVars.get(varName);
                 if (varValue == null) {
-                    varValue = matcher.group(3);
-                    if (varValue != null && varValue.startsWith(":")) {
-                        varValue = varValue.substring(1);
+                    varValue = resolver.get(varName);
+                    if (varValue == null) {
+                        varValue = matcher.group(3);
+                        if (varValue != null && varValue.startsWith(":")) {
+                            varValue = varValue.substring(1);
+                        }
                     }
-                }
-                if (varValue != null) {
-                    if (resolvedVars == null) {
+                    if (varValue != null && resolvedVars == null) {
                         resolvedVars = new HashMap<>();
                         if (EMPTY_ENV_VARIABLE_VALUE.equals(varValue)) {
                             varValue = "";
                         }
                         resolvedVars.put(varName, varValue);
                     }
+                }
+                if (varValue != null) {
                     string = substituteVariable(string, matcher, varValue);
+                    addValue(values, varName, matcher.start(), matcher.end(), varValue.length());
+                    if (!inValue) {
+                        nested = 0;
+                        length = string.length();
+                    } else if (++nested > MAX_NESTED_VARIABLES || string.length() - length > MAX_NESTED_LENGTH) {
+                        log.warn("Variables name each other too often, text is left unresolved");
+                        return original;
+                    }
                     matcher = VAR_PATTERN.matcher(string);
                     pos = 0;
                 }
@@ -712,6 +742,24 @@ public class GeneralUtils {
             log.warn("Error matching regex", e);
             return string;
         }
+    }
+
+    /**
+     * Notes where a value stands and moves the values around and behind it. A value that the variable took a part of
+     * (a name put together from it) now holds the new one.
+     */
+    private static void addValue(@NotNull List<VariableEntryInfo> values, @NotNull String name, int start, int end, int length) {
+        int moved = length - (end - start);
+        for (ListIterator<VariableEntryInfo> iterator = values.listIterator(); iterator.hasNext(); ) {
+            VariableEntryInfo value = iterator.next();
+            if (value.start >= end) {
+                iterator.set(new VariableEntryInfo(value.name, value.start + moved, value.end + moved));
+            } else if (value.end > start) {
+                iterator.set(new VariableEntryInfo(
+                    value.name, Math.min(value.start, start), Math.max(value.end, end) + moved));
+            }
+        }
+        values.add(new VariableEntryInfo(name, start, start + length));
     }
 
     @NotNull
