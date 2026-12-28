@@ -30,6 +30,7 @@ import com.seizia.chromite.model.exec.DBCTransactionProbe;
 import com.seizia.chromite.model.preferences.DBPPreferenceStore;
 import com.seizia.chromite.model.qm.QMTransactionState;
 import com.seizia.chromite.model.qm.QMUtils;
+import com.seizia.chromite.model.qm.meta.QMMConnectionInfo;
 import com.seizia.chromite.model.runtime.AbstractJob;
 import com.seizia.chromite.model.runtime.DBRProgressMonitor;
 import com.seizia.chromite.runtime.qm.DefaultExecutionHandler;
@@ -72,6 +73,8 @@ import java.util.regex.Pattern;
  * - 2026-11-08 최초 작성 (docs/chromite/connection-lifecycle.md "스마트 커밋")
  * - 2026-12-26 쿼리 창에 친 COMMIT·ROLLBACK 뒤에도 자동 커밋으로 돌아감. 전에는 되돌리는 Job이 실행 작업 때문에 그만두어 수동 커밋으로 남았다
  *   (작업 733, docs/chromite/connection-lifecycle.md "친 COMMIT과 ROLLBACK")
+ * - 2026-12-28 {@link #isAutoCommit}: 기록된 커밋 방식만 읽음. 전에는 문장마다 열린 트랜잭션의 문장을 다시 세어 수동 커밋의 긴 스크립트가
+ *   느렸다 (작업 1052)
  */
 final class SmartCommit {
 
@@ -107,10 +110,13 @@ final class SmartCommit {
     }
 
     /**
-     * Whether the session is in auto-commit mode as the query manager saw it (no driver call).
+     * Whether the session is in auto-commit mode as the query manager saw it (no driver call). Asked before each
+     * statement, so it reads the recorded mode only, which {@link QMTransactionState#isTransactionMode()} gives too: the
+     * whole state also counts the statements of the transaction.
      */
     static boolean isAutoCommit(@NotNull DBCExecutionContext context) {
-        return !QMUtils.getTransactionState(context).isTransactionMode();
+        QMMConnectionInfo connection = QMUtils.getCurrentConnection(context);
+        return connection == null || connection.isClosed() || !connection.isTransactional();
     }
 
     /**
