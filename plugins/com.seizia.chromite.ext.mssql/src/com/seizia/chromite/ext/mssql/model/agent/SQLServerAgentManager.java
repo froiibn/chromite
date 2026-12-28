@@ -56,6 +56,8 @@ import java.util.function.Consumer;
  *   docs/chromite/transactions.md "답이 오지 않은 커밋")
  * - 2026-12-27 {@link #execute}가 취소의 롤백 뒤에 정상으로 돌아가지 않고 취소로 끝남 (작업 838,
  *   docs/chromite/swing-job-schedulers.md "실행 중 취소")
+ * - 2026-12-28 {@link #execute}: 기본이 수동 커밋인 연결에서도 끝까지 커밋함. 바깥 트랜잭션이 남아, 적용했다고 알린 변경이 세션을 닫을 때
+ *   사라졌다 (docs/chromite/transactions.md "중첩 트랜잭션의 커밋")
  */
 public final class SQLServerAgentManager {
 
@@ -353,7 +355,10 @@ public final class SQLServerAgentManager {
             }
             current = null;
             committing = !monitor.isCanceled();
-            JDBCUtils.executeStatement(session, committing ? "COMMIT TRANSACTION" : "ROLLBACK TRANSACTION"); //$NON-NLS-1$ //$NON-NLS-2$
+            // In a connection whose default is manual commit the BEGIN TRANSACTION is the second level, and COMMIT ends only one
+            JDBCUtils.executeStatement(session, committing
+                ? "WHILE @@TRANCOUNT > 0 COMMIT TRANSACTION" //$NON-NLS-1$
+                : "ROLLBACK TRANSACTION"); //$NON-NLS-1$
             if (!committing) {
                 throw new DBInterruptedException("Canceled by the user"); //$NON-NLS-1$
             }

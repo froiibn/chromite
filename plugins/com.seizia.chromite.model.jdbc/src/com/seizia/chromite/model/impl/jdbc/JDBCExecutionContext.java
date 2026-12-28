@@ -202,6 +202,8 @@ import java.util.regex.Pattern;
  * - 2026-12-28 {@link #takeTypedCommitMode}: 입력한 {@code SET autocommit}이 바꾼 커밋 방식을 이 문맥이 따름. 전에는 창이 앞의 방식을 계속
  *   보였다: 수동 커밋을 켠 H2에서 커밋하지 않은 변경이 있는데 열린 트랜잭션이 보이지 않아 묻지 않고 닫혔고, 자동 커밋을 켜면 이미 커밋된 변경을
  *   Roll Back할 수 있는 것처럼 보였다 (작업 988, docs/chromite/transactions.md "입력한 SET autocommit")
+ * - 2026-12-28 {@link #transactionEndedByStatement}: 입력한 COMMIT 뒤 SQL Server에는 드라이버의 커밋을 보내지 않고 트랜잭션이 남았는지 물음.
+ *   드라이버의 커밋이 중첩 BEGIN TRAN의 바깥 트랜잭션까지 묻지 않고 커밋했다 (docs/chromite/transactions.md "중첩 트랜잭션의 커밋")
  */
 public class JDBCExecutionContext extends AbstractExecutionContext<JDBCDataSource, JDBCRemoteInstance>
     implements DBCTransactionManager, DBCTransactionProbe, DBPAdaptable {
@@ -1024,6 +1026,11 @@ public class JDBCExecutionContext extends AbstractExecutionContext<JDBCDataSourc
      * ({@link #transactionEndedAtStatement}, SQLite): a commit or rollback now would end that new transaction and record a
      * second end. An end that the statement's end kept for the session on another database
      * ({@link #statementExecuteEnded(DBCStatement, String, Throwable)}) is recorded by this commit or rollback, as before.
+     * <p>
+     * Where a COMMIT statement ends only the innermost of nested transactions (SQL Server), the driver's commit would end the
+     * next one, which the user has not committed. So the server is asked instead: only when it has no transaction left is the
+     * end recorded, and nothing is sent. Without an answer the transaction counts as open; the next answer of
+     * {@link #probeTransaction} corrects that.
      */
     @Override
     public void transactionEndedByStatement(@NotNull DBCSession session, boolean commit) throws DBCException {
@@ -1036,9 +1043,38 @@ public class JDBCExecutionContext extends AbstractExecutionContext<JDBCDataSourc
             }
             return;
         }
+        if (commit && commitMayLeaveTransaction()) {
+            if (!isOpenAfterCommit()) {
+                forgetWork();
+                recordTransactionEnd(session, session.isLoggingEnabled(), true);
+                notifyTransactionListeners(DBCTransactionListener::transactionCommitted);
+            }
+            return;
+        }
         if (!(commit ? commit(session, true) : rollback(session, null, true))) {
             // The transaction ended as the statement said, but the script's next statements would be committed at once
             throw new DBCException(ModelMessages.model_jdbc_exception_manual_commit_lost);
+        }
+    }
+
+    @Override
+    public boolean commitMayLeaveTransaction() {
+        return dataSource.getSQLDialect() instanceof JDBCTransactionProbe probe && probe.commitMayLeaveTransaction(dataSource);
+    }
+
+    // True also without an answer
+    private boolean isOpenAfterCommit() {
+        Connection dbCon = this.connection;
+        if (dbCon == null || !(dataSource.getSQLDialect() instanceof JDBCTransactionProbe probe) || !startDirectCall(true)) {
+            return true;
+        }
+        try {
+            return probe.isOpenAfterCommit(dataSource, dbCon);
+        } catch (Throwable e) {
+            log.debug("Can't ask whether a transaction is open after a COMMIT statement: " + e.getMessage());
+            return true;
+        } finally {
+            endDirectCall();
         }
     }
 

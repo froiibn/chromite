@@ -100,6 +100,9 @@ import java.util.Map;
  *   기록했다 (앱 변경 287, docs/chromite/transactions.md "기록과 서버가 다를 때")
  * - 2026-12-27 {@link #commitOrRollback}: COMMIT 문장의 답이 오지 않으면 드라이버의 커밋과 같은 오류({@link DBCUnansweredCommitException})
  *   (작업 803, docs/chromite/transactions.md "답이 오지 않은 커밋")
+ * - 2026-12-28 {@link #commitOrRollback}이 DB의 답을 돌려줌: 격자의 저장하고 커밋이 끝나지 않은 트랜잭션을 커밋했다고 하지 않도록. 되풀이는
+ *   중첩 트랜잭션이 있는 DB에서만 함: 함께 쓰는 세션에서 다른 창이 막 시작한 트랜잭션을 커밋할 수 있었다
+ *   (docs/chromite/transactions.md "중첩 트랜잭션의 커밋")
  */
 public final class IdleTransactionMonitor {
 
@@ -436,15 +439,19 @@ public final class IdleTransactionMonitor {
     /**
      * Ends the transaction of the session's context as the user chose: the transaction manager in manual commit mode,
      * the COMMIT or ROLLBACK statement in auto-commit mode (a transaction begun with BEGIN TRAN, BEGIN or START
-     * TRANSACTION; the drivers refuse {@code commit()} there). A commit is repeated while the database still has the
-     * transaction: in SQL Server a COMMIT only ends the innermost of nested BEGIN TRANs, and closing the session later
-     * would roll the rest back although the user chose Commit.
+     * TRANSACTION; the drivers refuse {@code commit()} there). In SQL Server a COMMIT only ends the innermost of nested
+     * BEGIN TRANs, so it is repeated while the database still has the transaction: closing the session later would roll the
+     * rest back although the user chose Commit. Elsewhere ({@link DBCTransactionProbe#commitMayLeaveTransaction}) a commit
+     * without an error ended it, whatever the database would answer now: another window of a shared session may already have
+     * begun the next one, which must not be committed.
+     *
+     * @return false after a commit when a database with nested transactions still has one or did not tell
      */
-    public static void commitOrRollback(@NotNull DBCSession session, boolean commit) throws DBException {
+    public static boolean commitOrRollback(@NotNull DBCSession session, boolean commit) throws DBException {
         DBCExecutionContext context = session.getExecutionContext();
         DBCTransactionManager txnManager = DBUtils.getTransactionManager(context);
         if (txnManager == null) {
-            return;
+            return true;
         }
         for (int i = 0; i < MAX_NESTED_COMMITS; i++) {
             if (txnManager.isAutoCommit()) {
@@ -470,14 +477,18 @@ public final class IdleTransactionMonitor {
             } else {
                 txnManager.rollback(session, null);
             }
-            if (!commit || !(context instanceof DBCTransactionProbe probe)) {
-                return;
+            if (!commit || !(context instanceof DBCTransactionProbe probe) || !probe.commitMayLeaveTransaction()) {
+                return true;
             }
             DBCServerTransaction answer = probe.probeTransaction();
-            if (answer == null || answer.kind() == DBCServerTransaction.Kind.NONE || answer.kind() == DBCServerTransaction.Kind.FAILED) {
-                return;
+            if (answer == null || answer.kind() == DBCServerTransaction.Kind.NONE) {
+                return true;
+            }
+            if (answer.kind() == DBCServerTransaction.Kind.FAILED) {
+                return false;
             }
         }
+        return false;
     }
 
     /**

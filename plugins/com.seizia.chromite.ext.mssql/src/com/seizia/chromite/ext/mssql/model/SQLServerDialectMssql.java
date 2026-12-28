@@ -81,6 +81,8 @@ import java.util.regex.Pattern;
  *   server. No driver matched the check for Fabric (task 954, docs/chromite/sqlserver-server-kind.md).
  * - 2026-12-28 Chromite: {@link #readServerSessionId}: the first session asks what the server is before it reads the number
  *   (task 1038, docs/chromite/sqlserver-server-kind.md).
+ * - 2026-12-28 Chromite: {@link #commitMayLeaveTransaction}, {@link #isOpenAfterCommit}: a typed COMMIT no longer commits the outer transaction of a nested one
+ *   (docs/chromite/transactions.md "중첩 트랜잭션의 커밋").
  */
 public class SQLServerDialectMssql extends SQLServerDialectBase implements JDBCTransactionProbe, JDBCServerSessionIdReader {
 
@@ -259,6 +261,28 @@ public class SQLServerDialectMssql extends SQLServerDialectBase implements JDBCT
                 }
                 // With a cursor alone it changed nothing, as without one
                 return DBCServerTransaction.holding(holds, holds.equals(Set.of(DBCServerTransaction.Hold.CURSOR)));
+            }
+        }
+    }
+
+    /**
+     * A COMMIT lowers the transaction count by one: after a BEGIN TRAN inside a transaction the outer one stays. Not for the
+     * servers that {@link #probeTransaction} does not ask either: no later answer would correct a wrong one.
+     */
+    @Override
+    public boolean commitMayLeaveTransaction(@NotNull DBPDataSource dataSource) {
+        return dataSource instanceof SQLServerDataSource sqlServer && !sqlServer.isBabelfish() && !sqlServer.isServerlessOrFabric();
+    }
+
+    /**
+     * A SELECT without FROM starts no transaction under IMPLICIT_TRANSACTIONS.
+     */
+    @Override
+    public boolean isOpenAfterCommit(@NotNull DBPDataSource dataSource, @NotNull Connection connection) throws SQLException {
+        try (Statement statement = connection.createStatement()) {
+            statement.setQueryTimeout(TIMEOUT_SECONDS);
+            try (ResultSet rs = statement.executeQuery("SELECT @@TRANCOUNT")) { //$NON-NLS-1$
+                return !rs.next() || rs.getInt(1) > 0;
             }
         }
     }
