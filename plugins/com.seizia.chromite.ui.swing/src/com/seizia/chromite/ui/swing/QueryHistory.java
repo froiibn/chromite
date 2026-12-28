@@ -90,6 +90,8 @@ import javax.swing.SwingUtilities;
  *   지움 (작업 1107, docs/chromite/swing-sql-editor-plus.md "쿼리 기록")
  * - 2026-12-28 깨진 바이트는 그 줄에서만 잃음. 전에는 글자 하나가 잘려도 기록 전체가 비어 보였고, 다음에 파일을 다시 쓸 때 모두 사라졌다.
  *   다 읽지 못한 파일은 다시 쓰지 않음 (작업 1133, docs/chromite/swing-sql-editor-plus.md "쿼리 기록")
+ * - 2026-12-28 줄바꿈 없이 끝난 파일에는 새 줄에서 시작함({@link #lineEndKnown}). 전에는 앞서 죽은 앱이 줄바꿈만 못 쓴 경우 첫 기록이
+ *   마지막 줄에 붙어 둘 다 사라졌다 (작업 1137, docs/chromite/swing-sql-editor-plus.md "쿼리 기록")
  */
 final class QueryHistory {
 
@@ -244,6 +246,9 @@ final class QueryHistory {
     private static final long REOPEN_NANOS = 1_000_000_000L;
     // The length of the file up to the last whole line, while writer is open
     private static long writtenLength;
+    // The file ends with a whole line: this run wrote the last one. Before that, and after a failed write, a crash or a full disk
+    // may have left a line without its end. Not looked at again when the file is only opened again
+    private static boolean lineEndKnown;
     // The number of entries at which the next ones are dropped
     private static int trimAt = MAX_ENTRIES * 11 / 10;
     private static long characters;
@@ -545,8 +550,11 @@ final class QueryHistory {
                 writer = Files.newOutputStream(file, StandardOpenOption.CREATE, StandardOpenOption.APPEND);
                 writerOpened = System.nanoTime();
             }
-            byte[] bytes = (line + "\n").getBytes(StandardCharsets.UTF_8); //$NON-NLS-1$
+            String start = lineEndKnown || !endsInsideLine(file) ? "" : "\n"; //$NON-NLS-1$ //$NON-NLS-2$
+            lineEndKnown = false;
+            byte[] bytes = (start + line + "\n").getBytes(StandardCharsets.UTF_8); //$NON-NLS-1$
             writer.write(bytes);
+            lineEndKnown = true;
             writtenLength += bytes.length;
         } catch (IOException e) {
             log.warn("Can't write the query history", e);
@@ -556,6 +564,21 @@ final class QueryHistory {
             if (opened) {
                 removePartOfLine(file);
             }
+        }
+    }
+
+    /**
+     * If this can't be read, yes: an empty line does no harm, two entries on one line are both lost.
+     */
+    private static boolean endsInsideLine(@NotNull Path file) {
+        try (RandomAccessFile access = new RandomAccessFile(file.toFile(), "r")) { //$NON-NLS-1$
+            if (access.length() == 0) {
+                return false;
+            }
+            access.seek(access.length() - 1);
+            return access.read() != '\n';
+        } catch (IOException e) {
+            return true;
         }
     }
 
