@@ -26,9 +26,10 @@ import java.util.Locale;
 import java.util.Map;
 
 /**
- * The stored text of an SQLite {@code CREATE TABLE} statement ({@code sqlite_master.sql}), with the two edits a table
- * rebuild needs: remove one foreign key clause, add one table constraint. Everything else of the text stays as SQLite
- * stored it.
+ * The stored text of an SQLite {@code CREATE TABLE} statement ({@code sqlite_master.sql}), with the edits a table rebuild
+ * needs (remove one foreign key clause, add one table constraint) and the ones a copy of the table in another database needs
+ * (another name, without the foreign keys and collations that database can't have). Everything else of the text stays as
+ * SQLite stored it.
  * <p>
  * 설계: SQLite는 저장된 테이블의 외래 키를 ALTER TABLE로 바꿀 수 없어 테이블을 다시 만들어야 한다. Generic 메타 모델은 CHECK, COLLATE,
  * 생성 열, ON CONFLICT, DEFERRABLE, WITHOUT ROWID 등을 읽지 않으므로 모델에서 CREATE TABLE을 만들면 이것들이 빠진다.
@@ -45,6 +46,8 @@ import java.util.Map;
  *   쓰므로 공개 클래스로 바꿈 (작업 744, docs/chromite/sqlite-metadata.md)
  * - 2026-12-28 열의 COLLATE를 읽음({@link #getCollations}): 이것도 pragma에 없다 (작업 884, docs/chromite/schema-compare.md
  *   "PostgreSQL과 SQLite의 열 정렬 규칙")
+ * - 2026-12-28 다른 DB에 같은 테이블이나 열을 만들 글을 줌({@link #withName}, {@link #withoutForeignKeys}, {@link #withoutCollation},
+ *   {@link #getAddedColumn}) (작업 960, docs/chromite/schema-compare.md "SQLite의 저장된 정의")
  */
 public final class SQLiteTableDefinition {
 
@@ -83,12 +86,30 @@ public final class SQLiteTableDefinition {
     @Nullable
     public static SQLiteTableDefinition parse(@NotNull String text) {
         SQLiteTableDefinition definition = new SQLiteTableDefinition(text);
+        definition.addTokens();
+        return definition.splitItems() ? definition : null;
+    }
+
+    @NotNull
+    String getText() {
+        return text;
+    }
+
+    /**
+     * Whether the text is a {@code CREATE VIRTUAL TABLE} statement.
+     */
+    static boolean isVirtualTable(@NotNull String text) {
+        SQLiteTableDefinition definition = new SQLiteTableDefinition(text);
+        definition.addTokens();
+        return definition.isWord(0, "CREATE") && definition.isWord(1, "VIRTUAL");
+    }
+
+    private void addTokens() {
         for (Token token : tokenize(text)) {
             if (token.kind() != Kind.SPACE && token.kind() != Kind.COMMENT) {
-                definition.tokens.add(token);
+                tokens.add(token);
             }
         }
-        return definition.splitItems() ? definition : null;
     }
 
     /**
@@ -154,8 +175,36 @@ public final class SQLiteTableDefinition {
      */
     @Nullable
     String removeForeignKey(@NotNull List<String> columns, @NotNull String refTable, @Nullable String name) {
-        List<int[]> candidates = new ArrayList<>();
         List<String> names = new ArrayList<>();
+        List<int[]> candidates = findForeignKeys(columns, refTable, names);
+        if (candidates.size() > 1 && name != null) {
+            List<int[]> named = new ArrayList<>();
+            for (int i = 0; i < candidates.size(); i++) {
+                if (name.equalsIgnoreCase(names.get(i))) {
+                    named.add(candidates.get(i));
+                }
+            }
+            candidates = named;
+        }
+        return candidates.size() == 1 ? cut(text, candidates) : null;
+    }
+
+    /**
+     * The text without all foreign keys of these columns that reference this table.
+     */
+    @NotNull
+    String withoutForeignKeys(@NotNull List<String> columns, @NotNull String refTable) {
+        return cut(text, findForeignKeys(columns, refTable, new ArrayList<>()));
+    }
+
+    /**
+     * The text ranges of the foreign keys of these columns that reference this table, in the order of the text.
+     *
+     * @param names gets the constraint name of each, null for one without a name
+     */
+    @NotNull
+    private List<int[]> findForeignKeys(@NotNull List<String> columns, @NotNull String refTable, @NotNull List<String> names) {
+        List<int[]> candidates = new ArrayList<>();
         for (int i = 0; i < items.size(); i++) {
             Item item = items.get(i);
             int start = item.first();
@@ -183,12 +232,7 @@ public final class SQLiteTableDefinition {
                 for (int k = item.first() + 1; k <= item.last(); k++) {
                     if (isPunct(k, '(')) {
                         k = matchingClose(k);
-                        if (k < 0) {
-                            return null;
-                        }
-                        continue;
-                    }
-                    if (isWord(k, "REFERENCES") && refTable.equalsIgnoreCase(identifier(k + 1))) {
+                    } else if (isWord(k, "REFERENCES") && refTable.equalsIgnoreCase(identifier(k + 1))) {
                         int clauseStart = k;
                         String clauseName = null;
                         if (k - 2 > item.first() && isWord(k - 2, "CONSTRAINT")) {
@@ -202,20 +246,118 @@ public final class SQLiteTableDefinition {
                 }
             }
         }
-        if (candidates.size() > 1 && name != null) {
-            List<int[]> named = new ArrayList<>();
-            for (int i = 0; i < candidates.size(); i++) {
-                if (name.equalsIgnoreCase(names.get(i))) {
-                    named.add(candidates.get(i));
+        return candidates;
+    }
+
+    /**
+     * The text without these ranges, which are in its order.
+     */
+    @NotNull
+    private static String cut(@NotNull String text, @NotNull List<int[]> ranges) {
+        StringBuilder result = new StringBuilder(text);
+        for (int i = ranges.size() - 1; i >= 0; i--) {
+            result.delete(ranges.get(i)[0], ranges.get(i)[1]);
+        }
+        return result.toString();
+    }
+
+    /**
+     * The table's name, without a schema.
+     */
+    @NotNull
+    String getName() {
+        int first = nameStart();
+        return identifier(isPunct(first + 1, '.') ? first + 2 : first);
+    }
+
+    private int nameStart() {
+        int index = 1;
+        while (index < closeIndex && !isWord(index, "TABLE")) {
+            index++;
+        }
+        return index + (isWord(index + 1, "IF") && isWord(index + 2, "NOT") ? 4 : 1);
+    }
+
+    /**
+     * The text with this name for the table, written as it is given.
+     */
+    @NotNull
+    String withName(@NotNull String scriptName) {
+        int first = nameStart();
+        int last = isPunct(first + 1, '.') ? first + 2 : first;
+        return text.substring(0, tokens.get(first).start()) + scriptName + text.substring(tokens.get(last).end());
+    }
+
+    /**
+     * The text without the COLLATE of this column. One in an expression stays.
+     */
+    @NotNull
+    String withoutCollation(@NotNull String column) {
+        List<int[]> ranges = new ArrayList<>();
+        Item item = findColumn(column);
+        if (item != null) {
+            for (int k = item.first() + 1; k <= item.last(); k++) {
+                if (isPunct(k, '(')) {
+                    k = matchingClose(k);
+                } else if (isWord(k, "COLLATE")) {
+                    ranges.add(rangeOfClause(item, k, k + 1));
+                    k++;
                 }
             }
-            candidates = named;
         }
-        if (candidates.size() != 1) {
+        return cut(text, ranges);
+    }
+
+    /**
+     * Whether the values of this column are computed and stored: SQLite adds only VIRTUAL ones to a saved table.
+     */
+    boolean isStoredColumn(@NotNull String column) {
+        Item item = findColumn(column);
+        if (item != null) {
+            for (int k = item.first() + 1; k <= item.last(); k++) {
+                if (isPunct(k, '(')) {
+                    k = matchingClose(k);
+                    if (isWord(k + 1, "STORED")) {
+                        return true;
+                    }
+                }
+            }
+        }
+        return false;
+    }
+
+    /**
+     * The definition of this column without its keys: SQLite adds no column with a PRIMARY KEY or UNIQUE to a saved table, and
+     * a foreign key is a change of its own.
+     *
+     * @return null if there is no such column
+     */
+    @Nullable
+    String getAddedColumn(@NotNull String column) {
+        Item item = findColumn(column);
+        if (item == null) {
             return null;
         }
-        int[] range = candidates.get(0);
-        return text.substring(0, range[0]) + text.substring(range[1]);
+        List<int[]> ranges = new ArrayList<>();
+        for (int k = item.first() + 1; k <= item.last(); k++) {
+            int end = -1;
+            if (isPunct(k, '(')) {
+                k = matchingClose(k);
+            } else if (isWord(k, "PRIMARY") && isWord(k + 1, "KEY")) {
+                end = isWord(k + 2, "ASC") || isWord(k + 2, "DESC") ? k + 2 : k + 1;
+                end = conflictClauseEnd(end);
+                end = isWord(end + 1, "AUTOINCREMENT") ? end + 1 : end;
+            } else if (isWord(k, "UNIQUE")) {
+                end = conflictClauseEnd(k);
+            } else if (isWord(k, "REFERENCES")) {
+                end = foreignKeyClauseEnd(k, item.last());
+            }
+            if (end > 0) {
+                ranges.add(rangeOfClause(item, k, end));
+                k = end;
+            }
+        }
+        return cut(text.substring(0, tokens.get(item.last()).end()), ranges).substring(tokens.get(item.first()).start());
     }
 
     /**
@@ -281,6 +423,29 @@ public final class SQLiteTableDefinition {
     @NotNull
     private int[] rangeOfItem(int index) {
         return new int[]{tokens.get(items.get(index - 1).last()).end(), tokens.get(items.get(index).last()).end()};
+    }
+
+    /**
+     * Text range of a column's clause from its keyword, or its {@code CONSTRAINT name}, with the space before it.
+     */
+    @NotNull
+    private int[] rangeOfClause(@NotNull Item item, int first, int last) {
+        int start = first - 2 > item.first() && isWord(first - 2, "CONSTRAINT") ? first - 2 : first;
+        return new int[]{tokens.get(start - 1).end(), tokens.get(last).end()};
+    }
+
+    private int conflictClauseEnd(int end) {
+        return isWord(end + 1, "ON") && isWord(end + 2, "CONFLICT") ? end + 3 : end;
+    }
+
+    @Nullable
+    private Item findColumn(@NotNull String name) {
+        for (Item item : items) {
+            if (!isTableConstraintStart(item.first()) && name.equalsIgnoreCase(identifier(item.first()))) {
+                return item;
+            }
+        }
+        return null;
     }
 
     private boolean isTableConstraintStart(int index) {

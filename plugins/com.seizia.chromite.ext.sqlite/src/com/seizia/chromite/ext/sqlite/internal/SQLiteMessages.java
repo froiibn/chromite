@@ -27,6 +27,10 @@ public class SQLiteMessages {
     public static String table_rebuild_referenced;
     public static String table_rebuild_key_not_found;
     public static String table_rebuild_unsupported;
+    public static String table_definition_not_copied;
+    public static String table_virtual_not_created;
+    public static String table_shadow_not_created;
+    public static String column_stored_not_added;
 
     static {
         // initialize resource bundle
