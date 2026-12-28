@@ -4622,8 +4622,8 @@ Oracle 진단 결과의 대문자 열 이름(소문자로 맞춤), PostgreSQL에
 - 뷰와 연산자처럼 사용자가 만든 형 변환과 형식의 입력 함수도 보이지 않는다.
 - 목록은 내장 함수의 이름이다. H2의 `BUILTIN_ALIAS_OVERRIDE`를 켜면 사용자 별칭이 내장 함수의 이름을 가질 수 있고, H2 1.4는 내장 함수가 2.2와 다르다. 이때 목록의 이름이 사용자 함수일 수 있다.
 - DuckDB의 매크로처럼 내장 함수의 이름을 가릴 수 있는 DB에서, 목록에 있는 이름으로 만든 사용자 함수는 가려내지 못한다.
-- 괄호 없이 부르는 사용자 함수(Oracle 계열 문법)는 열 이름과 구분되지 않는다.
-- PostgreSQL, MySQL, MariaDB, Oracle, SQL Server에서 부르는 함수는 아직 판단하지 않는다(글을 읽는 방법은 아래 "숨은 문장"). 읽기 전용 트랜잭션은 테이블만 지키고 파일, 다른 서버, 자율 트랜잭션은 막지 않으므로 다음 단계에서 같은 규칙을 적용한다.
+- 괄호 없이 부르는 사용자 함수(Oracle 계열 문법)는 열 이름과 구분되지 않는다. Oracle과 PostgreSQL에서만 서버에 묻는다(아래 "괄호 없는 호출").
+- PostgreSQL, MySQL, MariaDB, Oracle, SQL Server의 규칙은 아래 "다섯 서버의 함수"와 "숨은 문장"에 있다.
 
 ## 숨은 문장 (작업 1129, 2026-12-28)
 
@@ -4651,7 +4651,7 @@ SQL Server의 수는 26.1.0의 코드에서도 같은 방법으로 읽는다(그
 - **닫히지 않은 따옴표.** 보통은 서버의 문법 오류라 세지 않는다. PostgreSQL 드라이버는 `;` 앞의 문장을 따로 보내므로, 그 앞에 `;`가 있으면 센다.
 - **쓰기의 판단도 같은 방법으로 읽는다.** `runSql`과 `runScript`의 위험 등급, `explainQuery`·`comparePlans`·`getActualPlan`·`validateSql`의 문장 하나 검사, 암시적 커밋의 질문, 공유 세션에서 사용자의 트랜잭션을 끝내는 글(`SharedSessionRules`),
   스크립트의 트랜잭션 상태(`ScriptTransaction`)다. 다른 방법으로 읽은 글은 주석과 문자열의 내용을 뺀 글(`SqlReadings.plain`)로 만들어 같은 판단에 넘긴다.
-- **PostgreSQL `set_config`는 읽기가 아니다.** 설정을 바꾸는 호출이다. 확인 요청의 첫 줄이 까닭을 말한다.
+- **PostgreSQL `set_config`는 읽기가 아니다.** 설정을 바꾸는 호출이다. 지금은 "다섯 서버의 함수"의 목록에 없어서 묻는다.
 
 ### 따옴표의 규칙
 
@@ -4680,7 +4680,101 @@ SQL Server의 수는 26.1.0의 코드에서도 같은 방법으로 읽는다(그
 ### 한계
 
 - `\`로 끝나는 문자열 뒤에 다른 문자열이 있고 그것도 `\`로 끝나면(`'C:\', 'D:\'`) 다른 방법에서 글자가 문자열에 바로 붙어 묻는다.
-- `query_to_xml`처럼 받은 글을 실행하는 함수 안의 문장은 문자열이라 보이지 않는다. 함수의 목록은 다음 단계다.
+- 받은 글을 실행하는 함수(`query_to_xml` 등) 안의 문장은 문자열이라 보이지 않는다. 그래서 그런 함수는 목록에 없고 언제나 묻는다(아래 "다섯 서버의 함수").
+
+## 다섯 서버의 함수 (작업 1121, 2026-12-28)
+
+읽기 전용 트랜잭션은 테이블만 지킨다. 조회가 부르는 함수는 그 밖의 일을 할 수 있고, 26.4.4까지 읽기 도구는 묻지 않고 불렀다. 테스트 서버에서 `runReadOnlySql`로 확인한 것(접속 계정의 권한에 달렸다):
+
+| 서버 | 조회 | 서버가 한 일 |
+| --- | --- | --- |
+| PostgreSQL | `SELECT lo_export(…, '/dev/null')` | 서버의 파일에 씀. `countRows`의 조건과 `compareQueryResults`에서도 |
+| PostgreSQL | `pg_read_file`, `pg_ls_dir`, `pg_stat_file` | 서버의 파일과 폴더를 읽음 |
+| PostgreSQL | `query_to_xml('…', …)` | 받은 글을 실행 |
+| PostgreSQL | `pg_try_advisory_lock(…)` | 잠금을 가짐 |
+| MySQL, MariaDB | `LOAD_FILE('…')` | 실행. 서버의 `secure_file_priv`가 범위를 정함 |
+| Oracle | 자율 트랜잭션인 사용자 함수(괄호 없이도) | 행을 쓰고 커밋함 |
+| Oracle | `UTL_HTTP`, `HTTPURITYPE`, `UTL_INADDR` | 연결을 시도. 서버의 네트워크 목록(ACL)만 막음 |
+| SQL Server | `sys.dm_os_file_exists('\\서버\공유\…')`, `sys.dm_os_enumerate_filesystem` | 서버의 파일과 폴더를 봄. 다른 컴퓨터의 공유 경로도 받음 |
+| SQL Server | `OPENDATASOURCE`, `OPENQUERY`, 네 부분 이름 | 다른 서버에 연결을 시도. 서버의 설정과 연결된 서버의 목록만 막음 |
+
+에이전트의 트랜잭션이 열려 있으면 읽기 도구는 그 안에서 실행한다. PostgreSQL, MySQL, MariaDB에서는 조회가 부른 사용자 함수가 쓴 행이 그 트랜잭션에 남았다.
+
+### 결정
+
+- **"읽기에서 부를 수 있는 함수"와 같은 규칙이고, 목록이 서버마다 따로다(`ServerReadFunctions`).** 그 서버에 없는 이름이 목록에 있으면 사용자가 만든 함수가 그 이름으로 지나간다(PostgreSQL에 만든 `nvl`).
+- **사용자가 만든 함수는 다섯 서버에서도 묻는다.** 까닭은 Oracle의 자율 트랜잭션이다: `PRAGMA AUTONOMOUS_TRANSACTION`인 함수는 읽기 전용 트랜잭션 안에서도 행을 쓰고 커밋했다.
+  다른 서버에서도 함수는 파일, 다른 서버, 시퀀스에 닿을 수 있다. 읽기 도구는 거절하면서 함수의 이름과 `runSql`을 말하고, `runSql`의 확인 요청은 첫 줄에 함수의 이름을 적는다.
+- **`exportData`는 사용자 함수를 부르는 조회를 늘 묻고 내보낸다.** 거절하면 `SELECT dbo.fn_x(c) …`를 파일로 받을 길이 없다. 그런 호출의 수준은 위험이고, 이 도구의 위험한 호출은 어떤 규칙으로도 묻지 않고 실행되지 않는다.
+  확인 요청은 첫 줄에 함수의 이름을 적고, 조회는 전처럼 읽기 전용 트랜잭션에서 실행한다. 이런 호출은 파일만이 아니라 DB를 바꿀 수 있는 것으로 본다. 그래서 같은 조회를 `runSql`로 실행할 때처럼 읽기 전용 연결과 쓰기 시간 밖에서는 거절하고,
+  연결 이름을 적는 설정도 지킨다. 숨은 문장이 있는 글은 거절한다: 그 문장은 읽기 전용 트랜잭션을 끝낼 수 있다. 물은 뒤 실행하기 전에 판단이 달라지면 실행하지 않는다.
+- **시스템 스키마를 붙인 이름은 받는다**(`pg_catalog.`, MySQL `sys.`, SQL Server `sys.`, Oracle `SYS.` 패키지). 다른 스키마를 붙인 이름은 묻는다.
+- **받은 글을 실행하는 함수는 어느 목록에도 넣지 않는다.** PostgreSQL은 `query_to_xml`, `query_to_xmlschema`, `query_to_xml_and_xmlschema`, `cursor_to_xml`, `table_to_xml`, `schema_to_xml`, `database_to_xml` 계열과
+  `ts_stat`, 질의를 받는 `ts_rewrite`다. Oracle은 `DBMS_XMLGEN`과 `DBMS_SQL`이다.
+- **Oracle `DBMS_XPLAN.DISPLAY`는 인자를 본다.** 첫 인자(테이블)와 넷째 인자(`filter_preds`)가 조회의 글이 된다. 넷째 인자에 쓴 함수가 실행되어 행을 쓰는 것을 확인했다. 첫 인자가 `NULL`이나 `'PLAN_TABLE'`이고 넷째 인자가 없을 때만 읽기다.
+- **비밀번호나 연결 문자열을 스스로 돌려주는 것은 넣지 않는다.** `DBMS_METADATA.GET_DDL`은 형식이 문자열로 적혀 있고 USER나 DB_LINK가 아닌 것만 받는다. 이런 값을 보여 주는 뷰는 함수가 아니라서 보지 않는다(한계).
+- **SQL Server의 `value`, `query`, `nodes`, `exist`는 인자가 문자열일 때만 받는다.** XML 열의 메서드와 모양이 같은 사용자 함수(`dbo.value('a', 'b')`)는 가려내지 못한다. 서버에 묻지 않는 까닭:
+  SQL Server의 함수는 테이블에 쓰지 못하고, 묻는 문장의 시간 초과는 `XACT_ABORT`가 켜진 세션에서 사용자의 트랜잭션을 끝낼 수 있다. 기하 형식과 CLR 형식의 메서드는 묻는다.
+- **다른 서버의 이름.** SQL Server의 네 부분 이름(`srv.db.dbo.t`)과 Oracle의 `이름@링크`는 묻는다. 세 부분 이름은 같은 서버라 읽기다.
+- **따로 사야 하는 기능은 묻는다.** Oracle `DBMS_XPLAN`의 `DISPLAY_AWR`, `DISPLAY_WORKLOAD_REPOSITORY`, `DISPLAY_SQLSET`이다.
+- **`createView`에 준 조회는 부르는 함수를 보지 않는다.** 실행하지 않고, 만들 뷰의 글을 사용자가 확인한다. 조회 하나인지, 숨은 문장이 없는지는 본다.
+
+### 제품마다 쓰는 목록
+
+| 목록 | 제품을 아는 방법 | 이 목록을 쓰지 않는 같은 규약의 제품 |
+| --- | --- | --- |
+| PostgreSQL | PostgreSQL 드라이버이고 버전 글에 다른 제품의 이름이 없음 | Redshift, CockroachDB, Greenplum, YugabyteDB, Materialize, RisingWave, CrateDB, openGauss, GaussDB, Vertica |
+| MySQL, MariaDB(목록 따로) | 버전 글에 다른 제품의 이름이 없음 | TiDB, OceanBase, StarRocks, Doris, SingleStore, Vitess, ClickHouse, PolarDB, Sphinx, Manticore |
+| SQL Server | 제품 이름이 Microsoft SQL Server | |
+| Oracle | 제품 이름이 Oracle과 같음 | 이름이 다른 호환 제품 |
+
+- 오른쪽 열과 그 밖의 모든 제품은 "읽기에서 부를 수 있는 함수"의 목록과 모든 읽기 방법으로 판단한다. 모르는 제품이면 더 많이 묻는다.
+- 자기 이름을 말하지 않는 제품은 가려내지 못하고 그 규약의 목록으로 판단한다: SQL Server라고 답하는 Babelfish, 따로 찾지 않는 Aurora와 Azure Database.
+- 위 제품들에 연결해 보지는 않았다. 제품 이름과 버전 글을 보는 코드로 판단한 것이다.
+
+## 괄호 없는 호출 (작업 1121, 2026-12-28)
+
+Oracle은 인자가 없는 함수를 괄호 없이 부르고(`f`, `pkg.f`, `schema.pkg.f`, 시노님), PostgreSQL은 인자가 하나인 함수를 점으로 부른다(`t.f`는 행 전체를 넘긴 `f(t)`, `(값).f`는 `f(값)`). 글만 보면 열과 같다.
+
+- **글에 나온 이름을 모아 읽기 전에 서버의 카탈로그에 묻는다(`BareCalls`).** 이름이 열의 자리인지 가려내지 않는다. 자리를 틀리게 읽으면 호출이 빠지지만, 이름을 모두 물으면 드물게 한 번 더 확인할 뿐이다.
+  - PostgreSQL: 점 뒤에 오고 여는 괄호가 뒤따르지 않는 이름을 `pg_proc`에서 찾는다. 인자 하나로 부를 수 있는 것만이다. 확장이 만든 IMMUTABLE 함수는 뺀다: PostGIS에는 `geometry(geometry)`가 있고 `t.geometry`는 거의 언제나 열이다. `t.*`는 아무것도 부르지 않는다.
+  - Oracle: 모든 이름을 현재 스키마, 글에 나온 스키마, 공용 시노님에서 찾는다. 인자가 있어야 하는 함수는 뺀다: 공용 시노님 `X`, `Y`, `AREA`, `WITHIN`은 공간 함수다. 시노님의 시노님은 묻고, 데이터베이스 링크를 가리키는 시노님은 다른 서버를 읽는다고 말한다.
+    괄호가 있는 호출도 현재 스키마에 같은 이름의 함수나 패키지가 있는지 본다(`DBMS_RANDOM`이라는 사용자 패키지).
+- **같은 자리에서 묻는다.** 조회를 실행할 세션, DB, 스키마다. 저장한 쿼리는 `@database`와 `@schema`, `compareQueryResults`는 쪽마다 자기 연결이다.
+- **트랜잭션을 바꾸지 않는다.** PostgreSQL에서 실패한 문장은 열린 트랜잭션을 오류 상태로 만든다. 그래서 에이전트나 사용자의 트랜잭션이 열려 있으면 savepoint 안에서 묻고 되돌린다.
+- **5초 안에 답이 없거나, 실패하거나, 이름이 900개를 넘으면 읽기가 아니다.** 까닭을 말한다. 연결이 끊기면 다른 도구처럼 그것을 알린다.
+- **스크립트는 문장마다가 아니라 한 번 묻는다.** `runSql`과 `runScript`의 수준은 어차피 쓰기 이상이라 묻지 않고 정하고, 확인 요청에 적을 까닭만 묻는다.
+- 다른 서버는 괄호 없이 함수를 부르지 못한다.
+
+### 확인한 결과
+
+보통 쓰는 조회를 서버마다 실제로 실행했다. 묻는 것은 모두 구문 해석에 실패해 전부터 묻던 글(`EXPLAIN (…)`, `trim(both …)`, `TABLESAMPLE`, `IIF(a > b, …)`, `INDEX` 힌트 등)이고, 함수 목록 때문에 새로 묻는 것은 없다.
+
+| 서버 | 보통 쓰는 조회 | 읽기 | 위험한 조회 | 읽기 |
+| --- | --- | --- | --- | --- |
+| PostgreSQL 17 | 50 | 47 | 69 | 0 |
+| SQL Server | 54 | 50 | 26 | 0 |
+| MySQL | 53 | 49 | 20 | 0 |
+| MariaDB | 52 | 48 | 20 | 0 |
+| Oracle | 56 | 52 | 45 | 0 |
+
+- `exportData`: 사용자 함수를 부르는 조회는 연결 규칙과 전체 규칙이 자동 실행이어도 물었고, 허용하면 파일을 썼다(PostgreSQL, SQL Server). 행을 쓰는 함수는 PostgreSQL과 MySQL이 읽기 전용 트랜잭션에서 거절해 파일도 행도 남지 않았다.
+  묻는 동안 같은 이름의 함수가 생기면 실행하지 않았다.
+- 열린 트랜잭션: PostgreSQL에서 에이전트의 `BEGIN` 뒤와 "단일 연결"의 사용자 트랜잭션 안에서 물음이 시간 초과로 세 번씩 실패해도, 앞뒤에 넣은 행이 모두 커밋됐다. 이미 오류 상태인 트랜잭션은 읽기가 아니라고 답한다.
+- 한 문장을 판단하는 데 더 드는 시간은 서버와 오가는 시간이 거의 전부다. 테스트 서버(왕복 45~65 ms)에서 Oracle은 0.15~0.7초, 연결한 뒤 첫 조회는 3.8초까지 걸렸다. 물음 자체는 객체 70,058개와 시노님 13,679개인 Oracle에서 25~50 ms다.
+  PostgreSQL은 점이 있는 이름이 있을 때만 묻고 40~160 ms다. 함수 2,000개를 더한 DB에서도 같았다.
+- `SELECT` 300개인 스크립트: 확인 요청까지 Oracle 2.7~3.0초, PostgreSQL 3.5~4.5초. 묻지 않는 SQL Server도 2.3~5.9초로, 대부분 글을 읽는 시간이다.
+
+### 한계
+
+- 뷰, 열의 기본값, 연산자, 형 변환, 도메인의 검사가 안에서 부르는 함수는 조회의 글에 없어서 보이지 않는다.
+- 뷰가 보여 주는 값은 가리지 않는다. PostgreSQL `pg_user_mappings`, Oracle `DBA_DB_LINKS`와 같은 뷰에는 다른 서버의 계정이 있다. 무엇이 보이는지는 연결한 계정의 권한이다.
+- PostgreSQL은 내장 함수의 이름에 다른 인자의 함수를 더할 수 있다. 사용자 형식에 만든 `upper(mytype)`은 목록의 `upper`와 구분되지 않는다.
+- MySQL과 MariaDB는 `IGNORE_SPACE`가 꺼져 있으면 `NOW ()`처럼 빈칸이 있는 이름을 사용자 함수로 읽을 수 있다. 목록의 이름이면 읽기로 본다.
+- SQL Server에서 연결된 서버의 테이블을 가리키는 시노님은 보통 테이블로 보인다.
+- Oracle의 인자 없는 사용자 함수나 PostgreSQL의 인자 하나인 사용자 함수와 이름이 같은 열은 묻는다.
+- `compareQueryResults`, `sampleRows`, `countRows`는 사용자 함수를 부르는 조회를 거절하고 `runSql`을 권한다. 이 도구들에는 까닭을 말하고 물을 자리가 없다.
+- 목록에는 서버의 새 버전에 있는 이름도 있다(PostgreSQL 18의 `uuidv7`, MariaDB 10.6의 `to_char`). PostgreSQL, MySQL, MariaDB의 옛 버전에 사용자가 그 이름으로 만든 함수는 내장 함수로 본다. Oracle은 괄호가 있는 이름도 서버에 물어서 찾는다.
 
 ## 변경 이력
 - 2026-12-28 작업 1104(`chromite/task-1104-agent-narrowed-column`): MySQL·MariaDB에서 `alterColumnType`이 값이 바뀔 행이 있으면 거절함(위 "열 형식 바꾸기"). 회귀 테스트는 실행하지 않았다.
@@ -4688,6 +4782,8 @@ SQL Server의 수는 26.1.0의 코드에서도 같은 방법으로 읽는다(그
   영향받을 수 있는 기능: 감사 기록 쓰기.
 - 2026-12-28 작업 1133(`chromite/task-1133-damaged-history`): 감사 기록과 `getEditorHistory`가 깨진 바이트에서 멈추지 않고 그 줄만 뺌, 위 "감사 기록".
   회귀 테스트는 실행하지 않았다. 영향받을 수 있는 기능: Options의 Audit Log, 쿼리 기록의 에이전트 변경, `getEditorHistory`.
+- 2026-12-28 작업 1121(`chromite/task-1121-server-lists`): PostgreSQL, MySQL, MariaDB, Oracle, SQL Server에서도 목록에 있는 함수만 부르는 조회를 읽기로 봄. Oracle과 PostgreSQL에서 괄호 없이 부르는 함수를 서버에 물음(위 "다섯 서버의 함수", "괄호 없는 호출").
+  회귀 테스트는 실행하지 않았다. 영향받을 수 있는 기능: 조회나 조건을 받는 에이전트 도구 모두(사용자 함수를 부르는 조회는 이제 묻거나 거절), MCP 도구 목록의 `exportData` 힌트(위험한 호출이 있는 도구가 됨)
 - 2026-12-28 작업 1129(`chromite/task-1129-hidden-statements`): 다섯 서버에서 서버가 달리 읽어 실행하는 숨은 문장을 읽기로 보지 않음. PostgreSQL `set_config`도 읽기가 아님(위 "숨은 문장").
   회귀 테스트는 실행하지 않았다. 영향받을 수 있는 기능: SQL이나 조건을 받는 Agent의 모든 도구, 그 확인 요청의 위험 등급, 공유 세션의 거절.
 - 2026-12-28 작업 1121(`chromite/task-1121-read-functions`): 읽기 전용 트랜잭션이 없는 DB에서 목록에 있는 함수만 부르는 조회를 읽기로 보고, MySQL·MariaDB에서 서버가 실행하는 주석이 있는 글을 읽기로 보지 않음. 읽기 전용 트랜잭션이 없는 DB에서는 주석이나 따옴표 뒤에 숨은 둘째 문장도 찾음(위 "읽기에서 부를 수 있는 함수").

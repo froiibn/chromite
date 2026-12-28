@@ -141,6 +141,8 @@ import java.util.regex.Pattern;
  * - 2026-12-28 드라이버 계획기로 묻는 확인 요청이 조회를 묻는 까닭도 적음
  *   (작업 1121, docs/chromite/ai-agent.md "읽기에서 부를 수 있는 함수")
  * - 2026-12-28 서버가 달리 읽을 수 있는 글에 숨은 문장도 봄 (작업 1129, docs/chromite/ai-agent.md "숨은 문장")
+ * - 2026-12-28 다섯 서버의 조회가 부르는 함수도 봄. getActualPlan의 확인 요청이 까닭을 적음
+ *   (작업 1121, docs/chromite/ai-agent.md "다섯 서버의 함수")
  */
 public class PlanTools extends AgentTool implements AIToolAccessClassifier, AIToolPreviewProvider {
 
@@ -210,8 +212,9 @@ public class PlanTools extends AgentTool implements AIToolAccessClassifier, AITo
                 String sqlA = AgentArgs.require(args, "sqlA");
                 String sqlB = AgentArgs.require(args, "sqlB");
                 if (actual) {
-                    QueryTools.requireReadOnly(container.getDataSource(), sqlA, "comparePlans with actual=true");
-                    QueryTools.requireReadOnly(container.getDataSource(), sqlB, "comparePlans with actual=true");
+                    BareCalls.Catalog catalog = AgentSql.catalog(context.getMonitor(), container, database);
+                    QueryTools.requireReadOnly(container.getDataSource(), sqlA, "comparePlans with actual=true", catalog);
+                    QueryTools.requireReadOnly(container.getDataSource(), sqlB, "comparePlans with actual=true", catalog);
                 }
                 JsonObject a = plan(context, container, database, sqlA, actual);
                 JsonObject b = plan(context, container, database, sqlB, actual);
@@ -353,15 +356,17 @@ public class PlanTools extends AgentTool implements AIToolAccessClassifier, AITo
             // getActualPlan was refused before the question already; comparePlans with actual=true is refused here
             requireMeasured(family, dataSource, sql);
         }
-        boolean readOnly = AgentSqlClassifier.classify(dataSource, sql).readOnly();
+        // An estimated plan does not run the statement
+        boolean measuredWrite = actual &&
+            !AgentSqlClassifier.classify(dataSource, sql, AgentSql.catalog(context.getMonitor(), container, database)).readOnly();
         // The same test as the class the executor decided (classify): only a call decided as a write gets here with true
         boolean rolledBackPlan = !actual && plannedRolledBack(family, dataSource, sql);
-        AgentSql.Mode mode = family == DbFamily.ORACLE || actual && !readOnly || rolledBackPlan
+        AgentSql.Mode mode = family == DbFamily.ORACLE || measuredWrite || rolledBackPlan
             ? AgentSql.Mode.ROLLBACK : AgentSql.Mode.READ_ONLY;
         JsonObject result = new JsonObject();
         result.addProperty("family", family.getId());
         result.addProperty("kind", actual ? "actual" : "estimated");
-        if (actual && !readOnly) {
+        if (measuredWrite) {
             result.addProperty("note", ROLLED_BACK_NOTE);
         } else if (rolledBackPlan) {
             result.addProperty("note", PLANNED_ROLLED_BACK_NOTE);
@@ -394,7 +399,7 @@ public class PlanTools extends AgentTool implements AIToolAccessClassifier, AITo
             case ORACLE -> {
                 if (actual) {
                     // The cursor statistics are read from V$ views, which a read-only transaction may read
-                    AgentSql.run(context.getMonitor(), container, database, readOnly ? AgentSql.Mode.READ_ONLY : AgentSql.Mode.ROLLBACK,
+                    AgentSql.run(context.getMonitor(), container, database, measuredWrite ? AgentSql.Mode.ROLLBACK : AgentSql.Mode.READ_ONLY,
                         (connection, runner) -> {
                             oracleActualPlan(connection, runner, sql, result);
                             return null;
@@ -823,7 +828,7 @@ public class PlanTools extends AgentTool implements AIToolAccessClassifier, AITo
     @NotNull
     @Override
     public AIToolAccess classify(@NotNull AIToolCallContext context, @NotNull Map<String, Object> arguments)
-        throws AIToolArgumentException {
+        throws DBException {
         String toolId = context.getTool().getId();
         DBPDataSourceContainer connection = context.getConnection();
         if (connection != null) {
@@ -850,11 +855,13 @@ public class PlanTools extends AgentTool implements AIToolAccessClassifier, AITo
             }
         }
         AgentSqlClassifier.Verdict verdict = sql == null ? null
-            : AgentSqlClassifier.classify(dataSource, AgentSqlClassifier.stripTrailingDelimiter(dataSource, sql));
+            : AgentSqlClassifier.classify(dataSource, AgentSqlClassifier.stripTrailingDelimiter(dataSource, sql),
+                getCatalog(context, arguments));
         if (verdict == null || verdict.readOnly()) {
             return AIToolAccess.READ;
         }
-        return AgentSqlClassifier.access(dataSource, sql).max(AIToolAccess.WRITE);
+        // No catalog: only whether it is dangerous is left to tell
+        return AgentSqlClassifier.access(dataSource, sql, null).max(AIToolAccess.WRITE);
     }
 
     /**
@@ -868,7 +875,7 @@ public class PlanTools extends AgentTool implements AIToolAccessClassifier, AITo
         @NotNull AIToolCallContext context,
         @NotNull List<String> sqlArguments,
         @NotNull Map<String, Object> arguments
-    ) throws AIToolArgumentException {
+    ) throws DBException {
         DBPDataSourceContainer container = context.getConnection();
         if (container == null) {
             return AIToolAccess.READ;
@@ -903,7 +910,8 @@ public class PlanTools extends AgentTool implements AIToolAccessClassifier, AITo
      * decided as a read is never planned outside the read-only transaction. A statement the classifier calls read-only stays
      * in the read-only transaction even where the server refuses it there (a SELECT calling a function that writes).
      */
-    static boolean plannedRolledBack(@NotNull DbFamily family, @Nullable DBPDataSource dataSource, @NotNull String sql) {
+    static boolean plannedRolledBack(@NotNull DbFamily family, @Nullable DBPDataSource dataSource, @NotNull String sql)
+        throws DBException {
         // Before the connection is connected a MariaDB server on the MySQL driver is not known yet: the forms of both servers
         boolean mariaDb = family == DbFamily.MARIADB || family == DbFamily.MYSQL && dataSource == null;
         boolean mySql = family == DbFamily.MYSQL;
@@ -915,7 +923,7 @@ public class PlanTools extends AgentTool implements AIToolAccessClassifier, AITo
         if (dataSource != null && QueryTools.splitScript(dataSource, text).size() > 1) {
             return false;
         }
-        AgentSqlClassifier.Verdict verdict = AgentSqlClassifier.classify(dataSource, text);
+        AgentSqlClassifier.Verdict verdict = AgentSqlClassifier.classify(dataSource, text, null);
         if (verdict.readOnly()) {
             return false;
         }
@@ -950,12 +958,13 @@ public class PlanTools extends AgentTool implements AIToolAccessClassifier, AITo
      * result ({@link #plan}) and the preview ({@link #getPreview}) all come from here. Several statements are refused by
      * {@link #plan} before anything is sent.
      */
-    private static boolean plannerMayExecute(@NotNull DbFamily family, @Nullable DBPDataSource dataSource, @NotNull String sql) {
+    private static boolean plannerMayExecute(@NotNull DbFamily family, @Nullable DBPDataSource dataSource, @NotNull String sql)
+        throws DBException {
         if (!plannedByDriver(family, dataSource)) {
             return false;
         }
         String text = AgentSqlClassifier.stripTrailingDelimiter(dataSource, sql);
-        return QueryTools.splitScript(dataSource, text).size() <= 1 && !AgentSqlClassifier.classify(dataSource, text).readOnly();
+        return QueryTools.splitScript(dataSource, text).size() <= 1 && !AgentSqlClassifier.classify(dataSource, text, null).readOnly();
     }
 
     private static boolean adjacent(@NotNull List<String> words, @NotNull String first, @NotNull String second) {
@@ -1068,13 +1077,26 @@ public class PlanTools extends AgentTool implements AIToolAccessClassifier, AITo
         return false;
     }
 
+    @NotNull
+    private static String askedBecause(@NotNull AIToolCallContext context, @NotNull Map<String, Object> arguments, @NotNull String sql)
+        throws DBException {
+        return AgentSqlClassifier.askedBecause(context.getDataSource(), List.of(sql), getCatalog(context, arguments));
+    }
+
+    @Nullable
+    private static BareCalls.Catalog getCatalog(@NotNull AIToolCallContext context, @NotNull Map<String, Object> arguments) {
+        DBPDataSourceContainer container = context.getConnection();
+        return container == null ? null : AgentSql.catalog(context.getMonitor(), container, AgentArgs.getString(arguments, "database"));
+    }
+
     @Nullable
     @Override
-    public String getPreview(@NotNull AIToolCallContext context, @NotNull Map<String, Object> arguments) {
+    public String getPreview(@NotNull AIToolCallContext context, @NotNull Map<String, Object> arguments) throws DBException {
         String toolId = context.getTool().getId();
         if (toolId.equals("getActualPlan")) {
             String sql = AgentArgs.getString(arguments, "sql");
-            return sql == null ? null : "-- Runs and rolls back; what a rollback can't undo, e.g. a sequence advance, stays\n" + sql;
+            return sql == null ? null : askedBecause(context, arguments, sql) +
+                "-- Runs and rolls back; what a rollback can't undo, e.g. a sequence advance, stays\n" + sql;
         }
         if (!toolId.equals("explainQuery") && !toolId.equals("comparePlans")) {
             return null;
@@ -1095,7 +1117,7 @@ public class PlanTools extends AgentTool implements AIToolAccessClassifier, AITo
             if (estimate && container != null && plannedRolledBack(DbFamily.of(container), context.getDataSource(), sql)) {
                 preview.append(PLANNED_ROLLED_BACK_PREVIEW);
             } else if (estimate && container != null && plannerMayExecute(DbFamily.of(container), context.getDataSource(), sql)) {
-                preview.append(AgentSqlClassifier.askedBecause(context.getDataSource(), List.of(sql))).append(DRIVER_PLANNED_PREVIEW);
+                preview.append(AgentSqlClassifier.askedBecause(context.getDataSource(), List.of(sql), null)).append(DRIVER_PLANNED_PREVIEW);
             }
             preview.append(sql);
         }

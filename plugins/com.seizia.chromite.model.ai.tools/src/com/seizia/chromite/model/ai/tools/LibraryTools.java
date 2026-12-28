@@ -110,9 +110,12 @@ import java.util.regex.Pattern;
  *   "한 글에 든 여러 문장")
  * - 2026-12-28 runLibraryQuery의 확인 요청이 조회를 묻는 까닭을 첫 줄에 적음
  *   (작업 1121, docs/chromite/ai-agent.md "읽기에서 부를 수 있는 함수")
+ * - 2026-12-28 다섯 서버의 조회가 부르는 함수도 봄 (작업 1121, docs/chromite/ai-agent.md "다섯 서버의 함수")
  */
 public class LibraryTools extends AgentTool
     implements AIToolAccessClassifier, AIToolOtherConnections, AIToolPreviewProvider, AIToolTransactionGuard {
+
+    private static final String LIBRARY_PLACE = "the @database and @schema of the library query"; //$NON-NLS-1$
 
     private static final Pattern BATCH_END = Pattern.compile("[\\s;]*GO(\\s+\\d+)?[\\s;]*", Pattern.CASE_INSENSITIVE); //$NON-NLS-1$
 
@@ -288,7 +291,8 @@ public class LibraryTools extends AgentTool
             json.addProperty("reason", e.getMessage());
             return json;
         }
-        boolean readOnly = AgentSqlClassifier.classify(dataSource, AgentSqlClassifier.stripTrailingDelimiter(dataSource, bound.sql())).readOnly();
+        boolean readOnly = AgentSqlClassifier.classify(
+            dataSource, AgentSqlClassifier.stripTrailingDelimiter(dataSource, bound.sql()), getCatalog(context, container, item)).readOnly();
         if (monitoringOnly && !readOnly) {
             json.addProperty("status", "SKIPPED");
             json.addProperty("reason", "the query is not provably read-only; run it with runLibraryQuery (asks the user)");
@@ -307,7 +311,7 @@ public class LibraryTools extends AgentTool
         AgentLimits limits = AgentLimits.of(args, 200);
         String sql = AgentSqlClassifier.trimTrailingDelimiter(dataSource, bound.sql());
         JsonObject answer = AgentSql.runInPlace(context.getMonitor(), container, item.database(), item.schema(),
-            "the @database and @schema of the library query", readOnly ? AgentSql.Mode.READ_ONLY : AgentSql.Mode.NATIVE, (connection, runner) -> {
+            LIBRARY_PLACE, readOnly ? AgentSql.Mode.READ_ONLY : AgentSql.Mode.NATIVE, (connection, runner) -> {
                 runner.refuseInSharedSession(List.of(sql));
                 runner.matchParameterTypes();
                 return runner.execute(connection, sql, bound.values(), limits, true);
@@ -419,6 +423,17 @@ public class LibraryTools extends AgentTool
             return AIToolConnections.find(item.targetName());
         }
         throw new AIToolArgumentException("Library query '" + item.name() + "' has no fixed target; pass 'connection'");
+    }
+
+    // Where the query will run (run)
+    @NotNull
+    private static BareCalls.Catalog getCatalog(
+        @NotNull AIToolCallContext context,
+        @NotNull DBPDataSourceContainer container,
+        @NotNull LibraryReader.Item item
+    ) {
+        return query -> AgentSql.runInPlace(
+            context.getMonitor(), container, item.database(), item.schema(), LIBRARY_PLACE, AgentSql.Mode.METADATA, query);
     }
 
     /**
@@ -595,10 +610,10 @@ public class LibraryTools extends AgentTool
         DBPDataSource dataSource = context.getDataSource();
         Bound bound = bind(target(context, item), item, AgentArgs.getJson(arguments, "parameters"));
         String sql = AgentSqlClassifier.stripTrailingDelimiter(dataSource, bound.sql());
-        if (!AgentSqlClassifier.classify(dataSource, sql).readOnly()) {
+        if (!AgentSqlClassifier.classify(dataSource, sql, getCatalog(context, target(context, item), item)).readOnly()) {
             AgentSql.refuseSeveralStatements(context.getMonitor(), dataSource, sql);
             SharedSessionRules.refuse(context.getMonitor(), target(context, item), item.database(), List.of(sql));
-            return AgentSqlClassifier.access(dataSource, sql);
+            return AgentSqlClassifier.access(dataSource, sql, null);
         }
         DBPDataSourceContainer container = context.getConnection();
         if (container != null) {
@@ -632,7 +647,9 @@ public class LibraryTools extends AgentTool
             return null;
         }
         LibraryReader.Item item = judgedItem(context, arguments);
-        StringBuilder preview = new StringBuilder(AgentSqlClassifier.askedBecause(target(context, item).getDataSource(), List.of(item.sql())))
+        DBPDataSourceContainer target = target(context, item);
+        StringBuilder preview = new StringBuilder(
+            AgentSqlClassifier.askedBecause(target.getDataSource(), List.of(item.sql()), getCatalog(context, target, item)))
             .append("-- ").append(item.name()).append('\n');
         if (item.database() != null) {
             preview.append("-- database: ").append(item.database()).append('\n');
@@ -641,7 +658,7 @@ public class LibraryTools extends AgentTool
             preview.append("-- schema: ").append(item.schema()).append('\n');
         }
         preview.append(item.sql());
-        Bound bound = bind(target(context, item), item, AgentArgs.getJson(arguments, "parameters"));
+        Bound bound = bind(target, item, AgentArgs.getJson(arguments, "parameters"));
         // The values that are bound, also the defaults the call does not name; text in quotes on one line
         bound.parameters().forEach((name, value) -> preview.append("\n-- ").append(name).append(" = ").append(
             value == null || value instanceof AgentSql.NullValue ? "NULL"

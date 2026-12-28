@@ -47,6 +47,8 @@ import com.seizia.chromite.model.ai.agent.AIToolExecutor;
 import com.seizia.chromite.model.ai.agent.AIToolOtherConnections;
 import com.seizia.chromite.model.ai.agent.AIToolPreviewProvider;
 import com.seizia.chromite.model.ai.agent.AIToolTransactionGuard;
+import com.seizia.chromite.model.ai.agent.AIToolWrites;
+import com.seizia.chromite.model.ai.agent.AIToolWritesClassifier;
 import com.seizia.chromite.model.exec.DBExecUtils;
 import com.seizia.chromite.tools.transfer.stream.ExportFile;
 import org.jkiss.utils.CommonUtils;
@@ -150,9 +152,12 @@ import java.util.Set;
  *   "SQL Server의 기하 열")
  * - 2026-12-28 {@code exportData}와 {@code importCsv}가 틀린 인자를 묻기 전에 거절함({@link #checkExport}) (작업 1110, docs/chromite/ai-agent.md
  *   "묻기 전에 거절하는 인자")
+ * - 2026-12-28 {@code exportData}가 다섯 서버의 조회가 부르는 함수도 봄. 목록에 없는 함수를 부르면 규칙이 있어도 까닭을 말하고 물음
+ *   ({@link #checkExport}) (작업 1121, docs/chromite/ai-agent.md "다섯 서버의 함수")
  */
 public class TransferTools extends AgentTool
-    implements AIToolAccessClassifier, AIToolOtherConnections, AIToolPreviewProvider, AIToolTransactionGuard {
+    implements AIToolAccessClassifier, AIToolOtherConnections, AIToolPreviewProvider, AIToolTransactionGuard,
+    AIToolWritesClassifier {
 
     private static final int DEFAULT_MAX_ROWS = 100_000;
     private static final int MAX_ROWS = 1_000_000;
@@ -187,7 +192,11 @@ public class TransferTools extends AgentTool
         DBPDataSourceContainer container = requireConnection(context);
         DBPDataSource dataSource = AgentSql.connect(context.getMonitor(), container);
         DbFamily family = DbFamily.of(container);
-        checkExport(dataSource, args);
+        AgentSqlClassifier.Verdict verdict = checkExport(dataSource, args, getCatalog(context, container, args));
+        if (verdict != null && !verdict.equals(context.getJudgedSource())) {
+            // Not what the user was asked about: a function was created since
+            QueryTools.requireReadOnly(verdict, "exportData");
+        }
         String format = exportFormat(args);
         Path file = outputFile(args);
         int maxRows = maxRows(args);
@@ -268,6 +277,15 @@ public class TransferTools extends AgentTool
         return format == null ? "csv" : format.toLowerCase(Locale.ROOT);
     }
 
+    @NotNull
+    private static BareCalls.Catalog getCatalog(
+        @NotNull AIToolCallContext context,
+        @NotNull DBPDataSourceContainer container,
+        @NotNull Map<String, Object> args
+    ) {
+        return AgentSql.catalog(context.getMonitor(), container, AgentArgs.getString(args, "database"));
+    }
+
     /**
      * What an export refuses for the text of its arguments alone, before the user is asked and again when it runs. Not
      * whether the file or its folder exists ({@link #outputFile}): the model wrote the path, and Windows signs in to the
@@ -275,8 +293,15 @@ public class TransferTools extends AgentTool
      * which files exist.
      *
      * @param dataSource null while the connection is not connected: the dialect is needed to read the statement
+     * @return the verdict about the statement, null for a table and without a data source. When it is no read, that is for a
+     * function the statement calls: the user is asked for it, whatever a rule allows ({@link #classify})
      */
-    private static void checkExport(@Nullable DBPDataSource dataSource, @NotNull Map<String, Object> args) throws AIToolArgumentException {
+    @Nullable
+    private static AgentSqlClassifier.Verdict checkExport(
+        @Nullable DBPDataSource dataSource,
+        @NotNull Map<String, Object> args,
+        @Nullable BareCalls.Catalog catalog
+    ) throws DBException {
         if (!List.of("csv", "json", "xlsx").contains(exportFormat(args))) {
             throw new AIToolArgumentException("Argument 'fileFormat' must be csv, json or xlsx");
         }
@@ -285,9 +310,16 @@ public class TransferTools extends AgentTool
         if ((sql == null) == (AgentArgs.getString(args, "table") == null)) {
             throw new AIToolArgumentException("Pass either 'sql' or 'table'");
         }
-        if (sql != null && dataSource != null) {
-            QueryTools.requireReadOnly(dataSource, AgentSqlClassifier.stripTrailingDelimiter(dataSource, sql), "exportData");
+        if (sql == null || dataSource == null) {
+            return null;
         }
+        AgentSqlClassifier.Verdict verdict = AgentSqlClassifier.classify(dataSource,
+            AgentSqlClassifier.stripTrailingDelimiter(dataSource, sql), catalog);
+        // A hidden statement may end the read-only transaction that the query runs in
+        if (!verdict.unlisted() || verdict.hidden()) {
+            QueryTools.requireReadOnly(verdict, "exportData");
+        }
+        return verdict;
     }
 
     @Nullable
@@ -1008,12 +1040,27 @@ public class TransferTools extends AgentTool
         return Math.max(1, Math.min(MAX_ROWS, AgentArgs.getInt(args, AgentLimits.PARAM_LIMIT, DEFAULT_MAX_ROWS)));
     }
 
-    // The class is the tool's: the classifier only refuses, before the question, what a shared session does not take and what
-    // the arguments alone show to be wrong (classify)
+    // The class is the tool's, but for the export of a query that calls a function which is not known to only read. Else the
+    // classifier only refuses, before the question, what a shared session does not take and what the arguments alone show to
+    // be wrong (classify)
     @NotNull
     @Override
     public AIToolAccess getHighestAccess(@NotNull AIFunctionDescriptor tool) {
-        return tool.getAccess();
+        return tool.getId().equals("exportData") ? AIToolAccess.DANGEROUS : tool.getAccess();
+    }
+
+    /**
+     * Such an export may change the database, not only the file: the connection's own limits on changes hold for it, as they do
+     * for the same query in runSql.
+     */
+    @NotNull
+    @Override
+    public AIToolWrites classifyWrites(@NotNull AIToolCallContext context, @NotNull Map<String, Object> arguments) {
+        return callsUnlisted(context) ? AIToolWrites.DATABASE : context.getTool().getWrites();
+    }
+
+    private static boolean callsUnlisted(@NotNull AIToolCallContext context) {
+        return context.getJudgedSource() instanceof AgentSqlClassifier.Verdict verdict && verdict.unlisted();
     }
 
     @NotNull
@@ -1027,8 +1074,10 @@ public class TransferTools extends AgentTool
             importDelimiter(arguments);
             importEncoding(arguments);
         } else if (toolId.equals("exportData")) {
-            checkExport(context.getDataSource(), arguments);
             source = context.getConnection();
+            // The question, the limits and the run go by this verdict
+            context.setJudgedSource(
+                checkExport(context.getDataSource(), arguments, source == null ? null : getCatalog(context, source, arguments)));
         } else if (toolId.equals("copyTable")) {
             String sourceName = AgentArgs.getString(arguments, "sourceConnection");
             source = sourceName == null ? context.getConnection() : AIToolConnections.find(sourceName);
@@ -1041,7 +1090,8 @@ public class TransferTools extends AgentTool
         if (target != null && isTargetCreated(context, arguments)) {
             SharedSessionRules.refuse(context.getMonitor(), target, AgentArgs.getString(arguments, "database"), List.of("CREATE"));
         }
-        return context.getTool().getAccess();
+        // No rule runs a dangerous call of this tool without asking
+        return callsUnlisted(context) ? AIToolAccess.DANGEROUS : context.getTool().getAccess();
     }
 
     @NotNull
@@ -1056,7 +1106,8 @@ public class TransferTools extends AgentTool
     @Override
     public String getPreview(@NotNull AIToolCallContext context, @NotNull Map<String, Object> arguments) {
         return switch (context.getTool().getId()) {
-            case "exportData" -> "Export " + (arguments.get("sql") != null ? arguments.get("sql") : arguments.get("table")) +
+            case "exportData" -> (context.getJudgedSource() instanceof AgentSqlClassifier.Verdict verdict ? verdict.askedBecause() : "") +
+                "Export " + (arguments.get("sql") != null ? arguments.get("sql") : arguments.get("table")) +
                 " to " + arguments.get("file");
             case "importCsv" -> "Import " + arguments.get("file") + " into " + arguments.get("table");
             case "copyTable" -> "Copy " + arguments.get("table") + " from " +

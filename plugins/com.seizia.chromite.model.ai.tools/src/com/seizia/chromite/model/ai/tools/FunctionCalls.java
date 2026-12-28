@@ -17,6 +17,7 @@
 package com.seizia.chromite.model.ai.tools;
 
 import com.seizia.chromite.model.ai.tools.SqlReadings.Kind;
+import com.seizia.chromite.model.ai.tools.SqlReadings.Server;
 import com.seizia.chromite.model.ai.tools.SqlReadings.Token;
 import org.jkiss.code.NotNull;
 import org.jkiss.code.Nullable;
@@ -31,22 +32,23 @@ import java.util.regex.Pattern;
 
 /**
  * Finds what a query calls or reads that is not known to only read the database: a function that is not listed
- * ({@link ReadFunctions}), or a file or location in FROM.
+ * ({@link ReadFunctions}, {@link ServerReadFunctions}), or a file, a location or another server in FROM.
  *
  * 설계(docs/chromite/ai-agent.md "읽기에서 부를 수 있는 함수"):
  * <ul>
  *     <li>JSQLParser의 나무가 아니라 토큰을 본다. 이름 뒤에 여는 괄호가 오면 호출이고, 아닌 것(키워드, 형식, 별칭의 열 목록)만 골라 뺀다.
  *     나무에서는 새 문법의 마디를 빠뜨리면 호출이 보이지 않지만, 여기서는 모르는 모양이 호출로 남아 묻게 된다.</li>
- *     <li>서버가 글을 읽는 방법은 여럿이라 모두 해 본다({@link SqlReadings}).</li>
+ *     <li>서버가 글을 읽는 방법은 여럿이라 모두 해 본다({@link SqlReadings}). 다섯 서버는 규칙을 아니 그 서버의 읽기만 본다.</li>
  *     <li>어느 방법으로든 문장이 하나 더 보이면 읽기가 아니다. H2는 {@code //} 주석 뒤의 문장을 실행하는데 방언의 토큰화는 그것을 문자열로 본다.</li>
  *     <li>키워드는 어느 DB에서는 이름이다({@code FROM t start, 'x.csv'}). 그래서 낱말은 되도록 묻는 쪽으로만 쓴다: 절을 끝내는 낱말을 믿지
  *     않고, FROM 뒤에 쉼표가 오면 SELECT가 새로 시작할 때까지 테이블 자리로 본다. 호출이 아니라고 보는 낱말도 앞에 오는 것까지 맞아야 한다.</li>
- *     <li>스키마를 붙였거나 따옴표로 감싼 이름은 목록에 있어도 묻는다: 사용자가 만든 함수일 수 있다.</li>
+ *     <li>스키마를 붙였거나 따옴표로 감싼 이름은 목록에 있어도 묻는다: 사용자가 만든 함수일 수 있다. 다섯 서버의 시스템 스키마는 예외다.</li>
  * </ul>
  *
  * 변경 이력:
  * - 2026-12-28 최초 작성 (작업 1121)
- * - 2026-12-28 다섯 서버의 읽기 판정도 {@link #hidesStatement}와 {@link #calls}를 씀 (작업 1129, docs/chromite/ai-agent.md "숨은 문장")
+ * - 2026-12-28 다섯 서버의 읽기 판정도 {@link #hidesStatement}를 씀 (작업 1129, docs/chromite/ai-agent.md "숨은 문장")
+ * - 2026-12-28 다섯 서버의 함수도 봄 (작업 1121, docs/chromite/ai-agent.md "다섯 서버의 함수")
  */
 final class FunctionCalls {
 
@@ -54,6 +56,8 @@ final class FunctionCalls {
 
     static final String HIDDEN_STATEMENT_REASON =
         "databases read its comments or quotes differently, and one of them may find another statement in it";
+
+    static final String OTHER_SERVER_REASON = "it reads from another server";
 
     // A comment whose content some servers run
     private static final Pattern EXECUTED_COMMENT = Pattern.compile("/\\*M?!", Pattern.CASE_INSENSITIVE);
@@ -147,21 +151,29 @@ final class FunctionCalls {
 
     /**
      * The reason why the query is not known to only read the database, as the end of a sentence about it, or null.
+     *
+     * @param readings of a server that is not known, without a refusal
      */
     @Nullable
-    static String findUnlisted(@NotNull ReadFunctions.Lists lists, @NotNull String sql) {
-        if (hasExecutedComment(sql)) {
-            return EXECUTED_COMMENT_REASON;
-        }
-        SqlReadings readings = SqlReadings.of(sql);
-        if (readings.refusal() != null) {
-            return readings.refusal();
-        }
-        if (hidesStatement(readings)) {
-            return HIDDEN_STATEMENT_REASON;
-        }
+    static String findUnlisted(@NotNull ReadFunctions.Lists lists, @NotNull SqlReadings readings) {
+        return findUnlisted(Server.ANY, lists, readings);
+    }
+
+    /**
+     * As {@link #findUnlisted(ReadFunctions.Lists, SqlReadings)} for a server whose rules and functions are known
+     * ({@link ServerReadFunctions}). None of them reads a file for the name of a table.
+     *
+     * @param readings the server's own, without a refusal
+     */
+    @Nullable
+    static String findUnlisted(@NotNull Server server, @NotNull SqlReadings readings) {
+        return findUnlisted(server, null, readings);
+    }
+
+    @Nullable
+    private static String findUnlisted(@NotNull Server server, @Nullable ReadFunctions.Lists lists, @NotNull SqlReadings readings) {
         for (List<Token> tokens : readings.tokens()) {
-            String reason = findUnlisted(lists, tokens);
+            String reason = findUnlisted(server, lists, tokens);
             if (reason != null) {
                 return reason;
             }
@@ -174,20 +186,6 @@ final class FunctionCalls {
      */
     static boolean hidesStatement(@NotNull SqlReadings readings) {
         return readings.tokens().stream().anyMatch(tokens -> hidesStatement(tokens, readings.tokens().getFirst()));
-    }
-
-    /**
-     * Whether one of the readings calls the function, also with a schema or in quotes.
-     */
-    static boolean calls(@NotNull SqlReadings readings, @NotNull String function) {
-        for (List<Token> tokens : readings.tokens()) {
-            for (int k = 0; k < tokens.size(); k++) {
-                if (tokens.get(k).isName() && tokens.get(k).text().equalsIgnoreCase(function) && isSign(tokens, k + 1, "(")) {
-                    return true;
-                }
-            }
-        }
-        return false;
     }
 
     /**
@@ -211,7 +209,7 @@ final class FunctionCalls {
     }
 
     @Nullable
-    private static String findUnlisted(@NotNull ReadFunctions.Lists lists, @NotNull List<Token> tokens) {
+    private static String findUnlisted(@NotNull Server server, @Nullable ReadFunctions.Lists lists, @NotNull List<Token> tokens) {
         Deque<Level> levels = new ArrayDeque<>();
         levels.push(new Level(null, false, false));
         String call = null;
@@ -219,7 +217,7 @@ final class FunctionCalls {
             Token token = tokens.get(k);
             Level level = levels.peek();
             boolean firstInLevel = level.tokens++ == 0;
-            boolean opens = isSign(tokens, k + 1, "(");
+            boolean opens = isSign(tokens, k + 1, "(") && (server != Server.ORACLE || !isOuterJoin(tokens, k + 1));
             if (level.rows && !token.is("(") && !token.is(")") && !token.is(",")) {
                 level.rows = false;
             }
@@ -242,14 +240,14 @@ final class FunctionCalls {
             }
             if (token.kind() == Kind.STRING) {
                 // Also after a name in FROM: the name may be a word of the server before the file (PIVOT 'x.csv')
-                if (level.tableNext || level.aliasNext) {
+                if (lists != null && (level.tableNext || level.aliasNext)) {
                     return "it reads a file or location instead of a table (a string in FROM)";
                 }
-                if (isWord(tokens, k - 1, "USING")) {
+                if (lists != null && isWord(tokens, k - 1, "USING")) {
                     return "it may run a program (USING '...')";
                 }
                 if (opens) {
-                    return unlisted(token);
+                    return unlisted(token.text());
                 }
                 continue;
             }
@@ -257,7 +255,10 @@ final class FunctionCalls {
                 if (token.is(",")) {
                     level.setOther();
                     level.tableNext = level.from;
-                } else if (token.is("@") && level.tableNext) {
+                } else if (token.is("@") && server == Server.ORACLE) {
+                    // A database link
+                    return OTHER_SERVER_REASON;
+                } else if (token.is("@") && lists != null && level.tableNext) {
                     return "it reads a file or location instead of a table (@ in FROM)";
                 } else if (token.is(":") && level.aliasNext && !isSign(tokens, k + 1, ":")) {
                     // DuckDB: FROM alias: table
@@ -300,6 +301,9 @@ final class FunctionCalls {
             } else if (word.equals("WITH") && !level.select && !level.from && k + 1 < tokens.size() && tokens.get(k + 1).isName()) {
                 level.commonTables = true;
             }
+            if (server == Server.SQLSERVER && level.tableNext && isOnOtherServer(tokens, k)) {
+                return OTHER_SERVER_REASON;
+            }
             if (opens) {
                 if (isNoFunction(tokens, k, word, level)) {
                     level.rows = word.equals("VALUES");
@@ -311,10 +315,10 @@ final class FunctionCalls {
                 }
                 // The columns of an alias or of a common table expression, the length of a type, or a sampling method
                 boolean noCall = level.columnsNext || afterAs || isTypeWithLength(tokens, k, word, level) || isCommonTable(tokens, k, level)
-                    || isWord(tokens, k - 1, "TABLESAMPLE") || isWord(tokens, k - 1, "SAMPLE");
-                if (!noCall && (word.isEmpty()
-                    || !lists.isListed(word, level.tableNext) && !(level.by && lists.isListed(word, false)))) {
-                    return unlisted(token);
+                    || isWord(tokens, k - 1, "TABLESAMPLE") || isWord(tokens, k - 1, "SAMPLE")
+                    || server == Server.SQLSERVER && (level.tableNext || level.aliasNext) && ServerReadFunctions.isTableHints(tokens, k + 1);
+                if (!noCall && !isListed(server, lists, tokens, k, word, level)) {
+                    return unlisted(tableName(tokens, k));
                 }
                 if (noCall) {
                     level.setOther();
@@ -322,7 +326,7 @@ final class FunctionCalls {
                 call = word;
                 continue;
             }
-            if (token.kind() == Kind.QUOTED && isPath(token.text()) && qualified && k >= 2
+            if (lists != null && token.kind() == Kind.QUOTED && isPath(token.text()) && qualified && k >= 2
                 && PATH_FORMATS.contains(tokens.get(k - 2).text().toUpperCase(Locale.ROOT))) {
                 return fileInFrom(tokens, k);
             }
@@ -330,7 +334,7 @@ final class FunctionCalls {
                 if (BEFORE_TABLE.contains(word) || isSign(tokens, k + 1, ".")) {
                     continue;
                 }
-                if (isFile(tokens, k)) {
+                if (lists != null && isFile(tokens, k)) {
                     return fileInFrom(tokens, k);
                 }
                 level.setOther();
@@ -342,9 +346,39 @@ final class FunctionCalls {
         return null;
     }
 
+    private static boolean isListed(
+        @NotNull Server server,
+        @Nullable ReadFunctions.Lists lists,
+        @NotNull List<Token> tokens,
+        int k,
+        @NotNull String word,
+        @NotNull Level level
+    ) {
+        if (lists == null) {
+            return ServerReadFunctions.isListedCall(server, tokens, k);
+        }
+        return !word.isEmpty() && (lists.isListed(word, level.tableNext) || level.by && lists.isListed(word, false));
+    }
+
+    /**
+     * Whether the parenthesis is the first of Oracle's {@code (+)} after a column.
+     */
+    static boolean isOuterJoin(@NotNull List<Token> tokens, int open) {
+        return isSign(tokens, open + 1, "+") && isSign(tokens, open + 2, ")");
+    }
+
+    // server.database.schema.table, also with empty parts
+    private static boolean isOnOtherServer(@NotNull List<Token> tokens, int last) {
+        int dots = 0;
+        for (int k = last; isSign(tokens, k - 1, "."); dots++) {
+            k = k >= 2 && tokens.get(k - 2).isName() ? k - 2 : k - 1;
+        }
+        return dots >= 3;
+    }
+
     @NotNull
-    private static String unlisted(@NotNull Token token) {
-        return "it calls " + display(token.text()) + ", which is not on the list of functions that only read the database";
+    static String unlisted(@NotNull String function) {
+        return "it calls " + display(function) + ", which is not on the list of functions that only read the database";
     }
 
     @NotNull
@@ -362,6 +396,9 @@ final class FunctionCalls {
             case "MATERIALIZED" -> isWord(tokens, k - 1, "NOT");
             case "VARYING" -> isWord(tokens, k - 1, "CHARACTER") || isWord(tokens, k - 1, "CHAR") || isWord(tokens, k - 1, "NCHAR");
             case "INDEX", "KEY" -> isWord(tokens, k - 1, "USE") || isWord(tokens, k - 1, "FORCE") || isWord(tokens, k - 1, "IGNORE");
+            case "EXPLAIN" -> k == 0;
+            // Which of them only read is the classifier's to tell
+            case "SHOW_STATISTICS", "SQLPERF", "INPUTBUFFER", "TRACESTATUS" -> k == 1 && isWord(tokens, 0, "DBCC");
             case "EXCLUDE" -> isSign(tokens, k - 1, "*");
             case "ONLY" -> level.tableNext;
             default -> RESERVED.contains(word) || AFTER_OPERAND.contains(word) && isOperand(tokens, k - 1);
@@ -435,10 +472,11 @@ final class FunctionCalls {
         return name.toString();
     }
 
-    // The name goes into the question to the user: only plain words, so that it can't add lines or other text to it
+    // The name goes into the question to the user: only plain words, so that it can't add lines or other text to it. Not every
+    // letter: some are invisible or turn the direction of the text
     @NotNull
-    private static String display(@NotNull String name) {
-        return name.matches("[A-Za-z0-9_$#. :/-]{1,120}") ? name : "a special name";
+    static String display(@NotNull String name) {
+        return name.matches("[A-Za-z0-9_$#. :/가-힣一-鿿ぁ-ヶー-]{1,120}") ? name : "a special name";
     }
 
     private static boolean isWord(@NotNull List<Token> tokens, int k, @NotNull String upper) {

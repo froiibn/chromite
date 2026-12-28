@@ -152,6 +152,7 @@ import java.util.regex.Pattern;
  * - 2026-12-28 서버가 달리 읽을 수 있는 글에 숨은 문장도 봄 (작업 1129, docs/chromite/ai-agent.md "숨은 문장")
  * - 2026-12-28 {@code getEditorHistory}: 깨진 바이트는 그 줄에서만 잃음. 전에는 글자 하나가 깨지면 호출이 실패했다
  *   (작업 1133, docs/chromite/swing-sql-editor-plus.md "쿼리 기록")
+ * - 2026-12-28 다섯 서버의 조회가 부르는 함수도 봄 (작업 1121, docs/chromite/ai-agent.md "다섯 서버의 함수")
  */
 public class QueryTools extends AgentTool
     implements AIToolAccessClassifier, AIToolPreviewProvider, AIToolTransactionGuard, AIToolRowChange.Provider {
@@ -192,9 +193,9 @@ public class QueryTools extends AgentTool
         DBPDataSourceContainer container = requireConnection(context);
         DBPDataSource dataSource = AgentSql.connect(context.getMonitor(), container);
         String sql = AgentSqlClassifier.stripTrailingDelimiter(dataSource, AgentArgs.require(args, "sql"));
-        requireReadOnly(dataSource, sql, "runReadOnlySql");
-        AgentLimits limits = AgentLimits.of(args);
         String database = AgentArgs.getString(args, "database");
+        requireReadOnly(dataSource, sql, "runReadOnlySql", AgentSql.catalog(context.getMonitor(), container, database));
+        AgentLimits limits = AgentLimits.of(args);
         boolean objects = !"arrays".equalsIgnoreCase(AgentArgs.getString(args, "rowFormat"));
         if (AgentArgs.getString(args, "offset") != null) {
             int offset = Math.max(0, AgentArgs.getInt(args, "offset", 0));
@@ -205,8 +206,16 @@ public class QueryTools extends AgentTool
             (connection, runner) -> runner.execute(connection, sql, null, limits, objects));
     }
 
-    static void requireReadOnly(@Nullable DBPDataSource dataSource, @NotNull String sql, @NotNull String tool) throws AIToolArgumentException {
-        AgentSqlClassifier.Verdict verdict = AgentSqlClassifier.classify(dataSource, sql);
+    static void requireReadOnly(
+        @Nullable DBPDataSource dataSource,
+        @NotNull String sql,
+        @NotNull String tool,
+        @Nullable BareCalls.Catalog catalog
+    ) throws DBException {
+        requireReadOnly(AgentSqlClassifier.classify(dataSource, sql, catalog), tool);
+    }
+
+    static void requireReadOnly(@NotNull AgentSqlClassifier.Verdict verdict, @NotNull String tool) throws AIToolArgumentException {
         if (!verdict.readOnly()) {
             throw new AIToolArgumentException(tool + " runs only statements that are provably read-only, and " + verdict.reason() +
                 (verdict.unlisted() ? ". Leave that out" : ". Rewrite it as a single SELECT") +
@@ -520,9 +529,10 @@ public class QueryTools extends AgentTool
         if (statements > 1) {
             json.addProperty("note", "The text holds " + statements + " statements: type and parsed are those of the first one");
         }
-        AgentSqlClassifier.Verdict verdict = AgentSqlClassifier.classify(dataSource, sql);
+        BareCalls.Catalog catalog = AgentSql.catalog(context.getMonitor(), container, AgentArgs.getString(args, "database"));
+        AgentSqlClassifier.Verdict verdict = AgentSqlClassifier.classify(dataSource, sql, catalog);
         json.addProperty("readOnly", verdict.readOnly());
-        json.addProperty("access", AgentSqlClassifier.access(dataSource, sql).name());
+        json.addProperty("access", AgentSqlClassifier.access(dataSource, sql, catalog).name());
         // Server-side check without running the statement
         String check = switch (family) {
             case SQLSERVER -> "NOEXEC";
@@ -802,18 +812,25 @@ public class QueryTools extends AgentTool
         }
         AIToolAccess access = AIToolAccess.WRITE;
         for (String statement : statements(context, arguments, dataSource)) {
-            access = access.max(AgentSqlClassifier.access(dataSource, statement));
+            // No catalog: a read counts as a write here as well
+            access = access.max(AgentSqlClassifier.access(dataSource, statement, null));
         }
         return access;
     }
 
     @Nullable
     @Override
-    public String getPreview(@NotNull AIToolCallContext context, @NotNull Map<String, Object> arguments) {
+    public String getPreview(@NotNull AIToolCallContext context, @NotNull Map<String, Object> arguments) throws DBException {
         Object sql = arguments.containsKey("script") ? arguments.get("script") : arguments.get("sql");
         DBPDataSource dataSource = dataSourceOrNull(context);
         return sql == null ? null
-            : AgentSqlClassifier.askedBecause(dataSource, statements(context, arguments, dataSource)) + sql;
+            : AgentSqlClassifier.askedBecause(dataSource, statements(context, arguments, dataSource), catalog(context, arguments)) + sql;
+    }
+
+    @Nullable
+    private static BareCalls.Catalog catalog(@NotNull AIToolCallContext context, @NotNull Map<String, Object> arguments) {
+        DBPDataSourceContainer container = context.getConnection();
+        return container == null ? null : AgentSql.catalog(context.getMonitor(), container, AgentArgs.getString(arguments, "database"));
     }
 
     /**
