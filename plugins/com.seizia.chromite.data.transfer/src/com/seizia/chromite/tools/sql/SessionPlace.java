@@ -30,6 +30,7 @@ import com.seizia.chromite.model.messages.ModelMessages;
 import com.seizia.chromite.model.runtime.DBRProgressMonitor;
 import com.seizia.chromite.model.struct.DBSObject;
 import com.seizia.chromite.model.struct.DBSObjectContainer;
+import com.seizia.chromite.tools.transfer.internal.DTMessages;
 import org.eclipse.osgi.util.NLS;
 import org.jkiss.code.NotNull;
 import org.jkiss.code.Nullable;
@@ -37,6 +38,7 @@ import org.jkiss.dbeaver.DBException;
 import org.jkiss.utils.CommonUtils;
 
 import java.sql.Connection;
+import java.util.Set;
 
 /**
  * 세션이 문장을 실행할 DB·스키마(Query Library 머리말, SQL 스크립트 작업). 세션을 그곳으로 옮기거나 그곳에 있는지 확인하고, 아니면 아무 문장도 보내지
@@ -48,7 +50,9 @@ import java.sql.Connection;
  *     이름(SQL Server의 스키마)이나 조용히 무시되는 이름(PostgreSQL 시스템 스키마)은 모델이 오류를 내지 않기 때문이다.</li>
  *     <li>이름은 글자 그대로 비교하고, 대소문자만 다르면 모델이 같은 개체로 찾을 때만 같다고 본다(SQL Server, Windows의 MySQL). 대소문자를
  *     무시하고 비교하면 PostgreSQL의 {@code Sales}와 {@code sales}가 같은 DB로 보였다.</li>
- *     <li>일반 JDBC 드라이버의 문맥은 스키마 이름을 카탈로그 이름으로 알리는 때가 있어, 다르게 보이면 JDBC 연결에 한 번 더 묻는다.</li>
+ *     <li>DB는 모델이 서버에서 읽은 이름이 이긴다. 드라이버에는 모델이 DB를 모르거나, 일반 JDBC 연결의 문맥이 스키마 이름을 DB 이름으로 알린 때만 묻는다.
+ *     MySQL 드라이버는 문장으로 보낸 {@code USE}를 몰라 전의 DB를 답한다. 그래서 MySQL·MariaDB·TiDB에서는 드라이버에 묻지 않는다: 모델이 이름을 모르면 세션이
+ *     어느 DB에도 있지 않은 것이고(쓰던 DB를 지움), 서버가 답하지 않으면 전에 알던 이름으로 짐작하지 않고 거절한다.</li>
  *     <li>그 단계가 없는 연결(SQLite, Oracle의 Database 칸)은 이름을 보지 않는다. 머리말의 칸도 쓰지 않는다고 보인다. 스키마가 없고 DB가 있는
  *     연결(MySQL)에 Schema만 적힌 쿼리는 그 이름이 지금 DB일 때만 실행한다.</li>
  *     <li>거절하면 세션을 처음 있던 DB·스키마로 되돌린다.</li>
@@ -57,10 +61,15 @@ import java.sql.Connection;
  * 변경 이력:
  * - 2026-12-26 최초 작성: SQL 스크립트 작업도 쓰도록 {@code QueryDefaults}에서 옮김. 옮기지 않고 확인만 하는 {@link #check}와 실행 뒤에 되돌리는
  *   {@link #putBack}을 더함 (작업 742, docs/chromite/swing-database-tasks.md "스크립트가 도는 세션과 DB")
+ * - 2026-12-29 드라이버가 기억하던 DB와 같기만 해도 통과하던 것을 고침({@link #readDatabase}): 사용자가 {@code USE}로 옮긴 세션에서 작업의 스크립트가
+ *   다른 DB에 썼다 (작업 1219, 같은 문서 같은 절)
  */
 public record SessionPlace(@Nullable String database, @Nullable String schema) {
 
     private static final Log log = Log.getLog(SessionPlace.class);
+
+    // The dialects of the MySQL model, whose sessions are asked with SELECT DATABASE()
+    private static final Set<String> MYSQL_DIALECT_IDS = Set.of("mysql", "tidb"); //$NON-NLS-1$ //$NON-NLS-2$
 
     public static final SessionPlace NOT_SET = new SessionPlace(null, null);
 
@@ -83,7 +92,7 @@ public record SessionPlace(@Nullable String database, @Nullable String schema) {
         if (database == null && schema == null || defaults == null) {
             return;
         }
-        refresh(monitor, defaults);
+        readPlace(monitor, context, defaults);
         DBCCachedContextDefaults before = defaults.getCachedDefault();
         if (isNamed(before)) {
             return;
@@ -94,7 +103,7 @@ public record SessionPlace(@Nullable String database, @Nullable String schema) {
         try {
             DBExecUtils.setExecutionContextDefaults(monitor, dataSource, context,
                 database != null ? database : catalogName, catalogName, schema);
-            refresh(monitor, defaults);
+            readPlace(monitor, context, defaults);
             compare(monitor, context, defaults);
         } catch (DBException e) {
             restore(monitor, context, defaults, before);
@@ -105,14 +114,15 @@ public record SessionPlace(@Nullable String database, @Nullable String schema) {
     /**
      * Refuses a session that is not in this database/schema, without moving it. Job thread.
      *
-     * @throws DBException the session is somewhere else: nothing may be sent
+     * @throws DBException the session is somewhere else, or the server does not tell where (a {@code DBCException}): nothing
+     *                     may be sent
      */
     public void check(@NotNull DBRProgressMonitor monitor, @NotNull DBCExecutionContext context) throws DBException {
         DBCExecutionContextDefaults<?, ?> defaults = context.getContextDefaults();
         if (database == null && schema == null || defaults == null) {
             return;
         }
-        refresh(monitor, defaults);
+        readPlace(monitor, context, defaults);
         if (!isNamed(defaults.getCachedDefault())) {
             compare(monitor, context, defaults);
         }
@@ -155,32 +165,41 @@ public record SessionPlace(@Nullable String database, @Nullable String schema) {
         DBSObjectContainer root = DBUtils.getAdapter(DBSObjectContainer.class, context.getDataSource());
         DBCCachedContextDefaults now = defaults.getCachedDefault();
         if (database != null && !isSame(monitor, root, database, now.catalogName())) {
-            String reported = readName(monitor, context, true);
-            String actual = reported != null ? reported : now.catalogName();
-            if (actual != null && !isSame(monitor, root, database, reported)) {
-                throw new DBException(NLS.bind(ModelMessages.error_default_database_not_changed, database, actual));
+            String actual = readDatabase(monitor, context, now.catalogName());
+            if (actual == null ? isMySQL(context) : !isSame(monitor, root, database, actual)) {
+                throw notInDatabase(database, actual);
             }
         }
         if (schema == null) {
             return;
         }
-        if (now.schemaName() == null && !defaults.supportsSchemaChange() && now.catalogName() != null && database == null) {
+        if (now.schemaName() == null && !defaults.supportsSchemaChange() && database == null
+            && (now.catalogName() != null || isMySQL(context))
+        ) {
             // A server without schemas (MySQL): the name can only mean a database
             if (!isSame(monitor, root, schema, now.catalogName())) {
-                throw new DBException(NLS.bind(ModelMessages.error_default_database_not_changed, schema, now.catalogName()));
+                throw notInDatabase(schema, now.catalogName());
             }
             return;
         }
         DBSObjectContainer schemas = defaults.getDefaultCatalog() instanceof DBSObjectContainer container ? container : root;
         if (!isSame(monitor, schemas, schema, now.schemaName())) {
-            // In manual commit the read could begin a transaction (PostgreSQL) that a refused run would leave open
-            DBCTransactionManager transactions = DBUtils.getTransactionManager(context);
-            String reported = transactions == null || transactions.isAutoCommit() ? readName(monitor, context, false) : null;
+            String reported = readSchema(monitor, context);
             String actual = reported != null ? reported : now.schemaName();
             if (actual != null && !isSame(monitor, schemas, schema, reported)) {
                 throw new DBException(NLS.bind(ModelMessages.error_default_schema_not_changed, schema, actual));
             }
         }
+    }
+
+    @NotNull
+    private static DBException notInDatabase(@NotNull String requested, @Nullable String actual) {
+        return new DBException(NLS.bind(ModelMessages.error_default_database_not_changed, requested,
+            actual != null ? actual : DTMessages.sql_script_task_no_database));
+    }
+
+    private static boolean isMySQL(@NotNull DBCExecutionContext context) {
+        return MYSQL_DIALECT_IDS.contains(context.getDataSource().getSQLDialect().getDialectId());
     }
 
     /**
@@ -203,6 +222,36 @@ public record SessionPlace(@Nullable String database, @Nullable String schema) {
     }
 
     /**
+     * The session's database when the model's name is not the one asked for. The model read its name from the server; only a
+     * generic connection's can be the session's schema instead, and then the driver tells the database. In general the driver's
+     * answer must not count: Connector/J keeps the database it was told and does not notice a {@code USE}.
+     *
+     * @param known the database as the model read it, or null when it does not know (MySQL: when the session is in none)
+     */
+    @Nullable
+    private static String readDatabase(
+        @NotNull DBRProgressMonitor monitor,
+        @NotNull DBCExecutionContext context,
+        @Nullable String known
+    ) throws DBException {
+        if (isMySQL(context) || known != null && !known.equals(readSchema(monitor, context))) {
+            return known;
+        }
+        String reported = readName(monitor, context, true);
+        return reported != null ? reported : known;
+    }
+
+    /**
+     * The driver's current schema; null in manual commit, where the read could begin a transaction (PostgreSQL) that a
+     * refused run would leave open.
+     */
+    @Nullable
+    private static String readSchema(@NotNull DBRProgressMonitor monitor, @NotNull DBCExecutionContext context) throws DBException {
+        DBCTransactionManager transactions = DBUtils.getTransactionManager(context);
+        return transactions == null || transactions.isAutoCommit() ? readName(monitor, context, false) : null;
+    }
+
+    /**
      * The current database or schema as the JDBC connection reports it, or null when it does not.
      */
     @Nullable
@@ -216,6 +265,22 @@ public record SessionPlace(@Nullable String database, @Nullable String schema) {
             log.debug("Can't read the current database or schema", e); //$NON-NLS-1$
         }
         return null;
+    }
+
+    /**
+     * {@link #refresh} before a decision whether to run. MySQL must answer: the name known before may be another database than
+     * the one a {@code USE} moved the session to. PostgreSQL's session can't leave its database.
+     */
+    private static void readPlace(
+        @NotNull DBRProgressMonitor monitor,
+        @NotNull DBCExecutionContext context,
+        @NotNull DBCExecutionContextDefaults<?, ?> defaults
+    ) throws DBException {
+        if (isMySQL(context)) {
+            defaults.refreshDefaults(monitor, false);
+        } else {
+            refresh(monitor, defaults);
+        }
     }
 
     /**

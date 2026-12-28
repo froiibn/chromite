@@ -152,6 +152,8 @@ import java.util.WeakHashMap;
  *   (작업 978, 같은 문서 "문장을 찾지 못한 스크립트")
  * - 2026-12-28 앞 스크립트가 {@code SET autocommit}으로 수동 커밋을 켜고 트랜잭션을 남겼으면, 작업의 "자동 커밋"이 다음 스크립트 앞에서 그것을
  *   묻지 않고 커밋하지 않음. 다음 스크립트는 그 트랜잭션에 들어가고 끝에서 함께 묻는다 (작업 988, docs/chromite/transactions.md "입력한 SET autocommit")
+ * - 2026-12-29 단일 연결의 세션이 어디 있는지 서버가 답하지 않으면 그 까닭으로, 어느 DB에도 있지 않으면 그렇다고 거절함 (작업 1219,
+ *   docs/chromite/swing-database-tasks.md "스크립트가 도는 세션과 DB")
  */
 public class SQLScriptExecuteHandler implements DBTTaskHandler, DBTTaskImportTransformer {
 
@@ -403,10 +405,14 @@ public class SQLScriptExecuteHandler implements DBTTaskHandler, DBTTaskImportTra
     ) throws DBException {
         try {
             start.check(monitor, context);
+        } catch (DBCException e) {
+            // Not another place: the server did not tell where the session is
+            throw new DBException(NLS.bind(DTMessages.sql_script_task_not_run, describeReason(e)));
         } catch (DBException e) {
+            String actual = SessionPlace.read(monitor, context).getDisplayName();
             throw new DBException(NLS.bind(DTMessages.sql_script_task_not_run, NLS.bind(DTMessages.sql_script_task_single_session,
-                new Object[]{context.getDataSource().getContainer().getName(), SessionPlace.read(monitor, context).getDisplayName(),
-                    start.getDisplayName()})));
+                new Object[]{context.getDataSource().getContainer().getName(),
+                    actual.isEmpty() ? DTMessages.sql_script_task_no_database : actual, start.getDisplayName()})));
         }
     }
 
