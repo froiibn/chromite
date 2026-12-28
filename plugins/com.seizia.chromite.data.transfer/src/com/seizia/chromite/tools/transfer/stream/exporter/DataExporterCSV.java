@@ -42,6 +42,7 @@ import org.jkiss.utils.IOUtils;
 import java.io.IOException;
 import java.io.PrintWriter;
 import java.io.Reader;
+import java.io.Writer;
 import java.nio.file.Files;
 import java.nio.file.Path;
 import java.util.Date;
@@ -54,6 +55,8 @@ import java.util.regex.Pattern;
  * 변경 이력:
  * - 2026-12-28 Chromite: java.util.Date에 없는 시각에 같은 열의 다른 시각처럼 따옴표를 붙이지 않음
  *   (작업 983, docs/chromite/missing-times.md)
+ * - 2026-12-28 Chromite: 이진 값의 글을 따옴표로 묶고({@link #writeBinaryValue}), NULL인 LOB을 다른 NULL처럼 씀. 쉼표나 따옴표가 든 이진 값이
+ *   있는 파일은 다시 읽을 수 없었고, NULL이 0x나 빈 글이 되었다 (작업 1007, docs/chromite/swing-data-transfer.md "내보낸 이진 값")
  */
 public class DataExporterCSV extends StreamExporterAbstract implements IAppendableDataExporter {
 
@@ -77,6 +80,7 @@ public class DataExporterCSV extends StreamExporterAbstract implements IAppendab
 
     private static final String DEF_QUOTE_CHAR = "\"";
     private static final String DEFAULT_ARRAY_BRACKETS = "{ }";
+    private static final char ESCAPE_CHAR = '\\';
     private boolean formatNumbers;
 
     enum HeaderPosition {
@@ -243,7 +247,7 @@ public class DataExporterCSV extends StreamExporterAbstract implements IAppendab
             DBDAttributeBinding column = columns[i];
             // Content
             // Inline textual content and handle binaries in some special way
-            if (row[i] instanceof DBDContent content) {
+            if (row[i] instanceof DBDContent content && !DBUtils.isNullValue(content)) {
                 try {
                     DBDContentStorage cs = content.getContents(session.getProgressMonitor());
                     if (cs == null) {
@@ -253,7 +257,7 @@ public class DataExporterCSV extends StreamExporterAbstract implements IAppendab
                             writeCellValue(sanitizeFormula(IOUtils.readToString(reader)), false);
                         }
                     } else {
-                        getSite().writeBinaryData(cs);
+                        writeBinaryValue(cs);
                     }
                 }
                 finally {
@@ -286,6 +290,9 @@ public class DataExporterCSV extends StreamExporterAbstract implements IAppendab
                         writeCellValue(nullString, quote);
                     } else if (quoteStrategy == QuoteStrategy.ALL_INCLUDING_NULLS) {
                         writeCellValue("", true);
+                    }
+                    if (row[i] instanceof DBDContent content) {
+                        DTUtils.closeContents(resultSet, content);
                     }
                 } else {
                     if (row[i] instanceof Number) {
@@ -410,6 +417,52 @@ public class DataExporterCSV extends StreamExporterAbstract implements IAppendab
         if (isNeedQuote) {
             out.write(quoteChar);
         }
+    }
+
+    /**
+     * Writes binary data in the LOB encoding of the export. Always in quotes, as the text is written while it is read and
+     * can have a delimiter or a quote anywhere. The BINARY encoding escapes a quote with a backslash; here it is doubled
+     * instead, as in every other cell: with both, a reader that knows the backslash ends the cell at the second quote.
+     */
+    private void writeBinaryValue(@NotNull DBDContentStorage cs) throws IOException {
+        PrintWriter out = getWriter();
+        if (!useQuotes) {
+            getSite().writeBinaryText(cs, out);
+            return;
+        }
+        out.write(quoteChar);
+        getSite().writeBinaryText(cs, new Writer() {
+            private boolean escaped;
+
+            @Override
+            public void write(@NotNull char[] text, int offset, int length) {
+                for (int i = offset; i < offset + length; i++) {
+                    char c = text[i];
+                    if (c == ESCAPE_CHAR && !escaped) {
+                        escaped = true;
+                        continue;
+                    }
+                    if (quoteChar.length() == 1 && c == quoteChar.charAt(0)) {
+                        out.write(c);
+                    } else if (escaped) {
+                        out.write(ESCAPE_CHAR);
+                    }
+                    out.write(c);
+                    escaped = false;
+                }
+            }
+
+            @Override
+            public void flush() {
+                out.flush();
+            }
+
+            @Override
+            public void close() {
+                // The writer is the export's: it stays open
+            }
+        });
+        out.write(quoteChar);
     }
 
     private boolean cellValueNeedsQuotation(@NotNull String line, boolean useQuoteStrategy) {

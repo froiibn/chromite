@@ -2545,7 +2545,7 @@ PostgreSQL 17), 원본 스키마와 대상 스키마의 뷰(원본에만 있음,
 ## 이진 LOB 내보내기의 글자 경계 (2026-12-21, 결함 660)
 
 결함 658에서 코드로 본 것(`chromite/defect-660-binary-lob-decode`). 글 형식 내보내기(CSV, HTML, JSON, Markdown, Source code, TXT, XML, 그리고 열의 값
-처리기가 내용 값 처리기가 아닐 때의 SQL)는 글이 아닌 LOB 값(BLOB 등)을 내보내기 사이트의 `writeBinaryData`로 쓴다. LOB 인코딩이 Binary(기본값)이면
+처리기가 내용 값 처리기가 아닐 때의 SQL)는 글이 아닌 LOB 값(BLOB 등)을 내보내기 사이트의 `writeBinaryData`로 쓴다. LOB 인코딩이 Binary이면
 LOB의 바이트를 그 내용의 문자 집합(`DBDContentStorage.getCharset`)으로 글로 바꿔 JSON 이스케이프 뒤 쓴다.
 
 - 근본 원인: `StreamTransferConsumer.StreamExportSite.writeBinaryData`의 BINARY 분기가 1000바이트씩 읽은 조각을 조각마다 따로 글로
