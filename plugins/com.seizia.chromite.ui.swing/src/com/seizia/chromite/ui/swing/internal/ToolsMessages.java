@@ -250,6 +250,8 @@ public class ToolsMessages extends NLS {
     public static String designer_error_save_partial;
     public static String designer_error_save_partial_lost;
     public static String designer_error_table_not_same;
+    public static String designer_error_name_taken;
+    public static String designer_error_save_name_kept;
     public static String designer_error_table_replaced;
     public static String designer_changes_connection_closed;
     public static String designer_confirm_revert;

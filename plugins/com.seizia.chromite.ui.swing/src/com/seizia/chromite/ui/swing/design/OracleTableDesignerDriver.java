@@ -16,6 +16,7 @@
  */
 package com.seizia.chromite.ui.swing.design;
 
+import com.seizia.chromite.ext.oracle.model.OracleObjectType;
 import com.seizia.chromite.ext.oracle.model.OracleTableColumn;
 import com.seizia.chromite.ext.oracle.model.OracleTableConstraint;
 import com.seizia.chromite.ext.oracle.model.OracleTableForeignKey;
@@ -26,6 +27,7 @@ import com.seizia.chromite.model.runtime.DBRProgressMonitor;
 import com.seizia.chromite.model.struct.DBSEntity;
 import com.seizia.chromite.model.struct.DBSEntityConstraint;
 import com.seizia.chromite.model.struct.DBSEntityConstraintType;
+import com.seizia.chromite.model.struct.DBSObjectType;
 import com.seizia.chromite.model.struct.rdb.DBSForeignKeyModifyRule;
 import com.seizia.chromite.model.struct.rdb.DBSTableForeignKey;
 import com.seizia.chromite.model.struct.rdb.DBSTableIndex;
@@ -54,6 +56,8 @@ import java.util.Set;
  *
  * 변경 이력:
  * - 2026-11-08 최초 작성: Oracle 인덱스·외래 키·CHECK (docs/chromite/swing-table-designer.md, swing-create-objects.md)
+ * - 2026-12-28 뷰, 시퀀스, 시노님, 저장 프로그램, 형식도 테이블과 이름을 나눔 (작업 1101, docs/chromite/swing-table-designer.md
+ *   "테이블의 새 이름은 저장까지 디자이너에만")
  */
 public final class OracleTableDesignerDriver implements TableDesignerDriver, IAdapterFactory {
 
@@ -84,6 +88,16 @@ public final class OracleTableDesignerDriver implements TableDesignerDriver, IAd
         OracleTableConstraint checkConstraint = (OracleTableConstraint) constraint;
         checkConstraint.setConstraintType(DBSEntityConstraintType.CHECK);
         checkConstraint.setSearchCondition(expression);
+    }
+
+    @NotNull
+    @Override
+    public DBSObjectType[] getTableNamespaceTypes() {
+        // TABLE finds views too, PROCEDURE functions. A materialized view has a table of its name
+        return new DBSObjectType[]{
+            OracleObjectType.TABLE, OracleObjectType.SEQUENCE, OracleObjectType.SYNONYM,
+            OracleObjectType.PROCEDURE, OracleObjectType.PACKAGE, OracleObjectType.TYPE
+        };
     }
 
     @NotNull

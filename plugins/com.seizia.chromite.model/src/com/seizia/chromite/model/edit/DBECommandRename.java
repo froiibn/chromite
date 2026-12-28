@@ -18,9 +18,26 @@
 
 package com.seizia.chromite.model.edit;
 
+import org.jkiss.code.NotNull;
+
 /**
  * Object change command
+ *
+ * 변경 이력:
+ * - 2026-12-28 Chromite: 모델이 저장까지 서버의 이름을 지키는 이름 바꾸기({@link #isRunLast})와 새 이름({@link #getNameOnServer})
+ *   (작업 1101, docs/chromite/swing-table-designer.md "테이블의 새 이름은 저장까지 디자이너에만")
  */
 public interface DBECommandRename {
 
+    /**
+     * Whether the object keeps its old name in the model until the save has renamed it, and the rename runs after all other
+     * changes of the save ({@link DBEObjectRenamer#OPTION_RENAME_LAST}).
+     */
+    boolean isRunLast();
+
+    /**
+     * The name the object has on the server after the rename: without the quotes the user may have typed.
+     */
+    @NotNull
+    String getNameOnServer();
 }

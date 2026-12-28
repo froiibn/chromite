@@ -242,6 +242,7 @@ final class TableDesignerPanel extends JPanel {
         @NotNull Map<DBSObject, SheetData> sheets,
         @NotNull Set<DBPObject> editedObjects,
         @Nullable ObjectPropertyDescriptor nameProperty,
+        @Nullable String pendingName,
         boolean dirty
     ) {
     }
@@ -408,13 +409,23 @@ final class TableDesignerPanel extends JPanel {
     }
 
     /**
+     * The table's name as the designer shows it: the new one while its rename is not saved
+     * ({@link TableDesignSession#getTableName}).
+     */
+    @NotNull
+    private String getTableName() {
+        Snapshot current = snapshot;
+        return current != null && current.pendingName() != null ? current.pendingName() : session.getTable().getName();
+    }
+
+    /**
      * Tab title: the table name, "[Design]" and the connection (as query windows name theirs: tables of the same name on
      * several connections are told apart), "*" while there are pending changes.
      */
     @NotNull
     String getTitle() {
         DBSEntity table = session.getTable();
-        return NLS.bind(ToolsMessages.designer_tab_title, table.getName(), table.getDataSource().getContainer().getName())
+        return NLS.bind(ToolsMessages.designer_tab_title, getTableName(), table.getDataSource().getContainer().getName())
             + (isDirty() ? "*" : ""); //$NON-NLS-1$ //$NON-NLS-2$
     }
 
@@ -466,7 +477,8 @@ final class TableDesignerPanel extends JPanel {
         }
         SheetData tableSheet = readSheet(monitor, session, session.getTable());
         ObjectPropertyDescriptor nameProperty = tableSheet.properties().stream().filter(ObjectPropertyDescriptor::isNameProperty).findFirst().orElse(null);
-        return new Snapshot(sections, tableSheet, sheets, session.getEditedObjects(), nameProperty, session.isDirty());
+        return new Snapshot(sections, tableSheet, sheets, session.getEditedObjects(), nameProperty, session.getPendingName(),
+            session.isDirty());
     }
 
     /**
@@ -519,7 +531,7 @@ final class TableDesignerPanel extends JPanel {
         }
         tableSheetModel.setContent(session.getTable(), newSnapshot.tableSheet().properties(), newSnapshot.tableSheet().values());
         if (!nameField.isFocusOwner()) {
-            nameField.setText(session.getTable().getName());
+            nameField.setText(getTableName());
         }
         nameField.setEditable(newSnapshot.nameProperty() != null && session.isEditable(session.getTable(), newSnapshot.nameProperty()));
         if (ttlPart != null) {
@@ -628,14 +640,14 @@ final class TableDesignerPanel extends JPanel {
 
     private void reload(@NotNull DesignTask before) {
         try {
-            apply(ProgressDialog.runTask(NLS.bind(ToolsMessages.designer_progress_read, session.getTable().getName()), monitor -> {
+            apply(ProgressDialog.runTask(NLS.bind(ToolsMessages.designer_progress_read, getTableName()), monitor -> {
                 before.run(monitor);
                 return readSnapshot(monitor, session);
             }));
         } catch (DBInterruptedException e) {
             // Canceled: keep what is shown
         } catch (DBException e) {
-            DBWorkbench.getPlatformUI().showError(ToolsMessages.designer_title, NLS.bind(ToolsMessages.designer_error_read, session.getTable().getName()), e);
+            DBWorkbench.getPlatformUI().showError(ToolsMessages.designer_title, NLS.bind(ToolsMessages.designer_error_read, getTableName()), e);
         }
     }
 
@@ -659,7 +671,7 @@ final class TableDesignerPanel extends JPanel {
     }
 
     /**
-     * Follows the model after an update of the table's node. The name field shows the model's name unless the user is
+     * Follows the model after an update of the table's node. The name field shows the table's name unless the user is
      * typing in it: a stale name there would go out as a rename when the field loses the focus. Without pending changes
      * the grids are read again when the name changed or the node holds a new object (a refresh of the table's folder or
      * schema read one), which the designer takes. Pending changes, and a cell being edited, stay as they are: a save first
@@ -672,7 +684,7 @@ final class TableDesignerPanel extends JPanel {
             return;
         }
         if (!nameField.isFocusOwner()) {
-            nameField.setText(session.getTable().getName());
+            nameField.setText(getTableName());
         }
         if (isDirty() || session.isDirty() || isEditingCell()) {
             // The node may hold another object now: the notice says the table must be opened again
@@ -736,8 +748,8 @@ final class TableDesignerPanel extends JPanel {
             return;
         }
         String newName = nameField.getText().trim();
-        if (newName.isEmpty() || newName.equals(session.getTable().getName())) {
-            nameField.setText(session.getTable().getName());
+        if (newName.isEmpty() || newName.equals(getTableName())) {
+            nameField.setText(getTableName());
             return;
         }
         ObjectPropertyDescriptor nameProperty = current.nameProperty();
@@ -860,7 +872,7 @@ final class TableDesignerPanel extends JPanel {
             JOptionPane.showMessageDialog(this, ToolsMessages.designer_script_none, ToolsMessages.designer_generate_script, JOptionPane.INFORMATION_MESSAGE);
             return;
         }
-        if (ScriptPreviewDialog.show(this, NLS.bind(ToolsMessages.designer_change_script_title, session.getTable().getName()), script, null)
+        if (ScriptPreviewDialog.show(this, NLS.bind(ToolsMessages.designer_change_script_title, getTableName()), script, null)
             == ScriptPreviewDialog.Result.OPEN_IN_EDITOR) {
             host.openScript(session.getTable().getDataSource().getContainer(), session.getTable(), script, 0, false);
         }
@@ -887,7 +899,7 @@ final class TableDesignerPanel extends JPanel {
         }
         if (!script.isBlank()) {
             ScriptPreviewDialog.Result result = ScriptPreviewDialog.show(this,
-                NLS.bind(ToolsMessages.designer_save_changes_title, session.getTable().getName()), script,
+                NLS.bind(ToolsMessages.designer_save_changes_title, getTableName()), script,
                 session.getTable().getDataSource().getContainer());
             if (result == ScriptPreviewDialog.Result.OPEN_IN_EDITOR) {
                 host.openScript(session.getTable().getDataSource().getContainer(), session.getTable(), script, 0, false);
@@ -901,7 +913,7 @@ final class TableDesignerPanel extends JPanel {
             }
         }
         try {
-            apply(ProgressDialog.runTask(NLS.bind(ToolsMessages.designer_progress_save, session.getTable().getName()), monitor -> {
+            apply(ProgressDialog.runTask(NLS.bind(ToolsMessages.designer_progress_save, getTableName()), monitor -> {
                 session.save(monitor);
                 Snapshot snapshot = readSnapshot(monitor, session);
                 TableDesignSession.checkReadCanceled(monitor);
@@ -926,14 +938,18 @@ final class TableDesignerPanel extends JPanel {
                 ScriptPreviewDialog.showCanceled(this, ToolsMessages.designer_save, e.getAppliedScript(), e.getNotAppliedScript(),
                     e.isAnswerLost());
             } else {
-                SwingPlatformUI.showPartialError(ToolsMessages.designer_save, null, NLS.bind(
+                String message = NLS.bind(
                     e.isAnswerLost() ? ToolsMessages.designer_error_save_partial_lost : ToolsMessages.designer_error_save_partial,
-                    new Object[]{session.getTable().getName(), e.getAppliedScript().strip(), e.getNotAppliedScript().strip()}), e.getCause());
+                    new Object[]{getTableName(), e.getAppliedScript().strip(), e.getNotAppliedScript().strip()});
+                if (e.getKeptName() != null) {
+                    message += "\n\n" + NLS.bind(ToolsMessages.designer_error_save_name_kept, e.getKeptName()); //$NON-NLS-1$
+                }
+                SwingPlatformUI.showPartialError(ToolsMessages.designer_save, null, message, e.getCause());
             }
             reload(session::readSaved);
             return false;
         } catch (DBException e) {
-            DBWorkbench.getPlatformUI().showError(ToolsMessages.designer_save, NLS.bind(ToolsMessages.designer_error_save, session.getTable().getName()), e);
+            DBWorkbench.getPlatformUI().showError(ToolsMessages.designer_save, NLS.bind(ToolsMessages.designer_error_save, getTableName()), e);
             reload();
             return false;
         }
@@ -967,13 +983,13 @@ final class TableDesignerPanel extends JPanel {
         } catch (DBInterruptedException e) {
             return false;
         } catch (DBException e) {
-            DBWorkbench.getPlatformUI().showError(ToolsMessages.designer_save, NLS.bind(ToolsMessages.designer_error_save, session.getTable().getName()), e);
+            DBWorkbench.getPlatformUI().showError(ToolsMessages.designer_save, NLS.bind(ToolsMessages.designer_error_save, getTableName()), e);
             return false;
         }
     }
 
     private void revert() {
-        if (!isDirty() || JOptionPane.showConfirmDialog(this, NLS.bind(ToolsMessages.designer_confirm_revert, session.getTable().getName()),
+        if (!isDirty() || JOptionPane.showConfirmDialog(this, NLS.bind(ToolsMessages.designer_confirm_revert, getTableName()),
             ToolsMessages.designer_revert, JOptionPane.OK_CANCEL_OPTION, JOptionPane.WARNING_MESSAGE) != JOptionPane.OK_OPTION) {
             return;
         }
@@ -990,7 +1006,7 @@ final class TableDesignerPanel extends JPanel {
             return true;
         }
         String[] options = {ToolsMessages.designer_save, ToolsMessages.designer_dont_save, ToolsMessages.button_cancel};
-        int answer = JOptionPane.showOptionDialog(this, NLS.bind(ToolsMessages.designer_confirm_close, session.getTable().getName()),
+        int answer = JOptionPane.showOptionDialog(this, NLS.bind(ToolsMessages.designer_confirm_close, getTableName()),
             ToolsMessages.designer_title, JOptionPane.YES_NO_CANCEL_OPTION, JOptionPane.WARNING_MESSAGE, null, options, options[0]);
         return switch (answer) {
             case 0 -> save();

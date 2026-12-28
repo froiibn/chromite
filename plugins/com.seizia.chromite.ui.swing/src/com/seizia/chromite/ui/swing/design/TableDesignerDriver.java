@@ -19,10 +19,13 @@ package com.seizia.chromite.ui.swing.design;
 import org.jkiss.code.NotNull;
 import org.jkiss.code.Nullable;
 import org.jkiss.dbeaver.DBException;
+import com.seizia.chromite.model.impl.struct.RelationalObjectType;
 import com.seizia.chromite.model.runtime.DBRProgressMonitor;
 import com.seizia.chromite.model.struct.DBSEntity;
 import com.seizia.chromite.model.struct.DBSEntityAttribute;
 import com.seizia.chromite.model.struct.DBSEntityConstraint;
+import com.seizia.chromite.model.struct.DBSObject;
+import com.seizia.chromite.model.struct.DBSObjectType;
 import com.seizia.chromite.model.struct.rdb.DBSForeignKeyModifyRule;
 import com.seizia.chromite.model.struct.rdb.DBSTableForeignKey;
 import com.seizia.chromite.model.struct.rdb.DBSTableIndex;
@@ -51,6 +54,8 @@ import java.util.List;
  * - 2026-11-06 테이블 디자이너: 최초 작성 (docs/chromite/swing-table-designer.md)
  * - 2026-12-15 {@link #isNewTableOnly}: 저장된 테이블에 키·외래 키를 더하거나 지우는 것을 테이블 다시 만들기로 흉내 내는 관리자가
  *   있어, 그 변경을 새 테이블에서만 내주게 함(앱 변경 395, P07)
+ * - 2026-12-28 테이블과 이름을 나누는 개체({@link #getTableNamespaceTypes}, {@link #readTableNamespace}, {@link #isTableNameTaken}): 테이블의
+ *   새 이름이 비었는지 저장의 첫 문장 전에 봄 (작업 1101, docs/chromite/swing-table-designer.md "테이블의 새 이름은 저장까지 디자이너에만")
  */
 public interface TableDesignerDriver {
 
@@ -107,5 +112,36 @@ public interface TableDesignerDriver {
      */
     default boolean isNewTableOnly(@NotNull DBSEntity table, @NotNull Class<?> childType) {
         return false;
+    }
+
+    /**
+     * Types of the objects that can't have the same name as a table of their schema, for a search by name
+     * ({@link com.seizia.chromite.model.struct.DBSStructureAssistant}).
+     */
+    @NotNull
+    default DBSObjectType[] getTableNamespaceTypes() {
+        return new DBSObjectType[]{RelationalObjectType.TYPE_TABLE};
+    }
+
+    /**
+     * Such objects of the table's schema with the new name that the search by name doesn't find. Only what the server has now:
+     * a list read earlier may refuse a name that is free by now.
+     */
+    @NotNull
+    default Collection<? extends DBSObject> readTableNamespace(
+        @NotNull DBRProgressMonitor monitor,
+        @NotNull DBSEntity table,
+        @NotNull String newName
+    ) throws DBException {
+        return List.of();
+    }
+
+    /**
+     * Whether an object found under a name keeps the table from getting the new one. Where the server ignores case, a new
+     * name that differs only in case finds the table itself, which doesn't.
+     */
+    default boolean isTableNameTaken(@NotNull DBSEntity table, @NotNull String foundName, @NotNull String newName) {
+        return !foundName.equals(table.getName()) && (foundName.equals(newName)
+            || table.getDataSource().getSQLDialect().useCaseInsensitiveNameLookup() && foundName.equalsIgnoreCase(newName));
     }
 }
