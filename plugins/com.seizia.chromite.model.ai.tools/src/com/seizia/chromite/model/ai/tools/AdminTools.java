@@ -60,7 +60,8 @@ import java.util.regex.Pattern;
  *     끝내는 순간 서버가 롤백하므로, 실행기가 자동 실행 설정과 상관없이 Roll back / Cancel을 묻는다(커밋은 남의 세션이라 불가).</li>
  *     <li>백업·복원은 Swing 백업·복원 대화상자와 같은 모델({@code model.admin}의 {@link SQLServerBackupSettings},
  *     {@link SQLServerRestoreSettings}, {@link SQLServerBackupRestore#execute})을 써서 같은 T-SQL을 만든다(docs/chromite/swing-backup-restore.md).
- *     확인 요청에 만든 스크립트 전체를 보인다. PostgreSQL·MySQL은 로컬 클라이언트 도구로 하는 {@link NativeBackupTools}다.</li>
+ *     확인 요청에 만든 스크립트 전체를 보인다. 복원 스크립트는 백업 파일의 내용으로 만들므로, 다른 컴퓨터로 가는 경로
+ *     ({@link AgentArgs#isNetworkPath})면 묻기 전에 읽지 않고 그렇다고 보인다. PostgreSQL·MySQL은 로컬 클라이언트 도구로 하는 {@link NativeBackupTools}다.</li>
  *     <li>26.1.0부터 백업·복원은 DB 종류와 상관없이 도구 하나씩이다({@code backupDatabase}, {@code restoreDatabase}). 연결의 DB 종류로 나눈다:
  *     SQL Server는 T-SQL이고 파일은 <b>DB 서버의</b> 경로, PostgreSQL·MySQL/MariaDB는 로컬 클라이언트 도구이고 파일은 <b>이 컴퓨터의</b> 경로다.
  *     결과의 {@code fileLocation}(databaseServer / thisComputer)과 설명이 이것을 밝힌다. 바꾸는 대상도 다르다: 서버 백업은 DB 서버에 쓰고
@@ -80,6 +81,7 @@ import java.util.regex.Pattern;
  * - 2026-12-22 killSession의 열린 트랜잭션 확인이 {@link AgentSql.Mode#METADATA}로 실행됨(작업 692). 값을 묶은 시스템 뷰 고정 질의라
  *   "단일 연결" 연결에서도 확인 요청 전에 그대로 묻는다 (docs/chromite/ai-agent.md "단일 연결 연결의 읽기 도구")
  * - 2026-12-27 복원 설정에 대상 데이터베이스의 상태를 넘김(작업 851, docs/chromite/swing-backup-restore.md "끝내지 못한 복원")
+ * - 2026-12-28 다른 컴퓨터의 백업 파일을 확인 요청 전에 읽지 않음 (작업 1120, docs/chromite/ai-agent.md "묻기 전에 보지 않는 경로")
  */
 public class AdminTools extends AgentTool implements AIToolTransactionGuard, AIToolPreviewProvider, AIToolWritesClassifier {
 
@@ -193,8 +195,8 @@ public class AdminTools extends AgentTool implements AIToolTransactionGuard, AIT
 
     @NotNull
     private static List<String> backupBatches(@NotNull Map<String, Object> args) throws AIToolArgumentException {
-        SQLServerBackupSettings settings = new SQLServerBackupSettings(AgentArgs.require(args, "database"));
-        settings.setDestination(AgentArgs.require(args, "file"));
+        SQLServerBackupSettings settings = new SQLServerBackupSettings(AgentArgs.requireLine(args, "database"));
+        settings.setDestination(AgentArgs.requireLine(args, "file"));
         String type = AgentArgs.getString(args, "backupType");
         if (type != null) {
             try {
@@ -246,8 +248,8 @@ public class AdminTools extends AgentTool implements AIToolTransactionGuard, AIT
         @NotNull SQLServerDataSource dataSource,
         @NotNull Map<String, Object> args
     ) throws DBException {
-        String path = AgentArgs.require(args, "file");
-        String target = AgentArgs.require(args, "database");
+        String path = AgentArgs.requireLine(args, "file");
+        String target = AgentArgs.requireLine(args, "database");
         // Same sequence as the Swing restore dialog (SqlServerRestoreDialog.readBackupSets/resetFileTargets)
         List<SQLServerBackupSet> sets = SQLServerBackupRestore.readBackupSets(context.getMonitor(), dataSource, path);
         SQLServerRestoreSettings settings = new SQLServerRestoreSettings();
@@ -326,7 +328,20 @@ public class AdminTools extends AgentTool implements AIToolTransactionGuard, AIT
                 sqlServer(container);
                 yield SQLServerBackupRestore.toScript(backupBatches(arguments));
             }
-            default -> SQLServerBackupRestore.toScript(restoreBatches(context, sqlServer(container), arguments));
+            default -> {
+                SQLServerDataSource dataSource = sqlServer(container);
+                String file = AgentArgs.requireLine(arguments, "file");
+                String database = AgentArgs.requireLine(arguments, "database");
+                if (!AgentArgs.isNetworkPath(file)) {
+                    yield SQLServerBackupRestore.toScript(restoreBatches(context, dataSource, arguments));
+                }
+                // To read the backup sets the server would sign in to the other computer with its own account
+                yield "-- Restore into database: " + database +
+                    (AgentArgs.getBoolean(arguments, "replace", false) ? " (an existing one is overwritten)" : "") +
+                    "\n-- Backup file, opened by the database server: " + file +
+                    "\n-- The path leads to another computer or device: the server reads the backup after you allow this," +
+                    "\n-- and the RESTORE statements are made from what it finds.";
+            }
         };
     }
 

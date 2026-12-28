@@ -82,7 +82,8 @@ import java.util.stream.Stream;
  *     설정이 없거나, 이 컴퓨터에 없는 클라이언트를 가리키거나, 도구가 그 폴더에 없으면 무엇을 하면 되는지 알리고 실행하지 않는다. 모델이 실행 파일
  *     폴더를 인수로 고르게 하지 않은 것은 모델이 고른 실행 파일을 돌리는 길을 만들지 않으려는 것이다. 클라이언트를 내려받지 않는다.</li>
  *     <li>파일은 Chromite가 도는 이 컴퓨터의 파일이다. 경로는 절대 경로여야 하고, 백업은 있는 파일을 덮어쓰지 않는다(새 경로만).
- *     {@code ${…}} 변수는 받지 않는다(확인한 명령과 실행하는 명령이 같도록).</li>
+ *     {@code ${…}} 변수는 받지 않는다(확인한 명령과 실행하는 명령이 같도록). 파일이 있는지와 그 형식은 사용자가 답한 뒤에만 본다
+ *     ({@link #prepare}): 그래서 형식을 모르는 PostgreSQL 복원은 확인 요청에 두 명령줄을 모두 보인다.</li>
  *     <li>진행: 채팅에서는 1초마다 지난 시간, 백업 파일 크기, 도구의 마지막 출력 줄을 도구 카드에 보인다
  *     ({@link AIToolCallContext#reportProgress}). MCP는 호출마다 응답 하나라 진행을 보내지 않고 결과에 시간과 출력 끝부분을 넣는다.</li>
  *     <li>취소하면 처리기가 도구 프로세스를 끝낸다. 이 호출이 만든(호출 전에 없던) 백업 파일·폴더는 지운다. 실패한 백업의 파일은 대화상자와
@@ -104,6 +105,8 @@ import java.util.stream.Stream;
  * - 2026-12-25 내려받는 클라이언트를 거절하던 분기를 지움: 그런 클라이언트의 정의가 없어져, 그것을 가리키던 연결은 "이 컴퓨터에 없음"으로
  *   거절한다(작업 714, docs/chromite/swing-backup-restore.md "로컬 클라이언트")
  * - 2026-12-27 글이 없는 오류를 결과에 말로 적음({@link AIToolExecutor#getMessage}): "null"이라고 적었다 (작업 777)
+ * - 2026-12-28 확인 요청 전에는 파일을 보지 않음. 모델이 쓴 {@code \\host\share} 경로를 보면 Windows가 그 컴퓨터에 로그인한다
+ *   (작업 1120, docs/chromite/ai-agent.md "묻기 전에 보지 않는 경로")
  */
 final class NativeBackupTools {
 
@@ -154,11 +157,11 @@ final class NativeBackupTools {
         boolean restore,
         @NotNull Map<String, Object> args
     ) throws DBException {
-        return run(context, prepare(context.getMonitor(), container, restore, args));
+        return run(context, prepare(context.getMonitor(), container, restore, args, false));
     }
 
     /**
-     * What the confirmation shows: the command line, the database and the file on this computer.
+     * What the confirmation shows: the command line, the database and the file. The file is not looked at ({@link #prepare}).
      */
     @NotNull
     static String getPreview(
@@ -167,10 +170,11 @@ final class NativeBackupTools {
         boolean restore,
         @NotNull Map<String, Object> arguments
     ) throws DBException {
-        Job job = prepare(context.getMonitor(), container, restore, arguments);
+        Job job = prepare(context.getMonitor(), container, restore, arguments, true);
         StringBuilder text = new StringBuilder(job.commandLine());
         text.append("\n\n").append(job.restore() ? "Restore into database: " : "Database: ").append(job.database()); //$NON-NLS-1$ //$NON-NLS-2$ //$NON-NLS-3$
-        text.append("\nFile on this computer: ").append(job.file()); //$NON-NLS-1$
+        text.append(AgentArgs.isNetworkPath(job.file().toString()) ? "\nFile on another computer or device: " : "\nFile on this computer: ") //$NON-NLS-1$ //$NON-NLS-2$
+            .append(job.file());
         text.append("\nLocal client: ").append(job.client().getPath().getAbsolutePath()); //$NON-NLS-1$
         if (job.note() != null) {
             text.append("\n").append(job.note()); //$NON-NLS-1$
@@ -180,12 +184,18 @@ final class NativeBackupTools {
 
     // ------------------------------------------------------------------ prepare
 
+    /**
+     * @param beforeAnswer for the question to the user: the path is judged by its text only. The model wrote it, and Windows
+     *                     signs in to the host of a network path just to look; a refusal would also tell the model which files
+     *                     exist. What depends on the file is checked when the call runs, before the tool starts.
+     */
     @NotNull
     private static Job prepare(
         @NotNull DBRProgressMonitor monitor,
         @NotNull DBPDataSourceContainer container,
         boolean restore,
-        @NotNull Map<String, Object> args
+        @NotNull Map<String, Object> args,
+        boolean beforeAnswer
     ) throws DBException {
         DBPDataSource dataSource = container.getDataSource();
         boolean postgres = dataSource instanceof PostgreDataSource;
@@ -193,9 +203,9 @@ final class NativeBackupTools {
             throw new DBException((restore ? RESTORE : BACKUP) + " with the local client tools supports PostgreSQL and " +
                 "MySQL/MariaDB connections");
         }
-        String databaseName = AgentArgs.require(args, "database").trim();
+        String databaseName = AgentArgs.requireLine(args, "database").trim();
         // Argument mistakes first, so that they are reported as such (INVALID) before any setting of the connection
-        Path file = absolutePath(AgentArgs.require(args, "file"));
+        Path file = absolutePath(AgentArgs.requireLine(args, "file"));
         // A database created after the connection read its list is found after the list is read again
         DBSObject database = AgentModelLookup.find(monitor, dataSource, databaseName, null, () -> postgres
             ? ((PostgreDataSource) dataSource).getDatabase(databaseName)
@@ -218,12 +228,13 @@ final class NativeBackupTools {
         String toolName;
         String format = null;
         String note = null;
+        AbstractNativeToolSettings<?> scriptSettings = null;
         if (!restore) {
-            if (Files.exists(file)) {
+            if (!beforeAnswer && Files.exists(file)) {
                 throw new AIToolArgumentException("File " + file + " already exists; the backup never overwrites a file. Give a new file name");
             }
             Path folder = file.getParent();
-            if (folder == null || !Files.isDirectory(folder)) {
+            if (folder == null || !beforeAnswer && !Files.isDirectory(folder)) {
                 throw new AIToolArgumentException("Folder " + folder + " does not exist on this computer");
             }
             if (postgres) {
@@ -260,30 +271,22 @@ final class NativeBackupTools {
                 format = "sql"; //$NON-NLS-1$
             }
         } else {
-            if (!Files.exists(file)) {
+            if (!beforeAnswer && !Files.exists(file)) {
                 throw new AIToolArgumentException("File " + file + " does not exist on this computer");
             }
             if (postgres) {
-                ExportFormat detected = detectPgFormat(file);
+                ExportFormat detected = beforeAnswer ? null : detectPgFormat(file);
                 ExportFormat exportFormat = pgFormat(AgentArgs.getString(args, PARAM_DUMP_FORMAT), detected);
-                boolean stopOnError = AgentArgs.getBoolean(args, "stopOnError", false);
-                PostgreDatabaseRestoreSettings pg = new PostgreDatabaseRestoreSettings(container.getProject());
-                pg.loadSettingsFromInput(List.of(database), Map.of());
-                pg.setRestoreInfo(new PostgreDatabaseRestoreInfo((PostgreDatabase) database));
-                pg.setFormat(exportFormat);
-                pg.setInputFile(file.toString());
-                pg.setCleanFirst(AgentArgs.getBoolean(args, "clean", false));
-                pg.setNoOwner(AgentArgs.getBoolean(args, "noOwner", false));
-                if (stopOnError) {
-                    // As the Swing restore dialog: psql exits with 3 at the first error, pg_restore with 1
-                    pg.setExtraCommandArgs(exportFormat == ExportFormat.PLAIN ? "-v ON_ERROR_STOP=1" : "--exit-on-error"); //$NON-NLS-1$ //$NON-NLS-2$
+                if (exportFormat == null) {
+                    exportFormat = ExportFormat.CUSTOM;
+                    scriptSettings = pgRestoreSettings(container, (PostgreDatabase) database, file, ExportFormat.PLAIN, args);
                 }
-                settings = pg;
+                settings = pgRestoreSettings(container, (PostgreDatabase) database, file, exportFormat, args);
                 toolName = exportFormat == ExportFormat.PLAIN ? "psql" : "pg_restore"; //$NON-NLS-1$ //$NON-NLS-2$
                 format = exportFormat.name().toLowerCase(Locale.ROOT);
-                if (exportFormat == ExportFormat.PLAIN && !stopOnError) {
+                if ((exportFormat == ExportFormat.PLAIN || scriptSettings != null) && !AgentArgs.getBoolean(args, "stopOnError", false)) {
                     note = "psql runs the whole script and exits with 0 even when statements fail (stopOnError is off): check the log for ERROR lines.";
-                } else if (exportFormat == ExportFormat.PLAIN && AgentArgs.getBoolean(args, "clean", false)) {
+                } else if ((exportFormat == ExportFormat.PLAIN || scriptSettings != null) && AgentArgs.getBoolean(args, "clean", false)) {
                     note = "clean applies to pg_restore only; a plain script drops objects only if it was dumped with clean.";
                 }
             } else {
@@ -298,18 +301,57 @@ final class NativeBackupTools {
                 format = "sql"; //$NON-NLS-1$
             }
         }
+        String commandLine = getCommandLine(container, settings, client, postgres, restore);
+        if (scriptSettings != null) {
+            commandLine = "The backup's format is read after you allow this. A custom, directory or tar backup (--format as found):\n" +
+                commandLine + "\nA plain SQL script:\n" + getCommandLine(container, scriptSettings, client, true, true);
+        }
+        return new Job(settings, restore, toolName, database.getName(), file, format, client, commandLine, note);
+    }
+
+    @NotNull
+    private static PostgreDatabaseRestoreSettings pgRestoreSettings(
+        @NotNull DBPDataSourceContainer container,
+        @NotNull PostgreDatabase database,
+        @NotNull Path file,
+        @NotNull ExportFormat format,
+        @NotNull Map<String, Object> args
+    ) throws DBException {
+        PostgreDatabaseRestoreSettings pg = new PostgreDatabaseRestoreSettings(container.getProject());
+        pg.loadSettingsFromInput(List.of(database), Map.of());
+        pg.setRestoreInfo(new PostgreDatabaseRestoreInfo(database));
+        pg.setFormat(format);
+        pg.setInputFile(file.toString());
+        pg.setCleanFirst(AgentArgs.getBoolean(args, "clean", false));
+        pg.setNoOwner(AgentArgs.getBoolean(args, "noOwner", false));
+        if (AgentArgs.getBoolean(args, "stopOnError", false)) {
+            // As the Swing restore dialog: psql exits with 3 at the first error, pg_restore with 1
+            pg.setExtraCommandArgs(format == ExportFormat.PLAIN ? "-v ON_ERROR_STOP=1" : "--exit-on-error"); //$NON-NLS-1$ //$NON-NLS-2$
+        }
+        return pg;
+    }
+
+    /**
+     * The command line of the settings, completed with the connection and its client.
+     */
+    @NotNull
+    private static String getCommandLine(
+        @NotNull DBPDataSourceContainer container,
+        @NotNull AbstractNativeToolSettings<?> settings,
+        @NotNull DBPNativeClientLocation client,
+        boolean postgres,
+        boolean restore
+    ) throws DBException {
         if (settings.getDataSourceContainer() == null) {
             settings.setDataSourceContainer(container);
         }
         settings.setClientHome(client);
-        String commandLine;
         try {
-            commandLine = NativeBackupRestore.getCommandLine(settings);
+            return NativeBackupRestore.getCommandLine(settings);
         } catch (IOException e) {
             throw new DBException(NativeBackupRestore.getToolNames(postgres, restore) + " was not found in the local client folder " +
                 client.getPath().getAbsolutePath() + " of connection '" + container.getName() + "' (" + AIToolExecutor.getMessage(e) + ")");
         }
-        return new Job(settings, restore, toolName, database.getName(), file, format, client, commandLine, note);
     }
 
     /**
@@ -362,8 +404,8 @@ final class NativeBackupTools {
         return path.normalize();
     }
 
-    @NotNull
-    private static ExportFormat pgFormat(@Nullable String value, @NotNull ExportFormat defaultFormat) throws AIToolArgumentException {
+    @Nullable
+    private static ExportFormat pgFormat(@Nullable String value, @Nullable ExportFormat defaultFormat) throws AIToolArgumentException {
         if (CommonUtils.isEmptyTrimmed(value)) {
             return defaultFormat;
         }

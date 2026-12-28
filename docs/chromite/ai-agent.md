@@ -2687,7 +2687,8 @@ DANGEROUS 5)다. SQL Server의 `backupDatabase`·`restoreDatabase`(서버가 서
   결과의 `command`는 실제로 실행할 명령줄이고, 처리기 로그의 명령줄도 암호 인수를 가린다.
 - **파일**: 절대 경로만 받는다. 백업은 있는 경로를 거부하고(덮어쓰지 않음, MySQL 처리기도 같은 규칙) 그 폴더가 있어야 한다. `${…}` 변수는 받지 않는다(확인한
   명령과 실행하는 명령이 같도록). 복원의 PostgreSQL 형식은 파일에서 알아낸다: `toc.dat`가 있는 폴더 = directory, 머리 `PGDMP` = custom, 257바이트의
-  `ustar` = tar, 그 밖 = plain(psql). `format` 인수로 바꿀 수 있다.
+  `ustar` = tar, 그 밖 = plain(psql). `dumpFormat` 인수로 바꿀 수 있다. 파일은 사용자가 허락한 뒤에만 보므로, 인수가 없으면 확인 요청에 두 도구의 명령줄을 모두 보인다
+  (아래 "묻기 전에 보지 않는 경로").
 - **진행**: 채팅에서는 도구가 1초마다 `AIToolCallContext.reportProgress`로 지난 시간, 백업 파일 크기(directory 형식은 폴더 합계), 도구 출력의 마지막 줄을
   알리고 도구 카드가 "실행 중: 12.3 MB 씀, 0:07 지남 - pg_dump: …"처럼 보인다(숫자가 앞: 좁은 도구 창은 줄 끝을 자르고, 도구 이름은 카드 제목에 있다)(`AIAgentChat.Entry.getProgress`, 저장하지 않음, `Listener.toolProgress`).
   모니터의 `subTask`를 쓰지 않은 것은 JDBC·처리기도 `subTask`를 불러 도구가 고르지 않은 글까지 카드에 나오기 때문이다. MCP는 호출마다 JSON 응답 하나라
@@ -4545,7 +4546,32 @@ Oracle 진단 결과의 대문자 열 이름(소문자로 맞춤), PostgreSQL에
   `startAgentJob`·`stopAgentJob`의 작업 상태(이미 실행 중, 단계 없음, SQL Server Agent가 멈춤)도 질문 뒤에 거절한다.
 - 함께 고침: `validateSql`이 서버에서 확인하지 않은 까닭에 낱말만 적고 둘째 문장을 적지 않아, 뒤에 `DELETE`나 `CREATE`가 온 글에는 맞지 않았다. 이제 `a second statement or a word (COMMIT, …)`라고 한다.
 
+## 묻기 전에 보지 않는 경로 (작업 1120, 2026-12-28)
+
+`backupDatabase`와 `restoreDatabase`는 확인을 묻기 전에 모델이 쓴 경로를 열어 보았다. 26.1.0부터 26.4.3까지 그렇다.
+
+- 왜 문제인가: Windows는 `\\host\share\x.sql` 같은 경로를 보기만 해도 그 컴퓨터에 사용자의 계정으로 로그인한다. 모델의 문맥에 끼어든 글이 사용자에게 묻지 않고 이것을 일으킬 수 있었다.
+  거절하는 글은 그 파일이 있는지도 모델에 알려 주었다.
+- 원인: 확인 요청에 실제로 실행할 명령을 보이려고 미리 보기(`getPreview`)가 실행 준비를 그대로 했다. 그 준비가 파일을 보았다.
+
+| DB | 26.4.3까지 묻기 전에 | 조건 | 지금 묻기 전에 |
+| --- | --- | --- | --- |
+| PostgreSQL, MySQL, MariaDB `backupDatabase` | 파일과 폴더가 있는지 봄 | 연결됨, 데이터베이스가 있음, 연결에 로컬 클라이언트가 설정됨 | 경로의 글만 봄 |
+| 같은 DB `restoreDatabase` | 파일이 있는지 봄. PostgreSQL은 앞 512바이트도 읽음 | 위와 같음 | 경로의 글만 봄 |
+| SQL Server `restoreDatabase` | DB 서버가 백업 파일을 읽음(서버의 계정) | 연결됨 | 서버의 로컬 경로만 전처럼 읽음 |
+| SQL Server `backupDatabase` | 보지 않음 | | 같음 |
+
+- 파일이 있는지, 폴더가 있는지, 백업의 형식은 사용자가 허락한 뒤에 보고, 그때 거절하면 DB에는 아무것도 하지 않은 상태다.
+- PostgreSQL 복원은 형식에 따라 `pg_restore`나 `psql`을 쓴다. `dumpFormat`이 없으면 확인 요청에 두 명령을 모두 보이고 형식은 허락한 뒤에 읽는다고 적는다.
+- 다른 컴퓨터나 장치로 가는 경로(`AgentArgs.isNetworkPath`)는 글로 판단한다: `\\`나 `//`로 시작(`\\?\`, `\\.\` 포함), `\??\`, URL. 확인 요청에 `File on another computer or device:`와 전체 경로를 보인다.
+  SQL Server 복원은 이런 경로면 서버에 묻지 않고, RESTORE 문장은 허락한 뒤에 만든다고 적는다.
+- 확인 요청에서 사용자가 읽는 줄을 모델이 쓸 수 없게, `file`이나 `database`에 줄 바꿈이나 제어 문자(글의 방향을 바꾸는 문자 포함)가 있으면 네 DB 모두 묻기 전에 거절한다(`AgentArgs.requireLine`).
+- 남은 것: 네트워크 드라이브로 연결한 문자(`Z:\`)는 글로 알 수 없다. 이 컴퓨터의 도구는 어떤 경로도 먼저 보지 않으므로 상관없고, SQL Server는 서버에 연결한 드라이브면 전처럼 먼저 읽는다.
+- 확인한 다른 곳: 확인 대화상자, 감사 기록, 정책과 쓰기 시간 검사, MCP 서버는 인자를 글로만 다룬다. `exportData`와 `importCsv`는 작업 1110에서 맞췄다. `runLibraryQuery`는 정해진 폴더의 파일 목록에서 고른다.
+
 ## 변경 이력
+- 2026-12-28 작업 1120(`chromite/task-1120-path-after-answer`): `backupDatabase`와 `restoreDatabase`가 확인을 묻기 전에 모델이 쓴 경로를 열어 보지 않음(위 "묻기 전에 보지 않는 경로").
+  회귀 테스트는 실행하지 않았다. 영향받을 수 있는 기능: 두 도구의 확인 요청과 실행(PostgreSQL, MySQL, MariaDB, SQL Server).
 - 2026-12-28 작업 1110(`chromite/task-1110-refuse-before-asking`): `exportData`, `importCsv`, `insertRows`, `updateRows`, `deleteRows`가 틀린 인자를 묻기 전에 거절함(위 "묻기 전에 거절하는 인자").
   회귀 테스트는 실행하지 않았다. 영향받을 수 있는 기능: 위 다섯 도구의 확인 질문.
 - 2026-12-28 작업 1114(`chromite/task-1114-validate-runs-nothing`): `validateSql`이 PostgreSQL에서 둘째 문장부터 실행하고 커밋하던 것을 고침(위 "validateSql이 실행하던 문장").
