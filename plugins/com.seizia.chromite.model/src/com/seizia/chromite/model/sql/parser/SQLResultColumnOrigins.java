@@ -1,0 +1,419 @@
+/*
+ * Chromite - Database Workbench
+ * Copyright (C) 2026 Chromite contributors
+ *
+ * Licensed under the Apache License, Version 2.0 (the "License");
+ * you may not use this file except in compliance with the License.
+ * You may obtain a copy of the License at
+ *
+ *     http://www.apache.org/licenses/LICENSE-2.0
+ *
+ * Unless required by applicable law or agreed to in writing, software
+ * distributed under the License is distributed on an "AS IS" BASIS,
+ * WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
+ * See the License for the specific language governing permissions and
+ * limitations under the License.
+ */
+package com.seizia.chromite.model.sql.parser;
+
+import net.sf.jsqlparser.expression.Alias;
+import net.sf.jsqlparser.expression.Expression;
+import net.sf.jsqlparser.schema.Column;
+import net.sf.jsqlparser.schema.Table;
+import net.sf.jsqlparser.statement.select.*;
+import org.jkiss.code.NotNull;
+import org.jkiss.code.Nullable;
+import com.seizia.chromite.model.DBPDataSource;
+import com.seizia.chromite.model.impl.DBObjectNameCaseTransformer;
+import com.seizia.chromite.model.sql.SQLDialect;
+import com.seizia.chromite.model.sql.SQLQuery;
+import org.jkiss.utils.CommonUtils;
+
+import java.util.ArrayList;
+import java.util.List;
+import java.util.Locale;
+import java.util.Set;
+
+/**
+ * Reads from the text of a query which column of which table in its FROM each result column is, as far as the text
+ * proves it.
+ *
+ * 설계: 결과 그리드의 편집은 여기서 증명한 열에만 쓴다. 드라이버가 알려 주는 테이블 이름은 증명이 되지 못한다: SQLite, MySQL, PostgreSQL은 하위
+ * 쿼리·CTE를 지난 열에도 실제 테이블의 이름을 주면서 열 이름은 별칭을 주므로, 이름만 맞으면 다른 열이나 다른 행에 쓴다. 그래서 아는 형태만
+ * 증명하고 나머지는 모두 증명 실패다(읽기 전용).
+ * <ul>
+ *     <li>선택 목록의 항목은 테이블의 열이거나 {@code *}여야 한다. 앞에 붙은 이름이 FROM의 테이블(또는 그 별칭)이면 그 테이블의 열이다.
+ *     하위 쿼리, WITH의 이름, 테이블 함수, PIVOT, 열 이름을 새로 붙인 별칭({@code t AS x(a, b)})의 열은 증명하지 않는다.</li>
+ *     <li>{@code SELECT * FROM (쿼리) x}만은 안쪽 쿼리로 본다: 결과 열이 안쪽 쿼리의 열 그대로다. 필터와 정렬이 이 모양으로 감싼다.</li>
+ *     <li>조인에서 테이블 이름 없이 쓴 열은 그 이름을 가진 것이 FROM에 하나뿐이어야 한다. 그래서 하위 쿼리와 CTE가 주는 열의 이름도
+ *     읽는다({@link Source#columnNames}). 같은 이름이 둘이면 잰 서버 여섯은 모두 거절하지만, 재지 않은 서버가 말없이 한쪽을 고를 수 있어 거절에 기대지 않는다.</li>
+ *     <li>{@code *}가 몇 열이 되는지는 글로 알 수 없으므로 그 뒤의 항목은 끝에서부터 센다. 센 자리가 맞는지는 결과 열의 이름으로 다시 확인한다.</li>
+ * </ul>
+ * 이름은 쓴 그대로 두고, 서버처럼 읽은 이름({@link #getServerName})으로 견준다.
+ *
+ * 변경 이력:
+ * - 2026-12-28 최초 작성 (작업 1021, docs/chromite/swing-grid-editing.md "결과 열이 어느 테이블의 열인지")
+ */
+public final class SQLResultColumnOrigins {
+
+    /** The source is not known from the text: a column without a table name, or {@code *}, of a join */
+    public static final int UNKNOWN_SOURCE = -1;
+
+    /** Catalog, schema and table */
+    private static final int MAX_TABLE_NAME_PARTS = 3;
+
+    /** Clauses after a table name that the parser reads as an alias with column names: {@code t PARTITION (p0)} */
+    private static final Set<String> CLAUSES_READ_AS_ALIAS = Set.of("PARTITION", "SUBPARTITION", "OPTION");
+
+    /** Hints without WITH that the parser reads as the column names of an alias: {@code t AS x (NOLOCK)} (SQL Server) */
+    private static final Set<String> HINTS_READ_AS_COLUMNS = Set.of(
+        "NOLOCK", "READUNCOMMITTED", "READCOMMITTED", "REPEATABLEREAD", "SERIALIZABLE", "HOLDLOCK", "READPAST", "NOWAIT",
+        "ROWLOCK", "PAGLOCK", "TABLOCK", "TABLOCKX", "UPDLOCK", "XLOCK");
+
+    /**
+     * Words that the server reads as a value when they have no quotes, also in a table with a column of that name
+     * ({@code SELECT user FROM t}).
+     */
+    private static final Set<String> VALUE_WORDS = Set.of(
+        "USER", "CURRENT_USER", "SESSION_USER", "SYSTEM_USER", "CURRENT_DATE", "CURRENT_TIME", "CURRENT_TIMESTAMP", "SYSDATE", "SYSTIMESTAMP");
+
+    /**
+     * One source of the FROM.
+     *
+     * @param tableName   the name as written, the table first, then its schema and its catalog, or null when the source is no table
+     * @param alias       the alias as written
+     * @param columnNames names without quotes that a subquery or a query of the WITH gives, or null when they are not known
+     */
+    public record Source(@Nullable List<String> tableName, @Nullable String alias, @Nullable List<String> columnNames) {
+
+        /**
+         * @param part 0 for the table, 1 for the schema, 2 for the catalog
+         */
+        @Nullable
+        public String getNamePart(int part) {
+            return tableName == null || part >= tableName.size() || CommonUtils.isEmpty(tableName.get(part)) ? null : tableName.get(part);
+        }
+    }
+
+    /**
+     * The table column that a result column is.
+     *
+     * @param source      position in {@link #getSources}, or {@link #UNKNOWN_SOURCE}
+     * @param column      the name of the column as the server reads it, or null for a column of {@code *}: its name is that
+     *                    of the result column
+     * @param isValueWord whether the server may have read the name as a value
+     * @param isHidden    whether the name can mean something else than a column of one source of the join: an alias of
+     *                    the select list, or the common column of a NATURAL JOIN or USING
+     */
+    public record Origin(int source, @Nullable String column, boolean isValueWord, boolean isHidden) {
+    }
+
+    /**
+     * An item of the select list.
+     *
+     * @param qualifier the names before the column or {@code *}, the table first
+     * @param column    the column as written, or null for {@code *}
+     * @param alias     the alias as written
+     */
+    private record Item(@NotNull List<String> qualifier, @Nullable String column, @Nullable String alias) {
+    }
+
+    private final DBPDataSource dataSource;
+    private final List<Source> sources;
+    // null for an expression
+    private final List<Item> items;
+    private final boolean grouped;
+    private final boolean hasCommonColumns;
+
+    private SQLResultColumnOrigins(
+        @NotNull DBPDataSource dataSource,
+        @NotNull List<Source> sources,
+        @NotNull List<Item> items,
+        boolean grouped,
+        boolean hasCommonColumns
+    ) {
+        this.dataSource = dataSource;
+        this.sources = sources;
+        this.items = items;
+        this.grouped = grouped;
+        this.hasCommonColumns = hasCommonColumns;
+    }
+
+    /**
+     * The origins that the text of the query proves, or null when it proves none.
+     */
+    @Nullable
+    public static SQLResultColumnOrigins read(@NotNull DBPDataSource dataSource, @NotNull SQLQuery query) {
+        List<WithItem<?>> withItems = new ArrayList<>();
+        boolean grouped = false;
+        Select select = query.getStatement() instanceof Select statement ? statement : null;
+        while (select != null) {
+            withItems.addAll(CommonUtils.safeList(select.getWithItemsList()));
+            if (select instanceof ParenthesedSelect parentheses) {
+                select = parentheses.getSelect();
+                continue;
+            }
+            if (!(select instanceof PlainSelect plain) || plain.getFromItem() == null || !CommonUtils.isEmpty(plain.getLateralViews())
+                || !CommonUtils.isEmpty(plain.getIntoTables())) {
+                // SELECT INTO gives no rows: they are from a later statement of the batch
+                return null;
+            }
+            grouped |= plain.getGroupBy() != null;
+            if (isWrapper(plain)) {
+                select = (Select) plain.getFromItem();
+                continue;
+            }
+            List<Source> sources = new ArrayList<>();
+            sources.add(readSource(dataSource, plain.getFromItem(), withItems));
+            boolean hasCommonColumns = false;
+            for (Join join : CommonUtils.safeList(plain.getJoins())) {
+                sources.add(readSource(dataSource, join.getRightItem(), withItems));
+                hasCommonColumns |= join.isNatural() || !CommonUtils.isEmpty(join.getUsingColumns());
+            }
+            return new SQLResultColumnOrigins(dataSource, sources, readItems(plain), grouped, hasCommonColumns);
+        }
+        return null;
+    }
+
+    /**
+     * Whether the query only gives all columns of the query in its FROM, in their order.
+     */
+    private static boolean isWrapper(@NotNull PlainSelect select) {
+        if (!(select.getFromItem() instanceof ParenthesedSelect inner) || !CommonUtils.isEmpty(select.getJoins())
+            || inner.getPivot() != null || inner.getUnPivot() != null || hasColumnNames(inner.getAlias())) {
+            return false;
+        }
+        List<SelectItem<?>> items = select.getSelectItems();
+        return items.size() == 1 && items.getFirst().getExpression() instanceof AllColumns all
+            && CommonUtils.isEmpty(all.getReplaceExpressions()) && CommonUtils.isEmpty(all.getExceptColumns());
+    }
+
+    private static boolean hasColumnNames(@Nullable Alias alias) {
+        return alias != null && !CommonUtils.isEmpty(alias.getAliasColumns());
+    }
+
+    @NotNull
+    private static Source readSource(@NotNull DBPDataSource dataSource, @NotNull FromItem item, @NotNull List<WithItem<?>> withItems) {
+        String alias = item.getAlias() == null ? null : item.getAlias().getName();
+        if (!(item instanceof Table table)) {
+            return new Source(null, alias, item instanceof ParenthesedSelect select && select.getPivot() == null && select.getUnPivot() == null
+                && !hasColumnNames(select.getAlias()) ? readColumnNames(dataSource, select) : null);
+        }
+        boolean hasColumnNames = hasColumnNames(item.getAlias());
+        if (hasColumnNames && !item.getAlias().isUseAs() && CLAUSES_READ_AS_ALIAS.contains(CommonUtils.notEmpty(alias).toUpperCase(Locale.ENGLISH))) {
+            alias = null;
+            hasColumnNames = false;
+        }
+        if (hasColumnNames && item.getAlias().getAliasColumns().stream()
+            .allMatch(column -> HINTS_READ_AS_COLUMNS.contains(column.name.toUpperCase(Locale.ENGLISH)))) {
+            // Should they be names after all, the columns they rename keep no name of the table and are not bound
+            hasColumnNames = false;
+        }
+        List<String> name = table.getNameParts();
+        // The name of a query of the WITH hides a table of the same name
+        List<WithItem<?>> named = name.size() > 1 ? List.of()
+            : withItems.stream().filter(withItem -> table.getUnquotedName().equalsIgnoreCase(withItem.getUnquotedAliasName())).toList();
+        boolean isChanged = hasColumnNames || table.getPivot() != null || table.getUnPivot() != null;
+        if (!named.isEmpty() || isChanged || name.size() > MAX_TABLE_NAME_PARTS) {
+            WithItem<?> query = named.size() == 1 && !isChanged && CommonUtils.isEmpty(named.getFirst().getWithItemList()) ? named.getFirst() : null;
+            return new Source(
+                null, alias != null ? alias : table.getName(), query == null ? null : readColumnNames(dataSource, query.getSelect()));
+        }
+        return new Source(name, alias, null);
+    }
+
+    /**
+     * The names of the columns that an inner query gives, or null when one of them can't be read from its select list.
+     */
+    @Nullable
+    private static List<String> readColumnNames(@NotNull DBPDataSource dataSource, @Nullable Select select) {
+        while (select instanceof ParenthesedSelect parentheses) {
+            select = parentheses.getSelect();
+        }
+        if (!(select instanceof PlainSelect plain)) {
+            return null;
+        }
+        List<String> names = new ArrayList<>();
+        for (SelectItem<?> item : plain.getSelectItems()) {
+            if (item.getAlias() != null) {
+                names.add(getPlainName(dataSource, item.getAlias().getName()));
+            } else if (item.getExpression() instanceof Column column && column.getArrayConstructor() == null) {
+                names.add(getPlainName(dataSource, column.getColumnName()));
+            } else {
+                return null;
+            }
+        }
+        return names;
+    }
+
+    @NotNull
+    private static List<Item> readItems(@NotNull PlainSelect select) {
+        List<Item> items = new ArrayList<>();
+        for (SelectItem<?> selectItem : select.getSelectItems()) {
+            Expression expression = selectItem.getExpression();
+            if (expression instanceof AllColumns all && CommonUtils.isEmpty(all.getReplaceExpressions())) {
+                items.add(new Item(getNameParts(all instanceof AllTableColumns ofTable ? ofTable.getTable() : null), null, null));
+            } else if (expression instanceof Column column && column.getArrayConstructor() == null) {
+                items.add(new Item(
+                    getNameParts(column.getTable()),
+                    column.getColumnName(),
+                    selectItem.getAlias() == null ? null : selectItem.getAlias().getName()));
+            } else {
+                items.add(null);
+            }
+        }
+        return items;
+    }
+
+    @NotNull
+    private static List<String> getNameParts(@Nullable Table table) {
+        return table == null ? List.of() : table.getNameParts();
+    }
+
+    @NotNull
+    public List<Source> getSources() {
+        return sources;
+    }
+
+    /**
+     * Whether the query groups its rows.
+     */
+    public boolean isGrouped() {
+        return grouped;
+    }
+
+    /**
+     * The table column that the result column at the position is, or null when the text doesn't prove it.
+     *
+     * @param position    zero based
+     * @param columnCount number of columns of the result
+     * @param name        name of the result column
+     * @param label       label of the result column
+     */
+    @Nullable
+    public Origin getOrigin(int position, int columnCount, @NotNull String name, @NotNull String label) {
+        Item item = getItem(position, columnCount);
+        if (item == null) {
+            return null;
+        }
+        int source = findSource(item.qualifier);
+        if (source == UNKNOWN_SOURCE && !item.qualifier.isEmpty()) {
+            // A field of a structured column, or a name that the text doesn't explain
+            return null;
+        }
+        if (item.column == null) {
+            return new Origin(source, null, false, hasCommonColumns);
+        }
+        String shown = getPlainName(item.alias != null ? item.alias : item.column);
+        if (!shown.equalsIgnoreCase(label) && !shown.equalsIgnoreCase(name)) {
+            // The result has other columns than the select list
+            return null;
+        }
+        // Without an alias the server gives the column's own name, in the case it has
+        String column = item.alias == null && item.column.equalsIgnoreCase(name) ? name : getServerName(item.column);
+        boolean isAlias = items.stream().anyMatch(
+            other -> other != item && other != null && other.alias != null && isSameName(other.alias, item.column, true));
+        return new Origin(
+            source, column, item.qualifier.isEmpty() && VALUE_WORDS.contains(item.column.toUpperCase(Locale.ENGLISH)), hasCommonColumns || isAlias);
+    }
+
+    @Nullable
+    private Item getItem(int position, int columnCount) {
+        int first = -1;
+        int last = -1;
+        for (int i = 0; i < items.size(); i++) {
+            if (items.get(i) != null && items.get(i).column == null) {
+                first = first < 0 ? i : first;
+                last = i;
+            }
+        }
+        if (first < 0) {
+            return items.size() == columnCount ? items.get(position) : null;
+        }
+        int fromEnd = columnCount - position;
+        if (columnCount < items.size()) {
+            return null;
+        } else if (position < first) {
+            return items.get(position);
+        } else if (fromEnd < items.size() - last) {
+            return items.get(items.size() - fromEnd);
+        } else if (first == last) {
+            return items.get(first);
+        }
+        // Between two *: which of them the column is from is not known
+        for (int i = first; i <= last; i++) {
+            if (items.get(i) == null || items.get(i).column != null) {
+                return null;
+            }
+        }
+        return new Item(List.of(), null, null);
+    }
+
+    /**
+     * The source that the names before a column mean, {@link #UNKNOWN_SOURCE} when that is not exactly one.
+     */
+    private int findSource(@NotNull List<String> qualifier) {
+        if (qualifier.isEmpty()) {
+            return sources.size() == 1 ? 0 : UNKNOWN_SOURCE;
+        }
+        int found = findSource(qualifier, false);
+        return found == UNKNOWN_SOURCE ? findSource(qualifier, true) : found;
+    }
+
+    private int findSource(@NotNull List<String> qualifier, boolean ignoreCase) {
+        int found = UNKNOWN_SOURCE;
+        for (int i = 0; i < sources.size(); i++) {
+            if (isNamed(sources.get(i), qualifier, ignoreCase)) {
+                if (found != UNKNOWN_SOURCE) {
+                    return UNKNOWN_SOURCE;
+                }
+                found = i;
+            }
+        }
+        return found;
+    }
+
+    private boolean isNamed(@NotNull Source source, @NotNull List<String> qualifier, boolean ignoreCase) {
+        if (source.alias != null) {
+            return qualifier.size() == 1 && isSameName(source.alias, qualifier.getFirst(), ignoreCase);
+        }
+        for (int i = 0; i < qualifier.size(); i++) {
+            String part = source.getNamePart(i);
+            if (part == null ? i == 0 : !isSameName(part, qualifier.get(i), ignoreCase)) {
+                return false;
+            }
+        }
+        return true;
+    }
+
+    private boolean isSameName(@NotNull String name1, @NotNull String name2, boolean ignoreCase) {
+        return ignoreCase ? getPlainName(name1).equalsIgnoreCase(getPlainName(name2)) : getServerName(name1).equals(getServerName(name2));
+    }
+
+    /**
+     * The name as the server reads it: without quotes, or in the case it gives to names without quotes.
+     */
+    @NotNull
+    public String getServerName(@NotNull String written) {
+        String plain = getPlainName(written);
+        return plain.equals(written) ? CommonUtils.notEmpty(DBObjectNameCaseTransformer.transformName(dataSource, written)) : plain;
+    }
+
+    /**
+     * The name without its quotes.
+     */
+    @NotNull
+    public String getPlainName(@NotNull String written) {
+        return getPlainName(dataSource, written);
+    }
+
+    @NotNull
+    private static String getPlainName(@NotNull DBPDataSource dataSource, @NotNull String written) {
+        SQLDialect dialect = dataSource.getSQLDialect();
+        if (written.length() > 1 && written.charAt(0) == '\'' && written.endsWith("'")) {
+            // SELECT i 'my column'
+            return written.substring(1, written.length() - 1).replace("''", "'");
+        }
+        return dialect.isQuotedIdentifier(written) ? dialect.getUnquotedIdentifier(written) : written;
+    }
+}

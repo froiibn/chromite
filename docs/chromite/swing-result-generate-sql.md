@@ -363,6 +363,23 @@ SELECT와 Copy As SQL IN의 목록도 두 행을 찾았다.
 두 열 키, 키 없는 테이블의 `varchar(max)`에서 문장마다 한 행. CP1252 열의 저장하지 않은 `ж`는 0행. 저장 미리 보기의 글과 저장 결과. Windows 콜레이션, `nvarchar`, PostgreSQL의 글은 전과 같다.
 일반 모델은 Microsoft 드라이버를 붙여 확인했다(jTDS 드라이버는 확인하지 못함).
 
+## 열의 이름 (2026-12-28, 작업 1021)
+
+**증상:** `SELECT id, u AS i FROM t`의 결과로 만든 UPDATE·INSERT·SELECT가 열을 별칭 `i`로 썼다. 실행하면 `u`의 값이 다른 열 `i`에 들어갔다. Copy As SQL INSERT도 같았다.
+
+**규칙:** 문장에는 결과가 이어진 테이블 열만 그 테이블의 이름으로 쓴다(`SQLGeneratorResultSet.selectTableColumns`, `getColumnName`, `ResultSetCopyFormats.insert`).
+- 식, 다른 테이블의 열, 어느 열인지 증명되지 않은 열은 문장에서 뺀다. 결과에 두 번 나온 열은 한 번 쓴다.
+- 결과에 원본 테이블이 없으면 SQL 생성은 전처럼 할 수 없고, Copy As SQL INSERT는 전처럼 `INSERT INTO table (화면의 이름)`이다.
+- 화면의 이름을 쓰는 다른 복사 형식(CSV, JSON, XML, HTML, Markdown)은 그대로다.
+- 열을 테이블에 잇는 규칙은 [swing-grid-editing.md](swing-grid-editing.md) "결과 열이 어느 테이블의 열인지"에 있다.
+
+| `SELECT id, u AS i, i AS u, i+1 AS s FROM t` | 전 | 후 |
+|---|---|---|
+| UPDATE | `SET i=7, u=11, s=12` | `SET u=7, i=11` |
+| INSERT, Copy As SQL INSERT | `(id, i, u, s)` | `(id, u, i)` |
+
+**남은 것:** 결과를 SQL 파일로 내보내기(`DataExporterSQL`)는 드라이버가 준 결과 열의 이름을 쓴다(MySQL·MariaDB는 테이블 열의 이름, 나머지는 별칭). `data.transfer` 번들이라 이 변경에 넣지 않았다.
+
 ## upstream 대비 변경점
 
 - 모델: `SQLDialect.supportsMergeStatement`, `SQLGeneratorMergeFromData`·`SQLGeneratorInsertReplaceFromData`(새), `SQLGeneratorResultSet.isUniqueKeyRequired`·`getTableColumns`,
@@ -470,3 +487,5 @@ SELECT와 Copy As SQL IN의 목록도 두 행을 찾았다.
   영향받을 수 있는 기능: SQL Server, MySQL, MariaDB의 SQL 생성, Copy As SQL, 저장 미리보기, 필터, 리터럴로 넣는 데이터 전송.
 - 2026-12-28 SQLite의 형식 없는 열과 `BLOB` 열의 값을 저장 종류대로 씀. 이진 값이 글자 `'x''0102'''`로, 숫자가 `'7'`로 나왔다(작업 992,
   [sqlite-untyped-columns.md](sqlite-untyped-columns.md) "값의 저장 종류").
+- 2026-12-28 결과로 만든 문장과 Copy As SQL INSERT가 별칭 대신 테이블 열의 이름을 씀(작업 1021, `chromite/task-1021-unproven-columns`, "열의 이름"). 회귀 테스트는 실행하지 않았다.
+  영향받을 수 있는 기능: SQL 생성(결과 행), Copy As SQL INSERT

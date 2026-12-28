@@ -30,6 +30,7 @@ import com.seizia.chromite.model.exec.DBExecUtils;
 import com.seizia.chromite.model.sql.SQLConstants;
 import com.seizia.chromite.model.sql.SQLUtils;
 import com.seizia.chromite.model.struct.DBSEntity;
+import com.seizia.chromite.model.struct.DBSEntityAttribute;
 import com.seizia.chromite.model.struct.DBSTypedObject;
 import com.seizia.chromite.runtime.DBWorkbench;
 
@@ -40,6 +41,7 @@ import java.io.IOException;
 import java.io.StringWriter;
 import java.math.BigDecimal;
 import java.util.Arrays;
+import java.util.HashSet;
 import java.util.LinkedHashSet;
 import java.util.Set;
 import java.util.function.IntFunction;
@@ -62,6 +64,7 @@ import java.util.function.Supplier;
  * INSERT의 테이블은 결과의 단일 원본 테이블, 없으면 {@code table}이고 이름은 DB 방언으로 쓴다. 고른 열 가운데 데이터베이스가 늘 값을 만드는 열
  * ({@link DBExecUtils#isGeneratedAlways}: 생성·계산 열, ALWAYS identity, SQL Server IDENTITY·rowversion, Oracle 가상 열)은 INSERT에 쓰지 않는다.
  * 서버가 그 열의 값을 거절하므로 복사한 글이 실행되지 않았다. 판단은 결과 그리드 편집과 같다.
+ * 열 이름은 결과의 별칭이 아니라 이어진 테이블 열의 이름이고, 그 테이블의 열이 아닌 열(식, 다른 테이블의 열)은 뺀다(SQL 만들기와 같음).
  * 고급 복사 설정은 이 실행 동안 기억한다.
  * <p>
  * 결과 표의 복사(Ctrl+C, 편집 ▸ 복사, Copy)와 머리글 포함 복사도 여기서 만든다({@link #copySelection}, 결과 값을 보이는 다른 표는
@@ -86,6 +89,8 @@ import java.util.function.Supplier;
  *   SQL Server 271로 실패했다 (결함 466, docs/chromite/swing-grid-editing.md "고급 복사와 복사 형식")
  * - 2026-12-27 SQL IN 형식의 값을 SQL 만들기의 키 조건과 같이 방언의 {@code getRowKeyOperand}로 씀. SQL Server의 {@code varchar} 열에서
  *   {@code (N'ss')}를 조건에 붙이면 {@code ß} 행도 맞았다 (작업 856, docs/chromite/swing-result-generate-sql.md "키 조건의 문자 값")
+ * - 2026-12-28 SQL INSERT 형식이 별칭 대신 테이블 열의 이름을 씀. {@code SELECT u AS i}를 복사해 실행하면 {@code u}의 값이 열 {@code i}에
+ *   들어갔다 (작업 1021, docs/chromite/swing-result-generate-sql.md "열의 이름")
  */
 final class ResultSetCopyFormats {
 
@@ -573,7 +578,8 @@ final class ResultSetCopyFormats {
     /**
      * SQL INSERT statements into the result's source table (or {@code table}), names and values in the dialect. A selected
      * column whose value the database always makes ({@link DBExecUtils#isGeneratedAlways}) is left out: the server
-     * refuses any value for it.
+     * refuses any value for it. With a source table, only its columns are written, each once and by its name in the table:
+     * the alias shown for it may be the name of another column.
      */
     @NotNull
     private static String insert(
@@ -583,15 +589,20 @@ final class ResultSetCopyFormats {
         @Nullable DBPDataSource dataSource,
         @NotNull StatementValues values
     ) {
-        int[] columns = Arrays.stream(selectedColumns).filter(column -> !DBExecUtils.isGeneratedAlways(data.bindings()[column])).toArray();
         DBSEntity source = DBExecUtils.detectSingleSourceTable(data.bindings());
+        Set<DBSEntityAttribute> written = new HashSet<>();
+        int[] columns = Arrays.stream(selectedColumns)
+            .filter(column -> !DBExecUtils.isGeneratedAlways(data.bindings()[column]))
+            .filter(column -> source == null || isColumnOf(source, data.bindings()[column].getEntityAttribute())
+                && written.add(data.bindings()[column].getEntityAttribute()))
+            .toArray();
         String tableName = source != null ? DBUtils.getObjectFullName(source, DBPEvaluationContext.DML) : "table"; //$NON-NLS-1$
         StringBuilder names = new StringBuilder();
         for (int i = 0; i < columns.length; i++) {
             if (i > 0) {
                 names.append(", "); //$NON-NLS-1$
             }
-            String name = data.columns()[columns[i]];
+            String name = source != null ? data.bindings()[columns[i]].getAttribute().getName() : data.columns()[columns[i]];
             names.append(dataSource != null ? DBUtils.getQuotedIdentifier(dataSource, name) : name);
         }
         StringBuilder out = new StringBuilder();
@@ -606,6 +617,10 @@ final class ResultSetCopyFormats {
             out.append(");\n"); //$NON-NLS-1$
         }
         return out.toString();
+    }
+
+    private static boolean isColumnOf(@NotNull DBSEntity table, @Nullable DBSEntityAttribute attribute) {
+        return attribute != null && attribute.getParentObject() == table;
     }
 
     @NotNull

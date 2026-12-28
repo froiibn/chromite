@@ -390,6 +390,55 @@ SQLite는 INSERT가 `ON CONFLICT IGNORE`로 무시되어도 그 전에 넣은 �
 - 저장한 행을 키로 다시 읽어 여러 행이 오면 어느 행인지 알 수 없으므로 입력한 값을 그대로 둔다. 조인으로 한 행이 여러 번 나오는 결과도 같다.
 - 드라이버가 인덱스의 조건과 콜레이션을 알려 처음부터 키로 쓰지 않는 방법은 PostgreSQL·SQL Server·SQLite 번들을 바꿔야 해서 하지 않았다.
 
+### 결과 열이 어느 테이블의 열인지 (2026-12-28, 작업 1021)
+
+**증상:** 쿼리 결과의 열이 이름만 같은 다른 열에 이어졌다. 저장하면 화면과 다른 열이나 다른 행이 바뀌고 저장됨으로 끝났다.
+
+| 쿼리(`t`의 키는 `id`) | 한 일 | 전에 보낸 문장 |
+|---|---|---|
+| `SELECT id, i FROM (SELECT u AS id, i FROM t) x` | 행 삭제 | `u`의 값으로 `DELETE … WHERE id=…`: 다른 행을 지움 |
+| `SELECT id, i FROM (SELECT id, u AS i FROM t) x` | `i` 편집 | `UPDATE t SET i=…`: 화면의 열은 `u` |
+| `SELECT u AS id, id AS u, i FROM t` | 행 삭제 | `WHERE u=…`: `u`가 같은 행을 모두 지움 |
+| `SELECT a AS b, b AS a, s FROM c`(키 `a, b`) | `s` 편집 | `WHERE a=1 AND a=1`: 두 행이 바뀜 |
+| `SELECT a.id, b.i FROM t a JOIN t b ON …` | `b.i` 편집 | `a`의 키로 `UPDATE`: 다른 행 |
+
+- 하위 쿼리·CTE·`DISTINCT`·`GROUP BY`를 지난 삭제와 수정은 SQLite, PostgreSQL, MySQL에서, `DISTINCT`·`GROUP BY`·창 함수를 지난 것은 MariaDB에서도 틀렸다.
+  자기 조인은 모든 DB, 한 테이블 쿼리의 바깥 별칭은 SQLite, PostgreSQL, SQL Server, Oracle에서 틀렸다.
+
+**원인은 둘이다.**
+1. `DBExecUtils.bindAttributes`가 드라이버가 준 테이블 이름과 결과 열의 이름만 보고 이었다. 드라이버는 하위 쿼리를 지난 열에도 실제 테이블의 이름을 주지만
+   열 이름은 안쪽 별칭을 준다. 이름이 맞는 것은 증명이 아니다.
+2. 이은 뒤에도 키 열을 화면의 이름으로 찾았다(`DBDRowIdentifier.reloadAttributes` → `DBDAttributeBinding.matches`).
+
+**규칙:**
+- 열의 증명은 실행한 쿼리의 글이 한다(`SQLResultColumnOrigins`). 선택 목록의 항목이 FROM에 있는 테이블의 열이거나 그 테이블의 `*`여야 한다. 별칭이 있으면 테이블 열의 이름은 별칭이 아니라 쓴 이름이다.
+- 드라이버의 테이블 이름은 글이 말하는 테이블을 확인하고(PostgreSQL `search_path`, 같은 이름의 임시 테이블), 조인의 `*`가 어느 테이블의 열인지 고르는 데만 쓴다(`ResultColumnTables`).
+- 하위 쿼리와 CTE의 열은 잇지 않는다. `SELECT * FROM (쿼리) x`만은 안쪽 쿼리로 본다. 결과 표의 필터와 정렬이 이 모양으로 감싼다.
+- 조인에서 테이블 이름 없이 쓴 열은 그 이름을 가진 것이 FROM에 하나뿐이면 그것의 열이다. 테이블과 뷰의 열은 메타데이터에서, 하위 쿼리와 CTE의 열은 그 선택 목록에서 읽는다.
+  이름이 둘에 있거나, 선택 목록의 별칭이거나, 하위 쿼리의 열을 다 알 수 없거나(`*`, 이름 없는 식, UNION), `NATURAL JOIN`·`USING`이 있으면 이 방법으로는 정하지 않는다.
+- 한 테이블이 FROM에 두 번 나오면 열이 많은 쪽(같으면 먼저 쓴 쪽)만 잇는다. 키는 한쪽 행의 것이다.
+- 이은 열만 편집된다. 키의 열은 이은 테이블 열로 찾는다. 키의 열이 하나라도 결과에 없으면 수정도 삭제도 되지 않는다("고유 키 없음").
+- 글을 분석하지 못한 쿼리는 전에도 읽기 전용이었고, 이제 그 이유를 "쿼리를 분석하지 못함"으로 보인다.
+- 테이블의 데이터 탭은 사용자의 쿼리를 지나지 않으므로 전과 같다.
+- 쿼리의 데이터 전송(Export Data)은 서버에 보낸 문장의 글로 같은 규칙을 쓴다. 전처럼 드라이버가 테이블 이름을 주는 열만 잇는다(SQL Server와 Oracle은 주지 않음). 하위 쿼리를 지난 열은 이어지지 않아
+  새 테이블의 형식을 결과의 형식에서 정한다.
+
+**전에는 편집되고 이제 읽기 전용인 쿼리:**
+
+| 모양 | 이유 |
+|---|---|
+| 하위 쿼리나 CTE의 열을 골라 쓴 결과(`SELECT id, i FROM (SELECT … FROM t) x`) | 안쪽 열이 증명되지 않음 |
+| `SELECT * FROM (SELECT u AS id, i FROM t) x`처럼 키가 다른 이름 뒤에 숨은 결과 | 키의 열이 결과에 없음 |
+| 자기 조인의 `SELECT *` | 어느 쪽 열인지 모름 |
+| 하위 쿼리와 `USING`으로 조인하고 테이블 이름 없이 쓴 열 | 두 쪽의 열이 하나로 합쳐짐 |
+| `t.*`와 하위 쿼리를 조인했을 때 하위 쿼리 쪽 열 | 안쪽 열이 증명되지 않음(`t`의 열은 전처럼 편집됨) |
+
+**증명을 하위 쿼리 안으로 넓히지 않은 이유:** 안쪽 글을 읽어 열은 증명해도 행은 증명되지 않는다. `GROUP BY`, `DISTINCT`, 창 함수, 행을 되풀이하는 조인이 안에 있으면 같은 키의 값이 다른 행의 것이다.
+틀린 거절은 불편이고 틀린 열은 데이터 손실이라 거절하는 쪽을 골랐다. PostgreSQL은 드라이버가 실제 열 이름을 주므로(`getBaseColumnName`) 따로 다룬다(작업 1027).
+
+**테이블 이름 없는 열을 서버의 거절에 기대지 않는 이유:** 같은 이름이 테이블과 하위 쿼리에 함께 있으면 SQLite, PostgreSQL, MySQL, MariaDB, SQL Server, Oracle은 `JOIN`, `LEFT JOIN`, 쉼표, CTE, 뷰,
+(있는 곳은) `LATERAL`에서 모두 거절한다. 재지 않은 DB가 말없이 한쪽을 고를 수 있어, 거절됐으리라 여기지 않고 하위 쿼리의 열 이름을 읽어 확인한다.
+
 ### 행을 바꾸지 못한 저장 (2026-12-27, 작업 930)
 
 **문제.** 다른 사람이 지우거나 키를 바꾼 행을 고쳐 저장하면 UPDATE가 0행에 닿는데, 표는 고친 값을 저장된 것으로 보이고 "보류 중인 변경 없음"이라고 했다. 서버에는 그 값이 없었다. 표 뒤의 메시지 탭에만
@@ -1445,3 +1494,7 @@ INSERT가 두 번 들어간다. 같은 글이 롤백이 실패했을 때, 그리
   함께 지우기·되돌리기 스크립트·미리 보기·SQL 생성·Copy As SQL IN, Agent의 `updateRows`·`deleteRows`
 - 2026-12-28 작업 981(`chromite/task-981-cut-fraction`): 정수 열에 넣은 소수를 잘라 저장하지 않고 거절함("정수 열에 넣은 소수"). `WholeNumberColumns`, `DBDResultSetDataUpdater`. 회귀 테스트는 실행하지 않았다.
   영향받을 수 있는 기능: 결과 표의 저장과 미리 보기, 정수 키 열로 찾는 저장
+- 2026-12-28 작업 1021(`chromite/task-1021-unproven-columns`): 결과의 열을 쿼리 글이 증명한 테이블 열에만 잇고, 키를 화면의 이름이 아니라 이은 열로 찾음("결과 열이 어느 테이블의 열인지").
+  `SQLResultColumnOrigins`, `ResultColumnTables`(새로 만듦), `DBExecUtils.bindAttributes`, `DBDAttributeBinding`, `DBDRowIdentifier`. 쓰는 곳이 없던 `SQLSelectItem`과
+  `SQLQuery.getSelectItem*`을 지움. 회귀 테스트는 실행하지 않았다. 영향받을 수 있는 기능: 모든 DB의 쿼리 결과 편집·삭제·행 복제, 되돌리기 스크립트, SQL 생성, Copy As SQL INSERT,
+  결과 표의 필터와 정렬, 참조된 행 열기, 쿼리 결과의 데이터 전송(새 테이블의 열 형식)

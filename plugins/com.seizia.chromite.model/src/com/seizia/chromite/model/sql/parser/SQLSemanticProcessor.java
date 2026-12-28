@@ -742,33 +742,6 @@ public class SQLSemanticProcessor {
         return null;
     }
 
-    @Nullable
-    public static Table findTableByNameOrAlias(@Nullable Select select, @Nullable String tableName) {
-        if (select instanceof PlainSelect plainSelect) {
-            FromItem fromItem = plainSelect.getFromItem();
-            if (fromItem instanceof Table table && equalTables(table, tableName)) {
-                return table;
-            }
-            for (Join join : CommonUtils.safeCollection(plainSelect.getJoins())) {
-                if (join.getRightItem() instanceof Table table && equalTables(table, tableName)) {
-                    return table;
-                }
-            }
-        }
-        return null;
-    }
-
-    public static boolean equalTables(@Nullable Table t1, @Nullable String name) {
-        if (t1 == null || name == null) {
-            return true;
-        }
-        if (t1.getAlias() != null) {
-            return CommonUtils.equalObjects(t1.getAlias().getName(), name);
-        } else {
-            return CommonUtils.equalObjects(t1.getName(), name);
-        }
-    }
-
     public static void addWhereToSelect(@NotNull PlainSelect select, @Nullable String condString) throws DBCException {
         Expression filterWhere = SQLSemanticProcessor.parseCondExpression(condString);
         addWhereToSelect(select, filterWhere);

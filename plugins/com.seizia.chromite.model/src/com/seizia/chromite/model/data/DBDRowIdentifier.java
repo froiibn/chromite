@@ -32,13 +32,16 @@ import org.jkiss.utils.CommonUtils;
 
 import java.util.ArrayList;
 import java.util.Collection;
-import java.util.Collections;
 import java.util.List;
 import java.util.stream.Collectors;
 
 /**
  * Row identifier.
  * Unique identifier of row in certain table.
+ *
+ * 변경 이력:
+ * - 2026-12-28 Chromite: 모든 열을 쓰는 가상 키에는 그 테이블에 이어진 열만 넣음 (작업 1021, docs/chromite/swing-grid-editing.md
+ *   "결과 열이 어느 테이블의 열인지")
  */
 public class DBDRowIdentifier implements DBPObject {
 
@@ -92,7 +95,12 @@ public class DBDRowIdentifier implements DBPObject {
     public void reloadAttributes(@NotNull DBRProgressMonitor monitor, @NotNull DBDAttributeBinding[] bindings) throws DBException {
         this.attributes.clear();
         if (entityIdentifier instanceof DBVEntityConstraint && ((DBVEntityConstraint) entityIdentifier).isUseAllColumns()) {
-            Collections.addAll(this.attributes, bindings);
+            // Only columns of the table can stand in a condition on it
+            for (DBDAttributeBinding binding : bindings) {
+                if (binding.getEntityAttribute() != null && binding.getEntityAttribute().getParentObject() == entity) {
+                    this.attributes.add(binding);
+                }
+            }
         } else if (entityIdentifier instanceof DBSEntityReferrer referrer) {
             Collection<? extends DBSEntityAttributeRef> refs = CommonUtils.safeCollection(referrer.getAttributeReferences(monitor));
             for (DBSEntityAttributeRef cColumn : refs) {

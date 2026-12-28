@@ -19,7 +19,6 @@ package com.seizia.chromite.model.sql.generator.resultset;
 
 import org.jkiss.code.NotNull;
 import org.jkiss.dbeaver.DBException;
-import com.seizia.chromite.model.DBPEvaluationContext;
 import com.seizia.chromite.model.DBUtils;
 import com.seizia.chromite.model.data.DBDAttributeBinding;
 import com.seizia.chromite.model.data.DBDResultSetDataProvider;
@@ -71,7 +70,7 @@ public class SQLGeneratorInsertFromData extends SQLGeneratorResultSet {
                     continue;
                 }
                 if (hasAttr) sql.append(", ");
-                sql.append(DBUtils.getObjectFullName(attr, DBPEvaluationContext.DML));
+                sql.append(getColumnName(attr));
                 hasAttr = true;
             }
             sql.append(")").append(getLineSeparator()).append("VALUES(");
