@@ -25,6 +25,7 @@ import org.eclipse.core.runtime.jobs.JobChangeAdapter;
 import org.jkiss.code.NotNull;
 import org.jkiss.dbeaver.DBException;
 import com.seizia.chromite.Log;
+import com.seizia.chromite.model.exec.DBCStatistics;
 import com.seizia.chromite.model.runtime.DBRProgressMonitor;
 import com.seizia.chromite.model.runtime.DBRRunnableContext;
 import com.seizia.chromite.model.runtime.DBRRunnableWithProgress;
@@ -52,6 +53,11 @@ import java.util.concurrent.ConcurrentHashMap;
 import java.util.concurrent.CountDownLatch;
 import java.util.concurrent.TimeUnit;
 
+/**
+ * 변경 이력:
+ * - 2026-12-28 Chromite: 성공한 전송의 모의 원본이 읽은 행 수를 말함. 작업은 그것으로 "가져온 행: 0"을 적을지 정한다(작업 896)
+ *   (작업 953, docs/chromite/regression-tests.md)
+ */
 class DTTaskHandlerTransferTest {
     private DataTransferSettings settings;
     private DBTTask task;
@@ -187,6 +193,10 @@ class DTTaskHandlerTransferTest {
 
     @Test
     void reportsSuccessfulTransferWithoutError() throws Exception {
+        DBCStatistics statistics = new DBCStatistics();
+        statistics.setRowsFetched(1);
+        Mockito.when(producer.getStatistics()).thenReturn(statistics);
+
         executeTransfer();
 
         Mockito.verify(listener).taskFinished(Mockito.eq(task), Mockito.isNull(), Mockito.isNull(), Mockito.eq(settings));

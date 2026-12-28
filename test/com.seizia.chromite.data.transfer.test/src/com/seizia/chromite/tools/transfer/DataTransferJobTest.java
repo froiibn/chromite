@@ -20,8 +20,13 @@ package com.seizia.chromite.tools.transfer;
 import org.eclipse.core.runtime.IStatus;
 import org.jkiss.dbeaver.DBException;
 import com.seizia.chromite.Log;
+import com.seizia.chromite.model.DBPDataSource;
+import com.seizia.chromite.model.DBPErrorAssistant;
+import com.seizia.chromite.model.exec.DBCException;
+import com.seizia.chromite.model.exec.DBCExecutionContext;
 import com.seizia.chromite.model.runtime.DBRProgressMonitor;
 import com.seizia.chromite.model.runtime.VoidProgressMonitor;
+import com.seizia.chromite.model.sql.SQLState;
 import com.seizia.chromite.model.task.DBTTask;
 import com.seizia.chromite.tools.transfer.registry.DataTransferNodeDescriptor;
 import com.seizia.chromite.tools.transfer.registry.DataTransferProcessorDescriptor;
@@ -35,6 +40,11 @@ import org.mockito.Mockito;
 import java.sql.SQLException;
 import java.util.List;
 
+/**
+ * 변경 이력:
+ * - 2026-12-28 Chromite: 취소한 전송은 드라이버가 취소를 알린 오류일 때만 취소로 끝남(작업 883). 시험의 오류를 드라이버의 취소 오류로
+ *   (작업 953, docs/chromite/regression-tests.md)
+ */
 class DataTransferJobTest {
 
     private DataTransferSettings settings;
@@ -83,7 +93,7 @@ class DataTransferJobTest {
     @Test
     void returnsCanceledStatusWhenDriverThrowsAfterWorkerCancellation() throws Exception {
         prepareDataPipe();
-        DBException error = new DBException("Query canceled", new SQLException("canceling statement due to user request", "57014"));
+        DBException error = createCancelError();
         Mockito.doAnswer(invocation -> {
             job.canceling();
             throw error;
@@ -100,10 +110,11 @@ class DataTransferJobTest {
     @Test
     void returnsCanceledStatusWhenDriverThrowsAfterMonitorCancellation() throws Exception {
         prepareDataPipe();
+        DBException error = createCancelError();
         DBRProgressMonitor monitor = Mockito.mock(DBRProgressMonitor.class);
         Mockito.doAnswer(invocation -> {
             Mockito.when(monitor.isCanceled()).thenReturn(true);
-            throw new DBException("Query canceled");
+            throw error;
         }).when(producer).transferData(
             Mockito.any(), Mockito.eq(consumer), Mockito.any(), Mockito.any(), Mockito.eq(task), Mockito.anyLong());
 
@@ -203,6 +214,20 @@ class DataTransferJobTest {
             ArgumentMatchers.any(), ArgumentMatchers.any(), ArgumentMatchers.any(),
             ArgumentMatchers.any(), ArgumentMatchers.any(), ArgumentMatchers.anyLong());
         Mockito.verify(producer, Mockito.times(1)).close();
+    }
+
+    /**
+     * A database error that its connection calls a cancel by its SQLState, as JDBCDataSource does.
+     */
+    private static DBException createCancelError() {
+        String cancelState = SQLState.SQL_57014.getCode();
+        DBPDataSource dataSource = Mockito.mock(DBPDataSource.class, Mockito.withSettings().extraInterfaces(DBPErrorAssistant.class));
+        Mockito.when(((DBPErrorAssistant) dataSource).discoverErrorType(Mockito.any())).thenAnswer(invocation ->
+            cancelState.equals(SQLState.getStateFromException(invocation.getArgument(0)))
+                ? DBPErrorAssistant.ErrorType.EXECUTION_CANCELED : DBPErrorAssistant.ErrorType.NORMAL);
+        DBCExecutionContext executionContext = Mockito.mock(DBCExecutionContext.class);
+        Mockito.when(executionContext.getDataSource()).thenReturn(dataSource);
+        return new DBCException(new SQLException("canceling statement due to user request", cancelState), executionContext);
     }
 
     private void prepareDataPipe() {

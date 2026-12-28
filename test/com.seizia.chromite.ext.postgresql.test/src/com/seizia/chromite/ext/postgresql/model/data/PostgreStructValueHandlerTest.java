@@ -33,13 +33,13 @@ import com.seizia.chromite.model.DBPDataSourceContainer;
 import com.seizia.chromite.model.connection.DBPDriver;
 import com.seizia.chromite.model.data.DBDAttributeBindingMeta;
 import com.seizia.chromite.model.data.DBDDisplayFormat;
-import com.seizia.chromite.model.exec.DBCExecutionContext;
 import com.seizia.chromite.model.exec.DBCExecutionSource;
 import com.seizia.chromite.model.exec.DBCSession;
 import com.seizia.chromite.model.exec.jdbc.JDBCPreparedStatement;
 import com.seizia.chromite.model.exec.jdbc.JDBCResultSet;
 import com.seizia.chromite.model.exec.jdbc.JDBCSession;
 import com.seizia.chromite.model.impl.data.transformers.ComplexTypeAttributeTransformer;
+import com.seizia.chromite.model.impl.jdbc.JDBCExecutionContext;
 import com.seizia.chromite.model.impl.jdbc.JDBCUtils;
 import com.seizia.chromite.model.impl.jdbc.data.JDBCCompositeDynamic;
 import com.seizia.chromite.model.impl.jdbc.data.handlers.JDBCStringValueHandler;
@@ -71,6 +71,8 @@ import java.util.Map;
  * - 2026-12-20 Chromite: the grid text of a derived-table record is checked with the handler the provider gives the column
  *   (this one), not the generic structure handler, whose grid text lists the attributes in brackets since defect 457
  *   (task 608, docs/chromite/swing-value-editors.md).
+ * - 2026-12-28 Chromite: the mocked session of the record queries has its execution context, which the lookup asks whether a
+ *   transaction of the user's is open since task 759 (task 953, docs/chromite/regression-tests.md).
  */
 public class PostgreStructValueHandlerTest extends ChromiteUnitTest {
     @Mock
@@ -82,7 +84,7 @@ public class PostgreStructValueHandlerTest extends ChromiteUnitTest {
     @Mock
     private PostgreDatabase database;
     @Mock
-    private DBCExecutionContext executionContext;
+    private JDBCExecutionContext executionContext;
     @Mock
     private JDBCColumnMetaData column;
     @Mock
@@ -417,6 +419,8 @@ public class PostgreStructValueHandlerTest extends ChromiteUnitTest {
         @NotNull String secondName
     ) throws Exception {
         Mockito.when(jdbcSession.getDataSource()).thenReturn(dataSource);
+        Mockito.when(jdbcSession.getExecutionContext()).thenReturn(executionContext);
+        Mockito.when(executionContext.getDataSource()).thenReturn(dataSource);
         Mockito.when(jdbcSession.getAutoCommit()).thenReturn(true);
         Mockito.when(jdbcSession.getDefaultValueHandler()).thenReturn(JDBCStringValueHandler.INSTANCE);
         Mockito.when(dataSource.resolveDataKind(Mockito.anyString(), Mockito.anyInt()))

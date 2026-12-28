@@ -43,6 +43,11 @@ import java.util.List;
 import java.util.Set;
 import javax.xml.parsers.DocumentBuilderFactory;
 
+/**
+ * 변경 이력:
+ * - 2026-12-28 Chromite: 모의 객체에는 GenericDataSource가 읽은 구조가 없어(#945에서 한 객체로 묶음) 읽기 전의 답을 정해 줌
+ *   (작업 953, docs/chromite/regression-tests.md)
+ */
 public class CloudflareD1RegistrationTest {
     @Test
     void metadataLabelsUseTheStandardBundleLocalization() {
@@ -75,6 +80,8 @@ public class CloudflareD1RegistrationTest {
     @Test
     void typedCatalogListPreservesCatalogInstancesAndUninitializedState() {
         var source = Mockito.mock(CloudflareD1DataSource.class, Mockito.CALLS_REAL_METHODS);
+        // A connection that was not read has no catalog list
+        Mockito.doReturn(null).when(source).getCatalogs();
         Assertions.assertNull(source.getD1CatalogList());
         var catalog = Mockito.mock(CloudflareD1Catalog.class);
         Mockito.doReturn(List.of(catalog)).when(source).getCatalogs();

@@ -21,21 +21,21 @@ import org.jkiss.dbeaver.DBException;
 import com.seizia.chromite.ext.postgresql.model.PostgreTableBase;
 import com.seizia.chromite.ext.postgresql.model.PostgreTableColumn;
 
-import java.util.List;
-
 /**
  * PostgreSQL supporting test class
+ *
+ * 변경 이력:
+ * - 2026-12-28 Chromite: 열을 캐시에 넣음. 저장된 객체의 열 목록은 읽기 전에 비어 있고 바꿀 수 없다(작업 744)
+ *   (작업 953, docs/chromite/regression-tests.md)
  */
 public class PostgreTestUtils {
 
-    @SuppressWarnings("unchecked")
     public static PostgreTableColumn addColumn(PostgreTableBase table, String columnName, String columnType, int ordinalPosition) throws DBException {
         PostgreTableColumn column = new PostgreTableColumn(table);
         column.setName(columnName);
         column.setTypeName(columnType);
         column.setOrdinalPosition(ordinalPosition);
-        List<PostgreTableColumn> cachedAttributes = (List<PostgreTableColumn>) table.getCachedAttributes();
-        cachedAttributes.add(column);
+        table.getContainer().getSchema().getTableCache().getChildrenCache(table).cacheObject(column);
         return column;
     }
 }

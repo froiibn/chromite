@@ -41,6 +41,11 @@ import org.mockito.Mockito;
 import java.util.Collections;
 import java.util.List;
 
+/**
+ * 변경 이력:
+ * - 2026-12-28 Chromite: 열을 캐시에 넣음. 저장된 객체의 열 목록은 읽기 전에 비어 있고 바꿀 수 없다(작업 744)
+ *   (작업 953, docs/chromite/regression-tests.md)
+ */
 public class GenericBaseTableDDLTest extends ChromiteUnitTest {
 
     private GenericDataSource dataSource;
@@ -346,8 +351,7 @@ public class GenericBaseTableDDLTest extends ChromiteUnitTest {
         column.setName(columnName);
         column.setTypeName(columnType);
         column.setOrdinalPosition(ordinalPosition);
-        List<GenericTableColumn> cachedAttributes = (List<GenericTableColumn>) table.getCachedAttributes();
-        cachedAttributes.add(column);
+        table.getContainer().getTableCache().getChildrenCache(table).cacheObject(column);
         return column;
     }
 }
