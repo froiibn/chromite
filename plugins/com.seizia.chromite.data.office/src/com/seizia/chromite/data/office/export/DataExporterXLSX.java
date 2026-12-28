@@ -82,6 +82,8 @@ import java.util.*;
  *     정수와 소수, NaN·무한대는 글로 쓰고({@link #setNumber}) 나머지는 합계를 낼 수 있게 수로 둔다. 평균이나 나눗셈처럼 자릿수를 선언하지 않은
  *     소수는 끝자리만 잃으므로 수다. 12자리부터는 "일반" 형식이 {@code 1.23457E+12}로 보이므로 모든 자리를 보이는 형식을 준다
  *     ({@link #setNumberValue}).</li>
+ *     <li>제목은 새 시트의 첫 행이고 머리글과 함께 고정하고 인쇄할 때 반복한다. 행이 있는 시트에 덧붙일 때는 쓰지 않는다. SQL 시트의 정보는
+ *     쿼리를 실행한 시각이 아니라 내보낸 시각을 적는다: 결과 표가 받아 둔 행을 내보내면 쿼리는 더 전에 실행되었다.</li>
  * </ul>
  *
  * 변경 이력:
@@ -99,6 +101,8 @@ import java.util.*;
  *   (작업 983, docs/chromite/missing-times.md)
  * - 2026-12-28 Chromite: 결과 표가 가진 LOB 값(로컬 결과 집합)은 다른 형식처럼 놓지 않음 (작업 1024, docs/chromite/model-fixes.md
  *   "내보내기가 LOB 값을 놓는 때")
+ * - 2026-12-28 Chromite: 시트의 제목과, SQL 시트의 내보낸 시각·연결·행 수(로드맵 8, docs/chromite/swing-data-transfer.md
+ *   "읽기 좋은 Excel 파일")
  */
 public class DataExporterXLSX extends StreamExporterAbstract implements IAppendableDataExporter {
 
@@ -126,6 +130,7 @@ public class DataExporterXLSX extends StreamExporterAbstract implements IAppenda
     private static final String PROP_APPEND_STRATEGY = "appendStrategy";
     private static final String PROP_USE_DEFAULT_SPREADSHEET_NAMES = "useDefaultSpreadsheetNames";
     private static final String PROP_SHEET_NAME_PATTERN = "sheetNamePattern";
+    private static final String PROP_TITLE = "title";
 
     private static final String VARIABLE_SHEET_NUMBER = "n";
 
@@ -145,6 +150,9 @@ public class DataExporterXLSX extends StreamExporterAbstract implements IAppenda
     private static final String FORMAT_DATE = "yyyy-mm-dd";
     private static final String FORMAT_DATE_TIME = "yyyy-mm-dd hh:mm:ss";
     private static final String FORMAT_TIME = "hh:mm:ss";
+
+    private static final short TITLE_FONT_SIZE = 14;
+    private static final int INFO_VALUE_WIDTH = FORMAT_DATE_TIME.length() + 2;
 
     // Excel shows this many digits of a number and zeros for the rest
     private static final int EXCEL_DIGITS = 15;
@@ -172,6 +180,9 @@ public class DataExporterXLSX extends StreamExporterAbstract implements IAppenda
     private AppendStrategy appendStrategy = AppendStrategy.CREATE_NEW_SHEETS;
     private String exportTableName = WorksheetUtils.DEFAULT_SHEET_NAME;
     private String sheetNamePattern;
+    private String title;
+    private LocalDateTime exportTime;
+    private String connectionName;
 
     private int splitByRowCount = EXCEL2007MAXROWS;
     private int splitByCol = 0;
@@ -191,6 +202,7 @@ public class DataExporterXLSX extends StreamExporterAbstract implements IAppenda
     // Styles of long numbers, by their number of decimals
     private final Map<Integer, XSSFCellStyle> longNumberStyles = new HashMap<>();
     private XSSFCellStyle styleHeader;
+    private XSSFCellStyle styleTitle;
 
     private HashMap<Object, Worksheet> worksheets;
 
@@ -212,6 +224,7 @@ public class DataExporterXLSX extends StreamExporterAbstract implements IAppenda
         properties.put(DataExporterXLSX.PROP_APPEND_STRATEGY, AppendStrategy.CREATE_NEW_SHEETS.value);
         properties.put(DataExporterXLSX.PROP_USE_DEFAULT_SPREADSHEET_NAMES, true);
         properties.put(DataExporterXLSX.PROP_SHEET_NAME_PATTERN, "");
+        properties.put(DataExporterXLSX.PROP_TITLE, "");
         return properties;
     }
 
@@ -234,6 +247,8 @@ public class DataExporterXLSX extends StreamExporterAbstract implements IAppenda
         splitByCol = CommonUtils.toInt(properties.get(PROP_SPLIT_BYCOL), 0);
         appendStrategy = AppendStrategy.of(CommonUtils.toString(properties.get(PROP_APPEND_STRATEGY)));
         sheetNamePattern = CommonUtils.toString(properties.get(PROP_SHEET_NAME_PATTERN));
+        title = CommonUtils.toString(properties.get(PROP_TITLE)).strip();
+        exportTime = LocalDateTime.now().withNano(0);
 
         if (wb == null) {
             wb = new SXSSFWorkbook(ROW_WINDOW);
@@ -277,6 +292,14 @@ public class DataExporterXLSX extends StreamExporterAbstract implements IAppenda
         }
 
         styleHeader.setFont(fontBold);
+
+        if (!title.isEmpty()) {
+            XSSFFont fontTitle = (XSSFFont) wb.createFont();
+            fontTitle.setBold(true);
+            fontTitle.setFontHeightInPoints(TITLE_FONT_SIZE);
+            styleTitle = (XSSFCellStyle) wb.createCellStyle();
+            styleTitle.setFont(fontTitle);
+        }
 
         style = (XSSFCellStyle) wb.createCellStyle();
         style.setBorderTop(border);
@@ -324,13 +347,13 @@ public class DataExporterXLSX extends StreamExporterAbstract implements IAppenda
             try (SXSSFWorkbook workbook = wb) {
                 if (exportSql) {
                     Sheet sh = workbook.createSheet();
-                    String[] sqlText = getSqlSheetTexts();
-                    for (int sqlRownum = 0; sqlRownum < sqlText.length; sqlRownum++) {
-                        Row row = sh.createRow(sqlRownum);
-                        Cell newcell = row.createCell(0);
+                    int sqlRownum = 0;
+                    for (String text : getSqlSheetTexts()) {
+                        Cell newcell = sh.createRow(sqlRownum++).createCell(0);
                         // Cut as exportFooter counted it for the notice
-                        newcell.setCellValue(GeneralUtils.truncateText(sqlText[sqlRownum], EXCEL_MAX_CELL_CHARACTERS));
+                        newcell.setCellValue(GeneralUtils.truncateText(text, EXCEL_MAX_CELL_CHARACTERS));
                     }
+                    writeExportInfo(workbook, sh, sqlRownum + 1);
                 }
                 workbook.write(getSite().getOutputStream());
             } finally {
@@ -345,9 +368,37 @@ public class DataExporterXLSX extends StreamExporterAbstract implements IAppenda
         }
     }
 
+    /**
+     * Below the SQL, which stays in the first rows of the sheet.
+     */
+    private void writeExportInfo(@NotNull Workbook workbook, @NotNull Sheet sheet, int firstRow) {
+        CellStyle timeStyle = workbook.createCellStyle();
+        timeStyle.setDataFormat(workbook.getCreationHelper().createDataFormat().getFormat(FORMAT_DATE_TIME));
+        timeStyle.setAlignment(HorizontalAlignment.LEFT);
+        CellStyle countStyle = workbook.createCellStyle();
+        countStyle.setAlignment(HorizontalAlignment.LEFT);
+        Cell timeCell = createInfoCell(sheet, firstRow, DTMessages.data_exporter_xlsx_info_time);
+        timeCell.setCellValue(exportTime);
+        timeCell.setCellStyle(timeStyle);
+        createInfoCell(sheet, firstRow + 1, DTMessages.data_exporter_xlsx_info_connection)
+            .setCellValue(GeneralUtils.truncateText(CommonUtils.notEmpty(connectionName), EXCEL_MAX_CELL_CHARACTERS));
+        Cell countCell = createInfoCell(sheet, firstRow + 2, DTMessages.data_exporter_xlsx_info_rows);
+        countCell.setCellValue(rowCount);
+        countCell.setCellStyle(countStyle);
+        sheet.setColumnWidth(1, INFO_VALUE_WIDTH * Worksheet.WIDTH_UNIT);
+    }
+
+    @NotNull
+    private static Cell createInfoCell(@NotNull Sheet sheet, int rowNumber, @NotNull String label) {
+        Row row = sheet.createRow(rowNumber);
+        row.createCell(0).setCellValue(label);
+        return row.createCell(1);
+    }
+
     @Override
     public void exportHeader(DBCSession session) throws DBException {
 
+        connectionName = session.getDataSource().getContainer().getName();
         columns = getSite().getAttributes();
         if (headerFormat.hasDescription()) {
             DBSEntity srcEntity = DBUtils.getAdapter(DBSEntity.class, getSite().getSource());
@@ -366,6 +417,13 @@ public class DataExporterXLSX extends StreamExporterAbstract implements IAppenda
 
         if (appendStrategy == AppendStrategy.USE_EXISTING_SHEETS && getPhysicalNumberOfRows(sh) > 0) {
             return;
+        }
+
+        if (!title.isEmpty()) {
+            Cell cell = sh.createRow(wsh.getCurrentRow()).createCell(0, CellType.STRING);
+            cell.setCellValue(cutHeaderText(title));
+            cell.setCellStyle(styleTitle);
+            wsh.setTitle();
         }
 
         boolean hasDescription = false;
@@ -521,7 +579,7 @@ public class DataExporterXLSX extends StreamExporterAbstract implements IAppenda
 
             Cell cell = rowX.createCell(startCol, CellType.NUMERIC);
             cell.setCellStyle(style);
-            cell.setCellValue(String.valueOf(wsh.getCurrentRow()));
+            cell.setCellValue(String.valueOf(wsh.getCurrentRow() - wsh.getTitleRows()));
             wsh.fitCell(cell);
             startCol++;
         }

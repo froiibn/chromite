@@ -52,6 +52,8 @@ import org.eclipse.osgi.util.NLS;
  *   (작업 1078, docs/chromite/swing-data-transfer.md "가져올 파일의 인코딩")
  * - 2026-12-28 대상 테이블을 만들다 오류로 멈췄을 때의 문구(database_transfer_consumer_target_failed)와 빈 채로 남은 테이블
  *   (data_transfer_task_handler_empty_tables_left) 추가 (작업 1128, 같은 문서 "대상 테이블을 만들다 취소하면")
+ * - 2026-12-28 XLSX의 SQL 시트에 적는 정보의 이름(data_exporter_xlsx_info_*) 추가
+ *   (로드맵 8, docs/chromite/swing-data-transfer.md "읽기 좋은 Excel 파일")
  */
 public class DTMessages extends NLS {
     static final String BUNDLE_NAME = "com.seizia.chromite.tools.transfer.internal.DTMessages"; //$NON-NLS-1$
@@ -198,6 +200,9 @@ public class DTMessages extends NLS {
     public static String data_exporter_xlsx_cells_cut_data;
     public static String data_exporter_xlsx_cells_cut_header;
     public static String data_exporter_xlsx_cells_cut_sql;
+    public static String data_exporter_xlsx_info_time;
+    public static String data_exporter_xlsx_info_connection;
+    public static String data_exporter_xlsx_info_rows;
 
     static {
         // initialize resource bundle
