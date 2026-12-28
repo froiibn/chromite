@@ -72,6 +72,8 @@ import java.util.regex.Pattern;
  * - 2026-12-28 숫자가 아닌 글자도 그 글로 거절함: 열을 말하지 않았다 (작업 952, 같은 문서 "숫자 뒤에 남는 글자")
  * - 2026-12-28 데이터베이스의 달력에 없는 날짜를 거절하는 글({@link #getOtherCalendarError})을 둠 (작업 968,
  *   docs/chromite/bc-dates.md "다른 달력의 날짜")
+ * - 2026-12-29 소수 열도 Infinity를 실수 열처럼 읽음: H2의 DECFLOAT과 PostgreSQL의 numeric이 담는 값인데 거절했다 (작업 914,
+ *   docs/chromite/swing-data-transfer.md "소수 열의 Infinity")
  */
 public final class DBValueFormatting {
 
@@ -422,7 +424,9 @@ public final class DBValueFormatting {
                 return new BigInteger(text);
             } else {
                 // Spaces around the number are allowed, as Float and Double allow them ("a, 12.5" of a CSV file)
-                return new BigDecimal(text.trim());
+                String number = text.trim();
+                // PostgreSQL's numeric and DECFLOAT can be infinite, a BigDecimal can't. The formatter reads NaN
+                return number.endsWith("Infinity") ? (Object) Double.valueOf(number) : new BigDecimal(number);
             }
         } catch (NumberFormatException e) {
             try {
