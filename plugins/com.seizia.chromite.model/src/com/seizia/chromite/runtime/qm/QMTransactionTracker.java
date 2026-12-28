@@ -37,8 +37,11 @@ import org.jkiss.code.Nullable;
 
 import java.util.Collections;
 import java.util.IdentityHashMap;
+import java.util.List;
 import java.util.Map;
 import java.util.Set;
+import java.util.concurrent.CopyOnWriteArrayList;
+import java.util.function.Consumer;
 
 /**
  * Keeps, per execution context, what the database last said about the session's transaction
@@ -82,6 +85,9 @@ import java.util.Set;
  *     문장 수·변경 문장 수·시각만 따로 둔다({@link Snapshot#unlogged()}). 이벤트·쿼리 관리자 행·트랜잭션 로그 줄은 만들지 않고, 묻지도
  *     "다시 물을 것"으로 표시하지도 않는다(DB에 물을 수 있는 연결은 그 답이 그대로 정한다). 트랜잭션이 끝난 것을 볼 때 지운다: 기록되는
  *     커밋·롤백, 기록을 끈 세션의 커밋·전체 롤백, 커밋 방식 변경, DB의 현재 "없음" 답, 문맥을 다시 열거나 닫을 때.</li>
+ *     <li>바뀐 것을 알림({@link #addStateListener}, 작업 993): 작업이 끝나 상태가 정해진 때와 세션 밖의 커밋·롤백에서만 알린다. 문장마다나 도는
+ *     스크립트 안의 커밋마다 알리지 않는다: 그동안은 다른 창도 트랜잭션을 끝낼 수 없고, 긴 스크립트가 화면을 바쁘게 한다. 알림은 이미 아는
+ *     상태를 읽으라는 뜻이고 DB에 묻는 일을 늘리지 않는다.</li>
  * </ul>
  *
  * 변경 이력:
@@ -105,6 +111,8 @@ import java.util.Set;
  * - 2026-12-10 기록을 끈 세션의 작업({@link #handleUnloggedWork}, {@link Snapshot#unlogged()}): 방언의 질의가 없는 DB의 "단일 연결 사용"
  *   연결에서 에이전트가 남긴 변경이 보이지 않고 끊기·종료가 묻지 않던 것 (앱 변경 314, docs/chromite/transactions.md
  *   "에이전트의 공유 세션 작업과 기록")
+ * - 2026-12-28 상태가 바뀌면 알림({@link #addStateListener}): 같은 세션의 다른 창이나 에이전트가 남긴 변경이 1초까지 보이지 않아 그동안
+ *   Commit·Roll Back이 꺼져 있던 것 (작업 993, docs/chromite/transactions.md "다른 곳의 작업이 곧바로 보임")
  */
 public class QMTransactionTracker extends DefaultExecutionHandler {
 
@@ -157,6 +165,7 @@ public class QMTransactionTracker extends DefaultExecutionHandler {
 
     // Guarded by itself
     private final Map<DBCExecutionContext, Tracked> contexts = new IdentityHashMap<>();
+    private final List<Consumer<DBCExecutionContext>> stateListeners = new CopyOnWriteArrayList<>();
 
     @NotNull
     @Override
@@ -170,6 +179,33 @@ public class QMTransactionTracker extends DefaultExecutionHandler {
             Tracked tracked = contexts.get(context);
             return tracked == null ? null : new Snapshot(tracked.server, tracked.pending, tracked.since, tracked.readOnlyEnded,
                 tracked.unlogged);
+        }
+    }
+
+    /**
+     * Adds a listener told the context whose transaction state may have changed: when work in it ended (the user's, or the
+     * app's own read, during which the state says that a statement runs) and the database answered or was not asked, and at
+     * a commit, rollback or commit mode change outside the user's work. Not for each statement. Called on the thread that
+     * did the work, without this tracker's lock; the listener must return at once and read the state later
+     * ({@link QMUtils#getTransactionState}).
+     */
+    public void addStateListener(@NotNull Consumer<DBCExecutionContext> listener) {
+        stateListeners.add(listener);
+    }
+
+    public void removeStateListener(@NotNull Consumer<DBCExecutionContext> listener) {
+        stateListeners.remove(listener);
+    }
+
+    // Never while holding the lock of contexts
+    private void stateChanged(@NotNull DBCExecutionContext context) {
+        for (Consumer<DBCExecutionContext> listener : stateListeners) {
+            try {
+                listener.accept(context);
+            } catch (Throwable e) {
+                // The statement or commit that changed the state succeeded
+                log.error("Error in a transaction state listener", e); //$NON-NLS-1$
+            }
         }
     }
 
@@ -192,25 +228,31 @@ public class QMTransactionTracker extends DefaultExecutionHandler {
     public void handleSessionClose(@NotNull DBCSession session) {
         DBCExecutionContext context = session.getExecutionContext();
         long generation;
+        boolean ask;
         synchronized (contexts) {
             Tracked tracked = contexts.get(context);
             if (tracked == null) {
                 return;
             }
             if (tracked.workingSessions.remove(session)) {
-                if (!tracked.workingSessions.isEmpty() || !tracked.pending) {
-                    return;
-                }
+                ask = tracked.pending;
             } else if (tracked.internalSessions.remove(session)) {
-                // The user's work asks at its own end, and a transaction already seen open stays open after a read
-                if (!tracked.internalSessions.isEmpty() || !tracked.workingSessions.isEmpty() || !tracked.pending
-                    || isKnownOpen(tracked.server)) {
-                    return;
-                }
+                // A transaction already seen open stays open after a read
+                ask = tracked.internalSessions.isEmpty() && tracked.pending && !isKnownOpen(tracked.server);
             } else {
+                ask = false;
+            }
+            if (!tracked.workingSessions.isEmpty()) {
+                // The user's work asks and tells at its own end
                 return;
             }
             generation = tracked.generation;
+        }
+        if (!ask) {
+            // Nothing to ask, but the session's statement no longer runs: a transaction can't be ended while one does, and
+            // a listener that read the state during an app's own read would not look again
+            stateChanged(context);
+            return;
         }
         if (probe(context, generation) && IdleTransactionMonitor.endReadOnlyAfterWork(context)) {
             synchronized (contexts) {
@@ -219,6 +261,7 @@ public class QMTransactionTracker extends DefaultExecutionHandler {
                     tracked.readOnlyEnded = System.currentTimeMillis();
                 }
             }
+            stateChanged(context);
         }
     }
 
@@ -311,6 +354,7 @@ public class QMTransactionTracker extends DefaultExecutionHandler {
                 : new UnloggedWork(known.statements() + statements, known.changes() + changes, Math.min(known.start(), start),
                     Math.max(known.last(), last));
         }
+        stateChanged(context);
     }
 
     /**
@@ -339,6 +383,7 @@ public class QMTransactionTracker extends DefaultExecutionHandler {
             }
             markPending(tracked);
         }
+        stateChanged(context);
     }
 
     private void transactionEnded(@NotNull DBCExecutionContext context) {
@@ -364,6 +409,7 @@ public class QMTransactionTracker extends DefaultExecutionHandler {
             }
             generation = tracked.generation;
         }
+        stateChanged(context);
         new AbstractJob("Check the transaction of " + context.getContextName()) { //$NON-NLS-1$
             {
                 setSystem(true);
@@ -416,6 +462,7 @@ public class QMTransactionTracker extends DefaultExecutionHandler {
             log.debug("Transaction of " + context.getDataSource().getContainer().getName() + "::" + context.getContextName()
                 + ": " + (answer == null ? "no probe" : answer.kind() + " " + answer.holds() + (answer.readsOnly() ? " reads only" : "")));
         }
+        stateChanged(context);
         return current;
     }
 
