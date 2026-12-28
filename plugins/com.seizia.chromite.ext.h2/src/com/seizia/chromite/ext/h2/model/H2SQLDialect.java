@@ -51,6 +51,7 @@ import java.util.Locale;
  *   "원본에만 있는 형식")
  * - 2026-12-28 Chromite: MySQL YEAR와 SQL Server tinyint(0~255)는 SMALLINT. TIMESTAMP와 TINYINT가 값을 거절했다 (작업 903,
  *   docs/chromite/swing-data-transfer.md "대상이 거절하던 형식")
+ * - 2026-12-29 Chromite: DEC에도 자릿수를 쓰고, 정밀도만 있는 DECIMAL(5)의 정밀도를 지킴 (작업 1151, docs/chromite/swing-data-transfer.md "H2의 DECIMAL")
  */
 public class H2SQLDialect extends GenericSQLDialect {
 
@@ -184,7 +185,23 @@ public class H2SQLDialect extends GenericSQLDialect {
             int digits = CommonUtils.toInt(column.getScale() == null ? column.getPrecision() : column.getScale());
             return digits > 0 ? "(" + digits + ")" : null;
         }
+        if (isDecimalName(typeName)) {
+            String modifiers = super.getColumnTypeModifiers(dataSource, column, "DECIMAL", dataKind); //$NON-NLS-1$
+            int precision = CommonUtils.toInt(column.getPrecision());
+            // DECIMAL(5) as the user wrote it: the generic code writes a precision with a scale only
+            return modifiers == null && precision > 0 && column.getScale() == null ? "(" + precision + ")" : modifiers;
+        }
         return super.getColumnTypeModifiers(dataSource, column, typeName, dataKind);
+    }
+
+    /**
+     * The names of NUMERIC that the type list of H2 2.x does not have.
+     */
+    static boolean isDecimalName(@NotNull String typeName) {
+        return switch (typeName.toUpperCase(Locale.ENGLISH)) {
+            case "DECIMAL", "DEC", "NUMBER" -> true; //$NON-NLS-1$ //$NON-NLS-2$ //$NON-NLS-3$
+            default -> false;
+        };
     }
 
     @Nullable
