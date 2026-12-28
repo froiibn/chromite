@@ -4249,6 +4249,7 @@ origin/command 빌드(전)와 이 변경의 빌드(후)를 각각 빈 작업 공
 | MySQL·MariaDB `TIME` `100:20:30.5`, `-10:20:30.5` | `04:20:30`, `13:39:29` | 그대로. 하루의 시각만 받는 대상은 거절 |
 | PostgreSQL `time` `24:00:00` | `00:00:00` | 그대로(PostgreSQL·MySQL·MariaDB). 다른 대상은 거절 |
 | MySQL·MariaDB `YEAR` 2007 | `2007-01-01` | 2007 |
+| MySQL·MariaDB의 달력에 없는 날짜 `2026-00-10`, `0000-00-00`, `2026-02-31`(작업 1113) | `2025-12-10`, NULL, `2026-03-03`. 읽기 도구도 | 그대로. 키로도 쓴다. 받지 않는 대상은 거절([mysql-zero-dates.md](mysql-zero-dates.md)) |
 | 빈 글 | NULL | 빈 글. 이진 열에는 0바이트(SQLite는 빈 글, 작업 1003). Oracle은 빈 글을 NULL로 저장한다 |
 | 이진 열로 가는 글(작업 1012) | Oracle은 16진수로 읽어 '12'가 `0x12`. PostgreSQL·SQL Server는 거절 | 그 글의 UTF-8 바이트. 수는 그 숫자 글의 바이트다(12는 `0x3132`, SQLite의 `BLOB` 열에는 수 그대로). `hierarchyid`처럼 고유한 글이 있는 형식은 전과 같다 |
 | 글 열에 넣는 0시 | `2024-02-29 00:00:00.0` | `2024-02-29 00:00:00` |
@@ -4532,6 +4533,7 @@ Oracle 진단 결과의 대문자 열 이름(소문자로 맞춤), PostgreSQL에
   회귀 테스트는 실행하지 않았다. 영향받을 수 있는 기능: SQL Server에 쓰는 `insertRows`, `updateRows`, `importCsv`, `copyTable`, `hierarchyid` 열의 빈 글.
 - 2026-12-28 작업 1109(`chromite/task-1109-agent-one-statement`): 드라이버가 첫 문장의 결과만 주는 DB에서 여러 문장이 든 `runSql`·`runLibraryQuery`를 거절함(위 "한 글에 든 여러 문장").
   회귀 테스트는 실행하지 않았다. 영향받을 수 있는 기능: SQLite, H2 등 여러 결과를 지원하지 않는 드라이버에서 `runSql`과 `runLibraryQuery`.
+- 2026-12-28 작업 1113(`chromite/task-1113-invalid-days`): MySQL·MariaDB의 달력에 없는 날짜를 서버의 글로 읽고 씀(위 "복사하고 내보내는 값"). `model.ai.tools`의 `AgentJson`, `AgentValues`. 회귀 테스트는 실행하지 않았다.
 - 2026-12-28 작업 1077(`chromite/task-1077-agent-alter-type`): `alterColumnType`이 호출에 없는 열의 성질을 지키거나 거절함(위 "열 형식 바꾸기"). Oracle 길이의 단위를
   형식에 적을 수 있음(`VARCHAR2(40 CHAR)`). 회귀 테스트는 실행하지 않았다.
 - 2026-12-28 작업 1067(`chromite/task-1067-silent-changes`): 행을 쓰는 도구가 서버가 말없이 바꿔 저장한 값을 성공이라고 답하지 않고 거절하고 되돌림(위 "서버가 바꿔 저장한 값"). `model.ai.tools`의 `MySQLWriteCheck`(새 클래스), `AgentSql`, `AgentValues`, `DataTools`, `TransferTools`. 회귀 테스트는 실행하지

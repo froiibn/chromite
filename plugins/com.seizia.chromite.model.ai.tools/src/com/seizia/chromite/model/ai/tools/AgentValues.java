@@ -152,6 +152,8 @@ import java.util.regex.Pattern;
  * - 2026-12-28 SQL Server의 {@code geometry}와 {@code geography} 열에 NULL과 바이트를 넣음. MySQL과 MariaDB의 기하는 글로 바꾸고 SRID가 바뀌면
  *   거절함({@link #getSpatialText}). {@code hierarchyid} 열의 빈 글은 루트({@code /})로 저장되지 않고 서버가 거절함 (작업 1108, docs/chromite/ai-agent.md
  *   "SQL Server의 기하 열")
+ * - 2026-12-28 MySQL·MariaDB의 0이 든 날짜와 그 달에 없는 날을 글 그대로 보냄: 읽은 값을 키로 돌려줄 수 있어야 한다. 서버가 다른 날짜로 저장하면
+ *   {@link MySQLWriteCheck}가 거절한다 (작업 1113, docs/chromite/mysql-zero-dates.md)
  */
 final class AgentValues {
 
@@ -161,6 +163,8 @@ final class AgentValues {
     static final String NEGATIVE_INFINITY = "-infinity";
     private static final String MYSQL_TIMESTAMP = "TIMESTAMP";
     private static final int MYSQL_FRACTION_DIGITS = 6;
+    private static final Pattern MYSQL_DATE = Pattern.compile("\\d{4}-\\d\\d-\\d\\d");
+    private static final Pattern MYSQL_DATETIME = Pattern.compile(MYSQL_DATE + "([ T]\\d\\d:\\d\\d:\\d\\d(\\.\\d{1,6})?)?");
     // The times of MySQL that are no time of a day: negative ones and those from 24 hours up to the limit of the type
     private static final Pattern MYSQL_LONG_TIME = Pattern.compile("(-\\d{1,2}|-?([1-7]\\d\\d|8[0-2]\\d|83[0-8])|2[4-9]|[3-9]\\d):[0-5]\\d:[0-5]\\d(\\.\\d{1,6})?");
     private static final String POSTGRESQL_DAY_END = "24:00:00";
@@ -288,7 +292,7 @@ final class AgentValues {
         boolean sqlite = dataSource instanceof SQLiteDataSource;
         Map<String, String> declared = sqlite ? readSQLiteTypes(connection, table) : Map.of();
         String product = connection.getMetaData().getDatabaseProductName().toLowerCase(Locale.ROOT);
-        boolean mysql = product.contains("mysql") || product.contains("mariadb");
+        boolean mysql = isMySQL(connection);
         boolean oracle = product.contains("oracle");
         boolean postgresql = isPostgreSQL(connection);
         boolean sqlServer = product.contains("microsoft sql server");
@@ -401,6 +405,11 @@ final class AgentValues {
 
     static boolean isPostgreSQL(@NotNull Connection connection) throws SQLException {
         return connection.getMetaData().getDatabaseProductName().toLowerCase(Locale.ROOT).contains("postgresql");
+    }
+
+    static boolean isMySQL(@NotNull Connection connection) throws SQLException {
+        String product = connection.getMetaData().getDatabaseProductName().toLowerCase(Locale.ROOT);
+        return product.contains("mysql") || product.contains("mariadb");
     }
 
     /**
@@ -526,6 +535,11 @@ final class AgentValues {
             if (type.postgresql() && isInfinity(text.trim()) &&
                 (sqlType == Types.DATE || sqlType == Types.TIMESTAMP || sqlType == Types.TIMESTAMP_WITH_TIMEZONE)) {
                 statement.setObject(index, text.trim(), Types.OTHER);
+                return;
+            }
+            if (type.mysqlType() != null && isNoCalendarDate(text.trim(), sqlType)) {
+                // The server knows whether it takes it. Where it would store another date, MySQLWriteCheck refuses the row
+                statement.setString(index, text.trim());
                 return;
             }
             switch (sqlType) {
@@ -1013,6 +1027,14 @@ final class AgentValues {
             // Such as infinity
             return false;
         }
+    }
+
+    private static boolean isNoCalendarDate(@NotNull String text, int sqlType) {
+        return switch (sqlType) {
+            case Types.DATE -> MYSQL_DATE.matcher(text).matches();
+            case Types.TIMESTAMP -> MYSQL_DATETIME.matcher(text).matches();
+            default -> false;
+        } && MySQLUtils.isNoCalendarDate(text);
     }
 
     private static boolean isInfinity(@NotNull String text) {

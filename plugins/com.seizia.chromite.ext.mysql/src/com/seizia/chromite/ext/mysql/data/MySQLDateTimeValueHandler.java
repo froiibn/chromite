@@ -46,9 +46,9 @@ import java.util.Date;
 /**
  * MySQL datetime handler
  *
- * 설계: MySQL의 날짜는 연·월·일이 0일 수 있고({@code 0000-00-00}, {@code 2026-00-10}) Java의 날짜 형식은 그런 값을 담지 못한다. 드라이버는 다른
- * 날짜로 바꾸거나 NULL로 주거나 실패하므로, 0이 든 날짜는 서버가 준 글자 그대로 읽고 그 글자 그대로 바인딩한다. 원래 날짜 형식 설정을 켠 연결은
- * 모든 날짜를 글자로 읽어 이미 그랬다.
+ * 설계: MySQL의 날짜는 연·월·일이 0이거나({@code 0000-00-00}, {@code 2026-00-10}) 그 달에 없는 날일 수 있고({@code 2026-02-31}) Java의 날짜 형식은
+ * 그런 값을 담지 못한다. 드라이버는 다른 날짜로 바꾸거나 NULL로 주거나 실패하므로, 그런 날짜({@link MySQLUtils#isNoCalendarDate})는 서버가 준 글자
+ * 그대로 읽고 그 글자 그대로 바인딩한다. 원래 날짜 형식 설정을 켠 연결은 모든 날짜를 글자로 읽어 이미 그랬다.
  *
  * 변경 이력:
  * - 2026-12-27 월이나 일만 0인 날짜와 0000년의 날짜를 글자로. MariaDB 드라이버가 {@code 2026-00-10}을 2025-12-10으로 바꿨다. 모두 0인 날짜도
@@ -57,6 +57,8 @@ import java.util.Date;
  * - 2026-12-28 다른 DB에서 온 시각과 SQL 글에 밀리초보다 작은 자리도 씀. 시각의 SQL 글에는 소수 초가 아예 없었다(작업 1001,
  *   docs/chromite/exact-times.md).
  * - 2026-12-28 PostgreSQL의 24:00:00을 그대로 저장. 23:59:59로 저장됐다(작업 1018, docs/chromite/exact-times.md).
+ * - 2026-12-28 그 달에 없는 날({@code ALLOW_INVALID_DATES}의 {@code 2026-02-31})도 글자로. 2026-03-03으로 보이고 복사됐다(작업 1113,
+ *   docs/chromite/mysql-zero-dates.md).
  */
 public class MySQLDateTimeValueHandler extends JDBCDateTimeValueHandler {
 
@@ -92,7 +94,7 @@ public class MySQLDateTimeValueHandler extends JDBCDateTimeValueHandler {
                 }
                 if (isDateOrTimestamp(type) && !formatSettings.isUseNativeDateTimeFormat()) {
                     String text = dbResults.getString(index + 1);
-                    if (hasZeroDatePart(text) && !(text.startsWith(ZERO_DATE_STRING) && isZeroDateLeftToDriver(session, isMariaDB))) {
+                    if (MySQLUtils.isNoCalendarDate(text) && !(text.startsWith(ZERO_DATE_STRING) && isZeroDateLeftToDriver(session, isMariaDB))) {
                         return text;
                     }
                 }
@@ -148,7 +150,7 @@ public class MySQLDateTimeValueHandler extends JDBCDateTimeValueHandler {
 
     @Override
     public Object getValueFromObject(@NotNull DBCSession session, @NotNull DBSTypedObject type, @Nullable Object object, boolean copy, boolean validateValue) throws DBCException {
-        if (object instanceof String text && isDateOrTimestamp(type) && hasZeroDatePart(text)) {
+        if (object instanceof String text && isDateOrTimestamp(type) && MySQLUtils.isNoCalendarDate(text)) {
             return text;
         }
         return super.getValueFromObject(session, type, object, copy, validateValue);
@@ -170,14 +172,6 @@ public class MySQLDateTimeValueHandler extends JDBCDateTimeValueHandler {
     public String getValueDisplayString(@NotNull DBSTypedObject column, @Nullable Object value, @NotNull DBDDisplayFormat format) {
         String literal = format == DBDDisplayFormat.NATIVE ? getExactLiteral(column, value, TIME_DIGITS) : null;
         return literal != null ? literal : super.getValueDisplayString(column, value, format);
-    }
-
-    /**
-     * Whether the year, the month or the day of a date in the server's form is zero: no Java date is equal to it.
-     */
-    private static boolean hasZeroDatePart(@Nullable String text) {
-        return text != null && text.length() >= ZERO_DATE_STRING.length() && text.charAt(4) == '-' && text.charAt(7) == '-'
-            && (text.startsWith("0000") || text.startsWith("00", 5) || text.startsWith("00", 8));
     }
 
     /**
