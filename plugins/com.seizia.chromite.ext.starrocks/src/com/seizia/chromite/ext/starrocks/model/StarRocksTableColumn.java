@@ -29,7 +29,10 @@ import java.sql.Types;
 
 /**
  * StarRocks Table Column - represents a column in a StarRocks table or view.
- * Parses column metadata from SHOW FULL COLUMNS result set.
+ * Parses column metadata from information_schema.columns result set.
+ *
+ * 변경 이력:
+ * - 2026-12-29 NULL 허용과 NOT NULL을 거꾸로 읽던 것을 고침 (작업 1195, docs/chromite/model-fixes.md "StarRocks 열의 NOT NULL")
  */
 public class StarRocksTableColumn extends GenericTableColumn {
 
@@ -64,7 +67,7 @@ public class StarRocksTableColumn extends GenericTableColumn {
             extractScale(JDBCUtils.safeGetString(dbResult, COL_COLUMN_TYPE)),
             null,
             10,
-            "YES".equalsIgnoreCase(JDBCUtils.safeGetString(dbResult, COL_IS_NULLABLE)),
+            "NO".equalsIgnoreCase(JDBCUtils.safeGetString(dbResult, COL_IS_NULLABLE)),
             JDBCUtils.safeGetString(dbResult, COL_COLUMN_COMMENT),
             JDBCUtils.safeGetString(dbResult, COL_COLUMN_DEFAULT),
             false,

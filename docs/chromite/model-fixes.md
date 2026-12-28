@@ -4053,6 +4053,15 @@ SQL Server 세션의 문맥(`SQLServerExecutionContext`)은 현재 데이터베�
 - 고침: `MySQLCatalog.refreshObject`가 문자 집합과 정렬 규칙을 다시 읽는다. 전에 읽은 적이 있을 때만 읽으므로 문장은 많아야 하나 는다. 테이블 하나를 새로 고칠 때는 읽지 않는다.
 - 읽지 못하면 전에 읽은 값을 그대로 쓰고 로그에 남긴다. "읽지 않음"으로만 표시했다면 다음에 읽을 때 실패해 값을 잃는다.
 - 확인: MySQL 8.4와 MariaDB 11.8에서 바꾼 뒤의 새 테이블 문장. MySQL에서는 메타데이터 연결을 닫고 새로 고쳐 전의 값이 남는 것도 봤다.
+## StarRocks 열의 NOT NULL (2026-12-29, 작업 1195)
+
+- 증상: 26.5.0까지 StarRocks의 모든 열이 거꾸로 보였다. NULL을 허용하는 열은 `NOT NULL`로, `NOT NULL`인 열은 NULL 허용으로 읽었다.
+- 원인: `StarRocksTableColumn`이 `information_schema.columns`의 `IS_NULLABLE`이 `YES`인지를 생성자의 `notNull` 자리에 넘겼다. StarRocks 문서에서 `YES`는 NULL을 허용한다는 뜻이다
+  ([columns](https://docs.starrocks.io/docs/sql-reference/information_schema/columns/)).
+- 고침: `NO`일 때만 `NOT NULL`이다. 같은 꼴의 Doris와 GreptimeDB는 처음부터 그랬다. 뒤에서 이 값을 다시 뒤집는 곳은 없다. 읽는 곳은 모두 `isRequired()`를 그대로 쓴다.
+- 이 값을 쓰는 곳: 열의 속성, ER 다이어그램, 열을 고치는 문장의 `NULL`·`NOT NULL`, 스키마 비교, StarRocks 테이블로 새 테이블을 만드는 데이터 옮기기. 테이블의 DDL은 서버의 `SHOW CREATE TABLE`이라 전에도 맞았다.
+- 다른 드라이버: `NULLABLE`이나 `IS_NULLABLE`, `attnotnull` 같은 값을 읽는 곳을 모두 찾아보았고, 거꾸로 읽는 곳은 없었다.
+- StarRocks 서버가 없어 실행해 보지 못했다. 코드와 문서로만 확인했다.
 
 ## 확인 (2026-11-07)
 
@@ -4602,3 +4611,5 @@ SQL Server 세션의 문맥(`SQLServerExecutionContext`)은 현재 데이터베�
   않았다. 영향받을 수 있는 기능: MySQL 8의 기하 모음 열을 읽는 그리드, 데이터 전송, 스키마 비교
 - 2026-12-29 MySQL·MariaDB 데이터베이스를 새로 고치면 문자 집합과 정렬 규칙도 다시 읽음(작업 1201, `chromite/task-1179-mysql-family-types`, 위 "MySQL·MariaDB 데이터베이스를 새로 고칠 때의 문자
   집합"). 회귀 테스트는 실행하지 않았다. 영향받을 수 있는 기능: MySQL 계열 데이터베이스의 새로 고침과 속성, 새 테이블의 문장
+- 2026-12-29 "StarRocks 열의 NOT NULL"(작업 1195, `chromite/task-1195-starrocks-nullable`): NULL 허용과 `NOT NULL`을 거꾸로 읽던 것을 고침. 회귀 테스트는 실행하지 않았다.
+  영향받을 수 있는 기능: StarRocks 열의 속성과 고치기, ER 다이어그램, 스키마 비교, StarRocks를 원본이나 대상으로 하는 데이터 옮기기
