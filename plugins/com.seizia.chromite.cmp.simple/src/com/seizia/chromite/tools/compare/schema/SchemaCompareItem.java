@@ -45,6 +45,7 @@ import java.util.List;
  *   주석만 쓴다 (작업 960, docs/chromite/schema-compare.md "SQLite에서 알리기만 하는 차이")
  * - 2026-12-28 부분 인덱스의 조건(CONDITION) 차이를 추가했다 (작업 1029, docs/chromite/schema-compare.md "인덱스의 조건")
  * - 2026-12-28 MySQL과 MariaDB의 ON UPDATE 차이(ON_UPDATE)를 추가했다 (작업 1140, 같은 문서)
+ * - 2026-12-29 MySQL과 MariaDB의 INVISIBLE 차이(VISIBILITY)를 추가했다 (작업 1145, 같은 문서)
  */
 public final class SchemaCompareItem {
 
@@ -79,6 +80,10 @@ public final class SchemaCompareItem {
          * What MySQL and MariaDB store in the column when another one of the row changes.
          */
         ON_UPDATE,
+        /**
+         * Whether {@code SELECT *} returns a column of MySQL and MariaDB.
+         */
+        VISIBILITY,
         AUTO_GENERATED,
         /**
          * The expression of a generated column.

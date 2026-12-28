@@ -1565,7 +1565,6 @@ MySQL·MariaDB의 외래 키는 키나 인덱스의 앞 열만 가리킬 수 있
 - MariaDB는 열의 속성을 쉼표로 나눠 알려 준다(`on update current_timestamp(), INVISIBLE`). 이 글을 그대로 문장에 써서 그런 열은 무엇을 바꿔도 거절되었다(1064). 열 관리자가 쉼표를 빼고 쓴다.
 - 확인: MariaDB 11.8과 MySQL 8.4 사이의 네 방향에서 새 테이블 7개, 새 열 7개, 바꾸는 열 10개를 실행하고 다시 비교했다. PostgreSQL과는 두 방향으로 확인했다.
 - 남은 것
-  - `INVISIBLE`은 비교하지도 옮기지도 않는다.
   - 다른 종류의 DB에서 와서 대상 열의 형식을 바꿀 때 `ON UPDATE`의 자릿수는 따라 바뀌지 않는다. 자릿수가 맞지 않으면 서버가 문장을 거절하고(1294) 열은 그대로 남는다.
 
 ### MySQL의 JSON 열을 MariaDB로 (2026-12-28, 작업 1141)
@@ -1607,6 +1606,14 @@ MySQL·MariaDB의 외래 키는 키나 인덱스의 앞 열만 가리킬 수 있
 - 다른 종류의 DB로는 전처럼 설명을 옮기지 않는다. 새 개체의 원본에 설명이 하나라도 있으면 스크립트 끝에 주석을 한 줄만 쓴다.
 - 확인: PostgreSQL 17, SQL Server 2022, MariaDB 11.8, MySQL 8.4에서 스크립트를 실행하고 다시 비교했다. 새 테이블과 새 열의 설명은 차이로 나오지 않았다.
   따옴표, 줄바꿈, `--`, `;`, `\`가 든 설명도 그대로 옮겨졌고, 스크립트가 문장으로 바르게 나뉘었다. Oracle은 확인하지 않았다.
+
+### MySQL과 MariaDB의 INVISIBLE 열 (2026-12-29, 작업 1145)
+
+- 증상(26.4.4까지): `SELECT *`에 나오지 않는 `INVISIBLE` 열이 복사하면 보이는 열이 됐고, 다시 비교해도 같다고 나왔다. 생성 열은 새로 만들 때만 옮겨졌다.
+- 고침: "표시 여부" 차이로 비교하고(`INVISIBLE`, `VISIBLE`), 새 테이블, 새 열, 바꾸는 열에 쓴다. 드라이버의 `extraInfo`에서 읽고 쓰며, 그 안의 다른 속성은 그대로 둔다.
+- 다른 종류의 DB로 가는 새 열에는 `-- <열>: INVISIBLE not copied. SELECT * returns the column in the target.` 주석을 쓴다.
+- 확인: MariaDB 11.8과 MySQL 8.4의 네 방향으로 새 테이블, 새 열, 바꾸는 열(생성 열과 `ON UPDATE`가 있는 열 포함)을 실행하고 다시 비교했다.
+- 남은 것: MariaDB는 기본값이 없는 `NOT NULL` 열의 `INVISIBLE`을 거절한다("Invisible column must have a default value"). MySQL은 받으므로, MySQL에서 오는 그런 열은 문장이 거절된다.
 
 ### 대상에 없는 형식 (2026-12-27, 작업 887)
 
@@ -1985,3 +1992,5 @@ SQL Server 2022(`chr_schema_compare` DB의 `cmp_ms` 스키마). 화면 문구는
   회귀 테스트는 실행하지 않았다. 영향받을 수 있는 기능: 스키마 비교 스크립트가 만드는 모든 새 개체.
 - 2026-12-29 Oracle `TIMESTAMP(n)`, `INTERVAL`의 자릿수 차이를 보고 스크립트에 씀(작업 1143, [swing-data-transfer.md](swing-data-transfer.md) "Oracle의 자릿수가 이름
   안에 있는 형식"). 전에는 새 테이블의 열이 `TIMESTAMP(6)`, `INTERVAL DAY TO SECOND(0)`이 되었다. 회귀 테스트는 실행하지 않았다.
+- 2026-12-29 작업 1145(`chromite/task-1145-invisible-columns`): MySQL과 MariaDB의 `INVISIBLE` 열을 비교하고 옮김(위 "MySQL과 MariaDB의 INVISIBLE 열"). `cmp.simple`, `ui.swing`(차이의 이름).
+  회귀 테스트는 실행하지 않았다. 영향받을 수 있는 기능: MySQL·MariaDB가 원본이나 대상인 스키마 비교.

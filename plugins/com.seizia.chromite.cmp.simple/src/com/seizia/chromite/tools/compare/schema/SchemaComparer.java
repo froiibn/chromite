@@ -237,6 +237,8 @@ import java.util.regex.Pattern;
  *   읽지 않음({@link #toLiteral}): 'a::b'가 다른 종류의 DB에 'a'로 갔다 (작업 1142, docs/chromite/schema-compare.md "기본값의 글자")
  * - 2026-12-29 다른 종류의 DB와 비교할 때 원본의 기본값 NULL을 기본값이 없는 것으로 읽음: 대상에만 있는 기본값이 나오지 않았다. MariaDB는 기본값이 없는
  *   열을 모두 NULL로 알린다 (작업 1144, docs/chromite/schema-compare.md "기본값 NULL")
+ * - 2026-12-29 MySQL과 MariaDB 열의 INVISIBLE을 비교함({@link #isInvisible}): 사라져도 같다고 나왔다 (작업 1145,
+ *   docs/chromite/schema-compare.md "MySQL과 MariaDB의 INVISIBLE 열")
  */
 public final class SchemaComparer {
 
@@ -288,6 +290,7 @@ public final class SchemaComparer {
      * in it. MySQL writes {@code CURRENT_TIMESTAMP}, MariaDB {@code current_timestamp()}, both the digits of the column's type.
      */
     static final String PROP_EXTRA_INFO = "extraInfo"; //$NON-NLS-1$
+    static final Pattern INVISIBLE = Pattern.compile("\\s*,?\\s*\\bINVISIBLE\\b", Pattern.CASE_INSENSITIVE); //$NON-NLS-1$
     static final Pattern ON_UPDATE = Pattern.compile("\\bon update current_timestamp(?:\\((\\d*)\\))?", Pattern.CASE_INSENSITIVE); //$NON-NLS-1$
     /**
      * Column properties of the drivers that have the expression of a generated column (SQLite, PostgreSQL, MySQL and MariaDB,
@@ -1076,6 +1079,9 @@ public final class SchemaComparer {
             if (!Objects.equals(sourceOnUpdate, targetOnUpdate)) {
                 child.addDifference(SchemaCompareItem.Property.ON_UPDATE, sourceOnUpdate, targetOnUpdate);
             }
+            if (sameDialect && isInvisible(monitor, sourceColumn) != isInvisible(monitor, targetColumn)) {
+                child.addDifference(SchemaCompareItem.Property.VISIBILITY, visibility(sourceColumn), visibility(targetColumn));
+            }
             Generation sourceExpression = sameDialect ? readGeneration(sourceColumn) : null;
             Generation targetExpression = sameDialect ? readGeneration(targetColumn) : null;
             // A computed column is no identity, though some drivers count it as auto-generated
@@ -1449,13 +1455,27 @@ public final class SchemaComparer {
      */
     @Nullable
     static String readOnUpdate(@NotNull DBRProgressMonitor monitor, @NotNull DBSEntityAttribute column) {
-        if (!SchemaScriptGenerator.DIALECT_MYSQL.equals(column.getDataSource().getSQLDialect().getDialectId())
-            || !(readProperty(monitor, column, List.of(PROP_EXTRA_INFO)) instanceof String extra)) {
-            return null;
-        }
-        Matcher matcher = ON_UPDATE.matcher(extra);
+        Matcher matcher = ON_UPDATE.matcher(readMySQLExtraInfo(monitor, column));
         return !matcher.find() ? null
             : CommonUtils.isEmpty(matcher.group(1)) ? "CURRENT_TIMESTAMP" : "CURRENT_TIMESTAMP(" + matcher.group(1) + ")"; //$NON-NLS-1$ //$NON-NLS-2$ //$NON-NLS-3$
+    }
+
+    /**
+     * Whether {@code SELECT *} leaves out a column of MySQL or MariaDB.
+     */
+    static boolean isInvisible(@NotNull DBRProgressMonitor monitor, @NotNull DBSEntityAttribute column) {
+        return INVISIBLE.matcher(readMySQLExtraInfo(monitor, column)).find();
+    }
+
+    @NotNull
+    private String visibility(@NotNull DBSEntityAttribute column) {
+        return isInvisible(monitor, column) ? SchemaScriptGenerator.CLAUSE_INVISIBLE : "VISIBLE"; //$NON-NLS-1$
+    }
+
+    @NotNull
+    private static String readMySQLExtraInfo(@NotNull DBRProgressMonitor monitor, @NotNull DBSEntityAttribute column) {
+        return SchemaScriptGenerator.DIALECT_MYSQL.equals(column.getDataSource().getSQLDialect().getDialectId())
+            && readProperty(monitor, column, List.of(PROP_EXTRA_INFO)) instanceof String extra ? extra : ""; //$NON-NLS-1$
     }
 
     /**
