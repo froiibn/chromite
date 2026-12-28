@@ -137,6 +137,9 @@ import java.util.Map;
  * - 2026-12-28 "단일 연결" 연결에서 {@code runSql}·{@code runScript}가 사용자의 열린 트랜잭션을 끝낼 호출을 묻기 전에 거절함({@link SharedSessionRules}) (작업 1010,
  *   docs/chromite/ai-agent.md "공유 세션의 트랜잭션을 끝내는 글")
  * - 2026-12-28 {@link #getSentTexts} (작업 1010, docs/chromite/ai-agent.md "공유 세션에서 실패한 문장")
+ * - 2026-12-28 {@code runSql}이 여러 문장이 든 글을 SQLite와 H2에서 묻기 전에 거절함({@link AgentSql#refuseSeveralStatements}). SQLite는 첫 문장만
+ *   실행하고 "SUCCESS"로 답했다 (작업 1109, docs/chromite/ai-agent.md
+ *   "한 글에 든 여러 문장")
  */
 public class QueryTools extends AgentTool
     implements AIToolAccessClassifier, AIToolPreviewProvider, AIToolTransactionGuard, AIToolRowChange.Provider {
@@ -666,6 +669,10 @@ public class QueryTools extends AgentTool
             AgentArgs.getCount(arguments, EXPECTED_ROWS);
         }
         DBPDataSource dataSource = context.getDataSource();
+        String sql = toolId.equals("runSql") ? AgentArgs.getString(arguments, "sql") : null;
+        if (sql != null) {
+            AgentSql.refuseSeveralStatements(context.getMonitor(), dataSource, sql);
+        }
         if (container != null) {
             SharedSessionRules.refuse(context.getMonitor(), container, AgentArgs.getString(arguments, "database"),
                 getSentTexts(context, arguments));

@@ -43,6 +43,7 @@ import com.seizia.chromite.model.exec.DBCExecutionContext;
 import com.seizia.chromite.model.exec.DBCExecutionContextDefaults;
 import com.seizia.chromite.model.exec.DBCExecutionPurpose;
 import com.seizia.chromite.model.exec.DBCServerTransaction;
+import com.seizia.chromite.model.exec.DBCSession;
 import com.seizia.chromite.model.exec.DBCTransactionManager;
 import com.seizia.chromite.model.exec.DBExecUtils;
 import com.seizia.chromite.model.exec.SessionStatementGuard;
@@ -59,6 +60,7 @@ import com.seizia.chromite.model.runtime.DBRBlockingObject;
 import com.seizia.chromite.model.runtime.DBRProgressMonitor;
 import com.seizia.chromite.model.runtime.VoidProgressMonitor;
 import com.seizia.chromite.model.sql.SQLQuery;
+import com.seizia.chromite.model.sql.SQLUtils;
 import com.seizia.chromite.model.sql.exec.SQLAffectedRowsPreview;
 import com.seizia.chromite.model.sql.exec.SQLAffectedRowsQuery;
 import com.seizia.chromite.model.sql.exec.SQLBatchErrors;
@@ -280,6 +282,8 @@ import java.util.concurrent.locks.ReentrantLock;
  *   앱을 다시 시작할 때까지 그 DB의 모든 호출이 실패했다 (작업 1068, docs/chromite/ai-agent.md "공유 세션의 DB·스키마")
  * - 2026-12-28 서버가 값을 바꿔 저장해서 멈춘 호출의 안내가 어느 행이 남았는지 말함({@link WrittenRows}) (작업 1067, docs/chromite/ai-agent.md
  *   "서버가 바꿔 저장한 값")
+ * - 2026-12-28 {@link #refuseSeveralStatements}: 드라이버가 첫 문장의 결과만 주는 DB에서 여러 문장이 든 글을 거절함 (작업 1109, docs/chromite/ai-agent.md
+ *   "한 글에 든 여러 문장")
  */
 public final class AgentSql {
 
@@ -452,6 +456,41 @@ public final class AgentSql {
         context.getDataSource();
         if (isSharedSession(container)) {
             throw sharedSessionReadRefusal();
+        }
+    }
+
+    /**
+     * Refuses a text of several statements, before the user is asked about it, where the driver answers for the first one
+     * only. SQLite's leaves out the others without a word and H2's runs them without telling their counts: a success would
+     * tell of one statement what the caller asked of all. Other drivers run them all and answer for each, or refuse the text.
+     *
+     * @param dataSource null while the connection is not connected: the executor decides again once it is
+     */
+    static void refuseSeveralStatements(
+        @NotNull DBRProgressMonitor monitor,
+        @Nullable DBPDataSource dataSource,
+        @NotNull String sql
+    ) throws DBException {
+        if (dataSource == null || dataSource.getInfo().supportsMultipleResults()) {
+            return;
+        }
+        // Some dialects split a comment after the last delimiter off as an element of its own
+        long statements = QueryTools.splitScript(dataSource, sql).stream()
+            .filter(statement -> !SQLUtils.stripComments(dataSource.getSQLDialect(), statement).isBlank())
+            .count();
+        if (statements > 1 && !isEveryStatementAnswered(monitor, dataSource)) {
+            throw new AIToolArgumentException("The text holds " + statements + " statements, and the driver of this database " +
+                "answers for the first one only. None of them was executed: send them one at a time, or all together with runScript");
+        }
+    }
+
+    // The data source's own answer above is also false where nobody has said it: the driver knows
+    private static boolean isEveryStatementAnswered(@NotNull DBRProgressMonitor monitor, @NotNull DBPDataSource dataSource)
+        throws DBException {
+        try (DBCSession session = DBUtils.openMetaSession(monitor, dataSource, "Read what the driver supports")) { //$NON-NLS-1$
+            return !(session instanceof JDBCSession jdbcSession) || jdbcSession.getMetaData().supportsMultipleResultSets();
+        } catch (SQLException e) {
+            throw new DBCException("Can't read what the driver supports", e);
         }
     }
 
