@@ -1530,6 +1530,30 @@ MySQL·MariaDB의 외래 키는 키나 인덱스의 앞 열만 가리킬 수 있
 - 남은 것: 비교하는 스키마의 테이블을 연 테이블 디자이너는 저장하지 않은 변경을 저장하지 못한다. 그 스키마에서 F5를 누른 것과 같다.
 - 남은 것: 드라이버가 스스로 오류를 삼키면 비교는 알지 못한다. PostgreSQL의 열과 제약 조건 한 행(`PostgreSchema`), 일반 모델의 함수 목록(`GenericMetaModel.loadProcedures`)이 그렇다.
 
+### MySQL과 MariaDB의 기본값 (2026-12-28, 작업 1138)
+
+두 서버는 같은 종류의 DB로 보아 식 기본값도 옮긴다. 그런데 기본값을 적는 방식이 다르다.
+
+- MySQL은 식을 괄호 안에서만 받는다. MariaDB는 함수에 괄호를 쓰지 않는다(`uuid()`). 그대로 옮긴 `DEFAULT uuid()`는 MySQL이 거절했고(1064), 새 테이블이면 `CREATE TABLE` 전체가 실패했다.
+- 고침: 대상이 MySQL이면 `SchemaScriptGenerator.getMySQLDefault`가 식을 괄호로 감싼다. 새 테이블, 새 열, 바꾸는 열이 모두 이 길로 온다.
+  - 함수 이름을 모은 목록이 아니라 리터럴인지로 정한다. `NULL`, 숫자, 글자(`'…'`), `b'…'`, `x'…'`, `0x…`, `0b…`는 그대로 쓰고 나머지는 감싼다. 글자의 내용(`'uuid()'`)은 보지 않는다.
+  - `CURRENT_TIMESTAMP`는 `DATETIME`과 `TIMESTAMP` 열에서만 그대로 쓴다. `DATE`나 글자 열에서는 MySQL이 괄호가 있어야 받는다(없으면 1067).
+  - `TEXT`, `BLOB`, `JSON` 열에는 MySQL이 리터럴 기본값을 받지 않는다(1101). 이때는 리터럴도 감싼다: `DEFAULT ('abc')`.
+- 다시 비교하면 같다고 나온다. 바깥 괄호는 전부터 걷었고, 서버가 저장하면서 바꾸는 글도 `SchemaComparer.unifyMySQLDefault`가 맞춘다. 따옴표 안의 글은 건드리지 않는다.
+
+  | MySQL | MariaDB |
+  |---|---|
+  | `_utf8mb4'a'` | `'a'` |
+  | `CURRENT_TIMESTAMP`, 식 안의 `now()` | `current_timestamp()` |
+  | `0x4E55` | `x'4e55'` |
+
+- 확인: MariaDB 11.8과 MySQL 8.4 사이의 네 방향에서 기본값 45가지를 새 테이블과 바꾸는 열로 실행하고 다시 비교했다.
+- 남은 것
+  - 서버가 식을 다른 모양으로 저장하면 다시 비교할 때 차이로 남는다: `lower(…)`(MariaDB `lcase(…)`), `(case when 1 = 1 …)`(MySQL `(1 = 1)`), `(!1)`(MySQL `(0 = 1)`), MySQL `DATETIME(3) DEFAULT (now())`(MariaDB `current_timestamp(3)`).
+  - 대상에 없는 함수는 서버가 거절한다.
+  - MySQL의 식에 역슬래시가 든 글자가 있으면(`_utf8mb4'it\'s'`) MariaDB 11.8이 거절한다(1064).
+  - 열의 `ON UPDATE CURRENT_TIMESTAMP`는 비교하지도 옮기지도 않는다.
+
 ### 대상에 없는 형식 (2026-12-27, 작업 887)
 
 - 증상: 다른 종류 DB로 만드는 스크립트에서 대상이 이름을 모르는 형식이 엉뚱한 형식이 되었다. MySQL `char(5)`·`ENUM`·`SET`·`varbinary`가 PostgreSQL `oidvector(n)`,
@@ -1840,3 +1864,5 @@ SQL Server 2022(`chr_schema_compare` DB의 `cmp_ms` 스키마). 화면 문구는
   회귀 테스트는 실행하지 않았다. 영향받을 수 있는 기능: 스키마 비교의 모든 대상, 필터를 쓰는 연결의 스키마 비교.
 - 2026-12-28 SQLite 글자 열이 선언한 길이를 지켜 다른 종류의 DB에 만들어지고, 그 열의 키와 인덱스도 만들어짐(작업 1060, `chromite/task-1060-sqlite-length`, [sqlite-text-length.md](sqlite-text-length.md)).
   전에 `text`나 `LONGTEXT`로 만든 테이블은 형식의 차이로 나온다. 회귀 테스트는 실행하지 않았다.
+- 2026-12-28 작업 1138(`chromite/task-1138-mysql-expression-default`): MariaDB의 식 기본값을 MySQL에 괄호로 감싸 쓰고, 두 서버가 다르게 적은 같은 기본값을 같게 봄(위 "MySQL과 MariaDB의 기본값").
+  `cmp.simple`, `ext.mysql`(`YEAR`의 기본값에 따옴표를 붙이지 않음). 회귀 테스트는 실행하지 않았다. 영향받을 수 있는 기능: MySQL·MariaDB의 스키마 비교, MySQL `YEAR` 열의 속성.

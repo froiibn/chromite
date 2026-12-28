@@ -4026,7 +4026,6 @@ SQL Server 세션의 문맥(`SQLServerExecutionContext`)은 현재 데이터베�
 - MariaDB 11 전의 서버는 버전 앞에 `5.5.5-`를 붙인다. MySQL 드라이버로 연결해도 진짜 버전을 읽도록 `MySQLDataSource`가 떼어 낸다.
 - 확인(MariaDB 11.8, MySQL 8.4): 기본값 25가지와 식·함수처럼 생긴 글자 14가지에 주석과 `NOT NULL`을 바꾸고 `information_schema`와 새 행의 값을 견주었다. 스키마 비교는 네 방향으로 실행했다.
 - 남은 것
-  - 스키마 비교로 MariaDB의 함수 기본값(`uuid()`)을 MySQL에 옮기면 MySQL이 거절한다(1064). MySQL은 괄호가 있어야 받는다. 그 전에는 글자 `'uuid()'`로 저장되었다.
   - `sql_mode`에 `NO_BACKSLASH_ESCAPES`가 있으면 역슬래시가 든 기본값이 달라질 수 있다. 생성 열은 저장하기 전에 거절하지만 기본값은 확인하지 않는다.
 
 ## 확인 (2026-11-07)
