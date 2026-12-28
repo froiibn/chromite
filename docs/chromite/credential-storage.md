@@ -33,7 +33,7 @@
 | 번들 | 클래스 | 역할 |
 |---|---|---|
 | `model.security` | `ChromiteSecureStorage` (새) | 파일 위치, 제공자, 읽기·쓰기(쓴 뒤 flush하고 파일을 다시 읽어 비교), 노드 지우기, 범위와 상태 파일, 다른 프로세스 잠금 |
-| `model.security` | `WorkspaceSecretController` (새) | 데스크톱 작업 공간 세션의 비밀 컨트롤러("전역" 컨트롤러). 예전 평문 값 이전 |
+| `model.security` | `WorkspaceSecretController` (새) | 데스크톱 작업 공간 세션의 비밀 컨트롤러("전역" 컨트롤러). 예전 평문 값 이전. 셸 명령 승인의 지문 키도 여기에 둔다([shell-command-approval.md](shell-command-approval.md) "변수") |
 | `registry` | `ProjectCredentialsStorage` (새) | 프로젝트 자격 증명 읽기·저장, 예전 파일 이전, "읽지 못함" 표시 |
 | `registry` | `DataSourceConfigurationManagerNIO` | 데스크톱 프로젝트의 자격 증명을 `ProjectCredentialsStorage`로 읽고 씀. 회사 정책이 주는 연결의 로그인은 부 ID `-company-policy`의 노드에 있다([company-policy.md](company-policy.md)) |
 | `registry` | `DataSourceSerializerModern` | 데스크톱 프로젝트 파일 관리자(`DataSourceConfigurationManagerNIO`)일 때 자격 증명을 파일 대신 그 관리자로 읽고 씀. 저장 실패를 예외로 올림 |
@@ -219,3 +219,4 @@ PC를 옮길 때는 #108 내보내기가 있으므로 남길 이유가 없다.
 - 2026-12-26 자격 증명의 읽기와 쓰기를 직렬화기에서 파일 관리자로 옮김, 회사 정책이 주는 연결의 노드(작업 740, [company-policy.md](company-policy.md)).
 - 2026-12-29 저장 파일의 주소: 데이터 폴더의 경로에 빈칸 같은 글자가 있거나 네트워크 경로이면 비밀번호가 저장되지 않던 것을 고침. 기존 테스트를 `mvn verify`로
   실행했고 새 테스트는 없다(작업 1220).
+- 2026-12-29 셸 명령 승인의 지문 키를 전역 컨트롤러에 둠(작업 1176, [shell-command-approval.md](shell-command-approval.md)).

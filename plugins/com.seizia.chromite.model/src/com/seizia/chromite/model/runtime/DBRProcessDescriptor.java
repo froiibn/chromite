@@ -22,9 +22,8 @@ import org.jkiss.code.NotNull;
 import org.jkiss.code.Nullable;
 import org.jkiss.dbeaver.DBException;
 import com.seizia.chromite.Log;
-import com.seizia.chromite.runtime.IVariableResolver;
+import com.seizia.chromite.runtime.ui.UIServiceShellCommands;
 import com.seizia.chromite.utils.GeneralUtils;
-import com.seizia.chromite.utils.RuntimeUtils;
 import org.jkiss.utils.CommonUtils;
 import org.jkiss.utils.IOUtils;
 
@@ -34,35 +33,26 @@ import java.util.concurrent.TimeUnit;
 
 /**
  * DBRProcessDescriptor
+ *
+ * 변경 이력:
+ * - 2026-12-29 변수를 스스로 풀지 않고 승인된 {@link DBRShellCommandLine}의 인수를 실행함
+ *   (작업 1176, docs/chromite/shell-command-approval.md "변수")
  */
 public class DBRProcessDescriptor {
 
     private static final Log log = Log.getLog(DBRProcessDescriptor.class);
 
-    private final DBRShellCommand command;
+    private final DBRShellCommandLine commandLine;
     private final ProcessBuilder processBuilder;
     private volatile Process process;
     private volatile int exitValue = -1;
     private DBRProcessListener processListener;
 
-    public DBRProcessDescriptor(@NotNull DBRShellCommand command) {
-        this(command, null);
-    }
+    public DBRProcessDescriptor(@NotNull DBRShellCommandLine commandLine) {
+        this.commandLine = commandLine;
 
-    public DBRProcessDescriptor(@NotNull DBRShellCommand command, @Nullable IVariableResolver variablesResolver) {
-        this.command = command;
-        List<String> commandParams;
-        if (command.getCommandParams() != null) {
-            commandParams = command.getCommandParams();
-        } else {
-            String commandLine = variablesResolver == null ?
-                command.getCommand() :
-                GeneralUtils.replaceVariables(command.getCommand(), variablesResolver);
-            commandLine = CommonUtils.notEmpty(commandLine);
-            commandParams = RuntimeUtils.splitCommandLine(commandLine, !RuntimeUtils.isWindows());
-        }
-
-        processBuilder = new ProcessBuilder(commandParams);
+        DBRShellCommand command = commandLine.getCommand();
+        processBuilder = new ProcessBuilder(commandLine.getProcessArguments());
         // Set working directory
         if (!CommonUtils.isEmpty(command.getWorkingDirectory())) {
             processBuilder.directory(new File(command.getWorkingDirectory()));
@@ -72,13 +62,13 @@ public class DBRProcessDescriptor {
 
     @NotNull
     public String getName() {
-        final List<String> command = processBuilder.command();
-        return command.isEmpty() ? "?" : command.getFirst();
+        final List<String> arguments = commandLine.getShownArguments();
+        return arguments.isEmpty() ? "?" : arguments.getFirst();
     }
 
     @NotNull
     public DBRShellCommand getCommand() {
-        return command;
+        return commandLine.getCommand();
     }
 
     @Nullable
@@ -130,6 +120,10 @@ public class DBRProcessDescriptor {
         if (CommonUtils.isEmpty(processBuilder.command())) {
             throw new DBException("Empty command specified");
         }
+        if (!commandLine.isProgramValid()) {
+            throw new DBException("Can't start process: the name of the program has a quote in it. "
+                + "The program and its arguments can't stand in one variable: " + UIServiceShellCommands.getCommandText(getCommand()));
+        }
         try {
             this.process = processBuilder.start();
         } catch (IOException e) {
@@ -138,9 +132,9 @@ public class DBRProcessDescriptor {
         if (processListener != null) {
             processListener.onProcessStarted();
         }
-        if (this.command.getPauseAfterExecute() > 0) {
+        if (getCommand().getPauseAfterExecute() > 0) {
             try {
-                Thread.sleep(this.command.getPauseAfterExecute());
+                Thread.sleep(getCommand().getPauseAfterExecute());
             } catch (InterruptedException e) {
                 // it's ok
             }

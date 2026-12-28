@@ -49,6 +49,7 @@ import static org.mockito.Mockito.*;
  * - 2026-11-07 승인 범위 인자와 이벤트 문구에 맞춤. 승인 서비스가 없을 때 실행하던 것을 거부로 바꾼 동작에 맞춰
  *   {@code commandResolvesPasswordWithoutUiService}를 {@code commandIsRefusedWithoutUiService}로 바꿈
  *   (docs/chromite/shell-command-approval.md)
+ * - 2026-12-29 서비스가 풀린 명령을 받는 계약에 맞춤 (작업 1176, docs/chromite/shell-command-approval.md "변수")
  */
 public class AuthModelDatabaseShellCommandTest extends ChromiteUnitTest {
     @TempDir
@@ -121,10 +122,10 @@ public class AuthModelDatabaseShellCommandTest extends ChromiteUnitTest {
         authModel.initAuthentication(monitor, dataSource, credentials, configuration, connectionProperties);
 
         verify(shellCommandsService).validateByUser(argThat(shellCommand ->
-            command.equals(shellCommand.getCommand())
-                && workingDirectory.toString().equals(shellCommand.getWorkingDirectory())
-                && shellCommand.isEnabled()
-                && shellCommand.isWaitProcessFinish()), isNull(), eq(Map.of(
+            command.equals(shellCommand.getCommand().getCommand())
+                && workingDirectory.toString().equals(shellCommand.getCommand().getWorkingDirectory())
+                && shellCommand.getCommand().isEnabled()
+                && shellCommand.getCommand().isWaitProcessFinish()), isNull(), eq(Map.of(
                     ModelMessages.model_shell_command_context_project, "Test project",
                     ModelMessages.model_shell_command_context_connection, "Test connection",
                     ModelMessages.model_shell_command_context_event, ModelMessages.model_shell_command_event_password

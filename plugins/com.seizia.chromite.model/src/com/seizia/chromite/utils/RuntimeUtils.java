@@ -48,6 +48,7 @@ import java.nio.file.Path;
 import java.text.SimpleDateFormat;
 import java.time.Duration;
 import java.util.*;
+import java.util.function.UnaryOperator;
 
 /**
  * RuntimeUtils
@@ -57,6 +58,8 @@ import java.util.*;
  * - 2026-12-19 작업 스레드 이름 접두어를 "Chromite: "로 바꿈(스레드 덤프와 외부 진단 도구에 보임). 이 접두어로 스레드를 찾는 코드는 없다
  *   (docs/chromite/branding.md).
  * - 2026-12-19 설치 ID({@code DeploymentId})를 지워 쓰는 곳이 없어진 {@code getLocalMacAddress()}를 지움(작업 507, docs/chromite/datadam-removal.md)
+ * - 2026-12-29 {@link #splitCommandLine(String, boolean, UnaryOperator)}: 명령줄을 나눈 뒤에 변수의 값을 넣음. 전에는 값을 넣은 글을 나눠
+ *   값의 빈칸과 따옴표가 인수를 만들었다(작업 1176, docs/chromite/shell-command-approval.md "변수")
  */
 public final class RuntimeUtils {
 
@@ -512,6 +515,22 @@ public final class RuntimeUtils {
      */
     @NotNull
     public static List<String> splitCommandLine(@NotNull String input, boolean escapesSupported) {
+        return splitCommandLine(input, escapesSupported, variable -> null);
+    }
+
+    /**
+     * Splits a command line and puts the values of its variables into the arguments. A value belongs to the argument its
+     * variable stands in: spaces, quotes and backslashes in it are text. A variable without a value and without quotes
+     * around it gives no argument.
+     *
+     * @param variables the value of a variable as it is written ({@code ${name:default}}); null to leave it as it stands
+     */
+    @NotNull
+    public static List<String> splitCommandLine(
+        @NotNull String input,
+        boolean escapesSupported,
+        @NotNull UnaryOperator<String> variables
+    ) {
         final List<String> arguments = new ArrayList<>();
         final StringBuilder argument = new StringBuilder();
         CommandLineState state = CommandLineState.NONE;
@@ -520,6 +539,18 @@ public final class RuntimeUtils {
         for (int index = 0; index < input.length(); index++) {
             final char ch = input.charAt(index);
             final char quote = state == CommandLineState.SINGLE_QUOTE ? '\'' : '"';
+
+            final int variableEnd = ch == '$' ? GeneralUtils.getVariableEnd(input, index) : -1;
+            final String value = variableEnd < 0 ? null : variables.apply(input.substring(index, variableEnd));
+            if (value != null) {
+                argument.append(value);
+                if (state == CommandLineState.NONE && !value.isEmpty()) {
+                    state = CommandLineState.NORMAL;
+                }
+                escaped = false;
+                index = variableEnd - 1;
+                continue;
+            }
 
             if (escaped) {
                 argument.append(ch);
@@ -550,7 +581,7 @@ public final class RuntimeUtils {
                     break;
                 case SINGLE_QUOTE:
                 case DOUBLE_QUOTE:
-                    if (ch == '\\' && escapesSupported) {
+                    if (ch == '\\' && escapesSupported && GeneralUtils.getVariableEnd(input, index + 1) < 0) {
                         final char next = input.charAt(++index);
                         if (next != quote && next != '\\') {
                             argument.append(ch);

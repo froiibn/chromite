@@ -45,6 +45,7 @@ import com.seizia.chromite.model.struct.rdb.DBSSchema;
 import com.seizia.chromite.model.task.DBTTask;
 import com.seizia.chromite.runtime.DBInterruptedException;
 import com.seizia.chromite.runtime.DBWorkbench;
+import com.seizia.chromite.runtime.IVariableResolver;
 import com.seizia.chromite.runtime.ui.DBPPlatformUI.UserChoiceResponse;
 import com.seizia.chromite.tools.transfer.*;
 import com.seizia.chromite.tools.transfer.internal.DTActivator;
@@ -1084,6 +1085,14 @@ public class StreamTransferConsumer implements IDataTransferConsumer<StreamConsu
 
     @NotNull
     public String translatePattern(@NotNull String pattern) {
+        return GeneralUtils.replaceVariables(pattern, getVariablesResolver());
+    }
+
+    /**
+     * The variables of the output settings: file name, folder, command after the transfer.
+     */
+    @NotNull
+    public IVariableResolver getVariablesResolver() {
         final Date ts;
         if (parameters.startTimestamp != null) {
             // Use saved timestamp (#7352)
@@ -1092,7 +1101,7 @@ public class StreamTransferConsumer implements IDataTransferConsumer<StreamConsu
             ts = new Date();
         }
 
-        return GeneralUtils.replaceVariables(pattern, name -> {
+        return name -> {
             switch (name) {
                 case VARIABLE_DATASOURCE: {
                     if (settings.isUseSingleFile()) {
@@ -1201,7 +1210,7 @@ public class StreamTransferConsumer implements IDataTransferConsumer<StreamConsu
                 return CommonUtils.toString(container.getQueryParameters().get(name));
             }
             return null;
-        });
+        };
     }
 
     private static String stripObjectName(String name) {

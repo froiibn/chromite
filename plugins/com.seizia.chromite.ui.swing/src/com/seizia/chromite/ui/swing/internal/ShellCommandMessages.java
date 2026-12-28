@@ -27,6 +27,7 @@ import org.eclipse.osgi.util.NLS;
  * 변경 이력:
  * - 2026-11-07 최초 작성 (docs/chromite/shell-command-approval.md)
  * - 2026-11-08 항상 허용 안내에 저장된 작업 범위를 더함 (docs/chromite/shell-command-approval.md "저장된 네이티브 도구 작업")
+ * - 2026-12-29 변수를 푼 명령의 이름, 항상 허용 안내에 변수의 값 (작업 1176, docs/chromite/shell-command-approval.md "변수")
  */
 public class ShellCommandMessages extends NLS {
     private static final String BUNDLE_NAME = "com.seizia.chromite.ui.swing.internal.ShellCommandMessages"; //$NON-NLS-1$
@@ -35,6 +36,8 @@ public class ShellCommandMessages extends NLS {
     public static String shell_cmd_message;
     public static String shell_cmd_working_directory;
     public static String shell_cmd_command;
+    public static String shell_cmd_resolved;
+    public static String shell_cmd_masked_note;
     public static String shell_cmd_always_note;
     public static String shell_cmd_cancel_note;
     public static String shell_cmd_run_once;

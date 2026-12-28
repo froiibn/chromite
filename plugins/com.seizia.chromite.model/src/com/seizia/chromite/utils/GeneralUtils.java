@@ -76,6 +76,8 @@ import java.util.regex.Pattern;
  *   docs/chromite/swing-frontend.md "화면 글을 자르는 곳의 두 반쪽 문자")
  * - 2026-12-29 Chromite: {@link #replaceVariables}가 자기를 가리키는 변수에서 멈춤. 전에는 끝나지 않으며 글이 계속 길어졌다
  *   (작업 1176, docs/chromite/variables.md)
+ * - 2026-12-29 Chromite: {@link #getVariableEnd}: 명령줄을 나눌 때 변수 하나를 통째로 읽음
+ *   (작업 1176, docs/chromite/shell-command-approval.md "변수")
  */
 public class GeneralUtils {
     private static final Log log = Log.getLog(GeneralUtils.class);
@@ -632,6 +634,46 @@ public class GeneralUtils {
             matcher = VAR_PATTERN.matcher(s);
         }
         return name;
+    }
+
+    /**
+     * Where the variable that starts at a place ends: {@code ${name}} or {@code ${name:default}}, with the variables inside
+     * its name and its default.
+     *
+     * @return the place after the closing brace; -1 if no variable starts here
+     */
+    public static int getVariableEnd(@NotNull String text, int start) {
+        // The open variables, the innermost first: whether its default has begun
+        Deque<Boolean> open = new ArrayDeque<>();
+        int pos = start;
+        while (pos < text.length()) {
+            char c = text.charAt(pos);
+            if (text.startsWith("${", pos)) {
+                open.push(false);
+                pos += 2;
+                continue;
+            }
+            if (open.isEmpty()) {
+                return -1;
+            }
+            pos++;
+            if (c == '}') {
+                open.pop();
+                if (open.isEmpty()) {
+                    return pos;
+                }
+            } else if (open.peek()) {
+                if (c == '$' || c == '{') {
+                    return -1;
+                }
+            } else if (c == ':') {
+                open.pop();
+                open.push(true);
+            } else if (!(c >= 'a' && c <= 'z' || c >= 'A' && c <= 'Z' || c >= '0' && c <= '9' || c == '_' || c == '.' || c == '-')) {
+                return -1;
+            }
+        }
+        return -1;
     }
 
     public record VariableEntryInfo(

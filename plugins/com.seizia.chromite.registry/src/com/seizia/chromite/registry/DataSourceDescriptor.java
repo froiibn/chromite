@@ -52,6 +52,7 @@ import com.seizia.chromite.model.runtime.DBRProcessDescriptor;
 import com.seizia.chromite.model.runtime.DBRProgressMonitor;
 import com.seizia.chromite.model.runtime.DBRQuestionRefusedException;
 import com.seizia.chromite.model.runtime.DBRShellCommand;
+import com.seizia.chromite.model.runtime.DBRShellCommandLine;
 import com.seizia.chromite.model.secret.*;
 import com.seizia.chromite.model.sql.SQLDialectMetadata;
 import com.seizia.chromite.model.struct.DBSInstance;
@@ -114,6 +115,8 @@ import java.util.concurrent.TimeUnit;
  * - 2026-12-26 회사 정책: {@link #isConnectionReadOnly}, {@link #hasModifyPermission}, {@link #isDefaultAutoCommit}이 정책을 겹친 값을
  *   돌려준다. 저장·복사·비교는 사용자의 값({@link #isOwnConnectionReadOnly})으로 한다. 열린 연결은 연결할 때의 판정도 지킨다: 연결된 채로 호스트만
  *   고쳐 규칙에서 빠져나가지 못하게 (작업 738, docs/chromite/company-policy.md)
+ * - 2026-12-29 연결 이벤트 명령의 변수를 승인받기 전에 한 번만 풀고, 승인된 그 인수를 실행함
+ *   (작업 1176, docs/chromite/shell-command-approval.md "변수")
  */
 public class DataSourceDescriptor
     implements
@@ -1695,9 +1698,10 @@ public class DataSourceDescriptor
         DBPConnectionConfiguration info = getActualConnectionConfiguration();
         DBRShellCommand command = info.getEvent(eventType);
         if (command != null && command.isEnabled()) {
+            final DBRShellCommandLine resolvedCommand = new DBRShellCommandLine(command, getVariablesResolver(true));
             UIServiceShellCommands.validate(
-                command, UIServiceShellCommands.getConnectionScope(this), createApprovalContext(eventType));
-            final DBRProcessDescriptor processDescriptor = new DBRProcessDescriptor(command, getVariablesResolver(true));
+                resolvedCommand, UIServiceShellCommands.getConnectionScope(this), createApprovalContext(eventType));
+            final DBRProcessDescriptor processDescriptor = new DBRProcessDescriptor(resolvedCommand);
 
             monitor.subTask("Execute process " + processDescriptor.getName());
             DBWorkbench.getPlatformUI().executeProcess(processDescriptor);
