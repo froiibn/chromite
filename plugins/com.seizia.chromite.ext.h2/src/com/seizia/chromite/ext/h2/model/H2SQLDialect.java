@@ -24,6 +24,8 @@ import com.seizia.chromite.model.DBPDataKind;
 import com.seizia.chromite.model.DBPDataSource;
 import com.seizia.chromite.model.DBPDataTypeProvider;
 import com.seizia.chromite.model.data.DBDBinaryFormatter;
+import com.seizia.chromite.model.data.DBDCollection;
+import com.seizia.chromite.model.data.DBDDisplayFormat;
 import com.seizia.chromite.model.exec.DBCAttributeMetaData;
 import com.seizia.chromite.model.exec.jdbc.JDBCDatabaseMetaData;
 import com.seizia.chromite.model.exec.jdbc.JDBCSession;
@@ -33,6 +35,7 @@ import com.seizia.chromite.model.impl.jdbc.JDBCDataSource;
 import com.seizia.chromite.model.sql.SQLDialect;
 import com.seizia.chromite.model.sql.SQLJoinKind;
 import com.seizia.chromite.model.sql.SQLScriptVariableScope;
+import com.seizia.chromite.model.sql.SQLUtils;
 import com.seizia.chromite.model.struct.DBSDataType;
 import com.seizia.chromite.model.struct.DBSTypedObject;
 import com.seizia.chromite.model.struct.DBStructUtils;
@@ -46,6 +49,7 @@ import org.locationtech.jts.io.WKBWriter;
 import java.sql.Types;
 import java.util.EnumSet;
 import java.util.Locale;
+import java.util.StringJoiner;
 import java.util.regex.Matcher;
 import java.util.regex.Pattern;
 import java.util.Set;
@@ -74,6 +78,8 @@ import java.util.Set;
  * - 2026-12-29 Chromite: {@link #getJoinKinds}: RIGHT JOIN이 있고 FULL JOIN이 없음 (docs/chromite/query-designer.md)
  * - 2026-12-29 Chromite: 정밀도 없는 수(PostgreSQL numeric, Oracle NUMBER)를 DECFLOAT으로 만듦. DOUBLE이 17자리부터의 값을 말없이 바꿨다
  *   (작업 914, docs/chromite/swing-data-transfer.md "정밀도 없는 수")
+ * - 2026-12-29 Chromite: 배열을 {@code ARRAY[…]}로, NaN과 무한대를 CAST로 씀({@link #escapeScriptValue}). {@code {1,2}}와 {@code NaN}은 H2가
+ *   거절했음 (작업 1204, docs/chromite/swing-result-generate-sql.md "H2의 배열")
  */
 public class H2SQLDialect extends GenericSQLDialect {
 
@@ -134,6 +140,15 @@ public class H2SQLDialect extends GenericSQLDialect {
     @NotNull
     @Override
     public String escapeScriptValue(DBSTypedObject attribute, @NotNull Object value, @NotNull String strValue) {
+        if (value instanceof DBDCollection collection) {
+            return getArrayLiteral(collection);
+        }
+        if (value instanceof Double number && !Double.isFinite(number)) {
+            return "CAST('" + number + "' AS DOUBLE PRECISION)";
+        }
+        if (value instanceof Float number && !Float.isFinite(number)) {
+            return "CAST('" + number + "' AS REAL)";
+        }
         Geometry geometry = value instanceof DBGeometry dbGeometry ? dbGeometry.getGeometry() : value instanceof Geometry g ? g : null;
         if (geometry == null) {
             return super.escapeScriptValue(attribute, value, strValue);
@@ -141,6 +156,24 @@ public class H2SQLDialect extends GenericSQLDialect {
         // Bytes, as in H2's own SCRIPT: JTS writes a text without the SRID and rounds the coordinates
         byte[] bytes = getExtendedWKB(geometry);
         return getNativeBinaryFormatter().toString(bytes, 0, bytes.length);
+    }
+
+    /**
+     * Each element as a column of its type is written. An empty array and one of NULLs need no type: H2 takes the column's.
+     */
+    @NotNull
+    private static String getArrayLiteral(@NotNull DBDCollection collection) {
+        DBSDataType elementType = collection.getComponentType();
+        StringJoiner literal = new StringJoiner(", ", "ARRAY[", "]");
+        for (int i = 0; i < collection.getItemCount(); i++) {
+            Object item = collection.getItem(i);
+            String element = SQLUtils.convertValueToSQL(elementType.getDataSource(), elementType, collection.getComponentValueHandler(),
+                item, DBDDisplayFormat.NATIVE, false);
+            // The NaN of a DECFLOAT, which the driver gives as a text: among numbers H2 reads it as a number of their type
+            boolean textOfNumber = item instanceof String && elementType.getDataKind() == DBPDataKind.NUMERIC;
+            literal.add(textOfNumber ? "CAST(" + element + " AS " + elementType.getTypeName() + ")" : element);
+        }
+        return literal.toString();
     }
 
     /**

@@ -47,6 +47,7 @@ import java.sql.*;
 import java.util.ArrayList;
 import java.util.Collection;
 import java.util.List;
+import java.util.regex.Pattern;
 
 /**
  * Array holder
@@ -64,10 +65,16 @@ import java.util.List;
  * - 2026-12-19 Chromite: the display text (UI) writes dates and times in the display format; it was the SQL text in
  *   every format ({TIMESTAMP '2020-05-17 00:00:00.000000'} in the grid for a DATE element) (defect 457,
  *   docs/chromite/swing-value-editors.md).
+ * - 2026-12-29 Chromite: bytes that are one element (VARBINARY ARRAY, JSON ARRAY of H2, a VARRAY of RAW) are one binary value,
+ *   not an array of numbers ({[1, 2]} in the grid); the inner arrays of VARCHAR(20) ARRAY ARRAY are arrays, not the text of
+ *   the driver's object. Bytes are written as a binary literal (작업 1204, docs/chromite/swing-result-generate-sql.md "H2의 배열").
  */
 public class JDBCCollection extends AbstractDatabaseList implements DBDValueCloneable {
 
     private static final Log log = Log.getLog(JDBCCollection.class);
+
+    // The type of an inner array, VARCHAR(20) ARRAY: the digits are those of its elements, without them it is the elements' type
+    private static final Pattern ARRAY_TYPE_NAME = Pattern.compile(".*\\sARRAY(?:\\s*\\[\\s*\\d+\\s*])?", Pattern.CASE_INSENSITIVE | Pattern.DOTALL);
 
     private Object[] contents;
     private DBSDataType type;
@@ -152,6 +159,8 @@ public class JDBCCollection extends AbstractDatabaseList implements DBDValueClon
      * of a date/time is a SQL literal already (the contract SQLUtils.convertValueToSQL relies on too: {@code DATE '...'},
      * {@code TIMESTAMP '...'}, {@code '...'}), and a nested collection or structure is delimited by its own brackets: those
      * are written as they are. Other text is quoted unless it is a number or a boolean, its quotes doubled.
+     * Bytes are the dialect's binary literal in every format: their display text is their characters, and those that can't be
+     * shown would be lost.
      */
     @NotNull
     public String makeArrayString(@NotNull DBDDisplayFormat format, char ... brackets) {
@@ -165,6 +174,10 @@ public class JDBCCollection extends AbstractDatabaseList implements DBDValueClon
             if (i > 0) str.append(','); //$NON-NLS-1$
             if (DBUtils.isNullValue(item)) {
                 str.append(SQLConstants.NULL_VALUE);
+                continue;
+            }
+            if (item instanceof JDBCContentBytes) {
+                str.append(valueHandler.getValueDisplayString(type, item, DBDDisplayFormat.NATIVE));
                 continue;
             }
             if (format == DBDDisplayFormat.UI) {
@@ -272,8 +285,10 @@ public class JDBCCollection extends AbstractDatabaseList implements DBDValueClon
                 if (array != null) {
                     String baseTypeName = array.getBaseTypeName();
                     if (baseTypeName != null) {
-                        // Strip type name [Presto, #6025]
-                        baseTypeName = SQLUtils.stripColumnTypeModifiers(baseTypeName);
+                        if (!ARRAY_TYPE_NAME.matcher(baseTypeName).matches()) {
+                            // Strip type name [Presto, #6025]
+                            baseTypeName = SQLUtils.stripColumnTypeModifiers(baseTypeName);
+                        }
                         elementType = dataSource.resolveDataType(monitor, baseTypeName);
                     }
                 }
@@ -476,7 +491,7 @@ public class JDBCCollection extends AbstractDatabaseList implements DBDValueClon
         Object itemValue;
         for (int i = 0; i < arrLength; i++) {
             Object item = java.lang.reflect.Array.get(arrObject, i);
-            if (item != null && item.getClass().isArray() && elementType.getDataKind() != DBPDataKind.ARRAY) {
+            if (item != null && item.getClass().isArray() && elementType.getDataKind() != DBPDataKind.ARRAY && !isBinaryValue(elementType, item)) {
                 // This may happen in case of multidimensional array
                 itemValue = makeCollectionFromJavaArray(session, elementType, elementValueHandler, item);
             } else {
@@ -485,6 +500,17 @@ public class JDBCCollection extends AbstractDatabaseList implements DBDValueClon
             contents[i] = itemValue;
         }
         return new JDBCCollection(session.getProgressMonitor(), elementType, elementValueHandler, contents);
+    }
+
+    /**
+     * Whether bytes are the value of one element. Under a numeric element type they are the inner array of a
+     * two-dimensional array of one-byte numbers.
+     */
+    private static boolean isBinaryValue(@NotNull DBSDataType elementType, @NotNull Object item) {
+        return item instanceof byte[] && switch (elementType.getDataKind()) {
+            case BINARY, CONTENT, OBJECT -> true;
+            default -> false;
+        };
     }
 
     private static boolean isBoxedObjectArray(@Nullable Object array, @NotNull Class<?> type) {

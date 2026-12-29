@@ -248,6 +248,30 @@ SRID가 없고, 형식에 SRID가 있는 열(`GEOMETRY(POINT, 4326)`)은 SRID가
 
 확인(H2 2.2.220): 점, SRID가 있는 다각형, Z, M, ZM, 모음, 빈 점, 소수점 아래 18자리 좌표를 내보내고 실행했다. 저장된 값이 모두 원본과 같다(전에는 모두 거절). H2 1.4, 2.1, 2.4와 H2GIS는 실행하지 않았다.
 
+## H2의 배열 (2026-12-29, 작업 1204)
+
+SQL 내보내기와 SQL 생성이 H2의 배열을 `{1,2}`로 썼다(26.5.0까지). H2에는 그런 글이 없어 거절했다. 이진 요소는 `[1, 2]`처럼 바이트의 수로 쓰였다.
+
+- **고침:** `H2SQLDialect.escapeScriptValue`가 `ARRAY[1, 2]`로 쓴다. 요소는 같은 형식의 열과 같은 규칙으로 쓰고(`SQLUtils.convertValueToSQL`), 배열 안의 배열도 같다.
+  빈 배열 `ARRAY[]`과 NULL만 있는 `ARRAY[NULL]`에는 CAST가 필요 없다. H2가 넣는 열의 형식으로 읽는다.
+- **NaN과 무한대:** 배열이 아닌 열에도 `NaN`으로 써서 H2가 열 이름으로 읽었다. H2의 `SCRIPT`처럼 `CAST('NaN' AS DOUBLE PRECISION)`으로 쓴다. 따옴표만 넣은 글은 `ARRAY['NaN', 1.5]`에서
+  거절된다(22018).
+- **이진 요소:** `JDBCCollection`이 드라이버가 준 `byte[]` 요소를 안쪽 배열로 읽었다. 이제 요소 형식이 이진이나 기타 형식(H2 JSON)이면 값 하나다. 수 형식이면 1바이트 정수의 2차원 배열이므로 전과 같다.
+  모든 드라이버가 함께 쓰는 코드라 Oracle의 `RAW` 컬렉션도 바뀐다. 전에는 `RAW('31', '32')`라는 글이 되었고, 테이블 복사와 칸 편집의 저장도 실패했다. PostgreSQL은 배열을 글로 읽어 이 코드를 지나지 않는다.
+- **길이가 있는 형식의 2차원 배열:** `VARCHAR(20) ARRAY ARRAY`의 안쪽 형식 `VARCHAR(20) ARRAY`를 괄호부터 잘라 `VARCHAR`로 읽었다. 안쪽 배열이 `ar1: ARRAY […]`라는 글자가 되었다. 배열 형식의 이름은 자르지 않는다.
+- **같은 글을 쓰는 곳:** SQL 내보내기, SQL 생성, Copy As SQL, 리터럴로 넣는 데이터 전송.
+- 결과 표, CSV, JSON은 배열을 전처럼 `{1,2}`로 보인다. 이진 요소만 바이트의 수 `[1, 2]` 대신 그 DB의 이진 리터럴(`{x'0102'}`, Oracle `{'0102'}`)이다. 이진 열처럼 글자로 보이면 볼 수 없는
+  바이트를 잃는다.
+- **남은 것:** `ROW` 값은 드라이버 객체의 이름(`rs1: org.h2.result…`)으로 쓰여 실행되지 않는다. `TIMESTAMP(9)`는 배열이 아닌 열과 같이 밀리초까지만 쓴다.
+
+확인(H2 2.2.220): 빈 배열, NULL, 문자(따옴표, `{a,b}`, 한글), 날짜와 시각, 이진, 기하, UUID, 소수, NaN과 무한대, 참·거짓, JSON, INTERVAL, ENUM, DECFLOAT, CLOB, BLOB, 2·3차원 배열이 든 22행을 내보내고
+실행했다. 한 행씩, 여러 행씩, 받은 행의 내보내기 모두 원본과 같다(전에는 배열과 NaN이 있는 행이 모두 거절). H2 1.4, 2.1, 2.4는 실행하지 않았다.
+H2의 `VARBINARY ARRAY`와 Oracle의 `RAW` VARRAY는 같은 DB의 테이블 복사와 요소 편집의 저장이 이제 된다(전에는 거절). PostgreSQL `bytea[]`는 결과 표, CSV, SQL, 복사, 편집이 전과 같다.
+
+**확인하지 못한 DB.** 같은 배열 처리(`JDBCArrayValueHandler`)를 쓰고 방언에 배열 리터럴이 없어, 코드로 보면 `{1,2}`를 쓴다. 시험할 서버가 없어 바꾸지 않았다.
+Trino, Presto, Athena, Vertica, HSQLDB, DuckDB, SAP HANA(벡터 포함), Databricks, Hive, Spark, BigQuery, Spanner, Phoenix, CrateDB와 배열을 `java.sql.Array`로 주는 그 밖의 일반(generic) 드라이버.
+Oracle(생성자), PostgreSQL 계열(`'{1,2}'`), ClickHouse(`[1,2]`)는 자기 형태가 있다.
+
 ## MySQL의 기하 값과 좌표 순서 (2026-12-28, 작업 995)
 
 MySQL 8은 WKT 글의 좌표를 좌표계가 정한 순서로 읽는다. 4326을 비롯한 지리 좌표계는 대부분 위도가 먼저다. 앱은 경도를 먼저 쓰므로 위도 37.5, 경도 12인 점을
@@ -523,3 +547,5 @@ Oracle의 글자 리터럴 하나는 4,000**바이트**까지다(ORA-01704). `XM
   영향받을 수 있는 기능: Oracle의 SQL 생성, Copy As SQL INSERT, SQL 내보내기
 - 2026-12-29 "H2의 기하 값"(작업 1196, `chromite/task-1196-h2-geometry-literals`): H2의 기하 값을 따옴표 없는 글 대신 SRID, Z, M이 든 이진 값으로 씀. 회귀 테스트는 실행하지 않았다.
   영향받을 수 있는 기능: H2·H2GIS의 기하 열의 SQL 내보내기, SQL 생성, Copy As SQL, 리터럴로 넣는 데이터 전송.
+- 2026-12-29 "H2의 배열"(작업 1204, `chromite/task-1204-h2-array-literals`): H2의 배열을 `ARRAY[…]`로, NaN과 무한대를 CAST로 씀. 드라이버가 준 이진 요소를 값 하나로 읽음. 회귀 테스트는 실행하지 않았다.
+  영향받을 수 있는 기능: H2의 SQL 내보내기, SQL 생성, Copy As SQL, 리터럴로 넣는 데이터 전송. 모든 JDBC 드라이버에서 배열 열의 결과 표, 내보내기, 복사, 편집.
