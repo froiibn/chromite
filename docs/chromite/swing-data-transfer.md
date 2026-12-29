@@ -2525,7 +2525,7 @@ strict 모드의 서버에는 전과 똑같이 보낸다.
 | Oracle `RAW(n)`, H2 `BINARY VARYING(n)` | MySQL·MariaDB `BINARY(n)`이 뒤를 0으로 채움 | `VARBINARY(n)` |
 | Oracle `ROWID`, `UROWID` | PostgreSQL `oid`, MySQL `BINARY`, SQL Server `uniqueidentifier`가 되어 거절되거나 NULL | 글 18자, `UROWID`는 긴 글. SQLite는 전부터 `TEXT` |
 | PostgreSQL `bit(n)`, `varbit` | 실수가 되어 앞의 0과 53비트를 넘는 자리를 잃음 | 글 n자, 길이가 없으면 긴 글 |
-| PostgreSQL `timetz`, H2 `TIME WITH TIME ZONE` | 1970-01-01의 날짜시각이 되어 시간대를 잃음 | 글 24자(`23:59:59.999999+15:59:59`). H2의 시간대는 아래 "남은 것" |
+| PostgreSQL `timetz`, H2 `TIME WITH TIME ZONE` | 1970-01-01의 날짜시각이 되어 시간대를 잃음 | 글 24자(`23:59:59.999999+15:59:59`). H2의 자릿수는 아래 "남은 것" |
 | 배열, 행 형식, `tsvector`, `tsquery`, Oracle 객체 형식 | SQL Server `varchar(100)`에서 `가`가 `?`. 다른 곳은 100자가 넘으면 거절 | 긴 글 |
 | SQL Server `money`, `smallmoney` | MySQL·MariaDB `FLOAT`가 여섯 자리로 반올림. PostgreSQL `money`는 소수 둘째 자리까지 | 십진수 `(19,4)`, `(10,4)` |
 | PostgreSQL `money` | `BIGINT`나 `DECIMAL`이 되어 거절. SQL Server `money`는 큰 값을 거절 | 십진수 `(23,4)`: 소수 자리가 서버의 `lc_monetary`에 달려 있어 앞 19자리, 뒤 4자리 |
@@ -2558,7 +2558,7 @@ strict 모드의 서버에는 전과 똑같이 보낸다.
 - 남은 것
   - 소수 초는 대상의 여섯 자리까지다. SQL Server `datetime2(7)`·`time(7)`의 일곱째 자리와 Oracle `TIMESTAMP(9)`의 뒤 세 자리는 말없이 잘리거나 반올림된다. 받는 형식이 더
     긴 자릿수를 가질 때는(Oracle `TIMESTAMP(9)`, H2 `TIMESTAMP(9)`, SQL Server `datetime2(7)`) 매핑에서 그 형식을 고른다.
-  - H2 `TIME WITH TIME ZONE`의 값은 앱이 이 PC의 시간대로 바꾼 시각으로 읽어, 글에 시간대가 없다(`23:59:59+09:30`이 `23:29:59`). 전에도 같았다.
+  - H2 `TIME WITH TIME ZONE`은 저장된 시각과 오프셋을 옮긴다. 26.5.0까지는 이 PC의 시간대로 바꾼 시각이었다(`23:59:59+09:30`이 `23:29:59`). 소수 7~9자리이면서 오프셋에 초가 있는 값은 24자를 넘어 거절된다(`23:59:59.123456789+15:59:59`).
   - 도메인과 `uuid`는 아래 "도메인과 uuid", SQLite 대상은 [sqlite-type-mapping.md](sqlite-type-mapping.md)에 있다.
 
 ### 대상이 거절하던 형식
@@ -3275,3 +3275,4 @@ MariaDB `items`·`tags`, SQL Server `dbo.customers`에 지울 행 2개). 한국�
   있는 기능: 테이블 복사와 파일 가져오기의 넣기 설정과 요약, 저장된 전송 작업을 열고 저장하기
 - 2026-12-29 여러 행 INSERT를 받지 않는 DB(Firebird, SAP HANA, Sybase, Netezza, 2008 전의 SQL Server)의 SQL 내보내기가 행마다 문장 하나를 씀(작업 1075, `chromite/task-1075-sql-export-single-row`, 위 "SQL
   내보내기의 문장당 행 수"). 회귀 테스트는 실행하지 않았다. 영향받을 수 있는 기능: 그 DB들과 SQL Server의 SQL 내보내기, `SQLDialect.MultiValueInsertMode`를 읽는 테이블 복사와 가져오기
+- 2026-12-29 H2의 `TIME WITH TIME ZONE`이 저장된 오프셋과 자릿수로 옮겨짐(작업 1214, [bc-dates.md](bc-dates.md) "H2"). 회귀 테스트는 실행하지 않았다.
