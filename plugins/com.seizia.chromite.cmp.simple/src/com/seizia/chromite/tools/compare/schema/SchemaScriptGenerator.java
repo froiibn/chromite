@@ -334,6 +334,8 @@ import java.util.regex.Pattern;
  *   "소수 형식의 식별 열")
  * - 2026-12-29 같은 제품의 새 생성 열에 식과 종류를 옮기고({@link DBSAttributeGenerated#setGeneration}) 다른 열을 바꾼 뒤에 더함. 있는 열은 식이 달라도 바꾸지
  *   않고 주석만 씀({@link #keepGeneratedColumns}) (작업 853, docs/chromite/schema-compare.md "같은 제품의 생성 열")
+ * - 2026-12-29 다른 종류의 DB에 만드는 인덱스의 이름을 {@link SchemaIndexNames}로 정함. 원본에서 테이블마다 같은 이름이면 대상 서버가 거절했다 (작업 1059,
+ *   docs/chromite/schema-compare.md "다른 종류의 DB의 인덱스 이름")
  */
 public final class SchemaScriptGenerator {
 
@@ -921,7 +923,7 @@ public final class SchemaScriptGenerator {
                 addKey(getTargetTableName(item), getSourceTable(item), (DBSEntityConstraint) source, CLAUSE_UNIQUE));
             case FOREIGN_KEY -> addNew(source, addForeignKeys,
                 addForeignKey(getTargetTableName(item), getSourceTable(item), (DBSEntityAssociation) source));
-            case INDEX -> noteDescription(source, addTableIndex(getTargetTableName(item), getSourceTable(item), (DBSTableIndex) source));
+            case INDEX -> noteDescription(source, addTableIndex(getTargetTableName(item), getSourceTable(item), (DBSTableIndex) source, null));
         }
     }
 
@@ -1001,7 +1003,8 @@ public final class SchemaScriptGenerator {
                 if (keepTargetKey(item, noteIndexNotIndexable(getSourceTable(item), (DBSTableIndex) source, true), addIndexes)) {
                     return;
                 }
-                DBEPersistAction action = addTableIndex(getTargetTableName(item), getSourceTable(item), (DBSTableIndex) source);
+                DBEPersistAction action = addTableIndex(getTargetTableName(item), getSourceTable(item), (DBSTableIndex) source,
+                    (DBSTableIndex) target);
                 if (action.getType() == DBEPersistAction.ActionType.COMMENT) {
                     // The target's index stays: without it the table would be left with neither
                     changeDescription(item, null);
@@ -1713,7 +1716,7 @@ public final class SchemaScriptGenerator {
     private void createTableObjects(@NotNull DBSEntity sourceTable, @NotNull String qualifiedName) throws DBException {
         if (sourceTable instanceof DBSTable sourceRdb) {
             for (DBSTableIndex index : SchemaComparer.getIndexes(monitor, sourceTable, sourceRdb, result.isSameDialect())) {
-                noteDescription(index, addTableIndex(qualifiedName, sourceTable, index));
+                noteDescription(index, addTableIndex(qualifiedName, sourceTable, index, null));
             }
             for (DBSTrigger trigger : SchemaComparer.getTriggers(monitor, sourceRdb)) {
                 createFromDefinition(trigger, createCode);
@@ -3422,7 +3425,7 @@ public final class SchemaScriptGenerator {
                     }
                 }
                 case INDEX -> {
-                    if (!changed || createIndex(getTargetTableName(child), getSourceTable(child), (DBSTableIndex) requireSource(child)).getType()
+                    if (!changed || createIndex(getTargetTableName(child), getSourceTable(child), (DBSTableIndex) requireSource(child), null).getType()
                         != DBEPersistAction.ActionType.COMMENT) {
                         dropped.add(child.getTarget());
                     }
@@ -4396,10 +4399,17 @@ public final class SchemaScriptGenerator {
      * Makes an index of a table: a clustered index goes before the other indexes of the script, an index made on another
      * index ({@code DBSTableIndex.getBaseIndex}) after them; the order of the others stays. Returns the statement (a changed
      * index's description is checked against it).
+     *
+     * @param replaced the target's index that this one replaces, null for a new one
      */
     @NotNull
-    private DBEPersistAction addTableIndex(@NotNull String tableName, @NotNull DBSEntity sourceTable, @NotNull DBSTableIndex index) throws DBException {
-        DBEPersistAction action = createIndex(tableName, sourceTable, index);
+    private DBEPersistAction addTableIndex(
+        @NotNull String tableName,
+        @NotNull DBSEntity sourceTable,
+        @NotNull DBSTableIndex index,
+        @Nullable DBSTableIndex replaced
+    ) throws DBException {
+        DBEPersistAction action = createIndex(tableName, sourceTable, index, replaced);
         List<DBEPersistAction> phase = SchemaComparer.isClustered(index) ? addClusteredIndexes
             : index.getBaseIndex(monitor) != null ? addDependentIndexes : addIndexes;
         if (!result.isSameDialect() && action.getType() != DBEPersistAction.ActionType.COMMENT && !SchemaComparer.hasIncludedColumns(targetDataSource)) {
@@ -4443,7 +4453,12 @@ public final class SchemaScriptGenerator {
     }
 
     @NotNull
-    private DBEPersistAction createIndex(@NotNull String tableName, @NotNull DBSEntity sourceTable, @NotNull DBSTableIndex index) throws DBException {
+    private DBEPersistAction createIndex(
+        @NotNull String tableName,
+        @NotNull DBSEntity sourceTable,
+        @NotNull DBSTableIndex index,
+        @Nullable DBSTableIndex replaced
+    ) throws DBException {
         if (result.isSameDialect()) {
             Map<String, Object> options = new HashMap<>();
             DBPScriptObject.DDLTarget ddlTarget = addTarget(options);
@@ -4482,12 +4497,25 @@ public final class SchemaScriptGenerator {
             }
         }
         String sql = "CREATE " + (index.isUnique() ? "UNIQUE " : "") + "INDEX " //$NON-NLS-1$ //$NON-NLS-2$ //$NON-NLS-3$ //$NON-NLS-4$
-            + targetDataSource.getSQLDialect().getQuotedObjectName(names.getTargetName(index.getName()))
+            + targetDataSource.getSQLDialect().getQuotedObjectName(getIndexName(sourceTable, index, replaced))
             + " ON " + tableName + " (" + String.join(", ", parts) + ")"; //$NON-NLS-1$ //$NON-NLS-2$ //$NON-NLS-3$ //$NON-NLS-4$
         if (!included.isEmpty() && SchemaComparer.hasIncludedColumns(targetDataSource)) {
             sql += " INCLUDE (" + String.join(", ", included) + ")"; //$NON-NLS-1$ //$NON-NLS-2$ //$NON-NLS-3$
         }
         return new SQLDatabasePersistAction("Create index", sql); //$NON-NLS-1$
+    }
+
+    /**
+     * The name of an index in a database of another product. One that replaces an index of the target keeps its name, where names
+     * are unique in the schema: the script drops that one first.
+     */
+    @NotNull
+    private String getIndexName(@NotNull DBSEntity sourceTable, @NotNull DBSTableIndex index, @Nullable DBSTableIndex replaced) throws DBException {
+        SchemaIndexNames indexNames = result.getIndexNames();
+        if (indexNames == null) {
+            return names.getTargetName(index.getName());
+        }
+        return replaced != null ? replaced.getName() : indexNames.getNewName(monitor, sourceTable, index);
     }
 
     /**
@@ -4570,7 +4598,7 @@ public final class SchemaScriptGenerator {
         for (SchemaCompareItem child : created) {
             DBSTableIndex index = (DBSTableIndex) requireSource(child);
             addIndexes.add(hasClustered || SchemaComparer.isClustered(index)
-                ? createIndex(getTargetTableName(child), getSourceTable(child), index)
+                ? createIndex(getTargetTableName(child), getSourceTable(child), index, null)
                 : comment(NLS.bind(SchemaCompareMessages.script_view_index_needs_clustered, viewName, index.getName())));
         }
         addIndexes.addAll(recreateActions);

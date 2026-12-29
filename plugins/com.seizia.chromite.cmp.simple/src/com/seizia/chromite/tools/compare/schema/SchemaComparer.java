@@ -292,6 +292,8 @@ import java.util.stream.Stream;
  *   (작업 1064, docs/chromite/mssql-schema-ddl.md "인덱스와 키의 옵션")
  * - 2026-12-29 생성 열의 식과 종류를 모든 드라이버에서 {@link DBSAttributeGenerated}로 읽어 같은 제품끼리 비교함. 전에는 SQLite만 비교했다 (작업 853,
  *   docs/chromite/schema-compare.md "같은 제품의 생성 열")
+ * - 2026-12-29 다른 종류의 DB에서 이름이 바뀐 인덱스를 다시 찾음({@link SchemaIndexNames}) (작업 1059,
+ *   docs/chromite/schema-compare.md "다른 종류의 DB의 인덱스 이름")
  */
 public final class SchemaComparer {
 
@@ -476,6 +478,11 @@ public final class SchemaComparer {
     private final DBSObjectContainer target;
     private final boolean sameDialect;
     private final SchemaNameMapper nameMapper;
+    /**
+     * The names of new indexes, null where the source's names can stay.
+     */
+    @Nullable
+    private SchemaIndexNames indexNames;
     private final Map<DBSEntity, DBSEntity> tablePairs = new IdentityHashMap<>();
     /**
      * Routines of a generic model whose server tells the routines of one name apart by their argument types, with their
@@ -534,6 +541,10 @@ public final class SchemaComparer {
         Map<SchemaCompareItem.Kind, List<DBSObject>> targetObjects = readObjects(targetSide);
         readRoutineKeys(sourceObjects.get(SchemaCompareItem.Kind.ROUTINE));
         readRoutineKeys(targetObjects.get(SchemaCompareItem.Kind.ROUTINE));
+        if (!sameDialect && SchemaIndexNames.isUniqueInSchema(target)) {
+            indexNames = new SchemaIndexNames(monitor, target, sourceObjects.get(SchemaCompareItem.Kind.TABLE), getRelations(sourceObjects),
+                targetObjects.get(SchemaCompareItem.Kind.TABLE), getRelations(targetObjects));
+        }
         monitor.worked(1);
 
         List<SchemaCompareItem> items = new ArrayList<>();
@@ -581,8 +592,16 @@ public final class SchemaComparer {
         SchemaCompareSide.checkCanceled(monitor);
         monitor.worked(1);
         monitor.done();
-        return new SchemaCompareResult(source, target, sameDialect, items, tablePairs, filteredTables, nameMapper, identical, notCompared,
+        return new SchemaCompareResult(source, target, sameDialect, items, tablePairs, filteredTables, nameMapper, indexNames, identical, notCompared,
             new SchemaCompareResult.LeftOut(filtered, filteredBySource, filteredByTarget, sourceSide.isOnlyTables(), targetSide.isOnlyTables()));
+    }
+
+    /**
+     * The objects besides tables that have their names among those of tables.
+     */
+    @NotNull
+    private static List<DBSObject> getRelations(@NotNull Map<SchemaCompareItem.Kind, List<DBSObject>> objects) {
+        return Stream.of(SchemaCompareItem.Kind.VIEW, SchemaCompareItem.Kind.SEQUENCE).flatMap(kind -> objects.get(kind).stream()).toList();
     }
 
     /**
@@ -3238,7 +3257,17 @@ public final class SchemaComparer {
         for (DBSTableIndex index : targetIndexes) {
             signatures.put(index, getIndexSignature(index, false));
         }
-        List<Function<DBSTableIndex, String>> keys = List.of(DBSObject::getName, i -> i.getName().toLowerCase(Locale.ROOT), signatures::get);
+        List<Function<DBSTableIndex, String>> keys = new ArrayList<>(List.of(DBSObject::getName, i -> i.getName().toLowerCase(Locale.ROOT)));
+        if (indexNames != null) {
+            // Before the columns: a changed index is still found, and two with the same columns keep their own
+            Map<DBSTableIndex, List<String>> madeNames = new IdentityHashMap<>();
+            sourceIndexes.forEach(index -> madeNames.put(index, indexNames.getMadeNames(sourceTable, index)));
+            for (int i = 0; i < SchemaIndexNames.MADE_NAMES; i++) {
+                int position = i;
+                keys.add(index -> madeNames.containsKey(index) ? madeNames.get(index).get(position) : index.getName());
+            }
+        }
+        keys.add(signatures::get);
         Set<String> madeInTarget = new HashSet<>(getConstraintIndexNames(monitor, targetTable));
         if (!sameDialect && isMySQL(targetTable)) {
             List<DBSTableIndex> onlyInTarget = new ArrayList<>();
