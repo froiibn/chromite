@@ -52,6 +52,7 @@ import java.util.List;
  *
  * 변경 이력:
  * - 2026-11-08 최초 작성 (docs/chromite/swing-query-commands.md)
+ * - 2026-12-29 커서가 아닌 자리의 문장({@link #getStatement}). 쿼리 디자이너가 연 문장이 그대로인지 봄 (docs/chromite/query-designer.md "쿼리 창의 문장")
  */
 final class SqlQueryCommands {
 
@@ -133,7 +134,17 @@ final class SqlQueryCommands {
             return null;
         }
         int start = textArea.getSelectionStart();
-        SQLScriptElement element = SQLScriptParser.extractActiveQuery(createParserContext(container, text), start, textArea.getSelectionEnd() - start);
+        return getStatement(container, text, start, textArea.getSelectionEnd() - start);
+    }
+
+    /**
+     * The statement at an offset, or the selected text.
+     *
+     * @param length the length of the selection, or 0
+     */
+    @Nullable
+    static SQLScriptElement getStatement(@Nullable DBPDataSourceContainer container, @NotNull String text, int offset, int length) {
+        SQLScriptElement element = SQLScriptParser.extractActiveQuery(createParserContext(container, text), offset, length);
         return element == null || CommonUtils.isEmptyTrimmed(element.getText()) ? null : element;
     }
 

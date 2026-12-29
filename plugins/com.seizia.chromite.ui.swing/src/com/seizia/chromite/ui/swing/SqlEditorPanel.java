@@ -521,6 +521,8 @@ import java.util.regex.Pattern;
  * - 2026-12-28 직접 친 EXPLAIN의 결과에 든 계획을 Execution plan 탭에도 보임({@link ExplainResultReceiver}) (작업 1130,
  *   docs/chromite/swing-sql-editor-plus.md "직접 친 EXPLAIN의 계획")
  * - 2026-12-29 앱의 HTML 글을 {@link UiHtml#own}으로 표시: 표시하지 않은 글은 {@code <html>}로 시작해도 글자 그대로 보임 (작업 1157, docs/chromite/outside-text.md)
+ * - 2026-12-29 이름을 찾는 자리({@link #readSessionPlace}): 쿼리 디자이너가 창의 문장을 읽을 때 쓴다 (docs/chromite/query-designer.md
+ *   "쿼리 창의 문장")
  */
 final class SqlEditorPanel extends JPanel {
 
@@ -1524,7 +1526,7 @@ final class SqlEditorPanel extends JPanel {
      * Whether a run or a read of result rows uses the window's session now (EDT): the window shows it as running, and
      * the commands that would use the session (Execute, plans, the pickers, Change Connection, the commit mode) wait.
      */
-    private boolean isSessionBusy() {
+    boolean isSessionBusy() {
         return execution != null || !resultReads.isEmpty();
     }
 
@@ -1718,7 +1720,12 @@ final class SqlEditorPanel extends JPanel {
                 return restoredDefaults;
             }
         }
-        DBSObject parent = object.getParentObject();
+        return getNames(object);
+    }
+
+    @Nullable
+    private static DefaultObjectNames getNames(@Nullable DBSObject object) {
+        DBSObject parent = object != null ? object.getParentObject() : null;
         return object instanceof DBSSchema
             ? new DefaultObjectNames(parent instanceof DBSCatalog ? parent.getName() : null, object.getName())
             : object instanceof DBSCatalog ? new DefaultObjectNames(object.getName(), null) : null;
@@ -4242,17 +4249,8 @@ final class SqlEditorPanel extends JPanel {
                     log.debug("Can't open the session of the query window on '" + container.getName() + "'", e);
                 }
                 if (context != null && context.getContextDefaults() != null) {
-                    // One read at a time: the job that takes a pending session read does it before any later job reads
-                    // the cached values (the jobs of two quick calls may start in either order)
-                    synchronized (sessionReadLock) {
-                        if (sessionReadPending.getAndSet(false)) {
-                            readSessionDefaults(monitor, context);
-                        }
-                    }
-                    ContextDefaultObjectsReader reader = new ContextDefaultObjectsReader(dataSource, context);
                     try {
-                        reader.run(monitor);
-                        state = new SchemaState(dataSource, context, reader);
+                        state = new SchemaState(dataSource, context, readDefaultObjects(monitor, context));
                     } catch (InvocationTargetException e) {
                         log.debug("Can't read the default schema of '" + container.getName() + "'", e.getTargetException());
                     } catch (InterruptedException e) {
@@ -4264,6 +4262,48 @@ final class SqlEditorPanel extends JPanel {
                 return Status.OK_STATUS;
             }
         }.schedule();
+    }
+
+    @NotNull
+    private ContextDefaultObjectsReader readDefaultObjects(@NotNull DBRProgressMonitor monitor, @NotNull DBCExecutionContext context)
+        throws InvocationTargetException, InterruptedException {
+        // One read at a time: the job that takes a pending session read does it before any later job reads
+        // the cached values (the jobs of two quick calls may start in either order)
+        synchronized (sessionReadLock) {
+            if (sessionReadPending.getAndSet(false)) {
+                readSessionDefaults(monitor, context);
+            }
+        }
+        ContextDefaultObjectsReader reader = new ContextDefaultObjectsReader(context.getDataSource(), context);
+        reader.run(monitor);
+        return reader;
+    }
+
+    /**
+     * Where a statement of the window finds names without a schema.
+     *
+     * @param names the default database/schema of the session, null when unknown
+     */
+    record SessionPlace(@NotNull DBCExecutionContext context, @Nullable DefaultObjectNames names) {
+    }
+
+    /**
+     * Opens (or gets) the window's session and reads its default database/schema: {@link #getDefaultObjectNames} knows it only
+     * after the window's own read. Job thread.
+     */
+    @NotNull
+    SessionPlace readSessionPlace(@NotNull DBRProgressMonitor monitor, @NotNull DBPDataSource dataSource) throws DBException {
+        DBCExecutionContext context = openWindowContext(monitor, dataSource);
+        if (context.getContextDefaults() == null) {
+            return new SessionPlace(context, null);
+        }
+        try {
+            return new SessionPlace(context, getNames(readDefaultObjects(monitor, context).getDefaultObject()));
+        } catch (InvocationTargetException e) {
+            throw new DBException("Can't read the default schema of the query window", e.getTargetException());
+        } catch (InterruptedException e) {
+            throw new DBException("The read of the default schema was canceled", e);
+        }
     }
 
     /**

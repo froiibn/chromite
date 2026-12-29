@@ -372,6 +372,8 @@ import java.util.regex.Pattern;
  * - 2026-12-27 데이터 비교 항목({@link DataComparePanel}). 한 테이블, 한 부모의 여러 테이블, 스키마와 테이블 폴더에 보임 (작업 833,
  *   docs/chromite/data-compare.md)
  * - 2026-12-29 쿼리 디자이너 항목({@link QueryDesignerPanel}). 고른 테이블과 뷰에 보임 (docs/chromite/query-designer.md)
+ * - 2026-12-29 쿼리 창의 문장으로 여는 쿼리 디자이너와, 다른 창의 데이터베이스·스키마로 여는 쿼리 창({@link QueryWindows})
+ *   (docs/chromite/query-designer.md "쿼리 창의 문장")
  */
 final class ObjectExplorerPanel extends JPanel {
 
@@ -494,6 +496,18 @@ final class ObjectExplorerPanel extends JPanel {
          * Opens a query designer with tables and views ({@link QueryDesignerModel#canDesign}).
          */
         void designQuery(@NotNull List<DBSEntity> tables);
+
+        /**
+         * Opens a query designer with a statement of a query window.
+         */
+        void designStatement(@NotNull QueryDesignerStatement statement, @NotNull QueryDesignerModel model);
+
+        /**
+         * Opens a query window with a script, not run, in the database/schema another window was in.
+         *
+         * @param names null for the connection's default database
+         */
+        void openScriptIn(@NotNull DBPDataSourceContainer dataSource, @Nullable SqlEditorPanel.DefaultObjectNames names, @NotNull String script);
 
         /**
          * Opens a query window with an object's ALTER script or a new object's template ("Modify", "New View"). The script

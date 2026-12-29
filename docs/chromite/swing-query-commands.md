@@ -20,6 +20,7 @@ DDL 뒤 탐색기 갱신이 있었다. Swing 쿼리 창에는 이것들이 없�
 | Evaluate Expression | Ctrl+Alt+' | 선택한 식(없으면 커서 위치 문장)을 `SELECT 식 [FROM dual]`로 실행한다(모델 `SQLQueryTransformerExpression`) |
 | Previous Statement / Next Statement | Alt+PageUp / Alt+PageDown | 앞·뒤 문장을 선택한다 |
 | Copy Current Statement | 없음 | 커서 위치 문장(또는 선택)을 편집기에 있는 그대로 클립보드에 복사한다 |
+| Query Designer | 없음 | 커서 위치 문장(또는 선택)이 SELECT이면 [쿼리 디자이너](query-designer.md)로 연다. 편집기의 오른쪽 클릭 메뉴에도 있다 |
 | Variables… | 없음 | 이 쿼리 창이 기억하는 `@set` 변수를 보고, 값을 고치고, 지운다 |
 
 - 실행 명령은 F5와 같은 경로다: 실행 제한, 결과 표 변경 버리기 확인, 위험한 문 확인(WHERE 없는 UPDATE/DELETE, TRUNCATE, DROP),

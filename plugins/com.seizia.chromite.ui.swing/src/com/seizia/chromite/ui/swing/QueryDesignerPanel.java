@@ -53,8 +53,10 @@ import java.awt.dnd.DropTargetDropEvent;
 import java.awt.dnd.DropTargetEvent;
 import java.awt.dnd.DropTargetListener;
 import java.awt.event.ActionEvent;
+import java.awt.event.HierarchyEvent;
 import java.awt.event.InputEvent;
 import java.awt.event.KeyEvent;
+import java.awt.event.MouseAdapter;
 import java.awt.event.MouseEvent;
 import java.awt.geom.Point2D;
 import java.io.IOException;
@@ -73,6 +75,8 @@ import java.util.stream.Stream;
  *     <li>그림은 ER 다이어그램의 캔버스와 그리기를 그대로 쓰고({@link ErdCanvas}, {@link ErdRenderer.Marks}), 확대와 단축키도 같다.</li>
  *     <li>SQL은 보기만 한다. 고칠 수 있으면 그림과 어긋나고, 고친 SQL을 그림으로 되돌리려면 버리는 부분이 생긴다. 고치고 실행하는 곳은 새 쿼리
  *     창이고, 이 화면은 아무것도 실행하지 않는다.</li>
+ *     <li>쿼리 창의 문장에서 열었으면({@link QueryDesignerStatement}) 그 문장을 바꿀 수도 있다. 바꿀 수 없게 된 까닭은 단추의 도구 설명에 있고, 새 쿼리
+ *     창은 언제나 열 수 있다.</li>
  *     <li>열과 외래 키는 테이블을 넣을 때 작업 스레드에서 한 번 읽고 탭을 닫으면 취소한다. 탐색기가 읽는 모델 API를 쓰므로 세션을 따로 열지 않는다.
  *     한 번에 한 읽기만 한다: 읽는 동안에는 테이블을 놓을 수 없다.</li>
  *     <li>앞의 바깥 조인이 남긴 행을 버리는 조인은 경고 색으로 보인다. SQL은 돌고 맞아 보여서 행이 빠진 것을 알기 어렵다. 사용자가 뜻한 것일 수
@@ -85,6 +89,7 @@ import java.util.stream.Stream;
  * - 2026-12-29 최초 작성 (docs/chromite/query-designer.md)
  * - 2026-12-29 열 표({@link QueryDesignerGrid}), DISTINCT, 최대 행 수 (docs/chromite/query-designer.md "열 표")
  * - 2026-12-29 탐색기에서 테이블 끌어 놓기({@link TableDropHandler}), 열에서 열로 선 긋기 (docs/chromite/query-designer.md)
+ * - 2026-12-29 쿼리 창의 문장 열기와 적용 (docs/chromite/query-designer.md "쿼리 창의 문장")
  */
 final class QueryDesignerPanel extends JPanel implements ToolDocument {
 
@@ -104,6 +109,11 @@ final class QueryDesignerPanel extends JPanel implements ToolDocument {
 
     private final List<DBSEntity> tables;
     private final ObjectExplorerPanel.QueryWindows queryWindows;
+    /**
+     * The statement the designer was opened from, or null.
+     */
+    @Nullable
+    private final QueryDesignerStatement statement;
     private final ErdRenderer renderer = new ErdRenderer();
     private final ErdCanvas canvas;
     private final QueryDesignerGrid grid;
@@ -113,6 +123,7 @@ final class QueryDesignerPanel extends JPanel implements ToolDocument {
     private final CardLayout cards = new CardLayout();
     private final JPanel center = new JPanel(cards);
     private final JLabel messageLabel = new JLabel(ErdMessages.erd_loading, SwingConstants.CENTER);
+    private final Action applyAction;
     private final Action openAction;
     private final Action zoomInAction;
     private final Action zoomOutAction;
@@ -132,9 +143,30 @@ final class QueryDesignerPanel extends JPanel implements ToolDocument {
      * @param tables tables and views of {@link QueryDesignerModel#canDesign}, in the order of the FROM clause
      */
     QueryDesignerPanel(@NotNull List<DBSEntity> tables, @NotNull ObjectExplorerPanel.QueryWindows queryWindows) {
+        this(tables, queryWindows, null);
+        DBSEntity root = this.tables.getFirst();
+        read(monitor -> new QueryDesignerModel(root, QueryDesignerModel.read(monitor, List.of(), this.tables)), this::loaded,
+            () -> messageLabel.setText(QueryDesignerMessages.qd_load_failed));
+    }
+
+    /**
+     * @param statement the statement of a query window
+     * @param model     the statement read ({@link QueryDesignerModel#open})
+     */
+    QueryDesignerPanel(@NotNull QueryDesignerStatement statement, @NotNull QueryDesignerModel model,
+                       @NotNull ObjectExplorerPanel.QueryWindows queryWindows) {
+        this(model.getTables().stream().map(table -> table.entity().object).toList(), queryWindows, statement);
+        loaded(model);
+        // Not the row limit, where a key would change the statement
+        SwingUtilities.invokeLater(canvas::requestFocusInWindow);
+    }
+
+    private QueryDesignerPanel(@NotNull List<DBSEntity> tables, @NotNull ObjectExplorerPanel.QueryWindows queryWindows,
+                               @Nullable QueryDesignerStatement statement) {
         super(new BorderLayout());
         this.tables = List.copyOf(tables);
         this.queryWindows = queryWindows;
+        this.statement = statement;
 
         CanvasListener canvasListener = new CanvasListener();
         canvas = new ErdCanvas(renderer, canvasListener);
@@ -154,6 +186,7 @@ final class QueryDesignerPanel extends JPanel implements ToolDocument {
         });
         grid.getAccessibleContext().setAccessibleName(QueryDesignerMessages.qd_column);
 
+        applyAction = createAction(QueryDesignerMessages.qd_apply, this::applyToQueryWindow);
         openAction = createAction(ToolsMessages.script_preview_open, this::openQueryWindow);
         zoomInAction = createAction(NLS.bind(ErdMessages.erd_zoom_in, UiKeys.getCommandText()), canvas::zoomIn);
         zoomOutAction = createAction(NLS.bind(ErdMessages.erd_zoom_out, UiKeys.getCommandText()), canvas::zoomOut);
@@ -161,24 +194,32 @@ final class QueryDesignerPanel extends JPanel implements ToolDocument {
         zoomActualAction.putValue(Action.SHORT_DESCRIPTION, ErdMessages.erd_zoom_actual);
         fitAction = createAction(ErdMessages.erd_zoom_fit, canvas::zoomToFit);
         layoutAction = createAction(ErdMessages.erd_layout, this::layoutTables);
-        for (Action action : List.of(openAction, zoomInAction, zoomOutAction, zoomActualAction, fitAction, layoutAction)) {
+        for (Action action : List.of(applyAction, openAction, zoomInAction, zoomOutAction, zoomActualAction, fitAction, layoutAction)) {
             action.setEnabled(false);
         }
 
         JButton zoomButton = new JButton(zoomActualAction);
         zoomButton.putClientProperty(FlatClientProperties.BUTTON_TYPE, FlatClientProperties.BUTTON_TYPE_TOOLBAR_BUTTON);
         zoomButton.setFocusable(false);
-        JToolBar toolBar = new JToolBar();
-        toolBar.setFloatable(false);
+        JToolBar toolBar = new OverflowToolBar();
         toolBar.setOpaque(false);
+        if (statement != null) {
+            JButton applyButton = UiIcons.createToolButton(applyAction, "check"); //$NON-NLS-1$
+            // The query window changes while the designer is open: looked at again before the button can be used
+            applyButton.addMouseListener(new MouseAdapter() {
+                @Override
+                public void mouseEntered(MouseEvent e) {
+                    updateApplyAction();
+                }
+            });
+            addHierarchyListener(e -> {
+                if ((e.getChangeFlags() & HierarchyEvent.SHOWING_CHANGED) != 0 && isShowing()) {
+                    updateApplyAction();
+                }
+            });
+            toolBar.add(applyButton);
+        }
         toolBar.add(UiIcons.createToolButton(openAction, "new-query")); //$NON-NLS-1$
-        toolBar.addSeparator();
-        toolBar.add(UiIcons.createActionButton(zoomOutAction, "zoom-out")); //$NON-NLS-1$
-        toolBar.add(zoomButton);
-        toolBar.add(UiIcons.createActionButton(zoomInAction, "zoom-in")); //$NON-NLS-1$
-        toolBar.add(UiIcons.createActionButton(fitAction, "zoom-fit")); //$NON-NLS-1$
-        toolBar.addSeparator();
-        toolBar.add(UiIcons.createActionButton(layoutAction, "layout")); //$NON-NLS-1$
         toolBar.addSeparator();
         distinctBox.setOpaque(false);
         distinctBox.setEnabled(false);
@@ -193,7 +234,6 @@ final class QueryDesignerPanel extends JPanel implements ToolDocument {
         toolBar.add(limitLabel);
         NumberInputFilter.install(limitField, false);
         limitField.setEnabled(false);
-        limitField.setMaximumSize(limitField.getPreferredSize());
         limitField.getDocument().addDocumentListener(new DocumentListener() {
             @Override
             public void insertUpdate(DocumentEvent e) {
@@ -211,6 +251,14 @@ final class QueryDesignerPanel extends JPanel implements ToolDocument {
             }
         });
         toolBar.add(limitField);
+        // Last: in a narrow window buttons go to the overflow menu, which can't take a field
+        toolBar.addSeparator();
+        toolBar.add(UiIcons.createActionButton(zoomOutAction, "zoom-out")); //$NON-NLS-1$
+        toolBar.add(zoomButton);
+        toolBar.add(UiIcons.createActionButton(zoomInAction, "zoom-in")); //$NON-NLS-1$
+        toolBar.add(UiIcons.createActionButton(fitAction, "zoom-fit")); //$NON-NLS-1$
+        toolBar.addSeparator();
+        toolBar.add(UiIcons.createActionButton(layoutAction, "layout")); //$NON-NLS-1$
         toolBar.setBorder(UiSizes.createPadding(UiSizes.TOOL_WINDOW_TOOL_BAR_PADDING));
         add(toolBar, BorderLayout.NORTH);
 
@@ -259,10 +307,6 @@ final class QueryDesignerPanel extends JPanel implements ToolDocument {
             // Swing's drop target takes any number
             throw new IllegalStateException(e);
         }
-
-        DBSEntity root = this.tables.getFirst();
-        read(monitor -> new QueryDesignerModel(root, QueryDesignerModel.read(monitor, List.of(), this.tables)), this::loaded,
-            () -> messageLabel.setText(QueryDesignerMessages.qd_load_failed));
     }
 
     /**
@@ -363,6 +407,10 @@ final class QueryDesignerPanel extends JPanel implements ToolDocument {
             action.setEnabled(true);
         }
         distinctBox.setEnabled(true);
+        distinctBox.setSelected(read.isDistinct());
+        if (read.getLimit() > 0) {
+            limitField.setText(String.valueOf(read.getLimit()));
+        }
         limitField.setEnabled(read.hasLimit());
         limitField.setToolTipText(read.hasLimit() ? null : QueryDesignerMessages.qd_row_limit_unknown);
         grid.setQuery(read);
@@ -390,8 +438,19 @@ final class QueryDesignerPanel extends JPanel implements ToolDocument {
         String problem = describeProblem(result);
         openAction.setEnabled(problem == null);
         openAction.putValue(Action.SHORT_DESCRIPTION, problem == null ? ToolsMessages.script_preview_open_tip : problem);
+        updateApplyAction();
         grid.refresh();
         canvas.repaint();
+    }
+
+    private void updateApplyAction() {
+        if (statement == null) {
+            return;
+        }
+        String problem = describeProblem(model.getResult());
+        String reason = problem != null ? problem : statement.getRefusal();
+        applyAction.setEnabled(reason == null);
+        applyAction.putValue(Action.SHORT_DESCRIPTION, reason == null ? QueryDesignerMessages.qd_apply_tip : reason);
     }
 
     @Nullable
@@ -428,13 +487,26 @@ final class QueryDesignerPanel extends JPanel implements ToolDocument {
     //////////////////////////////////////////////////////////
     // Commands
 
+    private void applyToQueryWindow() {
+        grid.finishEditing();
+        updateApplyAction();
+        if (applyAction.isEnabled()) {
+            statement.replace(model.getResult().text());
+            updateApplyAction();
+        }
+    }
+
     private void openQueryWindow() {
         grid.finishEditing();
         if (!openAction.isEnabled()) {
             // The text of the cell is not a value
             return;
         }
-        queryWindows.openScript(getContainer(), tables.getFirst(), model.getResult().text(), 0, false);
+        if (statement != null) {
+            statement.openCopy(model.getResult().text());
+        } else {
+            queryWindows.openScript(getContainer(), tables.getFirst(), model.getResult().text(), 0, false);
+        }
     }
 
     private void layoutTables() {

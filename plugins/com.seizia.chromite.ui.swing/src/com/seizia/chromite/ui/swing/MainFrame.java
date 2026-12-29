@@ -32,6 +32,7 @@ import com.seizia.chromite.ui.swing.internal.LifecycleMessages;
 import com.seizia.chromite.ui.swing.internal.ObjectExplorerMessages;
 import com.seizia.chromite.ui.swing.internal.PlanMessages;
 import com.seizia.chromite.ui.swing.internal.QueryCommandMessages;
+import com.seizia.chromite.ui.swing.internal.QueryDesignerMessages;
 import com.seizia.chromite.ui.swing.internal.QueryManagerMessages;
 import com.seizia.chromite.ui.swing.internal.ScriptsMessages;
 import com.seizia.chromite.ui.swing.internal.SettingsTransferMessages;
@@ -469,6 +470,7 @@ import java.util.stream.Collectors;
  * - 2026-12-29 File 메뉴에서 가져온 연결을 Registered Servers에 보임 (작업 1162, docs/chromite/connection-transfer.md)
  * - 2026-12-29 쿼리 디자이너 문서 탭({@link QueryDesignerPanel}) (docs/chromite/query-designer.md)
  * - 2026-12-29 창을 연 뒤 읽을 수 없는 연결을 알림 (작업 1203, docs/chromite/connection-files.md)
+ * - 2026-12-29 쿼리 창의 문장을 쿼리 디자이너로 여는 항목: Query 메뉴와 편집기의 오른쪽 클릭 (docs/chromite/query-designer.md "쿼리 창의 문장")
  */
 final class MainFrame extends JFrame implements SqlEditorPanel.Host, ObjectExplorerPanel.QueryWindows, TableDesignerPanel.Host, QueryLibraryPanel.Host,
     QueryWindowRecovery.Host, DocumentTabMenu.Host, QueryWindowFrame.Host {
@@ -670,7 +672,7 @@ final class MainFrame extends JFrame implements SqlEditorPanel.Host, ObjectExplo
      */
     private final List<Action> statementRunActions;
     /**
-     * Query &gt; Previous / Next Statement, Copy Current Statement: enabled with a query window.
+     * Query &gt; Previous / Next Statement, Copy Current Statement, Query Designer: enabled with a query window.
      */
     private final List<Action> statementEditActions;
     /**
@@ -1023,7 +1025,8 @@ final class MainFrame extends JFrame implements SqlEditorPanel.Host, ObjectExplo
                 KeyStroke.getKeyStroke(KeyEvent.VK_PAGE_UP, InputEvent.ALT_DOWN_MASK), editor -> editor.selectStatement(false)),
             createEditorAction(QueryCommandMessages.query_next_statement, null,
                 KeyStroke.getKeyStroke(KeyEvent.VK_PAGE_DOWN, InputEvent.ALT_DOWN_MASK), editor -> editor.selectStatement(true)),
-            createEditorAction(QueryCommandMessages.query_copy_statement, null, null, SqlEditorPanel::copyCurrentStatement));
+            createEditorAction(QueryCommandMessages.query_copy_statement, null, null, SqlEditorPanel::copyCurrentStatement),
+            createEditorAction(QueryDesignerMessages.qd_title, null, null, this::designStatement));
         variablesAction = createEditorAction(QueryCommandMessages.query_variables, QueryCommandMessages.query_variables_tip, null,
             SqlEditorPanel::showVariables);
         // No shortcut (Ctrl+9 stays Select Connection…): the tool tip names the command, as the button has no text
@@ -1571,6 +1574,16 @@ final class MainFrame extends JFrame implements SqlEditorPanel.Host, ObjectExplo
     }
 
     @Override
+    public void openScriptIn(@NotNull DBPDataSourceContainer dataSource, @Nullable SqlEditorPanel.DefaultObjectNames names,
+                             @NotNull String script) {
+        SqlEditorPanel editor = openQueryEditor(dataSource, null);
+        if (names != null) {
+            editor.setRestoredDefaults(names);
+        }
+        editor.setContent(SqlFileContent.newFile(script), null);
+    }
+
+    @Override
     public void openCallScript(@NotNull DBPDataSourceContainer dataSource, @NotNull DBSObject routine, @NotNull String script, boolean execute) {
         SqlEditorPanel editor = openQueryEditor(dataSource, null);
         SqlEditorPanel.DefaultObjectNames names = getObjectPlace(routine);
@@ -1717,6 +1730,18 @@ final class MainFrame extends JFrame implements SqlEditorPanel.Host, ObjectExplo
     @Override
     public void designQuery(@NotNull List<DBSEntity> tables) {
         addToolDocument(new QueryDesignerPanel(tables, this));
+    }
+
+    @Override
+    public void designStatement(@NotNull QueryDesignerStatement statement, @NotNull QueryDesignerModel model) {
+        addToolDocument(new QueryDesignerPanel(statement, model, this));
+    }
+
+    /**
+     * Query &gt; Query Designer and the editor's context menu.
+     */
+    private void designStatement(@NotNull SqlEditorPanel editor) {
+        QueryDesignerStatement.open(editor, this, this::showQueryWindow);
     }
 
     @NotNull
@@ -1979,6 +2004,9 @@ final class MainFrame extends JFrame implements SqlEditorPanel.Host, ObjectExplo
             queryCounter = Math.max(queryCounter, number);
         }
         SqlEditorPanel editor = new SqlEditorPanel(dataSource, fileName, this);
+        JPopupMenu editorMenu = editor.getTextArea().getPopupMenu();
+        editorMenu.addSeparator();
+        editorMenu.add(createAction(QueryDesignerMessages.qd_title, null, null, () -> designStatement(editor)));
         aiAssistantPanel.installEditorActions(editor);
         // Link with Editor follows the window's default database/schema (chosen, or read again into a new picker model)
         editor.getSchemaCombo().addItemListener(e -> {
