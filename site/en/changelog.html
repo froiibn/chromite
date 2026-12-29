@@ -56,6 +56,20 @@
     <p>Versions are numbered <code>year.sequence.fix</code> (<code>major.minor.dev</code> up to 0.1.4). The app's update notice links to each version's anchor (for example <code>#v26.0.5</code>).</p>
   </div>
 
+  <section class="sect release" id="v26.5.1">
+    <h2>26.5.1</h2>
+    <div class="body">
+      <p>This version fixes the Excel export of the result grid, which always failed in 26.5.0, a start that failed when the path of the data folder has a space, and a case in which Chromite Agent could change another database on MySQL. Update if you use Chromite Agent with MySQL.</p>
+      <ul>
+        <li>Safety · Chromite Agent on MySQL: tools that were given a database (inserting, updating and deleting rows, schema changes, copying, reading) could read or change the table of the same name in the connection's default database and answer that it worked. They now use the database they were given, and the question before rows are changed or a table is copied shows the table name with its database. To check: if you used Chromite Agent of an earlier version in a database other than the default one, see whether tables of the same name in the default database were changed.</li>
+        <li>Safety · SQL script tasks on MySQL: on a connection that is set to use one session only (single connection), a script could run in the database that a <code>USE</code> in a query window had moved the session to. If the session isn't in the database of the task, the script is not run and you are told why.</li>
+        <li>Fixed · Excel: “Export to Excel” and “Open in Excel” of the result grid and the Excel export of the query history work again. They always failed in 26.5.0.</li>
+        <li>Fixed · Start and saved passwords: on Windows, Chromite now starts and saves passwords when the path of its data folder has a space or is on a network share. Your connections stay as they are. If passwords were not saved before, enter them once in the settings of the connection.</li>
+        <li>Fixed · If the workspace folder can't be written to at the start, Chromite says so and names the folder. It said that another Chromite was running.</li>
+      </ul>
+    </div>
+  </section>
+
   <section class="sect release" id="v26.5.0">
     <h2>26.5.0</h2>
     <div class="body">
