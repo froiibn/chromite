@@ -1572,6 +1572,12 @@ MySQL·MariaDB·Oracle은 DDL을 받으면 열린 트랜잭션을 커밋한다. 
 - **목록이 둘이다. 합치지 않는다**(작업 1175). 방언의 답(`SQLDialect.getImplicitCommit`)은 사실로 기록된다: 쿼리 관리자가 그 앞의 문장을 열린 트랜잭션에서 잊으므로, 확실하지 않은 문장이 들어가면 열린 변경이
   보이지 않게 된다. Agent의 낱말 목록은 묻기만 하므로, 확실하지 않은 문장이 빠지면 변경이 묻지 않고 커밋된다. 그래서 방언의 목록은 좁고 Agent의 목록은 넓다. Agent는 둘 가운데 하나라도 커밋이라고 하면 묻는다.
 - **커밋하는 문장**은 서버 설명서의 목록이고, 아래 표의 것은 서버에서 확인했다. 커밋하지 않는 임시 테이블 문장과 Oracle `ALTER SESSION`은 이제 묻지 않는다.
+- **호출이 쓰는 세션의 트랜잭션만 묻고, 답도 그것만 끝낸다**(`AgentSql.getCallTransactionDatabases`, `endCallTransaction`, 작업 1175). 에이전트는 DB와 스키마마다 다른 세션을 쓰고 서버는 문장을 받은 세션의
+  트랜잭션만 커밋한다. 다른 세션의 트랜잭션은 적지 않고 열린 채 두며, `getTransactionStatus`와 결과의 `transactionOpen`에는 그대로 보인다. `USE`로 DB를 바꾸는 스크립트도 시작한 세션에 머문다.
+  호출의 `database`가 없는 DB이면 묻지 않고 바로 오류로 답한다.
+- **열린 채 둔 트랜잭션의 잠금을 에이전트 자신이 기다릴 수 있다.** 다른 세션의 DDL이 그 테이블을 바꾸면 서버가 기다리고, MySQL의 `lock_wait_timeout`은 기본이 1년이다. 그래서 호출이 5초 넘게
+  돌면 도구 카드가 "a의 커밋하지 않은 Agent 작업이 잠금을 쥐고 있을 수 있음"처럼 그 DB를 먼저 적고(`AgentSql.watchLock`), 실패하거나 취소한 호출의 `transactionNote`도 적는다. 서버에 잠금을 묻지는 않는다. 취소하면 기다림도 끝난다.
+  MCP는 호출마다 응답 하나라 실행 중에는 보이지 않는다.
 - 질문은 전과 같다. 이유 "DDL 전에 암시적으로 커밋됨"은 DDL일 때만 붙이고, 그 밖의 문장은 `disconnect`처럼 커밋하지 않은 작업만 적는다.
 
 | DB | 커밋함(확인) | 커밋하지 않음(확인) |
@@ -3315,7 +3321,8 @@ SQL 도구(`runSql` 등)는 JDBC를 직접 읽는다(`AgentSql.Runner.execute`, 
     서버가 롤백한 앞 변경까지 "already committed"라고 했다. 읽기 호출의 오류가 트랜잭션을 끝냈을 때도 같다(전에는 그 트랜잭션이 열린 것으로 남았다).
   - 열린 트랜잭션이 있고 오류 뒤에도 문장이 실행됨(`ranAfterError`, 2026-12-27 작업 817): 서버가 오류에서 롤백했으면 뒤의 문장이 새 트랜잭션을 연 것이므로 "If the server rolled
     back at the error …, only what ran after it is in there and what was open before is lost"라고 한다. 전에는 앞뒤 모두 열린 트랜잭션에 있다고 했다.
-  - 수동 커밋인데 열린 것이 없음: "No agent transaction is open after the call".
+  - 수동 커밋인데 열린 것이 없음: "No agent transaction is open in the session of this call".
+  - 에이전트의 다른 세션에 트랜잭션이 열려 있으면 어느 글이든 그 DB의 이름과, 이 호출이 잠금을 기다렸다면 그 트랜잭션이 쥐고 있을 수 있다는 말을 덧붙인다(2026-12-29, 작업 1175).
   - **공유 세션**("단일 연결" 연결, `isForceUseSingleConnection`: 격리 문맥을 열 수 없어 에이전트가 쿼리 창과 같은 기본 문맥에서 실행): 호출 뒤 그 세션의
     트랜잭션을 쿼리 창과 같은 규칙으로 DB에 묻고 기록한다(`QMUtils.refreshTransactionState`, 모드·커밋은 건드리지 않음). 열려 있으면 `transactionOpen: true`와
     `AgentSql.SHARED_SESSION_NOTE`("… what ran is in that session's open transaction and not committed. commitTransaction and rollbackTransaction do not end it
@@ -4961,6 +4968,8 @@ MySQL 드라이버로 연결한 MySQL과 MariaDB가 그렇다. MariaDB 드라이
 - 2026-12-28 작업 1104(`chromite/task-1104-agent-narrowed-column`): MySQL·MariaDB에서 `alterColumnType`이 값이 바뀔 행이 있으면 거절함(위 "열 형식 바꾸기"). 회귀 테스트는 실행하지 않았다.
 - 2026-12-29 작업 1175(`chromite/task-1175-implicit-commit`): 암묵적 커밋을 방언의 답과 Agent의 낱말 목록 둘 다로 앎. Oracle `CREATE PRIVATE TEMPORARY TABLE … ON COMMIT PRESERVE DEFINITION`은 이제 묻고,
   `DROP PREPARE`와 MariaDB의 `LOAD INDEX`는 묻지 않음, 위 "암묵적 커밋 앞의 질문". 회귀 테스트는 실행하지 않았다.
+- 2026-12-29 작업 1175(`chromite/task-1175-implicit-commit`): 암묵적 커밋 앞의 질문이 호출이 쓰는 세션의 트랜잭션만 적고 끝냄. 전에는 같은 연결의 다른 DB 세션에 열린 트랜잭션도 `Commit`이면
+  커밋하고 `Roll back`이면 롤백했다. 오래 걸리거나 실패한 호출은 다른 세션에 열린 트랜잭션이 잠금을 쥐고 있을 수 있다고 말함. 회귀 테스트는 실행하지 않았다.
 - 2026-12-29 작업 978(`chromite/task-978b-block-ends`): MariaDB 복합문 안에서 서버가 커밋하는 문장도 에이전트의 트랜잭션에서는 묻고 공유 세션에서는 거절함, 위 "암묵적 커밋 앞의 질문"과
   "공유 세션의 트랜잭션을 끝내는 글". 회귀 테스트는 실행하지 않았다. 영향받을 수 있는 기능: MariaDB·MySQL 연결에서 SQL을 보내는 도구.
 - 2026-12-29 작업 1155(`chromite/task-1155-agent-block-rating`): 블록 안의 WHERE 없는 `DELETE`·`UPDATE`를 DANGEROUS로 분류함, 위 "블록 안의 위험한 문장". 회귀 테스트는 실행하지 않았다.

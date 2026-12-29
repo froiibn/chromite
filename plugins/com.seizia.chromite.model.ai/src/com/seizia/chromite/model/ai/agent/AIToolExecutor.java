@@ -208,7 +208,8 @@ public final class AIToolExecutor {
     /**
      * Runs a tool through the policy and passes the tool's progress texts to a listener.
      *
-     * @param progressListener receives {@link AIToolCallContext#reportProgress} texts on the tool's thread, or null
+     * @param progressListener receives {@link AIToolCallContext#reportProgress} texts, also from another thread than the tool's
+     *                         and just after the call ended, or null
      */
     @NotNull
     public static AIToolCallResult execute(

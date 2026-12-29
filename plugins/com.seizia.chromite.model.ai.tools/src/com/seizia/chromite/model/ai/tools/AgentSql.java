@@ -91,9 +91,13 @@ import java.util.List;
 import java.util.Map;
 import java.util.Set;
 import java.util.WeakHashMap;
+import java.util.concurrent.CompletableFuture;
 import java.util.concurrent.ConcurrentHashMap;
+import java.util.concurrent.Future;
 import java.util.concurrent.TimeUnit;
 import java.util.concurrent.locks.ReentrantLock;
+import java.util.function.Consumer;
+import java.util.function.Predicate;
 
 /**
  * SQL execution of agent tools: an isolated execution context per connection, database and schema, read-only protection,
@@ -306,6 +310,10 @@ import java.util.concurrent.locks.ReentrantLock;
  *   (작업 1216, docs/chromite/ai-agent.md "호출의 DB와 드라이버")
  * - 2026-12-29 {@link Runner#execute}가 보내는 문장을 {@link JDBCTransactionStart}에 알림. BEGIN 뒤에 트랜잭션의 상태를 묻는 질의가
  *   트랜잭션의 첫 질의가 되어 다음 호출의 SET TRANSACTION이 거절되었다 (작업 1139, docs/chromite/transactions.md "첫 질의 전의 트랜잭션")
+ * - 2026-12-29 {@link #getCallTransactionDatabases}, {@link #endCallTransaction}: 암묵적 커밋 앞의 질문이 호출이 쓰는 세션의 트랜잭션만 적고 끝냄. 전에는
+ *   그 연결의 다른 DB 세션에 열린 것까지 끝냈다 (작업 1175, docs/chromite/ai-agent.md "암묵적 커밋 앞의 질문")
+ * - 2026-12-29 오래 걸리는 호출({@link #watchLock})과 실패한 호출({@link #describeTransaction})이, 에이전트의 다른 세션에 열린 트랜잭션이 잠금을 쥐고
+ *   있을 수 있다고 말함. MySQL은 그 잠금을 기본으로 1년 기다린다. 실패한 호출의 "열린 트랜잭션 없음"은 그 호출의 세션만 말함 (작업 1175)
  */
 public final class AgentSql {
 
@@ -596,6 +604,10 @@ public final class AgentSql {
     private static final Map<DBPDataSource, Map<String, Start>> starts = Collections.synchronizedMap(new WeakHashMap<>());
     // Per thread: the session the running tool call wrote in (isCallTransactionOpen)
     private static final ThreadLocal<CallTransaction> callTransaction = new ThreadLocal<>();
+    // Per thread: where the running tool call shows its progress (watchLock)
+    private static final ThreadLocal<Consumer<String>> callProgress = new ThreadLocal<>();
+    // How long a call runs before it says that a lock may be what it waits for
+    private static final int LOCK_HINT_SECONDS = 5;
     // Per thread: what the running tool call has to say about the open transaction (takeTransactionNote)
     private static final ThreadLocal<String> transactionNote = new ThreadLocal<>();
     // setCurrentDatabase: per connection, {database, schema}
@@ -850,19 +862,29 @@ public final class AgentSql {
         @NotNull Mode mode,
         @NotNull Work<T> work
     ) throws DBException {
-        String named = database;
-        if (named != null) {
-            DBSObjectContainer root = DBUtils.getAdapter(DBSObjectContainer.class, connect(monitor, container));
-            if (root != null && !DBSCatalog.class.isAssignableFrom(root.getPrimaryChildType(monitor))) {
-                named = null;
-            }
-        }
+        String named = getNamedDatabase(monitor, container, database);
         if (named == null && schema == null) {
             return run(monitor, container, null, mode, work);
         }
         String[] agentDefaults = getAgentDefaults(container);
         String target = named != null || agentDefaults == null ? named : agentDefaults[0];
         return run(monitor, container, target, schema, named != null, source, mode, work, null);
+    }
+
+    /**
+     * The database that a saved query names, or null on a connection without that level (Oracle).
+     */
+    @Nullable
+    static String getNamedDatabase(
+        @NotNull DBRProgressMonitor monitor,
+        @NotNull DBPDataSourceContainer container,
+        @Nullable String database
+    ) throws DBException {
+        if (database == null) {
+            return null;
+        }
+        DBSObjectContainer root = DBUtils.getAdapter(DBSObjectContainer.class, connect(monitor, container));
+        return root != null && !DBSCatalog.class.isAssignableFrom(root.getPrimaryChildType(monitor)) ? null : database;
     }
 
     /**
@@ -916,6 +938,7 @@ public final class AgentSql {
         SharedError sharedError = SharedError.NONE;
         Runner runner = null;
         T result;
+        Future<?> lockHint = watchLock(container, agentContext);
         try {
             if (!agentContext.isolated && (mode == Mode.READ_ONLY || mode == Mode.ROLLBACK)) {
                 // The user's session: no read-only transaction to rely on, and no transaction of the call's own to roll back
@@ -1026,7 +1049,7 @@ public final class AgentSql {
                 if (e instanceof PartialResultException partial) {
                     describeTransaction(partial, family, mode, agentContext.isolated, autoCommit, pendingBefore, agentContext.pending,
                         aborted, runner != null && runner.undone, sharedOpen, sharedEnded, sharedError,
-                        runner != null && runner.unanswered, lostNote);
+                        runner != null && runner.unanswered, lostNote, getOtherTransactions(container, agentContext));
                     if (agentContext.isolated && mode == Mode.NATIVE && !isSessionLost(agentContext)) {
                         noteMoved(monitor, agentContext, family, autoCommit, partial.getResult());
                     }
@@ -1040,6 +1063,9 @@ public final class AgentSql {
             }
             return result;
         } finally {
+            if (lockHint != null) {
+                lockHint.cancel(false);
+            }
             // The shared session of a "single connection" connection is the user's: the application reconnects it
             if (agentContext.isolated && isSessionLost(agentContext)) {
                 discard(agentContext);
@@ -1090,22 +1116,17 @@ public final class AgentSql {
         @Nullable String database,
         @Nullable String schema
     ) throws DBException {
-        DBPDataSource dataSource = container.getDataSource();
-        if (dataSource == null || lostTransactions.keySet().stream().noneMatch(key -> key.containerId().equals(container.getId()))) {
+        if (container.getDataSource() == null || lostTransactions.keySet().stream().noneMatch(key -> key.containerId().equals(container.getId()))) {
             return;
         }
-        CallPlace place = CallPlace.of(container, database);
-        DBSCatalog catalog = null;
-        if (place.database() != null) {
-            try {
-                catalog = findDatabase(monitor, container, dataSource, place.database());
-            } catch (AIToolArgumentException e) {
-                // The call itself says so
-                return;
-            }
+        ContextKey key;
+        try {
+            key = findKey(monitor, container, database, schema);
+        } catch (AIToolArgumentException e) {
+            // No such database: the call itself says so
+            return;
         }
-        refuseAfterLostTransaction(
-            findKey(monitor, container, dataSource, catalog, schema != null ? schema : place.schema()), container);
+        refuseAfterLostTransaction(key, container);
     }
 
     private static void refuseAfterLostTransaction(@NotNull ContextKey key, @NotNull DBPDataSourceContainer container)
@@ -1153,10 +1174,63 @@ public final class AgentSql {
 
     /**
      * A tool call starts on this thread.
+     *
+     * @param progress shows a text while the call runs
      */
-    static void beginCall() {
+    static void beginCall(@NotNull Consumer<String> progress) {
         transactionNote.remove();
         callTransaction.remove();
+        callProgress.set(progress);
+    }
+
+    /**
+     * The tool call of this thread is over.
+     */
+    static void endCall() {
+        callProgress.remove();
+    }
+
+    /**
+     * Says in a call that takes long that a transaction the agent left open in another session may hold the lock it waits
+     * for: the agent waits for itself then, and only the user can end that. The server is not asked whether it is a lock.
+     *
+     * @return to cancel when the call is over, or null when nothing shows its progress
+     */
+    @Nullable
+    private static Future<?> watchLock(@NotNull DBPDataSourceContainer container, @NotNull AgentContext agentContext) {
+        Consumer<String> progress = callProgress.get();
+        if (progress == null) {
+            return null;
+        }
+        return CompletableFuture.runAsync(() -> {
+            List<String> others = getOtherTransactions(container, agentContext);
+            if (!others.isEmpty()) {
+                // The database first: a narrow tool window cuts the end of the line
+                progress.accept(others.contains("") ? AIToolsMessages.progress_lock_wait_default //$NON-NLS-1$
+                    : NLS.bind(AIToolsMessages.progress_lock_wait, String.join(", ", others))); //$NON-NLS-1$
+            }
+        }, CompletableFuture.delayedExecutor(LOCK_HINT_SECONDS, TimeUnit.SECONDS));
+    }
+
+    /**
+     * The databases of the agent's open transactions on a connection in other sessions than the given one. The default
+     * database goes by its name, for the texts that say where a lock may be held; "" where there is no database level.
+     */
+    @NotNull
+    private static List<String> getOtherTransactions(@NotNull DBPDataSourceContainer container, @NotNull AgentContext agentContext) {
+        List<String> result = new ArrayList<>();
+        for (Map.Entry<ContextKey, List<AgentContext>> e : pools.entrySet()) {
+            if (e.getKey().containerId().equals(container.getId())) {
+                for (AgentContext other : snapshot(e.getValue())) {
+                    if (other != agentContext && other.pending) {
+                        String database = e.getKey().database();
+                        result.add(database.isEmpty() && other.start != null
+                            ? CommonUtils.notEmpty(other.start.place().database()) : database);
+                    }
+                }
+            }
+        }
+        return result;
     }
 
     /**
@@ -1258,6 +1332,7 @@ public final class AgentSql {
      * @param sharedError what an error did to the transaction of the shared session
      * @param unanswered a statement that may change data ended without the server's answer ({@link Runner#checkAnswer})
      * @param lostNote   {@link #describeLostSession}, or null
+     * @param others     {@link #getOtherTransactions}
      */
     private static void describeTransaction(
         @NotNull PartialResultException failure,
@@ -1273,7 +1348,8 @@ public final class AgentSql {
         boolean sharedEnded,
         @NotNull SharedError sharedError,
         boolean unanswered,
-        @Nullable String lostNote
+        @Nullable String lostNote,
+        @NotNull List<String> others
     ) {
         String note;
         if (lostNote != null) {
@@ -1343,7 +1419,13 @@ public final class AgentSql {
                 "statements that ran before or after the error are already committed; a failed procedure call " +
                 "may have committed part of its work. Check the data before running anything again.";
         } else {
-            note = "No agent transaction is open after the call: nothing that ran is waiting for a commit.";
+            note = "No agent transaction is open in the session of this call: nothing that ran is waiting for a commit.";
+        }
+        if (!others.isEmpty()) {
+            note += " Another session of the agent holds an open transaction that this call was not part of (" +
+                String.join(", ", others.stream().map(AgentSql::describeDatabase).toList()) + "): it is not committed, and if this " +
+                "call waited for a lock, that transaction may hold it. In that case ask the user, then call commitTransaction or " +
+                "rollbackTransaction (both ask the user to confirm) before running this again.";
         }
         failure.getResult().addProperty("transactionOpen", lostNote == null && (pending || !isolated && sharedOpen));
         failure.getResult().addProperty(TRANSACTION_NOTE, note);
@@ -1859,6 +1941,25 @@ public final class AgentSql {
     }
 
     /**
+     * Like {@link #getPendingTransactionDatabases(DBPDataSourceContainer)}, but only the transactions that a writing call may
+     * run in. More than one only when two calls at once have left one each: the call takes the first, and once that is ended
+     * the other.
+     *
+     * @param database the call's database argument
+     * @param schema   the schema a saved query names, or null
+     */
+    @NotNull
+    static List<String> getCallTransactionDatabases(
+        @NotNull DBRProgressMonitor monitor,
+        @NotNull DBPDataSourceContainer container,
+        @Nullable String database,
+        @Nullable String schema
+    ) throws DBException {
+        ContextKey key = findKey(monitor, container, database, schema);
+        return snapshot(pools.getOrDefault(key, List.of())).stream().filter(c -> c.pending).map(c -> key.database()).toList();
+    }
+
+    /**
      * The agent's open transaction in a database as the confirmation dialog lists it, in the UI language.
      *
      * @param database        database of the transaction, empty for the default database
@@ -1887,9 +1988,28 @@ public final class AgentSql {
         @NotNull DBPDataSourceContainer container,
         boolean commit
     ) throws DBException {
+        return endTransactions(monitor, key -> key.containerId().equals(container.getId()), commit);
+    }
+
+    /**
+     * Commits or rolls back the transactions of {@link #getCallTransactionDatabases} and no other: the call that the user was
+     * asked about leaves the rest open.
+     */
+    static void endCallTransaction(
+        @NotNull DBRProgressMonitor monitor,
+        @NotNull DBPDataSourceContainer container,
+        @Nullable String database,
+        @Nullable String schema,
+        boolean commit
+    ) throws DBException {
+        endTransactions(monitor, findKey(monitor, container, database, schema)::equals, commit);
+    }
+
+    private static int endTransactions(@NotNull DBRProgressMonitor monitor, @NotNull Predicate<ContextKey> asked, boolean commit)
+        throws DBException {
         int count = 0;
         for (Map.Entry<ContextKey, List<AgentContext>> e : List.copyOf(pools.entrySet())) {
-            if (!e.getKey().containerId().equals(container.getId())) {
+            if (!asked.test(e.getKey())) {
                 continue;
             }
             for (AgentContext agentContext : snapshot(e.getValue())) {
@@ -2106,6 +2226,25 @@ public final class AgentSql {
                 }
             }
         }
+    }
+
+    /**
+     * The key of the pool that a call takes its session from.
+     *
+     * @param database the call's database argument
+     * @param schema   the schema a saved query names, or null
+     */
+    @NotNull
+    private static ContextKey findKey(
+        @NotNull DBRProgressMonitor monitor,
+        @NotNull DBPDataSourceContainer container,
+        @Nullable String database,
+        @Nullable String schema
+    ) throws DBException {
+        CallPlace place = CallPlace.of(container, database);
+        DBPDataSource dataSource = connect(monitor, container);
+        DBSCatalog catalog = place.database() == null ? null : findDatabase(monitor, container, dataSource, place.database());
+        return findKey(monitor, container, dataSource, catalog, schema != null ? schema : place.schema());
     }
 
     /**

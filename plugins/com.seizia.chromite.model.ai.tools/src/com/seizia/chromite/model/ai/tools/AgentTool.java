@@ -75,7 +75,7 @@ public abstract class AgentTool implements AIFunction, AIToolTransactionRisk {
         JsonElement result;
         // The model is read again at most once per call and connection when a name is not in it
         AgentModelLookup.beginCall();
-        AgentSql.beginCall();
+        AgentSql.beginCall(toolContext::reportProgress);
         try {
             result = call(toolContext, toolContext.getTool().getId(), parameters);
             addTransactionNote(result);
@@ -89,6 +89,7 @@ public abstract class AgentTool implements AIFunction, AIToolTransactionRisk {
             return new AIFunctionResult(type, AgentJson.toText(json), null, e);
         } finally {
             AgentModelLookup.endCall();
+            AgentSql.endCall();
         }
         return new AIFunctionResult(type, AgentJson.toText(result));
     }

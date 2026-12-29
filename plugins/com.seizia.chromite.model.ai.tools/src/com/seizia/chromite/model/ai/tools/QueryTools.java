@@ -155,6 +155,7 @@ import java.util.regex.Pattern;
  * - 2026-12-28 다섯 서버의 조회가 부르는 함수도 봄 (작업 1121, docs/chromite/ai-agent.md "다섯 서버의 함수")
  * - 2026-12-29 {@code transactionOpen}은 그 호출이 쓴 세션의 트랜잭션이고, 다른 세션에 열린 것은 따로 말함. 전에는 바로 커밋된 쓰기도
  *   커밋되지 않았다고 답했다 (작업 1158, docs/chromite/ai-agent.md "호출이 쓰는 세션")
+ * - 2026-12-29 암묵적 커밋 앞의 질문이 호출이 쓰는 세션의 트랜잭션만 끝냄 (작업 1175, docs/chromite/ai-agent.md "암묵적 커밋 앞의 질문")
  */
 public class QueryTools extends AgentTool
     implements AIToolAccessClassifier, AIToolPreviewProvider, AIToolTransactionGuard, AIToolRowChange.Provider {
@@ -884,7 +885,8 @@ public class QueryTools extends AgentTool
         @NotNull AIToolCallContext context,
         @NotNull Map<String, Object> arguments
     ) throws DBException {
-        return implicitCommitRisk(context, statements(context, arguments, dataSourceOrNull(context)));
+        return implicitCommitRisk(
+            context, statements(context, arguments, dataSourceOrNull(context)), AgentArgs.getString(arguments, "database"), null);
     }
 
     @Override
@@ -893,18 +895,28 @@ public class QueryTools extends AgentTool
         @NotNull Map<String, Object> arguments,
         @NotNull AIToolConfirmationAnswer answer
     ) throws DBException {
-        AgentSql.endTransaction(context.getMonitor(), requireConnection(context), answer == AIToolConfirmationAnswer.COMMIT);
+        AgentSql.endCallTransaction(context.getMonitor(), requireConnection(context),
+            AgentArgs.getString(arguments, "database"), null, answer == AIToolConfirmationAnswer.COMMIT);
     }
 
     /**
      * MySQL/MariaDB and Oracle commit the open transaction at a DDL statement and some others
      * ({@link AgentSqlClassifier#implicitCommit}): with an open agent transaction that is an implicit commit the user must
-     * decide on first.
+     * decide on first. A transaction in another session of the agent (another database or schema) stays open whatever the call
+     * sends, so it is not named; {@link AgentSql#endCallTransaction} ends the named ones. A script that changes the database
+     * stays in the session it began in.
      *
      * @param statements what the call sends; each is split again, since the server may run several statements from one text
+     * @param database   the call's database argument
+     * @param schema     the schema a saved query names, or null
      */
     @NotNull
-    static List<AIPendingTransaction> implicitCommitRisk(@NotNull AIToolCallContext context, @NotNull List<String> statements) {
+    static List<AIPendingTransaction> implicitCommitRisk(
+        @NotNull AIToolCallContext context,
+        @NotNull List<String> statements,
+        @Nullable String database,
+        @Nullable String schema
+    ) throws DBException {
         DBPDataSourceContainer container = context.getConnection();
         List<AIPendingTransaction> result = new ArrayList<>();
         DBPDataSource dataSource = container == null ? null : container.getDataSource();
@@ -929,8 +941,8 @@ public class QueryTools extends AgentTool
         if (commit != AgentSqlClassifier.ImplicitCommit.NONE) {
             // The question names DDL as the reason, so only when one of the statements is DDL
             String ddlCommitBy = commit == AgentSqlClassifier.ImplicitCommit.DDL ? family.getDisplayName() : null;
-            for (String database : AgentSql.getPendingTransactionDatabases(container)) {
-                result.add(AgentSql.pendingAgentTransaction(database, ddlCommitBy));
+            for (String open : AgentSql.getCallTransactionDatabases(context.getMonitor(), container, database, schema)) {
+                result.add(AgentSql.pendingAgentTransaction(open, ddlCommitBy));
             }
         }
         return result;
