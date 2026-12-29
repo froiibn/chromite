@@ -28,6 +28,8 @@ import java.util.LinkedHashSet;
 import java.util.List;
 import java.util.Map;
 import java.util.Set;
+import java.util.regex.Pattern;
+import java.util.stream.Collectors;
 
 /**
  * A SELECT put together from tables, joins and columns, and its SQL text (the query designer).
@@ -41,15 +43,21 @@ import java.util.Set;
  *     <li>바깥 조인으로 남긴 행이 뒤의 조인에서 반드시 빠지면 그 조인을 알린다({@link Result#lostRows}). 조건은 모두 열과 열의 =이라, NULL로 채운
  *     테이블의 열이 조건에 있으면 그 행은 맞을 수 없다. 데이터가 아니라 글의 구조만으로 정해진다.</li>
  *     <li>이을 수 없는 테이블은 짐작해서 잇지 않는다. 글에는 "SQL 생성" ▸ INNER JOIN과 같은 주석을 쓰고 문제로 알린다.</li>
+ *     <li>함수가 하나라도 있으면 출력하거나 정렬하는 나머지 열은 모두 GROUP BY에 들어간다({@link #getGroup}). 빠뜨리면 서버가 거절하거나(MySQL의 설정에
+ *     따라서는) 아무 행의 값이 나온다.</li>
+ *     <li>WHERE의 조건도 바깥 조인이 남긴 행을 빼면 알린다({@link Result#lostRowsOfFields}). 조건은 모두 AND로 이어지므로 NULL에서 참이 될 수 없는
+ *     조건 하나면 정해진다. HAVING은 정하지 않는다. 한 그룹에 남긴 행과 이어진 행이 같이 있을 수 있다.</li>
  * </ul>
  *
  * 변경 이력:
  * - 2026-12-29 최초 작성 (docs/chromite/query-designer.md)
+ * - 2026-12-29 별칭, 조건, 정렬, 그룹, DISTINCT, 행 수 제한 (docs/chromite/query-designer.md "열 표")
  */
 public final class SQLSelectBuilder {
 
     private static final int LINE_LENGTH = 100;
     private static final String COLUMN_INDENT = "       "; //$NON-NLS-1$
+    private static final Pattern LINE_BREAK = Pattern.compile("\\R+"); //$NON-NLS-1$
 
     /**
      * A table of the FROM clause. The same table may be there several times, with different aliases.
@@ -111,7 +119,111 @@ public final class SQLSelectBuilder {
         }
     }
 
-    private record Column(@NotNull Source source, @NotNull String name) {
+    /**
+     * What a column is in a grouped statement.
+     */
+    public enum Group {
+        GROUP_BY("GROUP BY"), //$NON-NLS-1$
+        COUNT("COUNT"), //$NON-NLS-1$
+        COUNT_DISTINCT("COUNT(DISTINCT)"), //$NON-NLS-1$
+        SUM("SUM"), //$NON-NLS-1$
+        AVG("AVG"), //$NON-NLS-1$
+        MIN("MIN"), //$NON-NLS-1$
+        MAX("MAX"); //$NON-NLS-1$
+
+        private final String text;
+
+        Group(@NotNull String text) {
+            this.text = text;
+        }
+
+        @NotNull
+        public String getText() {
+            return text;
+        }
+    }
+
+    public enum Sort {
+        ASCENDING,
+        DESCENDING
+    }
+
+    /**
+     * What the statement does with a column. The same column may be there several times (MIN and MAX of it).
+     */
+    public static final class Field {
+        private final Source source;
+        private final String column;
+        private boolean selected;
+        private String label;
+        private Group group;
+        private Sort sort;
+        private String condition;
+        private boolean dropsNull;
+
+        private Field(@NotNull Source source, @NotNull String column) {
+            this.source = source;
+            this.column = column;
+        }
+
+        public boolean isSelected() {
+            return selected;
+        }
+
+        public void setSelected(boolean selected) {
+            this.selected = selected;
+        }
+
+        /**
+         * @param label the output column's name in SQL, or null for the column's own
+         */
+        public void setLabel(@Nullable String label) {
+            this.label = label;
+        }
+
+        @Nullable
+        public Group getChosenGroup() {
+            return group;
+        }
+
+        /**
+         * @param group null when nothing is chosen ({@link SQLSelectBuilder#getGroup} is what the statement has)
+         */
+        public void setGroup(@Nullable Group group) {
+            this.group = group;
+        }
+
+        @Nullable
+        public Sort getSort() {
+            return sort;
+        }
+
+        /**
+         * @param condition the whole condition with {@link #getExpression} in it, or null for none
+         * @param dropsNull the condition is never true for NULL
+         */
+        public void setCondition(@Nullable String condition, boolean dropsNull) {
+            this.condition = condition;
+            this.dropsNull = dropsNull;
+        }
+
+        /**
+         * The column or the function of it, as the statement's clauses have it.
+         */
+        @NotNull
+        public String getExpression() {
+            String name = source.alias + '.' + column;
+            return switch (group) {
+                case null -> name;
+                case GROUP_BY -> name;
+                case COUNT_DISTINCT -> "COUNT(DISTINCT " + name + ')'; //$NON-NLS-1$
+                default -> group.text + '(' + name + ')';
+            };
+        }
+
+        private boolean isFunction() {
+            return group != null && group != Group.GROUP_BY;
+        }
     }
 
     /**
@@ -124,7 +236,11 @@ public final class SQLSelectBuilder {
         /** The joins of the table to the ones before it are of different kinds. */
         MIXED_KINDS,
         /** The server does not have the kind of the table's join. */
-        KIND_NOT_SUPPORTED
+        KIND_NOT_SUPPORTED,
+        /** A grouped statement without an output column: all columns ({@code *}) can't be grouped, so the text has none. */
+        NO_COLUMN,
+        /** DISTINCT and a sort by a column that is not in the output: servers refuse it, or the order is not defined. */
+        SORT_NOT_SELECTED
     }
 
     /**
@@ -146,17 +262,27 @@ public final class SQLSelectBuilder {
      * @param text      the statement; tables that are not joined are named in comments
      * @param problem   the first problem, or null when the statement is complete
      * @param source    the table of the problem
+     * @param field     the column of the problem
      * @param exchanged the joins written with their right table before the left one
      * @param lostRows  the joins whose condition drops the rows an outer join before them kept
+     * @param lostRowsOfFields the columns whose condition drops the rows an outer join kept
      */
-    public record Result(@NotNull String text, @Nullable Problem problem, @Nullable Source source, @NotNull Set<Join> exchanged,
-                         @NotNull Map<Join, List<LostRows>> lostRows) {
+    public record Result(@NotNull String text, @Nullable Problem problem, @Nullable Source source, @Nullable Field field,
+                         @NotNull Set<Join> exchanged, @NotNull Map<Join, List<LostRows>> lostRows,
+                         @NotNull Map<Field, List<LostRows>> lostRowsOfFields) {
     }
 
     private final Set<SQLJoinKind> supportedKinds;
     private final List<Source> sources = new ArrayList<>();
     private final List<Join> joins = new ArrayList<>();
-    private final Set<Column> columns = new LinkedHashSet<>();
+    private final List<Field> fields = new ArrayList<>();
+    /**
+     * The fields with a sort, in the order of the ORDER BY clause.
+     */
+    private final List<Field> sortFields = new ArrayList<>();
+    private boolean distinct;
+    private String limitBeforeColumns;
+    private String limitAtEnd;
 
     /**
      * @param supportedKinds the joins the server has ({@link com.seizia.chromite.model.sql.SQLDialect#getJoinKinds})
@@ -187,12 +313,13 @@ public final class SQLSelectBuilder {
     }
 
     /**
-     * Removes a table with its joins and columns.
+     * Removes a table with its joins and fields.
      */
     public void removeSource(@NotNull Source source) {
         sources.remove(source);
         joins.removeIf(join -> join.left == source || join.right == source);
-        columns.removeIf(column -> column.source == source);
+        fields.removeIf(field -> field.source == source);
+        sortFields.removeIf(field -> field.source == source);
     }
 
     @NotNull
@@ -206,27 +333,90 @@ public final class SQLSelectBuilder {
         joins.remove(join);
     }
 
-    public boolean hasColumn(@NotNull Source source, @NotNull String column) {
-        return columns.contains(new Column(source, column));
+    /**
+     * Adds a column that does nothing yet. The output has the order of the fields; without any output column the statement
+     * selects all columns ({@code *}).
+     *
+     * @param after the field it comes after, or null for the last place
+     */
+    @NotNull
+    public Field addField(@NotNull Source source, @NotNull String column, @Nullable Field after) {
+        Field field = new Field(source, column);
+        fields.add(after != null ? fields.indexOf(after) + 1 : fields.size(), field);
+        return field;
+    }
+
+    public void removeField(@NotNull Field field) {
+        fields.remove(field);
+        sortFields.remove(field);
     }
 
     /**
-     * Columns are selected in the order they were added; without any the statement selects all of them ({@code *}).
+     * @param sort null to sort no longer; a field sorted anew is the last one of the ORDER BY clause
      */
-    public void setColumn(@NotNull Source source, @NotNull String name, boolean selected) {
-        Column column = new Column(source, name);
-        columns.remove(column);
-        if (selected) {
-            columns.add(column);
+    public void setSort(@NotNull Field field, @Nullable Sort sort) {
+        field.sort = sort;
+        if (sort == null) {
+            sortFields.remove(field);
+        } else if (!sortFields.contains(field)) {
+            sortFields.add(field);
         }
+    }
+
+    /**
+     * The place in the ORDER BY clause from 0, or -1.
+     */
+    public int getSortPosition(@NotNull Field field) {
+        return sortFields.indexOf(field);
+    }
+
+    public int getSortCount() {
+        return sortFields.size();
+    }
+
+    public void setSortPosition(@NotNull Field field, int position) {
+        sortFields.remove(field);
+        sortFields.add(position, field);
+    }
+
+    /**
+     * What a field is in the statement: in a grouped one each column that is in the output or sorted, but no function, is
+     * a GROUP BY column.
+     */
+    @Nullable
+    public Group getGroup(@NotNull Field field) {
+        return field.group == null && (field.selected || field.sort != null) && isGrouped() ? Group.GROUP_BY : field.group;
+    }
+
+    private boolean isGrouped() {
+        return fields.stream().anyMatch(field -> field.group != null);
+    }
+
+    public void setDistinct(boolean distinct) {
+        this.distinct = distinct;
+    }
+
+    /**
+     * @param beforeColumns the server's row limit after SELECT (TOP), or null
+     * @param atEnd         the server's row limit after ORDER BY (LIMIT, FETCH FIRST), or null
+     */
+    public void setLimit(@Nullable String beforeColumns, @Nullable String atEnd) {
+        limitBeforeColumns = beforeColumns;
+        limitAtEnd = atEnd;
     }
 
     @NotNull
     public Result build() {
         if (sources.isEmpty()) {
-            return new Result("", Problem.NO_TABLE, null, Set.of(), Map.of()); //$NON-NLS-1$
+            return new Result("", Problem.NO_TABLE, null, null, Set.of(), Map.of(), Map.of()); //$NON-NLS-1$
         }
         StringBuilder sql = new StringBuilder("SELECT "); //$NON-NLS-1$
+        if (distinct) {
+            sql.append("DISTINCT "); //$NON-NLS-1$
+        }
+        if (limitBeforeColumns != null) {
+            sql.append(limitBeforeColumns).append(' ');
+        }
         appendColumns(sql);
         Source first = sources.getFirst();
         sql.append("\nFROM ").append(first.name).append(' ').append(first.alias); //$NON-NLS-1$
@@ -275,14 +465,74 @@ public final class SQLSelectBuilder {
         }
         for (Source source : sources) {
             if (!written.contains(source)) {
-                sql.append("\n-- Can't determine condition to join table ").append(source.name).append(' ').append(source.alias); //$NON-NLS-1$
+                // A line break in the name would end the comment
+                sql.append("\n-- Can't determine condition to join table ") //$NON-NLS-1$
+                    .append(LINE_BREAK.matcher(source.name).replaceAll(" ")).append(' ').append(source.alias); //$NON-NLS-1$
                 if (problem == null) {
                     problem = Problem.NOT_JOINED;
                     problemSource = source;
                 }
             }
         }
-        return new Result(sql.toString(), problem, problemSource, exchanged.keySet(), problem == Problem.MIXED_KINDS ? Map.of() : lostRows);
+        appendClauses(sql);
+
+        Map<Field, List<LostRows>> lostRowsOfFields = new IdentityHashMap<>();
+        for (Field field : fields) {
+            if (field.condition != null && field.dropsNull && !field.isFunction()) {
+                List<LostRows> lost = keptRows.stream().filter(kept -> kept.nulls.contains(field.source)).map(Kept::rows).toList();
+                if (!lost.isEmpty()) {
+                    lostRowsOfFields.put(field, lost);
+                }
+            }
+        }
+        if (problem == Problem.MIXED_KINDS) {
+            lostRows.clear();
+            lostRowsOfFields.clear();
+        }
+        Field problemField = null;
+        if (problem == null) {
+            Set<String> output = fields.stream().filter(Field::isSelected).map(Field::getExpression).collect(Collectors.toSet());
+            if (output.isEmpty()) {
+                problem = isGrouped() ? Problem.NO_COLUMN : null;
+            } else if (distinct) {
+                problemField = sortFields.stream().filter(field -> !output.contains(field.getExpression())).findFirst().orElse(null);
+                problem = problemField != null ? Problem.SORT_NOT_SELECTED : null;
+            }
+        }
+        return new Result(sql.toString(), problem, problemSource, problemField, exchanged.keySet(), lostRows, lostRowsOfFields);
+    }
+
+    /**
+     * The clauses after FROM. They have the expressions of the columns, not the names of the output: not every server
+     * knows those in HAVING, and one may be the name of another column.
+     */
+    private void appendClauses(@NotNull StringBuilder sql) {
+        appendConditions(sql, "WHERE ", false); //$NON-NLS-1$
+        Set<String> groups = fields.stream().filter(field -> getGroup(field) == Group.GROUP_BY).map(Field::getExpression)
+            .collect(Collectors.toCollection(LinkedHashSet::new));
+        if (!groups.isEmpty()) {
+            sql.append("\nGROUP BY ").append(String.join(", ", groups)); //$NON-NLS-1$ //$NON-NLS-2$
+        }
+        appendConditions(sql, "HAVING ", true); //$NON-NLS-1$
+        // Sorted once more by the same expression changes nothing, and SQL Server refuses it
+        Map<String, Sort> sorts = new LinkedHashMap<>();
+        sortFields.forEach(field -> sorts.putIfAbsent(field.getExpression(), field.sort));
+        if (!sorts.isEmpty()) {
+            sql.append("\nORDER BY ").append(sorts.entrySet().stream() //$NON-NLS-1$
+                .map(sort -> sort.getValue() == Sort.DESCENDING ? sort.getKey() + " DESC" : sort.getKey()) //$NON-NLS-1$
+                .collect(Collectors.joining(", "))); //$NON-NLS-1$
+        }
+        if (limitAtEnd != null) {
+            sql.append('\n').append(limitAtEnd);
+        }
+    }
+
+    private void appendConditions(@NotNull StringBuilder sql, @NotNull String clause, boolean ofFunctions) {
+        String conditions = fields.stream().filter(field -> field.condition != null && field.isFunction() == ofFunctions)
+            .map(field -> field.condition).collect(Collectors.joining("\n\tAND ")); //$NON-NLS-1$
+        if (!conditions.isEmpty()) {
+            sql.append('\n').append(clause).append(conditions);
+        }
     }
 
     /**
@@ -316,14 +566,19 @@ public final class SQLSelectBuilder {
     }
 
     private void appendColumns(@NotNull StringBuilder sql) {
-        if (columns.isEmpty()) {
-            sql.append('*');
+        if (fields.stream().noneMatch(Field::isSelected)) {
+            if (!isGrouped()) {
+                sql.append('*');
+            }
             return;
         }
         int lineStart = 0;
         boolean first = true;
-        for (Column column : columns) {
-            String text = column.source.alias + '.' + column.name;
+        for (Field field : fields) {
+            if (!field.selected) {
+                continue;
+            }
+            String text = field.label != null ? field.getExpression() + " AS " + field.label : field.getExpression(); //$NON-NLS-1$
             if (first) {
                 first = false;
             } else {

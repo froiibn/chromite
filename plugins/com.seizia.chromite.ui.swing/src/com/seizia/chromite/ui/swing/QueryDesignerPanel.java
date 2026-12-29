@@ -18,6 +18,7 @@ package com.seizia.chromite.ui.swing;
 
 import com.formdev.flatlaf.FlatClientProperties;
 import com.formdev.flatlaf.util.UIScale;
+import com.seizia.chromite.ui.swing.internal.CoreMessages;
 import com.seizia.chromite.ui.swing.internal.ErdMessages;
 import com.seizia.chromite.ui.swing.internal.QueryDesignerMessages;
 import com.seizia.chromite.ui.swing.internal.ToolsMessages;
@@ -39,6 +40,8 @@ import com.seizia.chromite.model.struct.DBSEntity;
 import com.seizia.chromite.runtime.DBWorkbench;
 
 import javax.swing.*;
+import javax.swing.event.DocumentEvent;
+import javax.swing.event.DocumentListener;
 import java.awt.*;
 import java.awt.event.ActionEvent;
 import java.awt.event.InputEvent;
@@ -48,7 +51,7 @@ import java.util.List;
 import java.util.stream.Collectors;
 
 /**
- * 쿼리 디자이너 문서 탭: 고른 테이블의 상자에서 열과 조인을 고르면 아래에 SELECT가 나온다.
+ * 쿼리 디자이너 문서 탭: 고른 테이블의 상자에서 열과 조인을 고르고 열 표에서 조건·정렬·그룹을 정하면 아래에 SELECT가 나온다.
  *
  * 설계:
  * <ul>
@@ -64,6 +67,7 @@ import java.util.stream.Collectors;
  *
  * 변경 이력:
  * - 2026-12-29 최초 작성 (docs/chromite/query-designer.md)
+ * - 2026-12-29 열 표({@link QueryDesignerGrid}), DISTINCT, 최대 행 수 (docs/chromite/query-designer.md "열 표")
  */
 final class QueryDesignerPanel extends JPanel implements ToolDocument {
 
@@ -75,11 +79,19 @@ final class QueryDesignerPanel extends JPanel implements ToolDocument {
      * Tables named in the tab's tool tip.
      */
     private static final int TOOL_TIP_TABLES = 3;
+    private static final int LIMIT_COLUMNS = 6;
+    /**
+     * The largest limit every server takes.
+     */
+    private static final long MAX_LIMIT = Integer.MAX_VALUE;
 
     private final List<DBSEntity> tables;
     private final ObjectExplorerPanel.QueryWindows queryWindows;
     private final ErdRenderer renderer = new ErdRenderer();
     private final ErdCanvas canvas;
+    private final QueryDesignerGrid grid;
+    private final JCheckBox distinctBox = new JCheckBox("DISTINCT"); //$NON-NLS-1$
+    private final JTextField limitField = new JTextField(LIMIT_COLUMNS);
     private final SqlEditorPanel.SqlTextArea sqlArea = new SqlEditorPanel.SqlTextArea();
     private final CardLayout cards = new CardLayout();
     private final JPanel center = new JPanel(cards);
@@ -107,6 +119,20 @@ final class QueryDesignerPanel extends JPanel implements ToolDocument {
         canvas = new ErdCanvas(renderer, canvasListener);
         canvas.getAccessibleContext().setAccessibleName(QueryDesignerMessages.qd_title);
 
+        grid = new QueryDesignerGrid(new QueryDesignerGrid.Listener() {
+            @Override
+            public void queryChanged() {
+                QueryDesignerPanel.this.queryChanged();
+            }
+
+            @NotNull
+            @Override
+            public String getLostRowsToolTip(@NotNull List<SQLSelectBuilder.LostRows> lostRows) {
+                return describeLostRows(lostRows);
+            }
+        });
+        grid.getAccessibleContext().setAccessibleName(QueryDesignerMessages.qd_column);
+
         openAction = createAction(ToolsMessages.script_preview_open, this::openQueryWindow);
         zoomInAction = createAction(NLS.bind(ErdMessages.erd_zoom_in, UiKeys.getCommandText()), canvas::zoomIn);
         zoomOutAction = createAction(NLS.bind(ErdMessages.erd_zoom_out, UiKeys.getCommandText()), canvas::zoomOut);
@@ -132,6 +158,38 @@ final class QueryDesignerPanel extends JPanel implements ToolDocument {
         toolBar.add(UiIcons.createActionButton(fitAction, "zoom-fit")); //$NON-NLS-1$
         toolBar.addSeparator();
         toolBar.add(UiIcons.createActionButton(layoutAction, "layout")); //$NON-NLS-1$
+        toolBar.addSeparator();
+        distinctBox.setOpaque(false);
+        distinctBox.setEnabled(false);
+        distinctBox.addActionListener(e -> {
+            model.setDistinct(distinctBox.isSelected());
+            queryChanged();
+        });
+        toolBar.add(distinctBox);
+        JLabel limitLabel = new JLabel(CoreMessages.options_max_rows);
+        limitLabel.setLabelFor(limitField);
+        limitLabel.setBorder(BorderFactory.createEmptyBorder(0, UIScale.scale(12), 0, UIScale.scale(6)));
+        toolBar.add(limitLabel);
+        NumberInputFilter.install(limitField, false);
+        limitField.setEnabled(false);
+        limitField.setMaximumSize(limitField.getPreferredSize());
+        limitField.getDocument().addDocumentListener(new DocumentListener() {
+            @Override
+            public void insertUpdate(DocumentEvent e) {
+                limitChanged();
+            }
+
+            @Override
+            public void removeUpdate(DocumentEvent e) {
+                limitChanged();
+            }
+
+            @Override
+            public void changedUpdate(DocumentEvent e) {
+                // Attributes only
+            }
+        });
+        toolBar.add(limitField);
         toolBar.setBorder(UiSizes.createPadding(UiSizes.TOOL_WINDOW_TOOL_BAR_PADDING));
         add(toolBar, BorderLayout.NORTH);
 
@@ -145,8 +203,13 @@ final class QueryDesignerPanel extends JPanel implements ToolDocument {
         sqlScroll.setBorder(BorderFactory.createEmptyBorder());
         // The gutter takes its colors from the theme too, so the theme is applied once the scroll pane exists
         sqlArea.applyTheme();
-        JSplitPane split = new JSplitPane(JSplitPane.VERTICAL_SPLIT, canvasScroll, sqlScroll);
-        split.setResizeWeight(0.7);
+        JScrollPane gridScroll = new JScrollPane(grid);
+        gridScroll.setBorder(BorderFactory.createEmptyBorder());
+        JSplitPane details = new JSplitPane(JSplitPane.VERTICAL_SPLIT, gridScroll, sqlScroll);
+        details.setResizeWeight(0.5);
+        details.setBorder(BorderFactory.createEmptyBorder());
+        JSplitPane split = new JSplitPane(JSplitPane.VERTICAL_SPLIT, canvasScroll, details);
+        split.setResizeWeight(0.5);
         split.setBorder(BorderFactory.createEmptyBorder());
 
         messageLabel.putClientProperty(FlatClientProperties.STYLE, "foreground: $Chromite.secondaryForeground"); //$NON-NLS-1$
@@ -248,6 +311,10 @@ final class QueryDesignerPanel extends JPanel implements ToolDocument {
         for (Action action : List.of(zoomInAction, zoomOutAction, zoomActualAction, fitAction, layoutAction)) {
             action.setEnabled(true);
         }
+        distinctBox.setEnabled(true);
+        limitField.setEnabled(read.hasLimit());
+        limitField.setToolTipText(read.hasLimit() ? null : QueryDesignerMessages.qd_row_limit_unknown);
+        grid.setQuery(read);
         diagramChanged();
         cards.show(center, CARD_DESIGNER);
         // After the scroll pane got its size
@@ -278,22 +345,53 @@ final class QueryDesignerPanel extends JPanel implements ToolDocument {
             sqlArea.setCaretPosition(0);
             sqlArea.discardAllEdits();
         }
-        String alias = result.source() != null ? result.source().getAlias() : null;
-        openAction.setEnabled(result.problem() == null);
-        openAction.putValue(Action.SHORT_DESCRIPTION, result.problem() == null ? ToolsMessages.script_preview_open_tip
-            : switch (result.problem()) {
-                case NO_TABLE -> QueryDesignerMessages.qd_problem_no_table;
-                case NOT_JOINED -> NLS.bind(QueryDesignerMessages.qd_problem_not_joined, alias);
-                case MIXED_KINDS -> NLS.bind(QueryDesignerMessages.qd_problem_mixed_kinds, alias);
-                case KIND_NOT_SUPPORTED -> NLS.bind(QueryDesignerMessages.qd_problem_kind_not_supported, alias);
-            });
+        String problem = describeProblem(result);
+        openAction.setEnabled(problem == null);
+        openAction.putValue(Action.SHORT_DESCRIPTION, problem == null ? ToolsMessages.script_preview_open_tip : problem);
+        grid.refresh();
         canvas.repaint();
+    }
+
+    @Nullable
+    private String describeProblem(@NotNull SQLSelectBuilder.Result result) {
+        String alias = result.source() != null ? result.source().getAlias() : null;
+        QueryDesignerModel.Line invalid = model.getInvalidLine();
+        return switch (result.problem()) {
+            case NO_TABLE -> QueryDesignerMessages.qd_problem_no_table;
+            case NOT_JOINED -> NLS.bind(QueryDesignerMessages.qd_problem_not_joined, alias);
+            case MIXED_KINDS -> NLS.bind(QueryDesignerMessages.qd_problem_mixed_kinds, alias);
+            case KIND_NOT_SUPPORTED -> NLS.bind(QueryDesignerMessages.qd_problem_kind_not_supported, alias);
+            case NO_COLUMN -> QueryDesignerMessages.qd_problem_no_column;
+            case SORT_NOT_SELECTED -> NLS.bind(QueryDesignerMessages.qd_problem_sort_not_selected, model.getProblemColumn());
+            case null -> invalid != null
+                ? NLS.bind(QueryDesignerMessages.qd_problem_condition, model.getName(invalid), invalid.getError()) : null;
+        };
+    }
+
+    @NotNull
+    private static String describeLostRows(@NotNull List<SQLSelectBuilder.LostRows> lostRows) {
+        return NLS.bind(QueryDesignerMessages.qd_join_lost_rows,
+            lostRows.stream().map(rows -> rows.kind().getText()).distinct().collect(Collectors.joining(", ")), //$NON-NLS-1$
+            lostRows.stream().flatMap(rows -> rows.sources().stream()).map(SQLSelectBuilder.Source::getAlias).distinct()
+                .collect(Collectors.joining(", "))); //$NON-NLS-1$
+    }
+
+    private void limitChanged() {
+        String text = limitField.getText();
+        // More digits than a long has are more rows than any limit
+        model.setLimit(text.isEmpty() ? 0 : text.length() > 18 ? MAX_LIMIT : Math.min(Long.parseLong(text), MAX_LIMIT));
+        queryChanged();
     }
 
     //////////////////////////////////////////////////////////
     // Commands
 
     private void openQueryWindow() {
+        grid.finishEditing();
+        if (!openAction.isEnabled()) {
+            // The text of the cell is not a value
+            return;
+        }
         queryWindows.openScript(getContainer(), tables.getFirst(), model.getResult().text(), 0, false);
     }
 
@@ -364,10 +462,7 @@ final class QueryDesignerPanel extends JPanel implements ToolDocument {
         public String getJoinToolTip(@NotNull ErdDiagramModel.Link link) {
             List<SQLSelectBuilder.LostRows> lostRows = model.getLostRows(link);
             if (!lostRows.isEmpty()) {
-                return NLS.bind(QueryDesignerMessages.qd_join_lost_rows,
-                    lostRows.stream().map(rows -> rows.kind().getText()).distinct().collect(Collectors.joining(", ")), //$NON-NLS-1$
-                    lostRows.stream().flatMap(rows -> rows.sources().stream()).map(SQLSelectBuilder.Source::getAlias).distinct()
-                        .collect(Collectors.joining(", "))); //$NON-NLS-1$
+                return describeLostRows(lostRows);
             }
             SQLJoinKind kind = model.getJoinKind(link);
             List<String> kept = kind != null ? model.getKeptTables(link, kind) : List.of();
@@ -386,6 +481,8 @@ final class QueryDesignerPanel extends JPanel implements ToolDocument {
 
         @Override
         public void checkBoxPressed(@NotNull ErdDiagramModel.Entity entity, @Nullable ErdDiagramModel.Column column) {
+            // The canvas takes the focus only after this click, and a cell being edited would lose its text with its row
+            grid.finishEditing();
             model.toggle(entity, column);
             queryChanged();
         }

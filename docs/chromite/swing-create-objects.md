@@ -321,7 +321,7 @@ Altibase 계열([altibase.md](altibase.md))은 프로시저·함수·타입세�
   - 결과 그리드 셀 편집(숫자 열)과 배열 항목 편집기: 값은 열의 값 처리기가 만든다(`JDBCNumberValueHandler` →
     `DBValueFormatting.convertStringToNumber`). Java 숫자로 읽지 못하면 사용자의 데이터 형식(로캘의 천 단위·소수 구분자, 예: `1.234,5`)으로
     읽고, 지수(`1E10`), `NaN`·`Infinity`(PostgreSQL float의 실제 값)도 맞는 값이다. 빈 칸은 NULL이다. 편집 칸 하나를 모든 형식의 열이 함께 쓴다.
-  - 결과 그리드 열 필터의 값 칸: 연산자는 콤보로 고르지만 값은 셀과 같은 값 처리기로 읽어(`ResultSetColumnFilterPopup.parseValue`) 위와 같은
+  - 결과 그리드 열 필터의 값 칸: 연산자는 콤보로 고르지만 값은 셀과 같은 값 처리기로 읽어(`ColumnCondition.parseValue`) 위와 같은
     모양이 맞다. 값 목록의 찾기 칸은 보이는 글(천 단위 쉼표 포함)을 찾는다.
   - 쿼리 라이브러리 매개 변수 정의의 기본값 열: 모든 형식이 함께 쓰는 열이고 같은 줄에서 형식을 바꿀 수 있다. 실행할 때 형식대로 검사한다.
   - 예약 실행 조건 값(`QueryScheduleDialog`): `first` 조건은 숫자가 아니면 글로 비교한다(`QueryLibrarySchedule.Condition.matches`).

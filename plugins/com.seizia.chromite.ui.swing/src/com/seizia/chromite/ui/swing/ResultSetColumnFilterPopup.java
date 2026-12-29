@@ -18,6 +18,8 @@ package com.seizia.chromite.ui.swing;
 
 import com.formdev.flatlaf.FlatClientProperties;
 import com.formdev.flatlaf.util.UIScale;
+import com.seizia.chromite.ui.swing.ColumnCondition.InvalidInput;
+import com.seizia.chromite.ui.swing.ColumnCondition.Op;
 import com.seizia.chromite.ui.swing.internal.GridFilterMessages;
 import org.eclipse.core.runtime.IStatus;
 import org.eclipse.core.runtime.Status;
@@ -26,20 +28,15 @@ import org.jkiss.code.NotNull;
 import org.jkiss.code.Nullable;
 import com.seizia.chromite.Log;
 import com.seizia.chromite.model.DBPDataKind;
-import com.seizia.chromite.model.DBPDataSource;
 import com.seizia.chromite.model.DBUtils;
 import com.seizia.chromite.model.data.DBDAttributeBinding;
 import com.seizia.chromite.model.data.DBDAttributeConstraint;
 import com.seizia.chromite.model.data.DBDDataFilter;
 import com.seizia.chromite.model.data.DBDDisplayFormat;
 import com.seizia.chromite.model.data.DBDValueHandler;
-import com.seizia.chromite.model.exec.DBCException;
 import com.seizia.chromite.model.exec.DBCExecutionContext;
-import com.seizia.chromite.model.exec.DBCExecutionPurpose;
 import com.seizia.chromite.model.exec.DBCLogicalOperator;
-import com.seizia.chromite.model.exec.DBCSession;
 import com.seizia.chromite.model.runtime.DBRProgressMonitor;
-import com.seizia.chromite.model.runtime.VoidProgressMonitor;
 import com.seizia.chromite.model.sql.SQLQueryContainer;
 import com.seizia.chromite.model.sql.SQLUtils;
 import com.seizia.chromite.model.sql.data.SQLQueryColumnValues;
@@ -83,11 +80,11 @@ import java.util.Objects;
  *     <li>값 칸은 한 줄 {@code JTextField}라 그 문서가 LF를 공백으로 바꿔 받는다. 그래서 칸을 채운 글자(Filter by Value로 건 값의 편집 글자,
  *     팝업이 둔 조건 글자)는 칸에 아무것도 치지 않은 동안 칸이 뜻하는 글자다({@link #getText1}). 고치지 않고 적용해도 줄바꿈이 공백이 된 값으로
  *     다른 행을 거르지 않고, 빈 문자열 값의 조건도 다시 걸린다. 칸에 치면(보이는 글자를 그대로 다시 쳐도) 칸은 친 글자다.
- *     연산자 조건(Filter by Value, 팝업의 =·≠·&gt;·≥·&lt;·≤)으로 채운 칸은 치기 전까지 그 조건의 값이다({@link #parseValue}). 칸 편집기가 고치지
+ *     연산자 조건(Filter by Value, 팝업의 =·≠·&gt;·≥·&lt;·≤)으로 채운 칸은 치기 전까지 그 조건의 값이다({@link ColumnCondition}). 칸 편집기가 고치지
  *     않은 글자의 값을 그대로 두는 것과 같다. 글자가 같은 값으로 읽히지 않는 형식이 있기 때문이다: 텍스트 이진 표시 형식은 제어 바이트를 공백으로
  *     보인다.</li>
  *     <li>문자열 열의 값은 글자 그대로다. 친 글자의 앞뒤 공백·탭도 값이라 자르지 않고, 공백만 친 칸도 값이다(빈 칸만 값이 없음). 다른 형식은
- *     값 처리기가 글자를 읽는데, 숫자는 앞뒤 공백이 있으면 읽지 못하고 참거짓은 거짓이 되므로 친 글자의 앞뒤를 자른다({@link #parseValue}).
+ *     값 처리기가 글자를 읽는데, 숫자는 앞뒤 공백이 있으면 읽지 못하고 참거짓은 거짓이 되므로 친 글자의 앞뒤를 자른다({@link ColumnCondition}).
  *     채운 글자는 값 자신의 글자라 어느 형식이든 자르지 않는다.</li>
  *     <li>값 목록은 서버에서 읽는다({@link SQLQueryColumnValues}: 지금 쿼리를 감싼 {@code GROUP BY}, 다른 열의 필터를 따름, 행이 많은 값 1,000개).
  *     더 있으면 "더 읽기"로 1,000개씩 늘린다. 문자열 열의 검색은 서버에서 다시 읽고(LIKE, 300ms 뒤), 다른 형식은 읽은 값의 표시 글자에서 찾는다.
@@ -104,15 +101,16 @@ import java.util.Objects;
  * - 2026-11-07 최초 작성: 결과 필터 줄을 열별 필터로 바꿈 (docs/chromite/swing-grid-column-filters.md)
  * - 2026-12-19 줄바꿈이 있는 글자로 채운 값 칸은 치기 전까지 그 글자를 뜻함({@link #getText1}): 한 줄 칸이 LF를 공백으로 바꿔, 줄바꿈이 있는
  *   값의 필터를 팝업에서 그대로 적용해도 다른 행을 걸렀다 (결함 464, docs/chromite/swing-grid-column-filters.md)
- * - 2026-12-19 문자열 열의 값은 친 글자 그대로, 채운 글자는 늘 그대로({@link #parseValue}, {@link #requireText}): 앞뒤 공백·탭을 잘라
+ * - 2026-12-19 문자열 열의 값은 친 글자 그대로, 채운 글자는 늘 그대로({@link ColumnCondition}): 앞뒤 공백·탭을 잘라
  *   " x "로 거르면 "x"인 행이 나왔고, 공백만 있는 값·빈 문자열 값은 "값을 입력하십시오."로 걸 수 없었다. 값 목록은 결과 표처럼 한 줄로 보임
  *   ({@link ResultSetDisplayOptions#toCellText}): 줄바꿈이 빠져 "a⏎b"가 "ab"로 보였다 (결함 480, docs/chromite/swing-grid-column-filters.md)
- * - 2026-12-19 연산자 조건으로 채운 칸은 치기 전까지 그 조건의 값({@link #parseValue}): 채운 글자를 지금의 이진 표시 형식으로 다시 읽어
+ * - 2026-12-19 연산자 조건으로 채운 칸은 치기 전까지 그 조건의 값({@link ColumnCondition}): 채운 글자를 지금의 이진 표시 형식으로 다시 읽어
  *   다른 바이트가 되었다. 16진수로 건 {@code b8 = 0x00000000000007D1}을 텍스트 형식에서 ≠로 바꾸면 {@code b8 <> 0x3030…374431}로 걸렀다
  *   (결함 490, docs/chromite/swing-grid-column-filters.md)
  * - 2026-12-21 값 읽기 오류 글(80자)을 두 반쪽 문자(UTF-16 서로게이트 쌍) 사이에서 자르지 않음(결함 656, docs/chromite/swing-frontend.md "화면 글을 자르는 곳의 두 반쪽 문자")
  * - 2026-12-28 비교할 수 없는 형식(Oracle LONG)의 열에는 값 목록이 없음({@link #getValuesUnavailableReason}): 묶는 쿼리를 서버가 거절한다
  *   (작업 976, docs/chromite/oracle-long.md)
+ * - 2026-12-29 연산자와 값 처리를 {@link ColumnCondition}으로 나눔: 쿼리 디자이너의 조건과 같이 쓴다 (docs/chromite/query-designer.md)
  */
 final class ResultSetColumnFilterPopup {
 
@@ -134,67 +132,12 @@ final class ResultSetColumnFilterPopup {
      * A click on the funnel of the column whose popup just closed (by that click) does not open it again.
      */
     private static final long REOPEN_GUARD_MILLIS = 300;
-    private static final char LIKE_ESCAPE = '!';
     private static final String NULL_TEXT = "NULL"; //$NON-NLS-1$
-
-    /**
-     * Filter operators of the popup.
-     */
-    enum Op {
-        VALUES(0, null),
-        EQUALS(1, DBCLogicalOperator.EQUALS),
-        NOT_EQUALS(1, DBCLogicalOperator.NOT_EQUALS),
-        CONTAINS(1, null),
-        STARTS_WITH(1, null),
-        ENDS_WITH(1, null),
-        LIKE(1, DBCLogicalOperator.LIKE),
-        GREATER(1, DBCLogicalOperator.GREATER),
-        GREATER_EQUALS(1, DBCLogicalOperator.GREATER_EQUALS),
-        LESS(1, DBCLogicalOperator.LESS),
-        LESS_EQUALS(1, DBCLogicalOperator.LESS_EQUALS),
-        BETWEEN(2, null),
-        IS_NULL(0, DBCLogicalOperator.IS_NULL),
-        IS_NOT_NULL(0, DBCLogicalOperator.IS_NOT_NULL);
-
-        private final int arguments;
-        @Nullable
-        private final DBCLogicalOperator operator;
-
-        Op(int arguments, @Nullable DBCLogicalOperator operator) {
-            this.arguments = arguments;
-            this.operator = operator;
-        }
-
-        @NotNull
-        String getLabel() {
-            return switch (this) {
-                case VALUES -> GridFilterMessages.gridfilter_op_values;
-                case EQUALS -> "="; //$NON-NLS-1$
-                case NOT_EQUALS -> "≠"; //$NON-NLS-1$
-                case CONTAINS -> GridFilterMessages.gridfilter_op_contains;
-                case STARTS_WITH -> GridFilterMessages.gridfilter_op_starts_with;
-                case ENDS_WITH -> GridFilterMessages.gridfilter_op_ends_with;
-                case LIKE -> "LIKE"; //$NON-NLS-1$
-                case GREATER -> ">"; //$NON-NLS-1$
-                case GREATER_EQUALS -> "≥"; //$NON-NLS-1$
-                case LESS -> "<"; //$NON-NLS-1$
-                case LESS_EQUALS -> "≤"; //$NON-NLS-1$
-                case BETWEEN -> GridFilterMessages.gridfilter_op_between;
-                case IS_NULL -> "IS NULL"; //$NON-NLS-1$
-                case IS_NOT_NULL -> "IS NOT NULL"; //$NON-NLS-1$
-            };
-        }
-
-        @Override
-        public String toString() {
-            return getLabel();
-        }
-    }
 
     /**
      * The operator and the texts the popup set on a column, kept in the column's constraint.
      */
-    record Condition(@NotNull Op op, @NotNull String text1, @NotNull String text2) {
+    record Condition(@NotNull ColumnCondition.Op op, @NotNull String text1, @NotNull String text2) {
     }
 
     /**
@@ -230,6 +173,7 @@ final class ResultSetColumnFilterPopup {
     private final ResultSetSource source;
     private final DBCExecutionContext context;
     private final Host host;
+    private final ColumnCondition columnCondition;
     private final JDialog dialog;
     @Nullable
     private final String valuesUnavailable;
@@ -253,7 +197,7 @@ final class ResultSetColumnFilterPopup {
     private String filledText1;
     /**
      * The value {@link #filledText1} is the text of (the condition's value), while nothing is typed in the field; null when
-     * the field was not filled with a value's text ({@link #parseValue}).
+     * the field was not filled with a value's text ({@link ColumnCondition}).
      */
     @Nullable
     private Object filledValue1;
@@ -299,6 +243,7 @@ final class ResultSetColumnFilterPopup {
         this.source = source;
         this.context = context;
         this.host = host;
+        this.columnCondition = new ColumnCondition(context.getDataSource(), context, binding, binding.getValueHandler());
         this.valuesUnavailable = getValuesUnavailableReason();
         this.serverSearch = binding.getDataKind() == DBPDataKind.STRING;
         this.displayOptions = ResultSetDisplayOptions.read(context);
@@ -592,46 +537,14 @@ final class ResultSetColumnFilterPopup {
     //////////////////////////////////////////////////////////
     // State
 
-    /**
-     * Operators for the column's data kind, as far as its value handler supports them (like the SWT filter menu); numbers
-     * and dates that compare get all comparisons and the range, and every column gets IS NULL and IS NOT NULL.
-     */
     @NotNull
     private List<Op> getOperators() {
-        DBCLogicalOperator[] supported = binding.getValueHandler().getSupportedOperators(binding);
-        DBPDataKind kind = binding.getDataKind();
         List<Op> ops = new ArrayList<>();
         if (valuesUnavailable == null) {
             ops.add(Op.VALUES);
         }
-        addIfSupported(ops, supported, Op.EQUALS, Op.NOT_EQUALS);
-        if (kind == DBPDataKind.STRING && ArrayUtils.contains(supported, DBCLogicalOperator.LIKE)) {
-            ops.add(Op.CONTAINS);
-            ops.add(Op.STARTS_WITH);
-            ops.add(Op.ENDS_WITH);
-            ops.add(Op.LIKE);
-        }
-        if ((kind == DBPDataKind.NUMERIC || kind == DBPDataKind.DATETIME)
-            && (ArrayUtils.contains(supported, DBCLogicalOperator.GREATER) || ArrayUtils.contains(supported, DBCLogicalOperator.LESS))) {
-            // Value handlers list only > and < (e.g. the JDBC number handler); a column that compares also takes ≥, ≤ and BETWEEN
-            ops.add(Op.GREATER);
-            ops.add(Op.GREATER_EQUALS);
-            ops.add(Op.LESS);
-            ops.add(Op.LESS_EQUALS);
-            ops.add(Op.BETWEEN);
-        }
-        // Value handlers don't list the NULL tests; every column can be tested for NULL
-        ops.add(Op.IS_NULL);
-        ops.add(Op.IS_NOT_NULL);
+        ops.addAll(columnCondition.getOperators());
         return ops;
-    }
-
-    private static void addIfSupported(@NotNull List<Op> ops, @NotNull DBCLogicalOperator[] supported, @NotNull Op... candidates) {
-        for (Op op : candidates) {
-            if (ArrayUtils.contains(supported, op.operator)) {
-                ops.add(op);
-            }
-        }
     }
 
     /**
@@ -683,9 +596,9 @@ final class ResultSetColumnFilterPopup {
     /**
      * Fills the first value field with a value's text or the popup's condition text. The field is one line: its document
      * turns each line feed into a space, so the text is kept for {@link #getText1} until something is typed in the
-     * field. It is also how an empty string value is told from an empty field ({@link #requireText}).
+     * field. It is also how an empty string value is told from an empty field ({@link ColumnCondition}).
      *
-     * @param value the value the text is the text of, kept for {@link #parseValue} until something is typed: a binary
+     * @param value the value the text is the text of, kept for {@link ColumnCondition} until something is typed: a binary
      *              value's text in the text format can't be read back to its bytes (control bytes are shown as spaces)
      */
     private void fillText1(@NotNull String text, @Nullable Object value) {
@@ -720,15 +633,6 @@ final class ResultSetColumnFilterPopup {
     @NotNull
     private String getText1() {
         return filledText1 != null ? filledText1 : valueField1.getText();
-    }
-
-    /**
-     * Whether a typed text is the value as it is: the value of a string column is its text, with the spaces and tabs
-     * around it. The value handlers of other kinds don't read them (a number with spaces is invalid, a boolean with spaces
-     * is false), so a text typed for them is trimmed.
-     */
-    private boolean isTextValue() {
-        return binding.getDataKind() == DBPDataKind.STRING;
     }
 
     private boolean hasColumnCondition() {
@@ -1021,134 +925,25 @@ final class ResultSetColumnFilterPopup {
     }
 
     private void setCondition(@NotNull DBDAttributeConstraint constraint, @NotNull Op op) throws InvalidInput {
-        String text1 = getText1();
-        boolean filled1 = filledText1 != null;
-        String text2 = valueField2.getText();
-        switch (op) {
-            case VALUES -> {
-                if ((checkedValues.isEmpty() && !nullChecked) || isAllChecked()) {
-                    return;
-                }
-                if (checkedValues.size() > VALUE_LIMIT) {
-                    throw new InvalidInput(NLS.bind(GridFilterMessages.gridfilter_values_too_many, String.format("%,d", VALUE_LIMIT))); //$NON-NLS-1$
-                }
-                List<Object> values = new ArrayList<>(checkedValues);
-                if (nullChecked) {
-                    values.add(null);
-                }
-                constraint.setOperator(DBCLogicalOperator.IN);
-                constraint.setValue(values.toArray());
+        if (op == Op.VALUES) {
+            if ((checkedValues.isEmpty() && !nullChecked) || isAllChecked()) {
                 return;
             }
-            case IS_NULL, IS_NOT_NULL -> constraint.setOperator(op.operator);
-            case LIKE -> {
-                constraint.setOperator(op.operator);
-                constraint.setValue(requireText(text1, filled1));
+            if (checkedValues.size() > VALUE_LIMIT) {
+                throw new InvalidInput(NLS.bind(GridFilterMessages.gridfilter_values_too_many, String.format("%,d", VALUE_LIMIT))); //$NON-NLS-1$
             }
-            case EQUALS, NOT_EQUALS, GREATER, GREATER_EQUALS, LESS, LESS_EQUALS -> {
-                constraint.setOperator(op.operator);
-                constraint.setValue(parseValue(requireText(text1, filled1), filled1));
+            List<Object> values = new ArrayList<>(checkedValues);
+            if (nullChecked) {
+                values.add(null);
             }
-            case CONTAINS -> constraint.setCriteria(likeCriteria("%" + escapeLike(requireText(text1, filled1)) + "%")); //$NON-NLS-1$ //$NON-NLS-2$
-            case STARTS_WITH -> constraint.setCriteria(likeCriteria(escapeLike(requireText(text1, filled1)) + "%")); //$NON-NLS-1$
-            case ENDS_WITH -> constraint.setCriteria(likeCriteria("%" + escapeLike(requireText(text1, filled1)))); //$NON-NLS-1$
-            case BETWEEN -> {
-                String low = toSqlLiteral(parseValue(requireText(text1, filled1), filled1));
-                String high = toSqlLiteral(parseValue(requireText(text2, false), false));
-                constraint.setCriteria("BETWEEN " + low + " AND " + high); //$NON-NLS-1$ //$NON-NLS-2$
-            }
+            constraint.setOperator(DBCLogicalOperator.IN);
+            constraint.setValue(values.toArray());
+            return;
         }
+        String text1 = getText1();
+        String text2 = valueField2.getText();
+        columnCondition.apply(constraint, op, new ColumnCondition.Operand(text1, filledText1 != null, filledValue1), ColumnCondition.Operand.typed(text2));
         constraint.setOption(OPTION_CONDITION, new Condition(op, text1, op.arguments == 2 ? text2 : "")); //$NON-NLS-1$
-    }
-
-    /**
-     * The text of a condition, refused when nothing was entered: an empty field, or for a column that is not a string one
-     * a field of spaces only. A string column's spaces are a value ({@link #isTextValue}), and a filled text is a value's
-     * own text, an empty string too ({@link #fillText1}).
-     *
-     * @param filled the text is the one the field was filled with
-     */
-    @NotNull
-    private String requireText(@NotNull String text, boolean filled) throws InvalidInput {
-        if (!filled && (isTextValue() ? text.isEmpty() : text.isBlank())) {
-            throw new InvalidInput(GridFilterMessages.gridfilter_value_required);
-        }
-        return text;
-    }
-
-    /**
-     * The value of a text as the column's value handler makes it (as the grid's cell editor does, which does not trim
-     * either). A filled text is a value's own text and a string column's text is its value, so neither is trimmed; a
-     * text typed for another kind is trimmed for its value handler ({@link #isTextValue}). A text filled with a value's
-     * text stands for that value, as the cell editor keeps the value of an unchanged text: its text need not read back to
-     * the same value (a binary value in the text format).
-     *
-     * @param filled the text is the one the field was filled with ({@link #getText1})
-     */
-    @NotNull
-    private Object parseValue(@NotNull String text, boolean filled) throws InvalidInput {
-        if (filled && filledValue1 != null) {
-            return filledValue1;
-        }
-        String input = filled || isTextValue() ? text : text.trim();
-        Object value;
-        try (DBCSession session = context.openSession(new VoidProgressMonitor(), DBCExecutionPurpose.UTIL, "Make filter value")) { //$NON-NLS-1$
-            value = binding.getValueHandler().getValueFromObject(session, binding, input, false, true);
-        } catch (DBCException | RuntimeException e) {
-            // The value handler's message is technical ("Value [abc] can't be read as a value of …"): name the input instead
-            log.debug("Invalid filter value " + text, e);
-            throw new InvalidInput(NLS.bind(GridFilterMessages.gridfilter_value_invalid, input));
-        }
-        if (DBUtils.isNullValue(value)) {
-            throw new InvalidInput(NLS.bind(GridFilterMessages.gridfilter_value_invalid, text));
-        }
-        return value;
-    }
-
-    /**
-     * A value as an SQL literal of the dialect (the model's conversion for filter conditions).
-     */
-    @NotNull
-    private String toSqlLiteral(@NotNull Object value) {
-        DBPDataSource dataSource = context.getDataSource();
-        return SQLUtils.convertValueToSQL(dataSource, binding, binding.getValueHandler(), value, DBDDisplayFormat.NATIVE, true);
-    }
-
-    /**
-     * A LIKE condition with a literal pattern: case-insensitive where the column supports ILIKE (PostgreSQL), like the
-     * value search.
-     */
-    @NotNull
-    private String likeCriteria(@NotNull String pattern) {
-        boolean caseInsensitive = ArrayUtils.contains(binding.getValueHandler().getSupportedOperators(binding), DBCLogicalOperator.ILIKE);
-        return (caseInsensitive ? DBCLogicalOperator.ILIKE : DBCLogicalOperator.LIKE).getExpression() + " " //$NON-NLS-1$
-            + context.getDataSource().getSQLDialect().getQuotedString(pattern)
-            + " ESCAPE '" + LIKE_ESCAPE + "'"; //$NON-NLS-1$ //$NON-NLS-2$
-    }
-
-    /**
-     * Makes the LIKE wildcards of a text literal: %, _ and [ (a character class in SQL Server) and the escape character.
-     */
-    @NotNull
-    static String escapeLike(@NotNull String text) {
-        StringBuilder result = new StringBuilder(text.length() + 8);
-        for (int i = 0; i < text.length(); i++) {
-            char c = text.charAt(i);
-            if (c == LIKE_ESCAPE || c == '%' || c == '_' || c == '[') {
-                result.append(LIKE_ESCAPE);
-            }
-            result.append(c);
-        }
-        return result.toString();
-    }
-
-    /**
-     * Input the popup can't make a condition of; its message is shown in the popup.
-     */
-    private static final class InvalidInput extends Exception {
-        InvalidInput(@NotNull String message) {
-            super(message);
-        }
     }
 
     /**
