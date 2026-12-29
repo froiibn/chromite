@@ -5035,9 +5035,25 @@ MySQL 드라이버로 연결한 MySQL과 MariaDB가 그렇다. MariaDB 드라이
 | `@READ`나 그 도구를 막음 | 거절 | `src`의 쿼리만 건너뜀 |
 | `@READ`는 막고 그 도구는 허용 | 실행 | 모두 실행 |
 
+## 질문의 데이터베이스 (작업 1231, 2026-12-29)
+
+SQL Server와 PostgreSQL의 문장은 스키마까지만 말한다. 26.5.1까지 `changeSchema`와 `runSql`의 질문은 어느 데이터베이스인지 보이지 않았다: `CREATE TABLE "dbo"."t"`가 `master`에 갈지 `sales`에 갈지 알 수 없었다.
+
+- "실행할 내용"의 첫 줄이 `-- database: sales`다(`AgentNames.describeDatabase`). 라이브러리 쿼리의 질문이 이미 쓰는 모양이다. `changeSchema`와 `QueryTools`의 도구(`runSql`, `runScript`, 규칙이 묻게 한 `runReadOnlySql`)가 쓴다.
+- **보이기만 한다.** 서버에 보내는 글, 감사 기록, 허용 규칙은 그대로다.
+- **이름은 호출이 실행될 세션의 것이다**(`AgentSql.getCallDatabase`). 에이전트 자신의 세션은 호출마다 시작 자리로 돌아가므로 그 자리의 이름을, 공유 세션은 드라이버가 아는 지금의 DB를 쓴다. 문장을 보내지 않는다. 에이전트의 세션이 아직 없으면
+  질문 앞에서 연다. 그 호출이 쓸 세션이고, 거절하면 다음 호출이 쓴다.
+- **묻는 동안 공유 세션이 다른 DB로 옮겨지면 실행하지 않는다.** 실행기가 허용받은 미리보기와 지금의 것을 비교한다(`AIToolExecutor`).
+- 연결되지 않은 연결은 호출이 적은 `database`만 보인다. 물으려고 연결하지 않는다. `changeSchema`는 문장을 만들려고 전부터 연결한다.
+- MySQL, MariaDB, Oracle은 넣지 않았다. 스키마 위의 단계가 없어, `changeSchema`의 문장은 이미 `DB.테이블`이나 `스키마.테이블`이다.
+
+**확인한 결과**(SQL Server 2022, PostgreSQL). `runSql`, `runScript`, `changeSchema`(만들기와 지우기), `runReadOnlySql`의 질문이 연결의 기본 DB, `database`로 정한 DB, `setCurrentDatabase`로 정한 DB를 보였고, 허용한 문장의 `db_name()`이 같은 이름을 답했다.
+앞 호출이 `USE`로 세션을 옮긴 뒤에도 맞았다. 공유 세션에서 질문이 떠 있는 동안 창에서 `USE`로 옮기면 `runSql`도 `changeSchema`도 실행되지 않았다. 없는 DB를 정한 호출은 묻기 전에 거절한다.
+
 ## 변경 이력
 - 2026-12-29 작업 1257(`chromite/task-1257-agent-arrays`): PostgreSQL 배열의 요소를 열의 값처럼 읽고, 배열의 배열과 Oracle 객체를 JSON 배열로 씀(위 "배열과 객체"). `model.ai.tools`의 `AgentJson`. 회귀 테스트는 실행하지 않았다.
   영향받을 수 있는 기능: 배열이나 객체 열이 있는 읽기 도구의 결과, `exportData`의 JSON.
+- 2026-12-29 작업 1231(`chromite/task-1231-question-database`): SQL Server와 PostgreSQL의 질문이 데이터베이스를 보임(위 "질문의 데이터베이스"). 회귀 테스트는 실행하지 않았다.
 - 2026-12-29 작업 1231(`chromite/task-1231-second-connection-rules`): 호출이 읽는 둘째 연결의 규칙도 봄(위 "둘째 연결의 규칙"). 회귀 테스트는 실행하지 않았다.
 - 2026-12-29 작업 1208(`chromite/task-1208-unseen-commit`): 부른 코드가 열린 트랜잭션을 커밋할 수 있는 호출은 질문이 그렇다고 말하고, 허용 규칙이어도 물음(위 "열린 트랜잭션을 커밋할 수 있는 호출"). 회귀 테스트는 실행하지 않았다.
 - 2026-12-29 작업 1216(`chromite/task-1216-agent-database`): MySQL 드라이버에서 도구가 호출이 정한 DB가 아니라 드라이버가 기억하던 DB의 테이블을 쓰고 지우던 것을 고침(위 "호출의 DB와 드라이버"). 회귀 테스트는 실행하지 않았다.

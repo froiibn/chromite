@@ -316,6 +316,8 @@ import java.util.function.Predicate;
  *   있을 수 있다고 말함. MySQL은 그 잠금을 기본으로 1년 기다린다. 실패한 호출의 "열린 트랜잭션 없음"은 그 호출의 세션만 말함 (작업 1175)
  * - 2026-12-29 성공한 호출이 에이전트의 열린 트랜잭션을 끝냈으면 결과가 말함 (작업 1208,
  *   docs/chromite/ai-agent.md "열린 트랜잭션을 커밋할 수 있는 호출")
+ * - 2026-12-29 {@link #getCallDatabase}: 호출이 실행될 데이터베이스 (작업 1231,
+ *   docs/chromite/ai-agent.md "질문의 데이터베이스")
  */
 public final class AgentSql {
 
@@ -2511,6 +2513,39 @@ public final class AgentSql {
             }
         }
         return DBUtils.getDefaultContext(getInstance(dataSource, catalog), false);
+    }
+
+    /**
+     * The database that a call will run in, for the question about it, or null when it is not known. No statement is sent for
+     * it. A session of the agent's own is put where the call starts before each call ({@link #applyPlace}), so that place is
+     * the answer; the shared session stays where the user has it, and its driver says where. For SQL Server and PostgreSQL:
+     * the drivers of MySQL and MariaDB may not notice a {@code USE} ({@link AgentNames#currentDatabase}).
+     */
+    @Nullable
+    static String getCallDatabase(
+        @NotNull DBRProgressMonitor monitor,
+        @NotNull DBPDataSourceContainer container,
+        @Nullable String database
+    ) throws DBException {
+        CallPlace place = CallPlace.of(container, database);
+        DBPDataSource dataSource = connect(monitor, container);
+        DBSCatalog catalog = place.database() == null ? null : findDatabase(monitor, container, dataSource, place.database());
+        if (isSharedSession(container)
+            && DBUtils.getDefaultContext(getInstance(dataSource, catalog), false) instanceof JDBCExecutionContext shared) {
+            Connection connection = shared.getConnectionOrNull();
+            try {
+                return connection == null ? null : connection.getCatalog();
+            } catch (SQLException e) {
+                throw new DBException("Can't read the current database of the session", e);
+            }
+        }
+        if (catalog != null) {
+            return catalog.getName();
+        }
+        // Opens the agent's session if there is none yet: until then it is not known where it starts
+        findKey(monitor, container, dataSource, null, place.schema());
+        Start start = getStarts(dataSource).get(getInstance(dataSource, null).getName());
+        return start == null ? null : start.place().database();
     }
 
     @NotNull
