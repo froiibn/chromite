@@ -1795,6 +1795,7 @@ MySQL이 원본이면 이 인덱스를 전처럼 대상에 만든다. 다른 DB�
 | SQL Server | `NOT FOR REPLICATION`, `NOCHECK CONSTRAINT`, `WITH NOCHECK` | `sys.check_constraints` (`SQLServerTableCheckConstraint.getCheckState`) |
 | MariaDB, H2 | 없음 | |
 
+- **`NO_BACKSLASH_ESCAPES`인 세션(MySQL, MariaDB):** 두 서버는 식을 늘 역슬래시 이스케이프로 알려 주지만 읽을 때는 세션의 `sql_mode`를 따른다. 그래서 `x <> 'a\\b'`가 말없이 다른 조건으로 만들어지고, `\'`가 있으면 스크립트가 멈춘다. 대상 세션이 이 모드면 역슬래시가 든 CHECK는 쓰지 않고 주석을 남긴다. 테이블과 열은 만들고, 있던 CHECK는 그대로 둔다. 역슬래시가 있을 때만 `sql_mode`를 한 번 읽는다. 스크립트를 모드가 다른 다른 세션에서 실행하는 경우는 알 수 없다.
 - **식이나 상태가 바뀐 CHECK:** 새 CHECK가 거절돼도(맞지 않는 행이 있으면) 이전 CHECK가 남아야 한다.
   - PostgreSQL, MySQL, MariaDB 테이블의 CHECK: `ALTER TABLE t DROP …, ADD …` 한 문장이다. ADD가 거절되면 DROP도 되지 않는다.
   - Oracle, H2, SQL Server: 한 문장에 둘을 쓸 수 없다. 임시 이름(`CHROMITE_CHECK_1`)으로 새 CHECK를 더하고, 이전 것을 지우고, 이름을 바꾼다(SQL Server는 `sp_rename`). 임시 이름의 ADD가 거절되면 스크립트가 거기서 멈춰서(기본값) 이전 CHECK가 남는다. 설정에서 오류가 나도 계속 실행하도록 바꿨으면 이전 CHECK가 지워진다.
@@ -2409,3 +2410,4 @@ SQL Server 2022(`chr_schema_compare` DB의 `cmp_ms` 스키마). 화면 문구는
 - 2026-12-29 작업 1154(`chromite/task-1154-mariadb-checks`): MariaDB끼리 열에 붙은 CHECK도 항목으로 비교하고 스크립트가 열의 정의로 만들고 바꾸고 지운다("MariaDB의 열에 붙은 CHECK"). 회귀 테스트는 실행하지 않았다. 영향받을 수 있는 기능: MariaDB의 스키마 비교와 동기화 스크립트, MySQL·MariaDB의 열을 만들고 바꾸는 문장.
 - 2026-12-29 작업 1154(`chromite/task-1154-check-rights`): 로그인이 정의를 볼 수 없는 SQL Server 테이블의 CHECK를 없는 것으로 보지 않는다("SQL Server의 CHECK"). 회귀 테스트는 실행하지 않았다. 영향받을 수 있는 기능: SQL Server의 스키마 비교와 동기화 스크립트.
 - 2026-12-29 작업 1300(`chromite/task-1300-h2-key-names`): H2끼리 서버가 지은 이름의 키와 인덱스를 이름 없이 만든다("H2가 지은 이름"). 회귀 테스트는 실행하지 않았다. 영향받을 수 있는 기능: H2의 스키마 비교와 동기화 스크립트.
+- 2026-12-29 작업 1307(`chromite/task-1307-check-backslash`): 대상 세션이 `NO_BACKSLASH_ESCAPES`면 역슬래시가 든 CHECK를 쓰지 않고 알린다. 회귀 테스트는 실행하지 않았다. 영향받을 수 있는 기능: MySQL과 MariaDB의 스키마 비교와 동기화 스크립트.
