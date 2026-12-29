@@ -22,6 +22,7 @@ import org.jkiss.code.Nullable;
 import org.jkiss.dbeaver.DBException;
 import com.seizia.chromite.ext.oracle.model.OracleConstants;
 import com.seizia.chromite.model.exec.DBCException;
+import com.seizia.chromite.model.exec.jdbc.JDBCPreparedStatement;
 import com.seizia.chromite.model.exec.jdbc.JDBCResultSet;
 import com.seizia.chromite.model.impl.data.formatters.DateTimeDataFormatter;
 import com.seizia.chromite.model.struct.DBSTypedObject;
@@ -30,6 +31,7 @@ import org.jkiss.utils.BeanUtils;
 import java.sql.Connection;
 import java.sql.SQLException;
 import java.sql.Timestamp;
+import java.sql.Types;
 import java.time.DateTimeException;
 import java.time.Duration;
 import java.time.Instant;
@@ -71,6 +73,8 @@ import java.util.regex.Pattern;
  * - 2026-12-28 UTC로 1500-02-29인 시각을 읽음({@link #readZonedTime}): 드라이버의 오류로 칸이 비고 내보내기가 멈췄다. 시간대를 더해 그 날을
  *   넘은 값은 다른 날로 보였다 (작업 1034, docs/chromite/bc-dates.md "드라이버가 읽지 못하는 날짜").
  *   드라이버가 다른 날로 보내는 값은 키로도 거절함({@link #checkSentValue})
+ * - 2026-12-29 시간대가 있는 두 형식의 NULL을 TIMESTAMP로 보냄({@link #bindNull}, 작업 1202, docs/chromite/model-fixes.md
+ *   "Oracle이 받지 않던 NULL")
  */
 public class OracleTimestampConverter {
     // See  https://docs.oracle.com/en/database/oracle/oracle-database/12.2/jajdb/oracle/sql/TIMESTAMP.html#timestampValue--
@@ -294,6 +298,17 @@ public class OracleTimestampConverter {
             throw new DBCException("Time [" + value + "] can't be sent as " + type.getTypeName() +
                 ": the Oracle driver makes another day of it, so it may find another row");
         }
+    }
+
+    /**
+     * The numbers of the two types with a zone are the app's own ({@link OracleConstants}): 101 is BINARY_DOUBLE for the driver, and
+     * it does not know 102. The server takes the NULL of a TIMESTAMP for both.
+     */
+    static void bindNull(@NotNull JDBCPreparedStatement statement, int parameter, @NotNull DBSTypedObject type) throws SQLException {
+        int typeID = type.getTypeID();
+        boolean zoned = typeID == OracleConstants.DATA_TYPE_TIMESTAMP_WITH_TIMEZONE
+            || typeID == OracleConstants.DATA_TYPE_TIMESTAMP_WITH_LOCAL_TIMEZONE;
+        statement.setNull(parameter, zoned ? Types.TIMESTAMP : typeID);
     }
 
     private static boolean isSkippedDay(@Nullable LocalDate day) {

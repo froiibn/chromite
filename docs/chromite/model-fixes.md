@@ -4063,6 +4063,32 @@ SQL Server 세션의 문맥(`SQLServerExecutionContext`)은 현재 데이터베�
 - 다른 드라이버: `NULLABLE`이나 `IS_NULLABLE`, `attnotnull` 같은 값을 읽는 곳을 모두 찾아보았고, 거꾸로 읽는 곳은 없었다.
 - StarRocks 서버가 없어 실행해 보지 못했다. 코드와 문서로만 확인했다.
 
+## Oracle이 받지 않던 NULL (2026-12-29, 작업 1202)
+
+- 증상(26.5.0까지): 결과 표에서 네 형식의 칸을 NULL로 바꾸거나 NULL인 칸이 든 행을 복제하면 저장이 실패했다. 저장은 모두 되돌려졌고 바꾼 것은 표에 남았다. 다른 형식은 저장됐다.
+
+  | 열의 형식 | 앱이 보낸 번호 | 오류 |
+  |---|---|---|
+  | `TIMESTAMP WITH TIME ZONE` | 101 | `ORA-00932`: `BINARY_DOUBLE`은 이 형식에 맞지 않음 |
+  | `TIMESTAMP WITH LOCAL TIME ZONE` | 102 | `ORA-17004: Invalid column type: 102` |
+  | `JSON`, `BFILE` | 1111(`Types.OTHER`) | `ORA-17004: Invalid column type: 1111` |
+
+- 원인: 값 처리기는 NULL을 열의 형식 번호로 보낸다(`setNull`). 101과 102는 앱이 정한 번호다(`OracleConstants`). 드라이버에게 101은 `BINARY_DOUBLE`이고 102는 없는 번호다. 1111은 드라이버가
+  받지 않는다. 값은 번호 없이 보내서 맞았다. DBeaver에서 온 코드다.
+- 고친 것:
+  - 시간대가 있는 두 형식은 그 처리기 둘(`OracleTemporalAccessorValueHandler`, `OracleTimestampValueHandler`)이 NULL을 `TIMESTAMP`로 보낸다(`OracleTimestampConverter.bindNull`).
+    모든 NULL이 지나는 문장에서 바꾸지 않은 이유: 101은 드라이버의 `BINARY_DOUBLE`이기도 해서, 번호만으로는 앱이 준 101과 드라이버가 알려 준 101을 가를 수 없다.
+  - 1111은 Oracle의 문장(`OraclePreparedStatement`)이 바꾼다. `BFILE`은 드라이버의 `BFILE`(-13), 나머지는 `VARCHAR`다. JSON의 처리기는 모든 DB가 함께 써서 처리기에서 바꾸지 않았다.
+  - 앱의 번호를 바꾸지 않은 이유: 처리기 고르기, 리터럴, 날짜 검사가 101과 102로 두 형식을 가른다.
+- NULL이 가는 길: 결과 표, 데이터 전송, 파일 가져오기, 매개변수가 있는 쿼리는 처리기나 표준 번호로 Oracle의 문장을 지난다. Agent의 도구는 드라이버의 문장을 직접 쓰고 드라이버가 알려 준 번호를
+  보낸다. 쿼리 결과의 열도 형식 이름으로 앱의 형식을 찾으므로, 드라이버의 101이 앱의 처리기에 닿지 않는다.
+- 서버가 받는 것(Oracle 26ai, 드라이버로 직접): `TIMESTAMP`의 NULL은 두 형식 모두에서 `INSERT`, `UPDATE … SET`, `MERGE`, `WHERE c = ?`에 쓰이고, 다음 행에 값이 있는 일괄 처리에서도 NULL과 값이
+  제자리에 들어간다. `VARCHAR`의 NULL은 `JSON`에는 들어가고 `BFILE`에는 들어가지 않는다.
+- 전부터 맞던 길: 새 행의 빈 칸(INSERT에 없음), Data Compare 스크립트(글로 쓴 `NULL`), 매개변수가 있는 쿼리(표준 번호), Agent의 행 고치기와 넣기, 테이블 복사.
+- 다른 형식은 전에도 맞았다. 숫자, 글자, `LONG`, LOB, `RAW`, `DATE`, `TIMESTAMP`, `INTERVAL`, `BOOLEAN`, `XMLTYPE`, `SDO_GEOMETRY`, 사용자 형식을 표에서 NULL로 바꿔 확인했다. `ROWID`, `UROWID`, `VECTOR`,
+  `ANYDATA`는 표에서 고칠 수 없다.
+- YashanDB는 Oracle의 처리기를 쓰므로 시간대가 있는 두 형식의 NULL도 `TIMESTAMP`로 보낸다. 1111은 그 드라이버가 무엇을 받는지 몰라 그대로 둔다. 서버가 없어 실행하지 못했다.
+
 ## 확인 (2026-11-07)
 
 빌드한 Swing 제품(`-vm …\bin\server\jvm.dll`, 시험 작업 공간 사본)에 같은 프로세스 안에서 도는 시험 코드를 붙여 모델을 불렀다(OS 입력 없음).
@@ -4613,3 +4639,5 @@ SQL Server 세션의 문맥(`SQLServerExecutionContext`)은 현재 데이터베�
   집합"). 회귀 테스트는 실행하지 않았다. 영향받을 수 있는 기능: MySQL 계열 데이터베이스의 새로 고침과 속성, 새 테이블의 문장
 - 2026-12-29 "StarRocks 열의 NOT NULL"(작업 1195, `chromite/task-1195-starrocks-nullable`): NULL 허용과 `NOT NULL`을 거꾸로 읽던 것을 고침. 회귀 테스트는 실행하지 않았다.
   영향받을 수 있는 기능: StarRocks 열의 속성과 고치기, ER 다이어그램, 스키마 비교, StarRocks를 원본이나 대상으로 하는 데이터 옮기기
+- 2026-12-29 "Oracle이 받지 않던 NULL"(작업 1202, `chromite/task-1202-oracle-zoned-null`): 시간대가 있는 두 형식과 `JSON`, `BFILE`의 NULL을 드라이버가 아는 번호로 보냄. 회귀 테스트는
+  실행하지 않았다. 영향받을 수 있는 기능: Oracle 결과 표의 저장, 데이터 전송, 매개변수에 NULL을 보내는 다른 Oracle 기능, YashanDB의 시간대가 있는 열
