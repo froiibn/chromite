@@ -36,19 +36,29 @@ import java.util.Set;
  * - 2026-11-08 최초 작성 (docs/chromite/schema-compare.md)
  * - 2026-12-28 연결의 설정 때문에 비교하지 않은 것({@link LeftOut}) (작업 1073, docs/chromite/schema-compare.md "읽지 못한 것과 없는 것")
  * - 2026-12-29 새 인덱스의 이름({@link SchemaIndexNames}) (작업 1059, docs/chromite/schema-compare.md "다른 종류의 DB의 인덱스 이름")
+ * - 2026-12-30 CHECK를 읽지 않아 비교하지 않은 제품({@link LeftOut#productsWithoutChecks}) (작업 1291, docs/chromite/schema-compare.md
+ *   "CHECK 제약 조건")
  */
 public final class SchemaCompareResult {
 
     /**
-     * What the settings of the connections left out of the comparison, on both sides.
+     * What was left out of the comparison, on both sides: by the settings of the connections, or because a driver doesn't read it.
      *
      * @param filtered         objects hidden by a filter
      * @param filteredBySource whether a filter of the source hid one of them
      * @param filteredByTarget whether a filter of the target hid one of them
      * @param onlyTablesSource the source's connection lists only tables and views, so routines and sequences weren't compared
      * @param onlyTablesTarget the same of the target's connection
+     * @param productsWithoutChecks the drivers that don't read the CHECK constraints, which weren't compared then
      */
-    public record LeftOut(int filtered, boolean filteredBySource, boolean filteredByTarget, boolean onlyTablesSource, boolean onlyTablesTarget) {
+    public record LeftOut(
+        int filtered,
+        boolean filteredBySource,
+        boolean filteredByTarget,
+        boolean onlyTablesSource,
+        boolean onlyTablesTarget,
+        @NotNull List<String> productsWithoutChecks
+    ) {
     }
 
     private final DBSObjectContainer source;
