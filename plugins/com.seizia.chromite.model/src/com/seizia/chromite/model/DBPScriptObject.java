@@ -33,6 +33,8 @@ import java.util.Map;
  *   (docs/chromite/swing-sql-editor-session-ui.md "주 세션을 옮기던 명령: 개체의 DB/스키마에서 여는 창")
  * - 2026-12-20 Chromite: {@link #OPTION_DDL_SKIP_ATTACHED_OBJECTS}, {@link #OPTION_DDL_ONLY_ATTACHED_OBJECTS}. 여러 테이블의 DDL에서
  *   테이블의 규칙·트리거·정책이 뒤에 만드는 테이블을 써서 실행되지 않았다(결함 529, docs/chromite/table-list-ddl.md)
+ * - 2026-12-29 Chromite: {@link #OPTION_STATEMENTS_COMMIT}. 스키마 비교 스크립트의 열 바꾸기가 실패하면 앞에서 지운 기본값이 사라졌다(작업
+ *   1074, docs/chromite/schema-compare.md "SQL Server 기본값 제약 조건")
  */
 public interface DBPScriptObject extends DBPObject {
 
@@ -71,6 +73,13 @@ public interface DBPScriptObject extends DBPObject {
      * The first switch to the object's place stays. Without it the script is self-contained: it returns the session where it was.
      */
     String OPTION_SKIP_DEFAULTS_RESTORE = "script.skipDefaultsRestore"; //$NON-NLS-1$
+
+    /**
+     * Object managers' persist actions (Boolean, default false): each statement of the script commits by itself, unlike a save in
+     * the app, which rolls them all back. A manager that drops something for the time of a change then has to see to it that a
+     * failure of the change doesn't lose it. A statement can be a block whose error only comes with its later results.
+     */
+    String OPTION_STATEMENTS_COMMIT = "script.statementsCommit"; //$NON-NLS-1$
 
     String OPTION_DDL_SKIP_FOREIGN_KEYS = "ddl.skipForeignKeys"; //$NON-NLS-1$
     String OPTION_DDL_ONLY_FOREIGN_KEYS = "ddl.onlyForeignKeys"; //$NON-NLS-1$

@@ -356,6 +356,8 @@ import java.util.regex.Pattern;
  *   docs/chromite/schema-compare.md "H2가 지은 이름")
  * - 2026-12-29 대상 세션이 NO_BACKSLASH_ESCAPES면 역슬래시가 든 CHECK를 쓰지 않고 주석을 남김({@link #isBackslashMisread}): 서버가 다른 조건으로
  *   만들었다 (작업 1307, docs/chromite/schema-compare.md)
+ * - 2026-12-29 관리자의 동작을 {@link DBPScriptObject#OPTION_STATEMENTS_COMMIT}으로 만듦: SQL Server에서 실패한 열 바꾸기가 열의 기본값을 잃게
+ *   했다 (작업 1074, docs/chromite/schema-compare.md "SQL Server 기본값 제약 조건")
  */
 public final class SchemaScriptGenerator {
 
@@ -1428,6 +1430,7 @@ public final class SchemaScriptGenerator {
         // the script would move the statements after it elsewhere
         Map<String, Object> actionOptions = new HashMap<>(options);
         actionOptions.put(DBPScriptObject.OPTION_SKIP_DEFAULTS_RESTORE, true);
+        actionOptions.put(DBPScriptObject.OPTION_STATEMENTS_COMMIT, true);
         for (DBECommand<?> command : context.getFinalCommands()) {
             command.validateCommand(monitor, actionOptions);
             DBEPersistAction[] actions = command.getPersistActions(monitor, executionContext, actionOptions);

@@ -165,11 +165,27 @@ SSMS·Visual Studio의 Schema Compare, DataGrip의 "Compare Content / Migrate"�
 
 ### SQL Server 기본값 제약 조건
 
-SQL Server는 DEFAULT 제약 조건이 걸린 열을 `ALTER COLUMN`으로 바꾸지 못한다(오류 5074 "The object 'DF__…' is dependent on column", 4922).
-시험에서 원본 `varchar(20)` → `nvarchar(20)` 바꾸기 스크립트가 이 오류로 멈췄다. 원인은 드라이버의 열 관리자
-(`ext.mssql` `SQLServerTableColumnManager.addObjectModifyActions`)였다. 기본값이 바뀔 때만 제약 조건을 지우고 다시 만들었고, 그것도 `ALTER COLUMN`보다 앞에서 다시 만들었다.
-형식·NULL 허용이 바뀌고 열에 기본값 제약 조건이 있으면 제약 조건 지우기 → `ALTER COLUMN` → 기본값(새 값이나 원래 값) 다시 만들기 순서로 고쳤다.
-테이블 디자이너도 같은 관리자로 변경 스크립트를 만들므로 기본값이 있는 열의 형식을 바꿀 때 함께 고쳐진다(디자이너 화면에서는 확인하지 않았다).
+SQL Server는 DEFAULT 제약 조건이 있는 열을 `ALTER COLUMN`으로 다른 형식으로 바꾸지 못한다(오류 5074 "The object 'DF__…' is dependent on column", 4922).
+드라이버의 열 관리자(`ext.mssql` `SQLServerTableColumnManager.addObjectModifyActions`)가 스키마 비교 스크립트, 테이블 디자이너, 속성 화면의 문장을 함께 만든다.
+
+| 바꾸는 것(SQL Server 2022에서 잰 것) | 제약 조건을 둔 채 |
+|---|---|
+| 같은 형식의 길이·자릿수, 정렬 규칙, NULL 허용(`max`인 열도) | 된다 |
+| 다른 형식(`varchar` → `nvarchar`·`char`, `int` → `bigint`, `decimal` → `numeric`, `date` → `datetime2`) | 5074 |
+| `varchar`·`nvarchar`·`varbinary`에서 `max`로, `max`에서 길이로 | 5074 |
+
+- 제약 조건을 둔 채 되면 지우지 않는다. 기본값도 바뀌면 `ALTER COLUMN` 뒤에 지우고 다시 만든다. 26.5.1까지는 늘 먼저 지워서, NULL인 행이나 긴 값 때문에
+  `ALTER COLUMN`이 실패하면 열이 기본값을 잃었다. 규칙은 `SQLServerTableColumn.isDefaultInTheWay`에 있고, 모델은 이미 새 형식을 가지므로 지금 형식은 서버에서 읽는다.
+  사용자 형식과 그 바탕 형식 사이는 서버가 받지만 다른 형식으로 본다(아래 길로도 된다).
+- 지워야 하면 지우기 → `ALTER COLUMN` → 다시 만들기다. 디자이너와 속성 화면의 저장은 트랜잭션이라 실패하면 모두 되돌아간다. 비교 스크립트는 문장마다 커밋되므로
+  관리자가 옵션 `DBPScriptObject.OPTION_STATEMENTS_COMMIT`을 받으면 세 문장을 한 문장(`BEGIN TRY … END TRY BEGIN CATCH … END CATCH`)으로 쓴다. 실패하면
+  `CATCH`가 원래 이름과 정의로 제약 조건을 되돌리고 `THROW`로 같은 오류를 낸다.
+  - 자기 트랜잭션은 쓰지 않는다. 사용자가 연 트랜잭션에 끼어들지 않으려는 것이다. 열린 트랜잭션에서 `ALTER COLUMN`이 실패하면 서버가 트랜잭션을 커밋할 수 없게
+    만들고(`XACT_STATE() = -1`) 배치 끝에 모두 되돌린다. 한 문장이 아니라 `ALTER COLUMN`만 있어도 같다. 그때는 제약 조건도 서버가 되돌리므로 `CATCH`가 손대지 않는다.
+  - 오류는 배치의 뒤 결과로 온다. 쿼리 창과 SQL 스크립트 작업은 모든 결과를 읽으므로 보인다([sql-batch-errors.md](sql-batch-errors.md)). 저장은 첫 결과만 읽으므로
+    이 한 문장을 쓰지 않는다.
+  - `THROW`는 SQL Server 2012부터 있다. 그 전 서버에는 세 문장을 따로 쓰고, 앞에 되돌리는 문장을 적은 주석을 둔다. 여러 줄로 된 기본값이나 이름은
+    줄마다 `--`를 붙이고 줄바꿈은 그대로 둔다.
 - 이름: 같은 종류 DB는 원본 이름 그대로, 다른 종류 DB의 새 객체는 대상의 대소문자 규칙(`DBObjectNameCaseTransformer`, 데이터 옮기기와 같다).
   키·인덱스의 열과 외래 키의 참조 테이블은 짝지은 대상 객체의 이름을 쓴다.
 - 머리말 주석: 원본, 대상, "실행 전에 검토하세요. 아직 아무것도 실행하지 않았습니다. 지우는 문장은 데이터를 잃을 수 있습니다."
@@ -1512,7 +1528,7 @@ MySQL·MariaDB의 외래 키는 키나 인덱스의 앞 열만 가리킬 수 있
 | 원장(ledger) 테이블 | NULL 허용, `varchar`·`nvarchar`·`varbinary`의 길이 |
 | `SPARSE`, 가림 함수(`MASKED`) | 아래 "SQL Server 열이 지키는 성질" |
 
-  기본값 제약 조건은 열을 바꾸는 문장이 지웠다가 다시 만들고, 자동으로 만든 통계, 트리거, 프로시저, `SCHEMABINDING`이 없는 뷰, 규칙(`sp_bindrule`)은 막지 않는다. 시스템 버전 테이블은 변경이 이력 테이블에도
+  기본값 제약 조건은 필요하면 열을 바꾸는 문장이 지웠다가 다시 만들고, 자동으로 만든 통계, 트리거, 프로시저, `SCHEMABINDING`이 없는 뷰, 규칙(`sp_bindrule`)은 막지 않는다. 시스템 버전 테이블은 변경이 이력 테이블에도
   적용되므로 이력 테이블에서 열을 쓰는 것도 본다.
 
 | 인덱스가 열을 쓰는 곳 | 서버가 인덱스를 둔 채 받는 변경 (서버에서 확인) |
@@ -2411,3 +2427,4 @@ SQL Server 2022(`chr_schema_compare` DB의 `cmp_ms` 스키마). 화면 문구는
 - 2026-12-29 작업 1154(`chromite/task-1154-check-rights`): 로그인이 정의를 볼 수 없는 SQL Server 테이블의 CHECK를 없는 것으로 보지 않는다("SQL Server의 CHECK"). 회귀 테스트는 실행하지 않았다. 영향받을 수 있는 기능: SQL Server의 스키마 비교와 동기화 스크립트.
 - 2026-12-29 작업 1300(`chromite/task-1300-h2-key-names`): H2끼리 서버가 지은 이름의 키와 인덱스를 이름 없이 만든다("H2가 지은 이름"). 회귀 테스트는 실행하지 않았다. 영향받을 수 있는 기능: H2의 스키마 비교와 동기화 스크립트.
 - 2026-12-29 작업 1307(`chromite/task-1307-check-backslash`): 대상 세션이 `NO_BACKSLASH_ESCAPES`면 역슬래시가 든 CHECK를 쓰지 않고 알린다. 회귀 테스트는 실행하지 않았다. 영향받을 수 있는 기능: MySQL과 MariaDB의 스키마 비교와 동기화 스크립트.
+- 2026-12-29 작업 1074(`chromite/task-1074-keep-default`): SQL Server에서 열을 바꾸는 문장이 실패해도 열이 기본값을 잃지 않는다("SQL Server 기본값 제약 조건"). 회귀 테스트는 실행하지 않았다. 영향받을 수 있는 기능: SQL Server의 스키마 비교와 동기화 스크립트, 테이블 디자이너와 속성 화면의 열 바꾸기.
