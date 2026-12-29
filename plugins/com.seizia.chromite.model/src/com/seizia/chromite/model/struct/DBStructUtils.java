@@ -28,6 +28,7 @@ import com.seizia.chromite.model.data.DBDAttributeBindingMeta;
 import com.seizia.chromite.model.edit.DBEObjectWithDependencies;
 import com.seizia.chromite.model.edit.DBEPersistAction;
 import com.seizia.chromite.model.edit.DBERegistry;
+import com.seizia.chromite.model.exec.DBCException;
 import com.seizia.chromite.model.exec.DBCExecutionContext;
 import com.seizia.chromite.model.exec.DBCExecutionContextDefaults;
 import com.seizia.chromite.model.impl.sql.BasicSQLDialect;
@@ -45,6 +46,7 @@ import com.seizia.chromite.model.struct.rdb.*;
 import com.seizia.chromite.model.virtual.DBVUtils;
 import com.seizia.chromite.runtime.DBWorkbench;
 import com.seizia.chromite.utils.GeneralUtils;
+import org.eclipse.osgi.util.NLS;
 import org.jkiss.utils.ArrayUtils;
 import org.jkiss.utils.CommonUtils;
 
@@ -134,6 +136,8 @@ import java.util.stream.Stream;
  *   ({@link SQLDataTypeConverter#getUnlimitedDecimalType}): MySQL, MariaDB and SQL Server kept about 16 digits (task 914,
  *   docs/chromite/swing-data-transfer.md "정밀도 없는 수").
  * - 2026-12-29 Chromite: {@link #isNumberHeld} tells whether a column keeps enough of a number (task 914, the same section).
+ * - 2026-12-29 Chromite: {@link #getWriteRefusal} finds the columns whose name SQL takes for another column (task 979,
+ *   docs/chromite/generic-keys.md "이름이 따옴표째인 열").
  */
 public final class DBStructUtils {
 
@@ -1360,6 +1364,49 @@ public final class DBStructUtils {
         return DBUtils.isPseudoAttribute(attribute)
             ? attribute.getName()
             : DBUtils.getObjectFullName(attribute, DBPEvaluationContext.DML);
+    }
+
+    /**
+     * Why no statement that changes data may name the column, or null: a dialect whose names are not known to be plain
+     * ({@link SQLDialect#isObjectNamePlain}) writes a name in quotes as it is, so the column {@code "v"} becomes {@code v}, and the
+     * statement would set or compare that column if the table has it.
+     */
+    @Nullable
+    public static String getWriteRefusal(@NotNull DBRProgressMonitor monitor, @NotNull DBSEntityAttribute attribute) throws DBException {
+        DBPDataSource dataSource = attribute.getDataSource();
+        SQLDialect dialect = dataSource == null ? null : dataSource.getSQLDialect();
+        String name = attribute.getName();
+        if (dialect == null || dialect.isObjectNamePlain() || !dialect.isQuotedIdentifier(name)) {
+            return null;
+        }
+        DBSEntity table = attribute.getParentObject();
+        DBSEntityAttribute other = table.getAttribute(monitor, dialect.getUnquotedIdentifier(name));
+        return other == null || other == attribute ? null : NLS.bind(
+            ModelMessages.column_written_as_other,
+            new Object[] {DBUtils.getObjectFullName(table, DBPEvaluationContext.UI), name, other.getName()});
+    }
+
+    /**
+     * Refuses to change data by a statement that names one of the columns ({@link #getWriteRefusal}).
+     */
+    public static void checkWrittenNames(
+        @NotNull DBRProgressMonitor monitor,
+        @NotNull DBSAttributeBase... attributes
+    ) throws DBCException {
+        for (DBSAttributeBase attribute : attributes) {
+            DBSAttributeBase column = attribute instanceof DBDAttributeBinding binding ? binding.getEntityAttribute() : attribute;
+            if (column instanceof DBSEntityAttribute entityAttribute) {
+                String refusal;
+                try {
+                    refusal = getWriteRefusal(monitor, entityAttribute);
+                } catch (DBException e) {
+                    throw new DBCException("Error reading the columns of table '" + entityAttribute.getParentObject().getName() + "'", e);
+                }
+                if (refusal != null) {
+                    throw new DBCException(refusal);
+                }
+            }
+        }
     }
 
     public static boolean isConnectedContainer(DBPObject parent) {

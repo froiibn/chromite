@@ -29,7 +29,7 @@ import com.seizia.chromite.model.exec.jdbc.JDBCStatement;
 import com.seizia.chromite.model.impl.jdbc.JDBCConstants;
 import com.seizia.chromite.model.impl.jdbc.cache.JDBCCompositeCache;
 import com.seizia.chromite.model.runtime.DBRProgressMonitor;
-import com.seizia.chromite.model.sql.SQLDialect;
+import com.seizia.chromite.model.struct.DBStructUtils;
 
 import java.sql.SQLException;
 import java.util.List;
@@ -145,18 +145,11 @@ public class ConstraintKeysCache
     }
 
     /**
-     * Whether SQL would name another column of the table: the dialect writes a name in quotes as it is, so the column
-     * {@code "v"} becomes {@code v}.
+     * Whether SQL would name another column of the table ({@link DBStructUtils#getWriteRefusal}).
      */
     private static boolean isWrittenAsOtherColumn(@NotNull DBRProgressMonitor monitor, @NotNull GenericTableColumn column) {
-        SQLDialect dialect = column.getDataSource().getSQLDialect();
-        String name = column.getName();
-        if (dialect.isObjectNamePlain() || !dialect.isQuotedIdentifier(name)) {
-            return false;
-        }
         try {
-            GenericTableColumn other = column.getTable().getAttribute(monitor, dialect.getUnquotedIdentifier(name));
-            return other != null && other != column;
+            return DBStructUtils.getWriteRefusal(monitor, column) != null;
         } catch (DBException e) {
             log.debug("Error reading table columns", e);
             return true;

@@ -290,6 +290,8 @@ import java.util.stream.IntStream;
  * - 2026-12-29 CSV 내보내기는 표가 줄여 보이는 소수 초도 씀({@link Host#getCellValues}) (작업 1184, docs/chromite/exact-times.md "CSV와 XML")
  * - 2026-12-29 복사가 이진 값을 파일처럼 {@code 0x…}로 전부 씀({@link #getCopyData}). {@code abab...}이 값처럼 복사되었다 (작업 1223,
  *   docs/chromite/swing-result-viewer.md "긴 LOB 칸"). 붙여넣기는 그 글을 이진 열의 바이트로 읽음 ({@link #pasteValue})
+ * - 2026-12-29 SQL이 다른 열로 읽을 이름의 열은 도움말, 값 편집, 붙여넣기가 고칠 수 없는 까닭을 말함
+ *   (작업 979, docs/chromite/generic-keys.md "이름이 따옴표째인 열")
  */
 final class ResultSetGrid extends JPanel {
 
@@ -865,7 +867,7 @@ final class ResultSetGrid extends JPanel {
     @Nullable
     String setCellObject(int row, int column, @NotNull Object input) {
         if (editModel == null || !editModel.isCellEditable(row, column)) {
-            return EditorMessages.editor_grid_cell_read_only;
+            return editModel == null ? EditorMessages.editor_grid_cell_read_only : editModel.getCellReadOnlyText(column);
         }
         if (!stopEditing()) {
             return EditorMessages.editor_grid_invalid_editor;
@@ -1447,7 +1449,7 @@ final class ResultSetGrid extends JPanel {
         if (!editModel.isDialogEditable(row, column)) {
             // A cursor or a structure that is not edited is still shown (View Value)
             if (!host.viewValue(row, column)) {
-                setTransientStatus(EditorMessages.editor_grid_cell_read_only);
+                setTransientStatus(editModel.getCellReadOnlyText(column));
             }
             return;
         }
@@ -1733,6 +1735,9 @@ final class ResultSetGrid extends JPanel {
             ? ResultSetExport.parseBinaryText(text) : null;
         if (!editModel.isCellEditable(row, column) || binary && bytes == null) {
             counts[1]++;
+            if (firstError[0] == null) {
+                firstError[0] = editModel.getWriteRefusal(column);
+            }
             return;
         }
         try {
@@ -3365,7 +3370,7 @@ final class ResultSetGrid extends JPanel {
             }
             setFont(font);
             boolean notCopied = editRow != null && editRow.isNotCopied(modelColumn);
-            setToolTipText(notCopied ? GridEditMessages.gridedit_not_copied : null);
+            setToolTipText(notCopied ? GridEditMessages.gridedit_not_copied : editModel != null ? editModel.getWriteRefusal(modelColumn) : null);
             if (!isSelected) {
                 // setForeground/setBackground also become the renderer's defaults, so every cell sets them. A LOB cell
                 // that does not show its whole value is a link (the app's link color, as the status line's links)

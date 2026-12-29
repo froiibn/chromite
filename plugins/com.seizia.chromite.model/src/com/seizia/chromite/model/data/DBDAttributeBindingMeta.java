@@ -37,6 +37,9 @@ import java.util.List;
 
 /**
  * Attribute value binding info
+ *
+ * <p>변경 이력:
+ * - 2026-12-29 Chromite: {@link #getWriteRefusal} 추가 (작업 979, docs/chromite/generic-keys.md "이름이 따옴표째인 열")
  */
 public class DBDAttributeBindingMeta extends DBDAttributeBinding {
     @Nullable
@@ -53,6 +56,9 @@ public class DBDAttributeBindingMeta extends DBDAttributeBinding {
     private List<DBSEntityReferrer> referrers;
     @Nullable
     private DBDPseudoAttribute pseudoAttribute;
+
+    @Nullable
+    private String writeRefusal;
 
     private boolean showLabel;
 
@@ -255,6 +261,19 @@ public class DBDAttributeBindingMeta extends DBDAttributeBinding {
 
     public void setRowIdentifier(@Nullable DBDRowIdentifier rowIdentifier) {
         this.rowIdentifier = rowIdentifier;
+    }
+
+    /**
+     * Why no statement that changes data may name the column ({@code DBStructUtils.getWriteRefusal}), or null. It is kept here
+     * because the cells ask for it on the UI thread.
+     */
+    @Nullable
+    public String getWriteRefusal() {
+        return writeRefusal;
+    }
+
+    public void setWriteRefusal(@Nullable String writeRefusal) {
+        this.writeRefusal = writeRefusal;
     }
 
     public void setRowIdentifierStatus(@Nullable String rowIdentifierStatus) {

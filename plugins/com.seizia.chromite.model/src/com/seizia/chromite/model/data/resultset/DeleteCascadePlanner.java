@@ -43,6 +43,7 @@ import com.seizia.chromite.model.exec.SessionSavepoints;
 import com.seizia.chromite.model.impl.AbstractExecutionSource;
 import com.seizia.chromite.model.qm.QMUtils;
 import com.seizia.chromite.model.runtime.DBRProgressMonitor;
+import com.seizia.chromite.model.struct.DBStructUtils;
 import com.seizia.chromite.model.struct.DBSDataContainer;
 import com.seizia.chromite.model.struct.DBSDataManipulator;
 import com.seizia.chromite.model.struct.DBSEntity;
@@ -687,6 +688,8 @@ final class DeleteCascadePlanner {
                             childAttributes.clear();
                             break;
                         }
+                        // The child rows are found by it
+                        DBStructUtils.checkWrittenNames(monitor, childRef.getAttribute());
                         childAttributes.add(childRef.getAttribute());
                         parentAttributes.add(parentAttribute);
                     }
