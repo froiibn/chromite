@@ -63,6 +63,7 @@ import java.util.regex.Pattern;
  *
  * 변경 이력:
  * - 2026-12-29 최초 작성 (작업 1214, docs/chromite/bc-dates.md "H2")
+ * - 2026-12-29 {@link #parseLiteralText}: 배열의 글에 있는 요소를 그대로 다시 읽음 (작업 1244, docs/chromite/swing-value-editors.md "H2 배열의 글")
  */
 public class H2DateTimeValueHandler extends GenericTimestampValueHandler {
 
@@ -75,6 +76,10 @@ public class H2DateTimeValueHandler extends GenericTimestampValueHandler {
         .appendLiteral('\'')
         .toFormatter();
     private static final Pattern OFFSET_TIME = Pattern.compile("\\s*(\\d\\d:\\d\\d(?::\\d\\d(?:\\.\\d{1,9})?)?)\\s*(Z|[+-]\\d\\d(?::?\\d\\d)?)\\s*");
+
+    // Without the quotes, what getLiteral and the common code write: groups date, time, offset
+    private static final Pattern LITERAL_TEXT = Pattern.compile(
+        "(?:([+-]?\\d{4,9})-(\\d\\d)-(\\d\\d))?\\s*(\\d\\d:\\d\\d(?::\\d\\d(?:\\.\\d{1,9})?)?)?\\s*(Z|[+-]\\d\\d(?::?\\d\\d)?)?");
 
     public H2DateTimeValueHandler(@NotNull GenericDataSource dataSource, @NotNull DBDFormatSettings formatSettings) {
         super(dataSource, formatSettings);
@@ -164,6 +169,35 @@ public class H2DateTimeValueHandler extends GenericTimestampValueHandler {
         Matcher matcher = OFFSET_TIME.matcher(text);
         try {
             return matcher.matches() ? LocalTime.parse(matcher.group(1)).atOffset(ZoneOffset.of(matcher.group(2))) : null;
+        } catch (DateTimeException e) {
+            return null;
+        }
+    }
+
+    /**
+     * The value of a text as {@link #getValueDisplayString} writes it in the SQL format, without the quotes. In an array the
+     * edit format is the same, and the display format doesn't read a year BC, all digits of a second and every offset.
+     *
+     * @return null if the text has another form
+     */
+    @Nullable
+    static Object parseLiteralText(@NotNull DBSTypedObject type, @NotNull String text) {
+        Matcher matcher = LITERAL_TEXT.matcher(text.trim());
+        if (!matcher.matches()) {
+            return null;
+        }
+        try {
+            LocalDate date = matcher.group(1) == null ? null : LocalDate.of(
+                Integer.parseInt(matcher.group(1)), Integer.parseInt(matcher.group(2)), Integer.parseInt(matcher.group(3)));
+            LocalTime time = matcher.group(4) == null ? null : LocalTime.parse(matcher.group(4));
+            ZoneOffset offset = matcher.group(5) == null ? null : ZoneOffset.of(matcher.group(5));
+            return switch (type.getTypeID()) {
+                case Types.DATE -> time == null && offset == null ? date : null;
+                case Types.TIME -> date == null && offset == null ? time : null;
+                case Types.TIMESTAMP -> date != null && time != null && offset == null ? date.atTime(time) : null;
+                case Types.TIMESTAMP_WITH_TIMEZONE -> date != null && time != null && offset != null ? date.atTime(time).atOffset(offset) : null;
+                default -> null;
+            };
         } catch (DateTimeException e) {
             return null;
         }
