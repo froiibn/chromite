@@ -200,6 +200,7 @@ import java.util.regex.Pattern;
  *   글 '007'이 7로 저장되었다 (작업 1004, docs/chromite/sqlite-untyped-columns.md "쿼리 결과의 새 열")
  * - 2026-12-29 매핑한 원본 열이 결과에 없으면 쓰기 전에 멈춤({@link #checkMappedColumns}). 그 열의 값이 말없이 빠졌다 (작업 1229,
  *   docs/chromite/swing-data-transfer.md "결과에 없는 원본 열")
+ * - 2026-12-29 다시 만들 대상을 지우기 전에 원본 테이블의 열을 확인함({@link #checkSourceColumns}) (작업 1249, 같은 문서)
  */
 @DBSerializable(DatabaseTransferConsumer.NODE_ID)
 public class DatabaseTransferConsumer implements IDataTransferConsumer<DatabaseConsumerSettings, IDataTransferProcessor>,
@@ -520,6 +521,24 @@ public class DatabaseTransferConsumer implements IDataTransferConsumer<DatabaseC
      */
     void setSelectedColumnsOnly(boolean selectedColumnsOnly) {
         this.selectedColumnsOnly = selectedColumnsOnly;
+    }
+
+    /**
+     * Reads one row of a source table whose target will be dropped and made again, to stop before that when a mapped column is
+     * missing. Not a query: it would run twice.
+     */
+    public void checkSourceColumns(@NotNull DBRProgressMonitor monitor, @NotNull DatabaseProducerSettings producerSettings) throws DBException {
+        if (containerMapping == null || containerMapping.getMappingType() != DatabaseMappingType.recreate || containerMapping.getTarget() == null
+            || !(containerMapping.getSource() instanceof DBSEntity) || containerMapping.getSource() instanceof DBSDocumentContainer
+        ) {
+            return;
+        }
+        // Read as the transfer reads: in the same kind of session, whose transaction the producer ends
+        DatabaseProducerSettings checkSettings = new DatabaseProducerSettings();
+        checkSettings.setOpenNewConnections(producerSettings.isOpenNewConnections());
+        checkSettings.setQueryRowCount(false);
+        new DatabaseTransferProducer(containerMapping.getSource())
+            .transferData(monitor, new SourceColumnCheck(this), null, checkSettings, null, 1);
     }
 
     /**
@@ -2303,6 +2322,35 @@ public class DatabaseTransferConsumer implements IDataTransferConsumer<DatabaseC
                 : DTMessages.database_transfer_consumer_left_out, total.getRowsLeftOut()));
         }
         return texts.isEmpty() ? null : String.join(", ", texts);
+    }
+
+    /**
+     * Takes the columns of the read and no rows.
+     */
+    private static class SourceColumnCheck extends DatabaseTransferConsumer {
+        private final DatabaseTransferConsumer target;
+
+        SourceColumnCheck(@NotNull DatabaseTransferConsumer target) {
+            this.target = target;
+        }
+
+        @Override
+        public void fetchStart(@NotNull DBCSession session, @NotNull DBCResultSet resultSet, long offset, long maxRows) throws DBCException {
+            target.rsAttributes = DTUtils.makeLeafAttributeBindings(session, target.containerMapping.getSource(), resultSet);
+            target.checkMappedColumns();
+        }
+
+        @Override
+        public void fetchRow(@NotNull DBCSession session, @NotNull DBCResultSet resultSet) {
+        }
+
+        @Override
+        public void fetchEnd(@NotNull DBCSession session, @NotNull DBCResultSet resultSet) {
+        }
+
+        @Override
+        public void close() {
+        }
     }
 
     private class PreviewBatch implements DBSDataManipulator.ExecuteBatch {
