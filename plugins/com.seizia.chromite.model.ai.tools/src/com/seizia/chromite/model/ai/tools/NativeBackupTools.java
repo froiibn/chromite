@@ -108,6 +108,7 @@ import java.util.stream.Stream;
  * - 2026-12-28 확인 요청 전에는 파일을 보지 않음. 모델이 쓴 {@code \\host\share} 경로를 보면 Windows가 그 컴퓨터에 로그인한다
  *   (작업 1120, docs/chromite/ai-agent.md "묻기 전에 보지 않는 경로")
  * - 2026-12-29 확인 요청에서 명령을 한 줄로 보임 (작업 1124, docs/chromite/ai-agent.md "확인 요청의 줄")
+ * - 2026-12-29 취소한 복원은 일부가 이미 들어갔을 수 있다고 알림 (작업 1248, docs/chromite/swing-backup-restore.md "끝까지 보내지 못한 스크립트")
  */
 final class NativeBackupTools {
 
@@ -506,6 +507,11 @@ final class NativeBackupTools {
     // ------------------------------------------------------------------ run
 
     @NotNull
+    private static String getCanceledText(@NotNull Job job) {
+        return job.restore() ? "Canceled. A part of the file may already have been restored" : "Canceled";
+    }
+
+    @NotNull
     private static JsonElement run(@NotNull AIToolCallContext context, @NotNull Job job) throws DBException {
         DBRProgressMonitor monitor = context.getMonitor();
         ToolLog toolLog = new ToolLog();
@@ -531,7 +537,7 @@ final class NativeBackupTools {
                 if (!job.restore()) {
                     deleteCreated(job.file());
                 }
-                throw new DBException("Canceled", e);
+                throw new DBException(getCanceledText(job), e);
             }
             throw new DBException(job.toolName() + " failed: " + AIToolExecutor.describe(e) + partialFileNote(job) +
                 toolLog.tail("Last output of " + job.toolName(), ERROR_LOG_LINES), e);
@@ -542,7 +548,7 @@ final class NativeBackupTools {
             if (!job.restore()) {
                 deleteCreated(job.file());
             }
-            throw new DBException("Canceled");
+            throw new DBException(getCanceledText(job));
         }
         if (restoreErrors) {
             throw new DBException("pg_restore reported errors (exit code 1), so the restore may be incomplete. With clean, " +
