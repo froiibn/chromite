@@ -257,6 +257,8 @@ import java.util.stream.Stream;
  *   docs/chromite/schema-compare.md "H2가 제약 조건으로 만든 인덱스")
  * - 2026-12-29 한쪽이 읽지 못한 열·키·인덱스를 없는 것으로 보지 않음({@link #holdUnread}). 대상의 것을 지우는 문장이 나왔다 (작업 1083,
  *   docs/chromite/unread-table-parts.md)
+ * - 2026-12-29 매개변수 형식을 읽지 못한 루틴과 이름이 같은 루틴을 지우거나 만들지 않음({@link #holdUnreadRoutines}) (작업 1187,
+ *   docs/chromite/postgresql-unlisted-types.md)
  */
 public final class SchemaComparer {
 
@@ -505,6 +507,9 @@ public final class SchemaComparer {
                 if (item != null) {
                     items.add(item);
                 }
+            }
+            if (kind == SchemaCompareItem.Kind.ROUTINE) {
+                holdUnreadRoutines(items, sourceObjects.get(kind), targetObjects.get(kind));
             }
         }
         SchemaCompareSide.checkCanceled(monitor);
@@ -1069,6 +1074,34 @@ public final class SchemaComparer {
             }
         }
         item.addDifference(SchemaCompareItem.Property.UNREAD, getNames(sourceParts), getNames(targetParts));
+    }
+
+    /**
+     * A routine whose parameters could not all be read may be any routine of its name: none of that name is dropped, made or
+     * replaced, unless both sides have the same known signature.
+     */
+    private static void holdUnreadRoutines(
+        @NotNull List<SchemaCompareItem> items,
+        @NotNull List<DBSObject> sourceRoutines,
+        @NotNull List<DBSObject> targetRoutines
+    ) {
+        Set<String> unreadNames = new HashSet<>();
+        for (List<DBSObject> routines : List.of(sourceRoutines, targetRoutines)) {
+            for (DBSObject routine : routines) {
+                if (!DBSPartiallyRead.of(routine).isEmpty()) {
+                    unreadNames.add(routine.getName().toLowerCase(Locale.ROOT));
+                }
+            }
+        }
+        for (SchemaCompareItem item : items) {
+            DBSObject routine = item.getTarget() != null ? item.getTarget() : item.getSource();
+            if (item.getKind() == SchemaCompareItem.Kind.ROUTINE && routine != null
+                && unreadNames.contains(routine.getName().toLowerCase(Locale.ROOT))
+                && (item.getStatus() != SchemaCompareItem.Status.DIFFERENT
+                    || !DBSPartiallyRead.of(item.getSource()).isEmpty() || !DBSPartiallyRead.of(item.getTarget()).isEmpty())) {
+                item.setUnread();
+            }
+        }
     }
 
     private static boolean isHeldByColumns(@NotNull SchemaCompareItem item, @NotNull Set<DBSPartiallyRead.Part> unread) {

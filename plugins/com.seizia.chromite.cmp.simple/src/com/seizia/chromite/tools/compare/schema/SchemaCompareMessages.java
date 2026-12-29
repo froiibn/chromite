@@ -53,6 +53,7 @@ import org.eclipse.osgi.util.NLS;
  * - 2026-12-29 {@code script_foreign_key_unread}, {@code script_foreign_key_held} (작업 1146, 같은 문서)
  * - 2026-12-29 {@code script_check_not_copied} (작업 1154, 같은 문서)
  * - 2026-12-29 {@code script_table_*unread}, {@code script_object_held} (작업 1083, docs/chromite/unread-table-parts.md)
+ * - 2026-12-29 {@code script_routine_unread} (작업 1187, docs/chromite/postgresql-unlisted-types.md)
  */
 public class SchemaCompareMessages extends NLS {
     private static final String BUNDLE_NAME = "com.seizia.chromite.tools.compare.schema.SchemaCompareMessages"; //$NON-NLS-1$
@@ -115,6 +116,7 @@ public class SchemaCompareMessages extends NLS {
     public static String script_foreign_key_rule_lost;
     public static String script_foreign_key_filtered;
     public static String script_foreign_key_unread;
+    public static String script_routine_unread;
     public static String script_foreign_key_held;
     public static String script_table_unread;
     public static String script_table_not_created_unread;

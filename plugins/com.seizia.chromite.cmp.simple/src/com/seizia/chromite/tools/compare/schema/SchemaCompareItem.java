@@ -223,7 +223,8 @@ public final class SchemaCompareItem {
     /**
      * True for an item that can't be compared: the script leaves the target's object as it is and says so. A foreign key when
      * one of the sides has it, or another key of the table that may be the same, without the table it references; a column, key
-     * or index when one of the sides could not read all that this one could be the same as or depends on ({@link Property#UNREAD}).
+     * or index when one of the sides could not read all that this one could be the same as or depends on ({@link Property#UNREAD});
+     * a routine when the parameters of one of its name could not be read.
      */
     public boolean isUnread() {
         return unread;
