@@ -21,6 +21,7 @@ import org.antlr.v4.runtime.CommonTokenStream;
 import org.antlr.v4.runtime.Token;
 import org.antlr.v4.runtime.TokenSource;
 import org.antlr.v4.runtime.TokenStream;
+import org.antlr.v4.runtime.tree.ParseTree;
 import org.antlr.v4.runtime.tree.TerminalNode;
 import org.jkiss.code.NotNull;
 import com.seizia.chromite.model.lsm.LSMAnalyzerImpl;
@@ -36,6 +37,8 @@ import org.jkiss.utils.Pair;
  * 설계: 문법은 모든 방언에 하나이므로 예측 결과({@link LSMPredictionCache})도 하나를 함께 쓴다. 한도가 연결마다가 아니라 앱 전체에 걸린다.
  *
  * 변경 이력:
+ * - 2026-12-29 이름으로 쓴 {@code END}와 {@code INSERT}를 파서에 이름으로 줌({@link KeywordNameTokenSource}). 읽지 못한 본문은
+ *   블록 없이 다시 읽음({@link LooseBlockWords}) (작업 1250)
  * - 2026-12-27 생성된 파서의 정적 캐시 대신 한도가 있는 {@link LSMPredictionCache} (작업 913, docs/chromite/sql-parser-memory.md)
  */
 public class SQLStandardAnalyzer extends LSMAnalyzerImpl<SQLStandardLexer, SQLStandardParser> {
@@ -62,12 +65,56 @@ public class SQLStandardAnalyzer extends LSMAnalyzerImpl<SQLStandardLexer, SQLSt
 
     @NotNull
     @Override
+    protected TokenSource createTokenSource(@NotNull SQLStandardLexer lexer) {
+        return new KeywordNameTokenSource(lexer);
+    }
+
+    @NotNull
+    @Override
     protected STMTreeRuleNode parseSqlQueryImpl(@NotNull SQLStandardParser parser) {
         STMTreeRuleNode root = parser.sqlQuery();
-        TokenStream tokens = parser.getInputStream();
-        for (int i = tokens.index(); i < tokens.size() && tokens.get(i).getType() != SQLStandardLexer.EOF; i++) {
+        CommonTokenStream tokens = (CommonTokenStream) parser.getInputStream();
+        int readEnd = tokens.index();
+        int knownEnd = tokens.size();
+        boolean unreadTail = endsWithUnreadTail(root);
+        if (unreadTail || isTextLeft(tokens)) {
+            LooseBlockWords blockWords = new LooseBlockWords(tokens);
+            if (!blockWords.isEmpty()) {
+                // Only the reading of the text as it is tells its errors
+                parser.removeErrorListeners();
+                parser.reset();
+                STMTreeRuleNode looseRoot = parser.sqlQuery();
+                if (unreadTail ? !isTextLeft(tokens) && parser.getNumberOfSyntaxErrors() == 0 : tokens.index() > readEnd) {
+                    root = looseRoot;
+                    readEnd = tokens.index();
+                    knownEnd = tokens.size();
+                } else {
+                    blockWords.unmark();
+                }
+            }
+        }
+        for (int i = readEnd; i < knownEnd && tokens.get(i).getType() != SQLStandardLexer.EOF; i++) {
             root.addErrorNode(new STMTreeTermErrorNode(tokens.get(i)));
         }
         return root;
+    }
+
+    private static boolean isTextLeft(@NotNull TokenStream tokens) {
+        int next = 1;
+        while (tokens.LA(next) == SQLStandardLexer.Semicolon) {
+            next++;
+        }
+        return tokens.LA(next) != Token.EOF;
+    }
+
+    /**
+     * The body of a routine that cannot be read is taken as the unknown rest of the statement.
+     */
+    private static boolean endsWithUnreadTail(@NotNull STMTreeRuleNode root) {
+        ParseTree node = root;
+        while (node.getChildCount() > 0 && !(node instanceof SQLStandardParser.DdlStatementTailContext)) {
+            node = node.getChild(node.getChildCount() - 1);
+        }
+        return node instanceof SQLStandardParser.DdlStatementTailContext;
     }
 }

@@ -36,6 +36,9 @@ import java.util.List;
 
 /**
  * Describes INSERT statement
+ * <p>
+ * 변경 이력:
+ * - 2026-12-29 Chromite: INTO 없이 쓴 테이블을 읽음 (작업 1250, docs/chromite/swing-sql-completion.md "세미콜론 없이 이어진 문장")
  */
 public class SQLQueryInsertModel extends SQLQueryDMLStatementModel {
     @Nullable
@@ -47,7 +50,8 @@ public class SQLQueryInsertModel extends SQLQueryDMLStatementModel {
 
     @NotNull
     public static SQLQueryModelContent recognize(@NotNull SQLQueryModelRecognizer recognizer, @NotNull STMTreeNode node) {
-        STMTreeNode tableNameNode = node.findFirstChildOfName(STMKnownRuleNames.tableName);
+        STMTreeNode bareTableNode = node.findFirstChildOfName(STMKnownRuleNames.insertTable); // INSERT t (…)
+        STMTreeNode tableNameNode = (bareTableNode != null ? bareTableNode : node).findFirstChildOfName(STMKnownRuleNames.tableName);
         SQLQueryRowsTableDataModel tableModel = tableNameNode == null ? null : recognizer.collectTableReference(tableNameNode, false);
 
         List<SQLQuerySymbolEntry> columnNames;

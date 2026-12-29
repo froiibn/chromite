@@ -593,4 +593,5 @@ Quotted: Quotted1|Quotted2;
 fragment Quotted1: DoubleQuote ((~["])|(DoubleQuote DoubleQuote))+ DoubleQuote;
 fragment Quotted2: BackQuote ((~[`])|(BackQuote BackQuote))+ BackQuote;
 
-
+// Never in a text: the character is not one. SQLStandardAnalyzer gives this type to words before a second reading.
+LooseControlWord: '\uFDD0';

@@ -578,8 +578,8 @@ selectStatementSingleRow: SELECT (setQuantifier)? (topExpression)? selectList se
 selectIntoClause: INTO selectTargetList;
 selectTargetList: selectTargetItem (Comma selectTargetItem)* Comma*;
 selectTargetItem: parameterSpecification|tableName|anyUnexpected??;
-deleteStatement: DELETE (deleteTargets? FROM (deleteJoin|tableName? ((AS)? correlationName)?)|deleteTable) deleteSources? whereClause?;
-insertStatement: INSERT INTO (tableName insertColumnsAndSource?)?;
+deleteStatement: DELETE ((deleteTargets? FROM (deleteJoin|tableName? ((AS)? correlationName)?)|deleteTable) deleteSources? whereClause?|unfinishedStatement);
+insertStatement: INSERT (INTO (tableName insertColumnsAndSource?)?|insertTable insertColumnsAndSource?|unfinishedStatement);
 insertColumnsAndSource: LeftParen (insertColumnList | Asterisk)? (RightParen (queryExpression | DEFAULT VALUES)?)?;
 insertColumnList: columnNameList;
 topExpression: TOP anyValue PERCENT? (WITH TIES)?;
@@ -638,8 +638,8 @@ MATCH path = (a:RuleEnd)-[r:BeginAlternative|EndAlternativeBranch|EnterRule|Exit
 WHERE f.payload in ['naturalJoinTerm','searchCondition','selectSublist','tableReference'] return distinct t.payload
 */
 anyUnexpected: ((~(LeftParen|RightParen|Period|Semicolon|Comma|
-THEN|GROUP|HAVING|UNION|EXCEPT|WITH|INTERSECT|ORDER|ON|USING|WHERE|INTO|FROM
-))|(identifier Period)|(LeftParen anyUnexpected* RightParen))+;
+THEN|GROUP|HAVING|UNION|EXCEPT|WITH|INTERSECT|ORDER|ON|USING|WHERE|INTO|FROM|END|INSERT|LooseControlWord
+))|unexpectedCase|(identifier Period)|(LeftParen anyUnexpected* RightParen))+;
 
 tableHintKeywords: WITH | UPDATE | IN | KEY | JOIN | ORDER BY | GROUP BY;
 
@@ -712,7 +712,7 @@ proceduralStatements: (proceduralStatement Semicolon?)*;
 proceduralStatement: proceduralTryCatch|proceduralBlock|proceduralIf|proceduralCase|proceduralLoop|proceduralRepeat|localRoutineDeclaration
     |cursorDeclaration|cursorOperation|localRelationDeclaration|{this.getInputStream().LA(1) == SQLStandardLexer.DECLARE}? localVariableDeclaration
     |createTableStatement|dropTableStatement|selectStatementSingleRow|directSqlDataStatement
-    |callStatement|variableAssignmentStatement|proceduralStatementTokens;
+    |callStatement|variableAssignmentStatement|proceduralStatementTokens|looseControlWord;
 localRoutineDeclaration: (FUNCTION|PROCEDURE|PROC) qualifiedName routineDefinition;
 proceduralIf: {isGenericProceduralSyntax()}? IF proceduralCondition? (THEN proceduralStatements ((ELSIF|ELSEIF) proceduralCondition THEN proceduralStatements)*
     (ELSE proceduralStatements)? (END IF | EOF) | EOF)
@@ -728,9 +728,10 @@ proceduralLoop: {isGenericProceduralSyntax()}? LOOP proceduralStatements END LOO
 proceduralExceptionSection: EXCEPTION (WHEN proceduralCondition THEN proceduralStatements)+;
 proceduralCondition: (~(THEN|DO|LOOP|Semicolon|BEGIN|DECLARE|END|ELSE|ELSEIF|ELSIF|EXCEPTION))+;
 // Structured statement starts must not also enter the unknown-statement fallback.
-proceduralStatementTokens: ~(Semicolon|BEGIN|DECLARE|END|ELSE|ELSEIF|ELSIF|THEN|WHEN|IF|CASE|LOOP|WHILE|FOR|REPEAT|UNTIL|EXCEPTION|
+proceduralStatementTokens: ~(LooseControlWord|Period|Semicolon|BEGIN|DECLARE|END|ELSE|ELSEIF|ELSIF|THEN|WHEN|IF|CASE|LOOP|WHILE|FOR|REPEAT|UNTIL|EXCEPTION|
     SELECT|WITH|INSERT|UPDATE|DELETE|CALL|EXEC|EXECUTE|OPEN|FETCH|CLOSE|DEALLOCATE|FUNCTION|PROCEDURE|PROC)
-    (~(Semicolon|BEGIN|END|ELSE|ELSEIF|ELSIF|THEN|WHEN|IF|CASE|LOOP|WHILE|FOR|REPEAT|UNTIL|EXCEPTION))*;
+    (~(LooseControlWord|Semicolon|BEGIN|END|ELSE|ELSEIF|ELSIF|THEN|WHEN|IF|CASE|LOOP|WHILE|FOR|REPEAT|UNTIL|EXCEPTION|SELECT|INSERT|UPDATE|DELETE|ON)
+    |ON ((UPDATE|DELETE) referentialAction)?)*;
 
 // The cursor's query and any declared table shape remain visible as distinct syntax nodes.
 cursorDeclaration: DECLARE? cursorName (anyWord* CURSOR|CURSOR) routineSignature? (FOR|IS) directSqlDataStatement?
@@ -799,3 +800,15 @@ deleteTargets: qualifiedName tupleRefSuffix? (Comma qualifiedName tupleRefSuffix
 deleteSources: (USING|FROM) tableReference (Comma fromClauseTerm)*;
 deleteTable: tableName;
 deleteJoin: joinedTable;
+
+// INSERT t (…): T-SQL, MySQL. A rule of its own, because not every database takes it
+insertTable: tableName;
+
+// Nothing after the first word of a statement. A rule of its own, so that the words of the next statement are not proposed there
+unfinishedStatement: ;
+
+// The END of a CASE does not end the block around unknown text.
+unexpectedCase: CASE (anyUnexpected|THEN)* END;
+
+// A block word of a body that is not complete (SQLStandardAnalyzer): the statements are read without the blocks.
+looseControlWord: LooseControlWord;

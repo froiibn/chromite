@@ -44,6 +44,12 @@ import java.util.stream.Stream;
 
 /**
  * Describes SELECT clause
+ * <p>
+ * 설계: 목록이 쉼표로 끝나면 범위를 닫지 않는다. 다음 항목은 아래 줄에 쓸 수 있고, 그 뒤에 오는 것은 블록의 {@code END}뿐이다.
+ * <p>
+ * 변경 이력:
+ * - 2026-12-29 Chromite: 블록 안의 {@code SELECT a, ⏎ |}도 목록의 자리로 봄 (작업 1250, docs/chromite/swing-sql-completion.md
+ *   "세미콜론 없이 이어진 문장")
  */
 public class SQLQueryRowsProjectionModel extends SQLQueryRowsSourceModel {
 
@@ -422,7 +428,10 @@ public class SQLQueryRowsProjectionModel extends SQLQueryRowsSourceModel {
                 resultModel, tailScope
             );
         } else {
-            selectListScope.setInterval(Interval.of(selectListScopeStart, syntaxNode.getRealInterval().b));
+            // After a comma the next item can also stand on a line below, before the END of the block
+            boolean itemExpected = !selectSublists.isEmpty() && selectSublists.getLast().getChildCount() == 0;
+            int selectListScopeEnd = itemExpected ? Integer.MAX_VALUE : syntaxNode.getRealInterval().b;
+            selectListScope.setInterval(Interval.of(selectListScopeStart, selectListScopeEnd));
             projectionModel = ctor.apply(
                 syntaxNode, selectListScope, source, null, FiltersData.empty(), FiltersData.empty(), resultModel, selectListScope
             );

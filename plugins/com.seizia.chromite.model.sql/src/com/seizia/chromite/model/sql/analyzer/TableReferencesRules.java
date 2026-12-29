@@ -23,6 +23,9 @@ import java.util.Set;
 
 /**
  * Represents internal rules
+ * <p>
+ * 변경 이력:
+ * - 2026-12-29 Chromite: INTO 없는 INSERT의 테이블({@code insertTable}) (작업 1250, docs/chromite/swing-sql-completion.md)
  */
 public class TableReferencesRules {
 
@@ -31,6 +34,7 @@ public class TableReferencesRules {
         STMKnownRuleNames.sqlQueryBody,
         STMKnownRuleNames.directSqlDataStatement,
         STMKnownRuleNames.insertStatement,
+        STMKnownRuleNames.insertTable,
         STMKnownRuleNames.selectStatement,
         STMKnownRuleNames.updateStatement,
         STMKnownRuleNames.insertColumnsAndSource,
