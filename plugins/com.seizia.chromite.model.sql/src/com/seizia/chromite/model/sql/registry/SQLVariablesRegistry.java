@@ -35,6 +35,7 @@ import com.seizia.chromite.model.runtime.DBRProgressMonitor;
 import com.seizia.chromite.model.sql.internal.SQLModelActivator;
 import com.seizia.chromite.runtime.DBWorkbench;
 import com.seizia.chromite.utils.RuntimeUtils;
+import com.seizia.chromite.utils.WholeFileWriter;
 import org.jkiss.utils.CommonUtils;
 
 import java.io.IOException;
@@ -47,6 +48,10 @@ import java.nio.file.Path;
 import java.util.*;
 import java.util.stream.Stream;
 
+/**
+ * 변경 이력:
+ * - 2026-12-29 저장이 끊겨도 파일이 온전하게 {@link WholeFileWriter}로 씀 (작업 1213, docs/chromite/settings-files.md)
+ */
 public class SQLVariablesRegistry {
     private static final Log log = Log.getLog(SQLVariablesRegistry.class);
 
@@ -116,6 +121,7 @@ public class SQLVariablesRegistry {
     }
 
     private void loadVariablesFromFile(Path file) {
+        WholeFileWriter.deleteLeftover(file);
         try (InputStream is = Files.newInputStream(file)) {
             try (Reader r = new InputStreamReader(is, StandardCharsets.UTF_8)) {
                 Map<String, Object> map = JSONUtils.parseMap(CONFIG_GSON, r);
@@ -308,7 +314,7 @@ public class SQLVariablesRegistry {
             map.put("variables", varMap);
 
             try {
-                Files.writeString(configFile, CONFIG_GSON.toJson(map, Map.class));
+                WholeFileWriter.writeString(configFile, CONFIG_GSON.toJson(map, Map.class));
             } catch (IOException e) {
                 log.error(e);
             }
