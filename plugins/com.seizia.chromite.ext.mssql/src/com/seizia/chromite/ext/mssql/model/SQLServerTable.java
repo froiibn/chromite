@@ -354,6 +354,17 @@ public class SQLServerTable extends SQLServerTableBase
     }
 
     /**
+     * The options of the table's heap that differ from the server's defaults ({@code DATA_COMPRESSION = PAGE}). Null when a
+     * clustered index holds the rows: they are that index's. Schema Compare reads it by this name.
+     */
+    @Nullable
+    @Property(hidden = true)
+    public List<String> getHeapOptions(@NotNull DBRProgressMonitor monitor) throws DBException {
+        SQLServerIndexOptions options = getIndexOptions(monitor, 0);
+        return options == null ? null : options.getAll();
+    }
+
+    /**
      * Where the table's rows are: the data space of its heap or of its clustered index (index id 0 or 1).
      */
     @Nullable

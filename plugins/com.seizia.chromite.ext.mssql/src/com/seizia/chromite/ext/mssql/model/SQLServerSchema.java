@@ -62,6 +62,7 @@ import java.util.List;
 import java.util.Map;
 import java.util.Set;
 import java.util.concurrent.ConcurrentHashMap;
+import java.util.concurrent.atomic.AtomicInteger;
 
 /**
 * SQL Server schema
@@ -114,10 +115,14 @@ import java.util.concurrent.ConcurrentHashMap;
 * - 2026-12-29 스키마 DDL이 이력 테이블을 먼저 씀({@link #arrangeHistoryTables}) (작업 1212, docs/chromite/mssql-schema-ddl.md "시스템 버전 관리 테이블")
 * - 2026-12-29 {@link #isObjectNameUsed} (작업 1122, docs/chromite/swing-table-designer.md "테이블의 새 이름은 저장까지 디자이너에만")
 * - 2026-12-29 모델에 없는 열이나 인덱스를 쓰는 키와 인덱스를 테이블에 적음 (작업 1083, docs/chromite/unread-table-parts.md)
+* - 2026-12-29 인덱스의 옵션을 여러 테이블이 물으면 한 번에 읽음({@link #readIndexOptions}) (작업 1064, docs/chromite/mssql-schema-ddl.md "인덱스와 키의 옵션")
 */
 public class SQLServerSchema implements DBSSchema, DBPSaveableObject, DBPQualifiedObject, DBPRefreshableObject, DBPSystemObject, SQLServerObject, DBSProcedureContainer, DBSObjectWithScript, DBPObjectStatisticsCollector {
 
     private static final Log log = Log.getLog(SQLServerSchema.class);
+
+    // A user looks at fewer tables; Schema Compare and the schema DDL ask for all of them
+    private static final int INDEX_OPTION_READS = 10;
 
     // The names of the parts of the schema DDL in the comment of a part that can't be read
     private static final String PART_OWNER = "Owner";
@@ -148,6 +153,8 @@ public class SQLServerSchema implements DBSSchema, DBPSaveableObject, DBPQualifi
     private ProcedureCache procedureCache = new ProcedureCache();
     private TriggerCache triggerCache = new TriggerCache();
     private volatile boolean hasTableStatistics;
+    // Tables whose index options were read one by one since all of them were read (readIndexOptions)
+    private final AtomicInteger indexOptionReads = new AtomicInteger();
 
     SQLServerSchema(SQLServerDatabase database, JDBCResultSet resultSet) {
         this.database = database;
@@ -172,6 +179,25 @@ public class SQLServerSchema implements DBSSchema, DBPSaveableObject, DBPQualifi
 
     public UniqueConstraintCache getUniqueConstraintCache() {
         return uniqueConstraintCache;
+    }
+
+    /**
+     * The options of the table's indexes ({@link SQLServerIndexOptions}). After some tables one by one, those of all tables are
+     * read at once and given to the tables: a query per table took Schema Compare up to a quarter longer.
+     */
+    @NotNull
+    Map<Long, SQLServerIndexOptions> readIndexOptions(@NotNull DBRProgressMonitor monitor, @NotNull SQLServerTableBase table) throws DBException {
+        if (indexOptionReads.incrementAndGet() <= INDEX_OPTION_READS) {
+            return SQLServerIndexOptions.read(monitor, this, table).getOrDefault(table.getObjectId(), Map.of());
+        }
+        Map<Long, Map<Long, SQLServerIndexOptions>> all = SQLServerIndexOptions.read(monitor, this, null);
+        indexOptionReads.set(0);
+        for (SQLServerTableBase other : tableCache.getCachedObjects()) {
+            if (other != table) {
+                other.cacheIndexOptions(all.getOrDefault(other.getObjectId(), Map.of()));
+            }
+        }
+        return all.getOrDefault(table.getObjectId(), Map.of());
     }
 
     public ForeignKeyCache getForeignKeyCache() {
@@ -998,7 +1024,7 @@ public class SQLServerSchema implements DBSSchema, DBPSaveableObject, DBPQualifi
      */
     static class IndexCache extends JDBCCompositeCache<SQLServerSchema, SQLServerTableBase, SQLServerTableIndex, SQLServerTableIndexColumn> {
         private static final int INDEX_TYPE_HEAP = 0;
-        private static final int INDEX_TYPE_CLUSTERED_ROWSTORE = 1;
+        static final int INDEX_TYPE_CLUSTERED_ROWSTORE = 1;
         static final int INDEX_TYPE_NONCLUSTERED_ROWSTORE = 2;
         // The kinds whose CREATE statement has its own form (SQLServerTableIndex reads their definitions)
         static final int INDEX_TYPE_XML = 3;
@@ -1010,6 +1036,12 @@ public class SQLServerSchema implements DBSSchema, DBPSaveableObject, DBPQualifi
         IndexCache(TableCache tableCache)
         {
             super(tableCache, SQLServerTableBase.class, "table_name", "name");
+        }
+
+        @Override
+        public void removeObject(@NotNull SQLServerTableIndex object, boolean resetFullCache) {
+            super.removeObject(object, resetFullCache);
+            object.getTable().resetIndexOptions();
         }
 
         @NotNull
@@ -1145,6 +1177,12 @@ public class SQLServerSchema implements DBSSchema, DBPSaveableObject, DBPQualifi
 
         UniqueConstraintCache(TableCache tableCache) {
             super(tableCache, SQLServerTableBase.class, "table_name", "name");
+        }
+
+        @Override
+        public void removeObject(@NotNull SQLServerTableUniqueKey object, boolean resetFullCache) {
+            super.removeObject(object, resetFullCache);
+            object.getTable().resetIndexOptions();
         }
 
         @NotNull

@@ -66,6 +66,7 @@ import java.util.function.IntPredicate;
  *   알리지 않아, 거절된 행이 없는데도 성공으로 끝났다 (작업 959, docs/chromite/swing-data-transfer.md "트리거가 결과를 내는 테이블")
  * - 2026-12-29 Chromite: 옮기는 행의 identity가 NULL이면 그 행을 넣는 동안 IDENTITY_INSERT를 끔({@link #switchIdentityInsert}). 서버가 거절해 작업 전체가
  *   실패했다 (작업 1228, docs/chromite/swing-data-transfer.md "여러 행 INSERT와 NULL")
+ * - 2026-12-29 Chromite: 인덱스와 힙의 옵션({@link #getIndexOptions}) (작업 1064, docs/chromite/mssql-schema-ddl.md "인덱스와 키의 옵션")
  */
 public abstract class SQLServerTableBase extends JDBCTable<SQLServerDataSource, SQLServerSchema>
     implements SQLServerObject, SQLServerExtendedPropertyOwner, DBPNamedObject2, DBPRefreshableObject, DBSObjectWithScript, DBPScriptObjectExt2, DBPSystemObject, DBSDataManipulatorExt, DBSDescriptionEditable,
@@ -87,6 +88,8 @@ public abstract class SQLServerTableBase extends JDBCTable<SQLServerDataSource, 
     private volatile Set<Long> primaryKeyColumns;
 
     private final SQLServerExtendedPropertyCache extendedPropertyCache = new SQLServerExtendedPropertyCache();
+    // Of the indexes and the heap (0), by index id; read for the first DDL or compare and kept until a refresh
+    private transient volatile Map<Long, SQLServerIndexOptions> indexOptions;
 
     protected SQLServerTableBase(SQLServerSchema schema)
     {
@@ -208,6 +211,36 @@ public abstract class SQLServerTableBase extends JDBCTable<SQLServerDataSource, 
         throws DBException
     {
         return this.getContainer().getIndexCache().getObjects(monitor, getSchema(), this);
+    }
+
+    /**
+     * The options of an index of the table or view, or of its heap (index id 0). Null when it has no such index, for
+     * a memory-optimized table, and on Babelfish and Synapse. An index made since the options were read is looked for once more.
+     */
+    @Nullable
+    public SQLServerIndexOptions getIndexOptions(@NotNull DBRProgressMonitor monitor, long indexId) throws DBException {
+        Map<Long, SQLServerIndexOptions> options = indexOptions;
+        if (options == null || indexId != 0 && !options.containsKey(indexId)) {
+            options = getContainer().readIndexOptions(monitor, this);
+            indexOptions = options;
+        }
+        return options.get(indexId);
+    }
+
+    /**
+     * Options that were read with those of the schema's other tables; an earlier reading stays.
+     */
+    void cacheIndexOptions(@NotNull Map<Long, SQLServerIndexOptions> options) {
+        if (indexOptions == null) {
+            indexOptions = options;
+        }
+    }
+
+    /**
+     * Forgets the options after an index or key was dropped: the table can be a heap now, and the server uses the id again.
+     */
+    void resetIndexOptions() {
+        indexOptions = null;
     }
 
     /**
@@ -424,6 +457,7 @@ public abstract class SQLServerTableBase extends JDBCTable<SQLServerDataSource, 
             getContainer().getTriggerCache().clearChildrenOf(this);
         }
         extendedPropertyCache.clearCache();
+        indexOptions = null;
         return getContainer().getTableCache().refreshObject(monitor, getContainer(), this);
     }
 

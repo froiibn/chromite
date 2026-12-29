@@ -21,6 +21,7 @@ import org.jkiss.code.NotNull;
 import org.jkiss.dbeaver.DBException;
 import com.seizia.chromite.model.runtime.DBRProgressMonitor;
 
+import java.util.List;
 import java.util.Map;
 
 /**
@@ -100,6 +101,18 @@ public interface DBPScriptObject extends DBPObject {
     String OPTION_CAST_PARAMS = "sql.castParameter"; //$NON-NLS-1$
 
     String OPTION_FORMAT_SQL = "sql.format"; //$NON-NLS-1$
+
+    /**
+     * The server that will run the text when it is not the object's own ({@link DDLTarget}, Schema Compare): the text leaves
+     * out the options which an earlier version there doesn't know.
+     */
+    String OPTION_DDL_TARGET = "ddl.target"; //$NON-NLS-1$
+
+    /**
+     * @param leftOut gets what the text left out for that server, as the statement would have written it
+     */
+    record DDLTarget(@NotNull DBPDataSource dataSource, @NotNull List<String> leftOut) {
+    }
 
     Map<String, Object> EMPTY_OPTIONS = Map.of();
 

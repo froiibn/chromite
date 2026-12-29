@@ -325,6 +325,8 @@ import java.util.regex.Pattern;
  * - 2026-12-29 서버가 읽기를 거절한 객체와 설명: 문장 대신 이유를 쓴 주석 (작업 1083, 같은 문서)
  * - 2026-12-29 매개변수 형식을 읽지 못한 이름의 루틴은 문장 대신 주석 (작업 1187, docs/chromite/postgresql-unlisted-types.md)
  * - 2026-12-29 새 열에 원본의 자릿수를 옮기는 규칙을 데이터 옮기기와 함께 씀({@link DBStructUtils#copyDigits}) (작업 914)
+ * - 2026-12-29 SQL Server 인덱스의 옵션을 제자리에서 바꾸고({@link #changeIndexOptions}), 다시 만들어야 하는 것과 대상 서버가 모르는 것은 주석을 씀
+ *   (작업 1064, docs/chromite/mssql-schema-ddl.md "인덱스와 키의 옵션")
  */
 public final class SchemaScriptGenerator {
 
@@ -632,6 +634,8 @@ public final class SchemaScriptGenerator {
      */
     private final Map<DBSObject, DBEPersistAction> keptColumns = new IdentityHashMap<>();
     private final Map<DBSObject, Map<DBSTableIndex, String>> remadeIndexes = new IdentityHashMap<>();
+    // Objects whose options the script left out for the target's server version, each with its comment already
+    private final Set<DBSObject> optionsLeftOut = Collections.newSetFromMap(new IdentityHashMap<>());
     /**
      * Foreign keys of the target in the way of a change that stay, since their referenced table wasn't read.
      */
@@ -732,7 +736,8 @@ public final class SchemaScriptGenerator {
         return switch (child.getKind()) {
             case COLUMN -> child.getStatus() == SchemaCompareItem.Status.ONLY_IN_TARGET || child.getDifferences().stream()
                 .anyMatch(d -> d.property() == SchemaCompareItem.Property.TYPE || d.property() == SchemaCompareItem.Property.NULLABLE);
-            case PRIMARY_KEY -> true;
+            case PRIMARY_KEY -> child.getStatus() != SchemaCompareItem.Status.DIFFERENT
+                || !child.getDifferences().stream().allMatch(SchemaScriptGenerator::isKeptWith);
             default -> false;
         };
     }
@@ -851,6 +856,13 @@ public final class SchemaScriptGenerator {
             || difference.property() == SchemaCompareItem.Property.UNREAD && !isPartUnread(difference);
     }
 
+    /**
+     * Whether a key or index with this difference stays: its description, or its options ({@link #changeIndexOptions}).
+     */
+    private static boolean isKeptWith(@NotNull SchemaCompareItem.Difference difference) {
+        return isDescription(difference) || difference.property() == SchemaCompareItem.Property.OPTIONS;
+    }
+
     @NotNull
     private static DBSObject requireTarget(@NotNull SchemaCompareItem item) {
         DBSObject target = item.getTarget();
@@ -934,9 +946,10 @@ public final class SchemaScriptGenerator {
         }
         DBSObject source = requireSource(item);
         DBSObject target = requireTarget(item);
-        // Only the description differs: it is set in place, the object stays
-        boolean descriptionOnly = item.getDifferences().stream().allMatch(SchemaScriptGenerator::isDescription);
-        if (descriptionOnly && item.getKind() != SchemaCompareItem.Kind.COLUMN) {
+        // Only the description or the options differ: they are set in place, the object stays
+        boolean kept = item.getDifferences().stream().allMatch(SchemaScriptGenerator::isKeptWith);
+        if (kept && item.getKind() != SchemaCompareItem.Kind.COLUMN) {
+            changeIndexOptions(item);
             changeDescription(item, null);
             return;
         }
@@ -1024,6 +1037,10 @@ public final class SchemaScriptGenerator {
                 columns.add(comment(NLS.bind(SchemaCompareMessages.script_cannot_change_table, table, CLAUSE_CHECK)));
             } else if (difference.property() == SchemaCompareItem.Property.DEFINITION) {
                 columns.add(comment(NLS.bind(SchemaCompareMessages.script_table_definition_differs, table)));
+            } else if (SchemaComparer.isHeapOptions(difference)) {
+                columns.add(comment(NLS.bind(SchemaCompareMessages.script_heap_options, new Object[]{table,
+                    CommonUtils.isEmpty(difference.sourceValue()) ? "-" : difference.sourceValue(), //$NON-NLS-1$
+                    CommonUtils.isEmpty(difference.targetValue()) ? "-" : difference.targetValue()}))); //$NON-NLS-1$
             } else if (difference.property() == SchemaCompareItem.Property.OPTIONS && isBetweenSQLServers()) {
                 columns.add(comment(NLS.bind(SchemaCompareMessages.script_cannot_change_table, table, SchemaComparer.CLAUSE_SYSTEM_VERSIONING)));
             } else if (difference.property() == SchemaCompareItem.Property.OPTIONS) {
@@ -1031,6 +1048,86 @@ public final class SchemaScriptGenerator {
                     CommonUtils.isEmpty(difference.sourceValue()) ? "-" : difference.sourceValue(), //$NON-NLS-1$
                     CommonUtils.isEmpty(difference.targetValue()) ? "-" : difference.targetValue()}))); //$NON-NLS-1$
             }
+        }
+    }
+
+    /**
+     * Sets the options of a SQL Server index that {@code ALTER INDEX … SET} changes in place, and writes a comment for the
+     * others and for those of a key: they need the index built again, which is the user's call on a large table.
+     */
+    private void changeIndexOptions(@NotNull SchemaCompareItem item) throws DBException {
+        if (item.getDifferences().stream().noneMatch(d -> d.property() == SchemaCompareItem.Property.OPTIONS)) {
+            return;
+        }
+        boolean index = item.getKind() == SchemaCompareItem.Kind.INDEX;
+        DBSObject source = index ? requireSource(item) : SchemaComparer.getKeyIndex((DBSEntityConstraint) requireSource(item));
+        DBSObject target = index ? requireTarget(item) : SchemaComparer.getKeyIndex((DBSEntityConstraint) requireTarget(item));
+        if (source == null || target == null) {
+            return;
+        }
+        List<String> changed = new ArrayList<>();
+        Set<String> settable = new HashSet<>();
+        if (index) {
+            List<String> sourceValues = readOptions(source, SchemaComparer.PROP_INDEX_SETTABLE_OPTIONS);
+            for (String targetValue : readOptions(target, SchemaComparer.PROP_INDEX_SETTABLE_OPTIONS)) {
+                String name = getOptionName(targetValue);
+                for (String sourceValue : sourceValues) {
+                    if (getOptionName(sourceValue).equals(name)) {
+                        settable.add(name);
+                        if (!sourceValue.equals(targetValue)) {
+                            changed.add(sourceValue);
+                        }
+                    }
+                }
+            }
+        }
+        if (!changed.isEmpty()) {
+            addIndexes.add(new SQLDatabasePersistAction("Set index options", "ALTER INDEX " + DBUtils.getQuotedIdentifier(target) //$NON-NLS-1$ //$NON-NLS-2$
+                + " ON " + getTargetTableName(item) + " SET (" + String.join(", ", changed) + ")")); //$NON-NLS-1$ //$NON-NLS-2$ //$NON-NLS-3$ //$NON-NLS-4$
+        }
+        List<String> sourceOptions = readOptions(source, SchemaComparer.PROP_INDEX_OPTIONS);
+        List<String> targetOptions = readOptions(target, SchemaComparer.PROP_INDEX_OPTIONS);
+        sourceOptions.removeIf(option -> settable.contains(getOptionName(option)));
+        targetOptions.removeIf(option -> settable.contains(getOptionName(option)));
+        if (!sourceOptions.equals(targetOptions)) {
+            addIndexes.add(comment(NLS.bind(SchemaCompareMessages.script_index_options, new Object[]{getNoteName(requireTarget(item)),
+                sourceOptions.isEmpty() ? "-" : SchemaComparer.toOptionsText(sourceOptions), //$NON-NLS-1$
+                targetOptions.isEmpty() ? "-" : SchemaComparer.toOptionsText(targetOptions)}))); //$NON-NLS-1$
+        }
+    }
+
+    @NotNull
+    private List<String> readOptions(@NotNull DBSObject index, @NotNull String property) throws DBException {
+        List<String> options = new ArrayList<>();
+        if (SchemaComparer.readHiddenProperty(monitor, index, property) instanceof List<?> values) {
+            values.forEach(value -> options.add(String.valueOf(value)));
+        }
+        return options;
+    }
+
+    @NotNull
+    private static String getOptionName(@NotNull String option) {
+        int end = option.indexOf(' ');
+        return end < 0 ? option : option.substring(0, end);
+    }
+
+    /**
+     * The options that make a driver write an object for the target's server ({@link DBPScriptObject#OPTION_DDL_TARGET}).
+     */
+    @NotNull
+    private DBPScriptObject.DDLTarget addTarget(@NotNull Map<String, Object> options) {
+        DBPScriptObject.DDLTarget target = new DBPScriptObject.DDLTarget(targetDataSource, new ArrayList<>());
+        options.put(DBPScriptObject.OPTION_DDL_TARGET, target);
+        return target;
+    }
+
+    private void noteOptionsLeftOut(
+        @NotNull DBSObject source,
+        @NotNull DBPScriptObject.DDLTarget target,
+        @NotNull List<DBEPersistAction> phase
+    ) throws DBException {
+        if (!target.leftOut().isEmpty() && optionsLeftOut.add(source)) {
+            phase.add(comment(NLS.bind(SchemaCompareMessages.script_options_left_out, getNoteName(source), String.join(", ", target.leftOut())))); //$NON-NLS-1$
         }
     }
 
@@ -1450,6 +1547,7 @@ public final class SchemaScriptGenerator {
             // fails with 35316) and puts its keys and indexes without ON there
             options.put(SQLTableManager.OPTION_STORAGE_SOURCE, sourceTable);
         }
+        DBPScriptObject.DDLTarget ddlTarget = addTarget(options);
         DBSEntity table = tableManager.createNewObject(monitor, context, target, null, options);
         if (!(table instanceof DBPNamedObject2 namedTable)) {
             createTables.add(comment(NLS.bind(SchemaCompareMessages.script_cannot_create, getFullName(sourceTable))));
@@ -1499,6 +1597,7 @@ public final class SchemaScriptGenerator {
             return;
         }
         render(context, options, createTables);
+        noteOptionsLeftOut(sourceTable, ddlTarget, createTables);
         createTables.addAll(notes);
         describeNewTable(sourceTable, table, newColumns);
 
@@ -3200,7 +3299,7 @@ public final class SchemaScriptGenerator {
                 continue;
             }
             boolean changed = child.getStatus() == SchemaCompareItem.Status.DIFFERENT;
-            if (changed && child.getDifferences().stream().allMatch(SchemaScriptGenerator::isDescription)) {
+            if (changed && child.getDifferences().stream().allMatch(SchemaScriptGenerator::isKeptWith)) {
                 continue;
             }
             // One that the target can't have in its new form stays (keepTargetKey)
@@ -3776,8 +3875,10 @@ public final class SchemaScriptGenerator {
         }
         Map<String, Object> options = new HashMap<>();
         options.put(DBPScriptObject.OPTION_COMPOSITE_OBJECT, sourceTable);
+        DBPScriptObject.DDLTarget ddlTarget = addTarget(options);
         try {
             String declaration = keyManager.makeCreateCommand(key, options).getNestedDeclaration(monitor, sourceTable, options);
+            noteOptionsLeftOut(key, ddlTarget, addKeys);
             return CommonUtils.isEmpty(declaration) ? null : declaration;
         } catch (DBRuntimeException e) {
             // The declaration couldn't read the key's columns or data space (SQLObjectEditor.ColumnsReadException)
@@ -4006,8 +4107,8 @@ public final class SchemaScriptGenerator {
                 }
                 switch (child.getKind()) {
                     case PRIMARY_KEY, UNIQUE_KEY, INDEX -> {
-                        // A key or index whose description alone differs stays (changeDescription)
-                        if (kept && child.getDifferences().stream().allMatch(SchemaScriptGenerator::isDescription)) {
+                        // A key or index whose description or options alone differ stays (changeDescription, changeIndexOptions)
+                        if (kept && child.getDifferences().stream().allMatch(SchemaScriptGenerator::isKeptWith)) {
                             continue;
                         }
                         DBSEntityConstraint dropped = (DBSEntityConstraint) child.getTarget();
@@ -4233,8 +4334,11 @@ public final class SchemaScriptGenerator {
     @NotNull
     private DBEPersistAction createIndex(@NotNull String tableName, @NotNull DBSEntity sourceTable, @NotNull DBSTableIndex index) throws DBException {
         if (result.isSameDialect()) {
-            String definition = SchemaComparer.readDefinition(monitor, index);
+            Map<String, Object> options = new HashMap<>();
+            DBPScriptObject.DDLTarget ddlTarget = addTarget(options);
+            String definition = SchemaComparer.readDefinition(monitor, index, options);
             if (definition != null && definition.regionMatches(true, 0, "CREATE", 0, 6)) { //$NON-NLS-1$
+                noteOptionsLeftOut(index, ddlTarget, addIndexes);
                 return new SQLDatabasePersistAction("Create index", names.remap(definition)); //$NON-NLS-1$
             }
         }
@@ -4288,9 +4392,18 @@ public final class SchemaScriptGenerator {
         boolean clusteredView = targetIndexes.stream().anyMatch(SchemaComparer::isClustered)
             || SchemaComparer.getViewIndexes(monitor, requireSource(item)).stream().anyMatch(SchemaComparer::isClustered);
         Map<DBSObject, SchemaCompareItem> childByTarget = new IdentityHashMap<>();
+        List<SchemaCompareItem> changedInPlace = new ArrayList<>();
         // The source's indexes to make, each with its child (the clustered one first)
         List<SchemaCompareItem> created = new ArrayList<>();
         for (SchemaCompareItem child : item.getChildren()) {
+            if (child.getStatus() == SchemaCompareItem.Status.DIFFERENT && child.getDifferences().stream().allMatch(SchemaScriptGenerator::isKeptWith)
+                && child.getDifferences().stream().anyMatch(d -> d.property() == SchemaCompareItem.Property.OPTIONS)) {
+                // It stays, or goes and comes back with the clustered index like one without a difference
+                if (child.isSelected()) {
+                    changedInPlace.add(child);
+                }
+                continue;
+            }
             if (child.getTarget() != null) {
                 childByTarget.put(child.getTarget(), child);
             }
@@ -4350,6 +4463,10 @@ public final class SchemaScriptGenerator {
                 : comment(NLS.bind(SchemaCompareMessages.script_view_index_needs_clustered, viewName, index.getName())));
         }
         addIndexes.addAll(recreateActions);
+        for (SchemaCompareItem child : changedInPlace) {
+            changeIndexOptions(child);
+            changeDescription(child, null);
+        }
     }
 
     //////////////////////////////////////////////////////////
@@ -4374,6 +4491,10 @@ public final class SchemaScriptGenerator {
     private String readScriptDefinition(@NotNull DBSObject source, @NotNull Map<String, Object> options) throws DBException {
         if (source instanceof DBPScriptObjectExt2 scriptObject && scriptObject.supportsObjectDefinitionOption(DBPScriptObject.OPTION_SKIP_INDEXES)) {
             options.put(DBPScriptObject.OPTION_DDL_SOURCE, true);
+            DBPScriptObject.DDLTarget ddlTarget = addTarget(options);
+            String definition = SchemaComparer.readDefinition(monitor, source, options);
+            noteOptionsLeftOut(source, ddlTarget, addIndexes);
+            return definition;
         }
         return SchemaComparer.readDefinition(monitor, source, options);
     }

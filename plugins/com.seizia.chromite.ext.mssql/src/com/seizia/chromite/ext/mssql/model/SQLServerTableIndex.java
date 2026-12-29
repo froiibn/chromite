@@ -88,6 +88,8 @@ import java.util.function.Consumer;
  *   같다고 하고, 다른 종류의 DB에는 조건 없이 만들었다 (작업 1029, docs/chromite/schema-compare.md "인덱스의 조건")
  * - 2026-12-28 Chromite: 정의로 다시 만들면 잃는 것을 숨은 속성으로 알려 줌({@link #getRemakeObstacles}): 스키마 비교가 열을 바꾸는 동안 인덱스를
  *   지웠다가 정의로 다시 만든다 (작업 1040, docs/chromite/schema-compare.md "인덱스가 있는 열 바꾸기")
+ * - 2026-12-29 Chromite: 정의에 압축, {@code OPTIMIZE_FOR_SEQUENTIAL_KEY}, {@code SUPPRESS_MESSAGES}, {@code STATISTICS_INCREMENTAL}과 꺼진 상태를 씀
+ *   ({@link SQLServerIndexOptions}). 말없이 빠졌다 (작업 1064, docs/chromite/mssql-schema-ddl.md "인덱스와 키의 옵션")
  */
 public class SQLServerTableIndex extends JDBCTableIndex<SQLServerSchema, SQLServerTableBase>
     implements SQLServerObject, DBSTableConstraint, DBPNamedObject2, DBSObjectWithScript
@@ -209,6 +211,33 @@ public class SQLServerTableIndex extends JDBCTableIndex<SQLServerSchema, SQLServ
     }
 
     /**
+     * The options that differ from the server's defaults, and {@code DISABLE}. Null for a new index, and on Babelfish and
+     * Synapse. Schema Compare reads it by this name.
+     */
+    @Nullable
+    @Property(hidden = true)
+    public List<String> getIndexOptions(@NotNull DBRProgressMonitor monitor) throws DBException {
+        SQLServerIndexOptions options = getOptions(monitor);
+        return options == null ? null : options.getAll();
+    }
+
+    /**
+     * The options that {@code ALTER INDEX … SET} changes in place, each with the value it has. Schema Compare reads it by this
+     * name.
+     */
+    @NotNull
+    @Property(hidden = true)
+    public List<String> getSettableOptions(@NotNull DBRProgressMonitor monitor) throws DBException {
+        SQLServerIndexOptions options = getOptions(monitor);
+        return options == null ? List.of() : options.getSettable();
+    }
+
+    @Nullable
+    private SQLServerIndexOptions getOptions(@NotNull DBRProgressMonitor monitor) throws DBException {
+        return isPersisted() && objectId != 0 ? getTable().getIndexOptions(monitor, objectId) : null;
+    }
+
+    /**
      * Why the index is not the same after a {@code DROP INDEX} and its definition ({@link #getObjectDefinitionText}), as SQL
      * Server names it: it belongs to a constraint, is no ordinary nonclustered index, or has an option that the definition
      * lacks. Empty when it is the same. Schema Compare reads it by this name.
@@ -227,24 +256,15 @@ public class SQLServerTableIndex extends JDBCTableIndex<SQLServerSchema, SQLServ
                 } else if (serverIndexType != SQLServerSchema.IndexCache.INDEX_TYPE_NONCLUSTERED_ROWSTORE) {
                     obstacles.add(JDBCUtils.safeGetString(row, "type_desc"));
                 }
-                addObstacle(obstacles, row, "is_disabled", "DISABLE");
+                if (unique) {
+                    // Its table can hold rows with the same key: the CREATE would fail after the DROP
+                    addObstacle(obstacles, row, "is_disabled", "DISABLE");
+                }
                 addObstacle(obstacles, row, "is_hypothetical", "HYPOTHETICAL");
                 addObstacle(obstacles, row, "auto_created", "AUTO_CREATED");
-                addObstacle(obstacles, row, "optimize_for_sequential_key", "OPTIMIZE_FOR_SEQUENTIAL_KEY = ON");
-                addObstacle(obstacles, row, "suppress_dup_key_messages", "SUPPRESS_MESSAGES = ON");
             });
-            readObstacles(session, "SELECT * FROM " + getSystemTableName("partitions") + " WHERE object_id = ? AND index_id = ?", row -> {
-                // Any other is a columnstore index's own
-                String compression = JDBCUtils.safeGetString(row, "data_compression_desc");
-                if ("ROW".equals(compression) || "PAGE".equals(compression)) {
-                    obstacles.add("DATA_COMPRESSION = " + compression);
-                }
-                addObstacle(obstacles, row, "xml_compression", "XML_COMPRESSION = ON");
-            });
-            readObstacles(session, "SELECT * FROM " + getSystemTableName("stats") + " WHERE object_id = ? AND stats_id = ?", row -> {
-                addObstacle(obstacles, row, "is_incremental", "STATISTICS_INCREMENTAL = ON");
-                addObstacle(obstacles, row, "has_persisted_sample", "PERSIST_SAMPLE_PERCENT = ON");
-            });
+            readObstacles(session, "SELECT * FROM " + getSystemTableName("stats") + " WHERE object_id = ? AND stats_id = ?",
+                row -> addObstacle(obstacles, row, "has_persisted_sample", "PERSIST_SAMPLE_PERCENT = ON"));
             // Class 7: an index
             readObstacles(session, "SELECT name FROM " + getSystemTableName("extended_properties") + " WHERE class = 7 AND major_id = ? AND minor_id = ?",
                 row -> obstacles.add("EXTENDED PROPERTY " + JDBCUtils.safeGetString(row, "name")));
@@ -357,15 +377,22 @@ public class SQLServerTableIndex extends JDBCTableIndex<SQLServerSchema, SQLServ
         if (!isPersisted() || getDataSource().isBabelfish()) {
             return null;
         }
-        if (ddl == null) {
-            ddl = readIndexDefinition(monitor);
+        String definition;
+        if (options.get(DBPScriptObject.OPTION_DDL_TARGET) != null) {
+            // Not the text of this index's own server
+            definition = readDefinition(monitor, options);
+        } else {
+            if (ddl == null) {
+                ddl = readDefinition(monitor, options);
+            }
+            definition = ddl;
         }
-        if (!CommonUtils.isEmpty(ddl) && !CommonUtils.isEmpty(indexComment)
+        if (!CommonUtils.isEmpty(definition) && !CommonUtils.isEmpty(indexComment)
             && CommonUtils.getOption(options, DBPScriptObject.OPTION_INCLUDE_COMMENTS)) {
             // The kept definition is the one the index manager writes; the description follows only in the returned text
-            return SQLServerUtils.appendCommentStatements(ddl, List.of(getDescriptionStatement()));
+            return SQLServerUtils.appendCommentStatements(definition, List.of(getDescriptionStatement()));
         }
-        return ddl;
+        return definition;
     }
 
     /**
@@ -378,18 +405,38 @@ public class SQLServerTableIndex extends JDBCTableIndex<SQLServerSchema, SQLServ
             "schema", table.getSchema().getName(), table.isView() ? "view" : "table", table.getName(), "index", getName());
     }
 
+    /**
+     * The index's {@code CREATE} statement; a disabled one is disabled after it. A disabled clustered index is only a comment:
+     * the server then refuses every other statement on its table.
+     */
+    @Nullable
+    private String readDefinition(@NotNull DBRProgressMonitor monitor, @NotNull Map<String, Object> options) throws DBException {
+        SQLServerIndexOptions indexOptions = getOptions(monitor);
+        String definition = readIndexDefinition(monitor, indexOptions, options);
+        if (CommonUtils.isEmpty(definition) || indexOptions == null || !indexOptions.isDisabled()) {
+            return definition;
+        }
+        return definition + ";\n" + (DBSIndexType.CLUSTERED.equals(getIndexType()) ? "-- " : "") + "ALTER INDEX " + DBUtils.getQuotedIdentifier(this)
+            + " ON " + getTable().getFullyQualifiedName(DBPEvaluationContext.DDL) + " DISABLE";
+    }
+
     // Index DDL gen script taken from MS technet
     // https://gallery.technet.microsoft.com/scriptcenter/SQL-Server-Generate-Index-fa790441
-    private String readIndexDefinition(DBRProgressMonitor monitor) throws DBCException {
+    private String readIndexDefinition(
+        @NotNull DBRProgressMonitor monitor,
+        @Nullable SQLServerIndexOptions indexOptions,
+        @NotNull Map<String, Object> options
+    ) throws DBCException {
+        List<String> definitionOptions = indexOptions == null ? List.of() : indexOptions.getDefinitionOptions(options);
         // These kinds have statements of their own and no sys.stats row: the rowstore query below reads nothing for them
         switch (serverIndexType) {
             case SQLServerSchema.IndexCache.INDEX_TYPE_XML:
-                return readXmlIndexDefinition(monitor);
+                return readXmlIndexDefinition(monitor, definitionOptions);
             case SQLServerSchema.IndexCache.INDEX_TYPE_SPATIAL:
-                return readSpatialIndexDefinition(monitor);
+                return readSpatialIndexDefinition(monitor, definitionOptions);
             case SQLServerSchema.IndexCache.INDEX_TYPE_CLUSTERED_COLUMNSTORE:
             case SQLServerSchema.IndexCache.INDEX_TYPE_NONCLUSTERED_COLUMNSTORE:
-                return readColumnstoreIndexDefinition(monitor);
+                return readColumnstoreIndexDefinition(monitor, definitionOptions);
             default:
                 break;
         }
@@ -399,6 +446,8 @@ public class SQLServerTableIndex extends JDBCTableIndex<SQLServerSchema, SQLServ
             getTable().getFullyQualifiedName(DBPEvaluationContext.DDL)
         );
         String indexName = DBUtils.getQuotedIdentifier(this);
+        String ignoreDuplicates = indexOptions == null ? "IGNORE_DUP_KEY = ON" : indexOptions.getIgnoreDuplicates(options);
+        String otherOptions = definitionOptions.isEmpty() ? "" : ", " + String.join(" , ", definitionOptions) + " ";
 
         String sql =
             "SELECT ' CREATE ' + \n" +
@@ -413,14 +462,14 @@ public class SQLServerTableIndex extends JDBCTableIndex<SQLServerSchema, SQLServ
                 "    'FILLFACTOR = '+CONVERT(CHAR(5),CASE WHEN I.Fill_factor = 0 THEN 100 ELSE I.Fill_factor END) + ','  + \n" +
                 "    -- default value \n" +
                 "    'SORT_IN_TEMPDB = OFF '  + ','  + \n" +
-                "    CASE WHEN I.ignore_dup_key = 1 THEN ' IGNORE_DUP_KEY = ON ' ELSE ' IGNORE_DUP_KEY = OFF ' END + ','  + \n" +
+                "    CASE WHEN I.ignore_dup_key = 1 THEN ' " + ignoreDuplicates + " ' ELSE ' IGNORE_DUP_KEY = OFF ' END + ','  + \n" +
                 "    CASE WHEN ST.no_recompute = 0 THEN ' STATISTICS_NORECOMPUTE = OFF ' ELSE ' STATISTICS_NORECOMPUTE = ON ' END + ','  + \n" +
 //                "    -- default value  \n" +
 //                "    ' DROP_EXISTING = ON '  + ','  + \n" +
                 "    -- default value  \n" +
                 "    ' ONLINE = OFF '  + ','  + \n" +
                 "   CASE WHEN I.allow_row_locks = 1 THEN ' ALLOW_ROW_LOCKS = ON ' ELSE ' ALLOW_ROW_LOCKS = OFF ' END + ','  + \n" +
-                "   CASE WHEN I.allow_page_locks = 1 THEN ' ALLOW_PAGE_LOCKS = ON ' ELSE ' ALLOW_PAGE_LOCKS = OFF ' END  + ' )" +
+                "   CASE WHEN I.allow_page_locks = 1 THEN ' ALLOW_PAGE_LOCKS = ON ' ELSE ' ALLOW_PAGE_LOCKS = OFF ' END  + '" + otherOptions + " )" +
                 "\n\t ON ' + \n" +
                 // A partition scheme is followed by the index's partitioning column, as CREATE INDEX takes it
                 "   QUOTENAME(DS.name) + ISNULL('(' + QUOTENAME(PC.name) + ')', '') + ' '  [CreateIndexScript] \n" +
@@ -484,7 +533,7 @@ public class SQLServerTableIndex extends JDBCTableIndex<SQLServerSchema, SQLServ
      * is stored with its table. A selective XML index (its paths are another catalog) is not written: an error.
      */
     @Nullable
-    private String readXmlIndexDefinition(@NotNull DBRProgressMonitor monitor) throws DBCException {
+    private String readXmlIndexDefinition(@NotNull DBRProgressMonitor monitor, @NotNull List<String> definitionOptions) throws DBCException {
         String sql = "SELECT QUOTENAME(C.name) AS column_name, X.xml_index_type, X.secondary_type_desc, P.name AS primary_name, \n" +
             "    X.is_padded, X.fill_factor, X.allow_row_locks, X.allow_page_locks \n" +
             "FROM " + getSystemTableName("xml_indexes") + " X \n" +
@@ -514,7 +563,7 @@ public class SQLServerTableIndex extends JDBCTableIndex<SQLServerSchema, SQLServ
                 ddl.append("\n\t USING XML INDEX ").append(DBUtils.getQuotedIdentifier(getDataSource(), dbResult.getString("primary_name")))
                     .append(" FOR ").append(dbResult.getString("secondary_type_desc")).append(' ');
             }
-            appendStoredOptions(ddl, dbResult, List.of());
+            appendStoredOptions(ddl, dbResult, definitionOptions);
             return ddl.toString();
         } catch (SQLException e) {
             throw new DBCException("Error reading XML index definition", e);
@@ -527,7 +576,7 @@ public class SQLServerTableIndex extends JDBCTableIndex<SQLServerSchema, SQLServ
      * on its filegroup; on a partitioned table it is aligned with the table (a spatial index takes no partition scheme).
      */
     @Nullable
-    private String readSpatialIndexDefinition(@NotNull DBRProgressMonitor monitor) throws DBCException {
+    private String readSpatialIndexDefinition(@NotNull DBRProgressMonitor monitor, @NotNull List<String> definitionOptions) throws DBCException {
         String sql = "SELECT QUOTENAME(C.name) AS column_name, T.tessellation_scheme, \n" +
             "    T.bounding_box_xmin, T.bounding_box_ymin, T.bounding_box_xmax, T.bounding_box_ymax, \n" +
             "    T.level_1_grid_desc, T.level_2_grid_desc, T.level_3_grid_desc, T.level_4_grid_desc, T.cells_per_object, \n" +
@@ -564,6 +613,7 @@ public class SQLServerTableIndex extends JDBCTableIndex<SQLServerSchema, SQLServ
                     + dbResult.getString("level_4_grid_desc") + " )");
             }
             spatialOptions.add("CELLS_PER_OBJECT = " + dbResult.getInt("cells_per_object"));
+            spatialOptions.addAll(definitionOptions);
             appendStoredOptions(ddl, dbResult, spatialOptions);
             String dataSpace = dbResult.getString("data_space");
             if (dataSpace != null) {
@@ -581,7 +631,7 @@ public class SQLServerTableIndex extends JDBCTableIndex<SQLServerSchema, SQLServ
      * key columns and no column direction: its columns are the catalog's included columns, a clustered one has them all.
      */
     @Nullable
-    private String readColumnstoreIndexDefinition(@NotNull DBRProgressMonitor monitor) throws DBCException {
+    private String readColumnstoreIndexDefinition(@NotNull DBRProgressMonitor monitor, @NotNull List<String> definitionOptions) throws DBCException {
         boolean compressionDelay = getDataSource().isServerVersionAtLeast(SQLServerConstants.SQL_SERVER_2016_VERSION_MAJOR, 0);
         boolean columnOrder = getDataSource().isServerVersionAtLeast(SQLServerConstants.SQL_SERVER_2022_VERSION_MAJOR, 0);
         String sql = "SELECT I.type, I.filter_definition, " + (compressionDelay ? "I.compression_delay" : "NULL AS compression_delay") + ", \n" +
@@ -631,8 +681,13 @@ public class SQLServerTableIndex extends JDBCTableIndex<SQLServerSchema, SQLServ
                 if (!CommonUtils.isEmpty(filter)) {
                     ddl.append("\n\t WHERE  ").append(filter);
                 }
+                List<String> storeOptions = new ArrayList<>();
                 if (dbResult.getObject("compression_delay") != null) {
-                    ddl.append("\n\t WITH ( COMPRESSION_DELAY = ").append(dbResult.getInt("compression_delay")).append(" ) ");
+                    storeOptions.add("COMPRESSION_DELAY = " + dbResult.getInt("compression_delay"));
+                }
+                storeOptions.addAll(definitionOptions);
+                if (!storeOptions.isEmpty()) {
+                    ddl.append("\n\t WITH ( ").append(String.join(" , ", storeOptions)).append(" ) ");
                 }
                 ddl.append("\n\t ON ").append(dbResult.getString("data_space")).append(' ');
                 return ddl.toString();
