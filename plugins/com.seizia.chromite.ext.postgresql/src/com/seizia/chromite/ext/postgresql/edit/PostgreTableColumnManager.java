@@ -59,6 +59,8 @@ import java.util.Map;
  *   서버가 확인해 거절한다 (작업 1070, docs/chromite/postgresql-column-type-change.md)
  * - 2026-12-29 새 serial 열에 NULL을 쓰지 않음({@link #PostgreNullModifier}): 서버가 거절한다. 쿼리 결과로 만드는 새 테이블의 열은 NOT NULL이
  *   아니다 (작업 1230, docs/chromite/swing-data-transfer.md "새 테이블의 NOT NULL")
+ * - 2026-12-29 Chromite: 이름을 바꿀 때 옛 이름을 서버의 이름으로 쌈. 따옴표로 싸인 것처럼 보이는 이름은 다른 객체를 가리켰다 (작업 869 PR 2,
+ *   docs/chromite/model-fixes.md "따옴표로 싸인 것처럼 보이는 이름")
  */
 public class PostgreTableColumnManager extends SQLTableColumnManager<PostgreTableColumn, PostgreTableBase>
         implements DBEObjectRenamer<PostgreTableColumn>, DBPScriptObjectExt2 {
@@ -391,7 +393,7 @@ public class PostgreTableColumnManager extends SQLTableColumnManager<PostgreTabl
                 "Rename column",
                 "ALTER " + table.getTableTypeName() + " " + DBUtils.getObjectFullName(table, DBPEvaluationContext.DDL) +
                     " RENAME COLUMN " +
-                    DBUtils.getQuotedIdentifier(column.getDataSource(), command.getOldName()) + " TO " +
+                    column.getDataSource().getSQLDialect().getQuotedObjectName(command.getOldName()) + " TO " +
                     DBUtils.getQuotedIdentifier(column.getDataSource(), command.getNewName())));
     }
 

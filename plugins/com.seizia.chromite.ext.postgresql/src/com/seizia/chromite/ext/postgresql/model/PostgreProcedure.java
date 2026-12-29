@@ -36,6 +36,7 @@ import com.seizia.chromite.model.meta.Association;
 import com.seizia.chromite.model.meta.Property;
 import com.seizia.chromite.model.meta.PropertyLength;
 import com.seizia.chromite.model.runtime.DBRProgressMonitor;
+import com.seizia.chromite.model.sql.SQLDialect;
 import com.seizia.chromite.model.sql.SQLUtils;
 import com.seizia.chromite.model.struct.DBSObject;
 import com.seizia.chromite.model.struct.DBSPartiallyRead;
@@ -132,6 +133,8 @@ import java.util.stream.Collectors;
  *   docs/chromite/postgresql-unlisted-types.md).
  * - 2026-12-29 Chromite: tells which parameters' types are unread ({@link #getUnreadParts}), so that Schema Compare drops no
  *   routine by an unsure signature (task 1187, same document).
+ * - 2026-12-29 Chromite: 서버의 이름은 따옴표로 싸인 것처럼 보여도 다시 쌈. 다른 객체를 가리켰다 (작업 869 PR 2,
+ *   docs/chromite/model-fixes.md "따옴표로 싸인 것처럼 보이는 이름")
  */
 public class PostgreProcedure extends AbstractProcedure<PostgreDataSource, PostgreSchema>
     implements PostgreObject, PostgreScriptObject, PostgrePrivilegeOwner, DBPUniqueObject,
@@ -834,7 +837,7 @@ public class PostgreProcedure extends AbstractProcedure<PostgreDataSource, Postg
 
         StringBuilder decl = new StringBuilder();
 
-        String functionSignature = makeOverloadedName(getSchema(), getName(), params, true, true, true);
+        String functionSignature = makeOverloadedName(getSchema(), getNameOnServer(), params, true, true, true);
         decl.append("CREATE OR REPLACE ").append(getProcedureTypeName()).append(" ")
             .append(DBUtils.getQuotedIdentifier(getContainer())).append(".")
             .append(functionSignature).append(lineSeparator);
@@ -849,7 +852,7 @@ public class PostgreProcedure extends AbstractProcedure<PostgreDataSource, Postg
                     for (int i = 0; i < tableParams.size(); i++) {
                         PostgreProcedureParameter tp = tableParams.get(i);
                         if (i > 0) decl.append(", ");
-                        decl.append(DBUtils.getQuotedIdentifier(getDataSource(), tp.getName())).append(" ")
+                        decl.append(DBUtils.getQuotedIdentifier(tp)).append(" ")
                             .append(tp.getParameterType().getFullyQualifiedName(DBPEvaluationContext.DDL));
                     }
                     decl.append(")");
@@ -1115,6 +1118,18 @@ public class PostgreProcedure extends AbstractProcedure<PostgreDataSource, Postg
         return procVolatile;
     }
 
+    /**
+     * The name of a new procedure is what the user typed, maybe in quotes.
+     */
+    @NotNull
+    private String getNameOnServer() {
+        SQLDialect dialect = getDataSource().getSQLDialect();
+        return isPersisted() || !dialect.isObjectNamePlain() ? getName() : dialect.getUnquotedIdentifier(getName());
+    }
+
+    /**
+     * @param name the name on the server, without quotes of SQL
+     */
     public static String makeOverloadedName(
         @NotNull PostgreSchema schema,
         @NotNull String name,
@@ -1123,7 +1138,7 @@ public class PostgreProcedure extends AbstractProcedure<PostgreDataSource, Postg
         boolean showParamNames,
         boolean forDDL
     ) {
-        final String selfName = (quote ? DBUtils.getQuotedIdentifier(schema.getDataSource(), name) : name);
+        final String selfName = (quote ? schema.getDataSource().getSQLDialect().getQuotedObjectName(name) : name);
         final StringJoiner signature = new StringJoiner(", ", "(", ")");
 
         // Function signature may only contain a limited set of arguments inside parenthesis.
@@ -1150,7 +1165,7 @@ public class PostgreProcedure extends AbstractProcedure<PostgreDataSource, Postg
                 if (forDDL && paramName.startsWith("$")) {
                     // Old PG versions. Skip this specific case, because it is not name, but param order number
                 } else {
-                    parameter.add(quote ? DBUtils.getQuotedIdentifier(schema.getDataSource(), paramName) : paramName);
+                    parameter.add(quote ? DBUtils.getQuotedIdentifier(param) : paramName);
                 }
             }
             final PostgreDataType dataType = param.getParameterType();
@@ -1185,7 +1200,7 @@ public class PostgreProcedure extends AbstractProcedure<PostgreDataSource, Postg
 
     public String getFullQualifiedSignature() {
         return DBUtils.getQuotedIdentifier(getContainer()) + "." +
-            makeOverloadedName(getSchema(), getName(), params, true, false, false);
+            makeOverloadedName(getSchema(), getNameOnServer(), params, true, false, false);
     }
 
     /**

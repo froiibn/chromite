@@ -69,6 +69,8 @@ import java.util.Map;
  *   전까지 옛 이름이었다 (결함 476, docs/chromite/postgresql-ddl-after-rename.md)
  * - 2026-12-28 Chromite: 그 인덱스의 이름은 친 글이 아니라 서버의 이름(따옴표를 벗긴 것) (작업 869, docs/chromite/model-fixes.md "따옴표로
  *   싸인 것처럼 보이는 이름")
+ * - 2026-12-29 Chromite: 이름을 바꿀 때 옛 이름을 서버의 이름으로 쌈. 따옴표로 싸인 것처럼 보이는 이름은 다른 객체를 가리켰다 (작업 869 PR 2,
+ *   docs/chromite/model-fixes.md "따옴표로 싸인 것처럼 보이는 이름")
  */
 public class PostgreConstraintManager extends SQLConstraintManager<PostgreTableConstraintBase<?>, PostgreTableBase> implements DBEObjectRenamer<PostgreTableConstraintBase<?>> {
 
@@ -181,7 +183,7 @@ public class PostgreConstraintManager extends SQLConstraintManager<PostgreTableC
                 new SQLDatabasePersistAction(
                         "Rename constraint",
                         "ALTER TABLE " + constraint.getTable().getFullyQualifiedName(DBPEvaluationContext.DDL) + //$NON-NLS-1$
-                                " RENAME CONSTRAINT " + DBUtils.getQuotedIdentifier(dataSource, command.getOldName()) + //$NON-NLS-1$
+                                " RENAME CONSTRAINT " + dataSource.getSQLDialect().getQuotedObjectName(command.getOldName()) + //$NON-NLS-1$
                                 " TO " + DBUtils.getQuotedIdentifier(dataSource, command.getNewName())) //$NON-NLS-1$
         );
     }

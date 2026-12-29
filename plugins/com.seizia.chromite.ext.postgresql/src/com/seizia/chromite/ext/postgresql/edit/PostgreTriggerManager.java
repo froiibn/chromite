@@ -69,6 +69,8 @@ import java.util.regex.Pattern;
  *   docs/chromite/swing-source-editor.md).
  * - 2026-12-20 Chromite: the ';' after each statement of the {@code DO} block comes from {@code SQLUtils.getStatementEnd}; a
  *   statement that ended with a comment got the ';' in the comment (defect 519, docs/chromite/table-ddl-read-errors.md).
+ * - 2026-12-29 Chromite: 이름을 바꿀 때 옛 이름을 서버의 이름으로 쌈. 따옴표로 싸인 것처럼 보이는 이름은 다른 객체를 가리켰다 (작업 869 PR 2,
+ *   docs/chromite/model-fixes.md "따옴표로 싸인 것처럼 보이는 이름")
  */
 public class PostgreTriggerManager extends SQLTriggerManager<PostgreTrigger, PostgreTableReal> implements DBEObjectRenamer<PostgreTrigger> {
 
@@ -240,7 +242,7 @@ public class PostgreTriggerManager extends SQLTriggerManager<PostgreTrigger, Pos
         PostgreDataSource dataSource = trigger.getDataSource();
         actions.add(new SQLDatabasePersistAction(
             "Rename trigger",
-            "ALTER TRIGGER " + DBUtils.getQuotedIdentifier(dataSource, command.getOldName()) + " ON " + trigger.getTable().getFullyQualifiedName(DBPEvaluationContext.DDL) + " RENAME TO " + DBUtils.getQuotedIdentifier(dataSource, command.getNewName())
+            "ALTER TRIGGER " + dataSource.getSQLDialect().getQuotedObjectName(command.getOldName()) + " ON " + trigger.getTable().getFullyQualifiedName(DBPEvaluationContext.DDL) + " RENAME TO " + DBUtils.getQuotedIdentifier(dataSource, command.getNewName())
         ));
     }
 }

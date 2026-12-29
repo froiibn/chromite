@@ -40,6 +40,11 @@ import java.util.List;
 import java.util.Map;
 import java.util.stream.Collectors;
 
+/**
+ * 변경 이력:
+ * - 2026-12-29 Chromite: 이름을 바꿀 때 옛 이름을 서버의 이름으로 쌈. 따옴표로 싸인 것처럼 보이는 이름은 다른 객체를 가리켰다 (작업 869 PR 2,
+ *   docs/chromite/model-fixes.md "따옴표로 싸인 것처럼 보이는 이름")
+ */
 public class PostgreTablePolicyManager
     extends SQLObjectEditor<PostgreTablePolicy, PostgreTable>
     implements DBEObjectRenamer<PostgreTablePolicy> {
@@ -149,9 +154,9 @@ public class PostgreTablePolicyManager
         actions.add(new SQLDatabasePersistAction(
             "Rename policy",
             "ALTER POLICY "
-                + DBUtils.getQuotedIdentifier(dataSource, command.getOldName())
+                + dataSource.getSQLDialect().getQuotedObjectName(command.getOldName())
                 + " ON "
-                + DBUtils.getQuotedIdentifier(dataSource, command.getObject().getParentObject().getName())
+                + DBUtils.getQuotedIdentifier(command.getObject().getParentObject())
                 + " RENAME TO " + DBUtils.getQuotedIdentifier(dataSource, command.getNewName())
         ));
     }
@@ -168,8 +173,7 @@ public class PostgreTablePolicyManager
 
     @NotNull
     private static String getNameClause(@NotNull PostgreTablePolicy policy) {
-        final DBPDataSource dataSource = policy.getDataSource();
-        return DBUtils.getQuotedIdentifier(dataSource, policy.getName())
+        return DBUtils.getQuotedIdentifier(policy)
             + " ON "
             + DBUtils.getObjectFullName(policy.getParentObject(), DBPEvaluationContext.DDL);
     }

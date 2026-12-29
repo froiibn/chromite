@@ -53,6 +53,8 @@ import java.util.*;
  *
  * 변경 이력:
  * - 2026-11-15 이름 바꾸기, 소유자·옵션 변경(앱 변경 #129, docs/chromite/swing-object-properties.md "PostgreSQL 테이블스페이스")
+ * - 2026-12-29 Chromite: 이름을 바꿀 때 옛 이름을 서버의 이름으로 쌈. 따옴표로 싸인 것처럼 보이는 이름은 다른 객체를 가리켰다 (작업 869 PR 2,
+ *   docs/chromite/model-fixes.md "따옴표로 싸인 것처럼 보이는 이름")
  */
 public class PostgreTablespaceManager extends SQLObjectEditor<PostgreTablespace, PostgreDatabase> implements DBEObjectRenamer<PostgreTablespace> {
 
@@ -198,7 +200,7 @@ public class PostgreTablespaceManager extends SQLObjectEditor<PostgreTablespace,
     ) {
         PostgreDatabase database = command.getObject().getDatabase();
         actions.add(new SQLDatabasePersistAction("Rename tablespace",
-            "ALTER TABLESPACE " + DBUtils.getQuotedIdentifier(database.getDataSource(), command.getOldName()) //$NON-NLS-1$
+            "ALTER TABLESPACE " + database.getDataSource().getSQLDialect().getQuotedObjectName(command.getOldName()) //$NON-NLS-1$
                 + " RENAME TO " + DBUtils.getQuotedIdentifier(database.getDataSource(), command.getNewName()))); //$NON-NLS-1$
     }
 

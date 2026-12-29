@@ -51,6 +51,8 @@ import java.util.Map;
  * 변경 이력:
  * - 2026-12-20 Chromite: 설명만 바뀌면 외래 키를 지우고 만들지 않음. 전에는 속성 화면과 스키마 비교 스크립트가 주석 하나를 바꾸려고
  *   외래 키를 지우고 다시 만들었다 (작업 607, docs/chromite/schema-compare.md "설명")
+ * - 2026-12-29 Chromite: 이름을 바꿀 때 옛 이름을 서버의 이름으로 쌈. 따옴표로 싸인 것처럼 보이는 이름은 다른 객체를 가리켰다 (작업 869 PR 2,
+ *   docs/chromite/model-fixes.md "따옴표로 싸인 것처럼 보이는 이름")
  */
 public class PostgreForeignKeyManager extends SQLForeignKeyManager<PostgreTableForeignKey, PostgreTableBase> implements DBEObjectRenamer<PostgreTableForeignKey> {
 
@@ -157,7 +159,7 @@ public class PostgreForeignKeyManager extends SQLForeignKeyManager<PostgreTableF
                 new SQLDatabasePersistAction(
                         "Rename constraint",
                         "ALTER TABLE " + foreignKey.getTable().getFullyQualifiedName(DBPEvaluationContext.DDL) + //$NON-NLS-1$
-                                " RENAME CONSTRAINT " + DBUtils.getQuotedIdentifier(dataSource, command.getOldName()) + //$NON-NLS-1$
+                                " RENAME CONSTRAINT " + dataSource.getSQLDialect().getQuotedObjectName(command.getOldName()) + //$NON-NLS-1$
                                 " TO " + DBUtils.getQuotedIdentifier(dataSource, command.getNewName())) //$NON-NLS-1$
         );
     }

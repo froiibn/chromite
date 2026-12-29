@@ -103,6 +103,8 @@ import java.util.regex.Pattern;
  * - 2026-12-29 Chromite: a type name with a schema is found also when the list of schemas doesn't have that schema. The type of a
  *   result's column is that of its table's column: by its name alone, a type of that name in another schema was taken, and
  *   changing an array or composite was refused (task 1187, docs/chromite/postgresql-unlisted-types.md).
+ * - 2026-12-29 extractPermissionsFromACL: 권한을 준 역할도 받은 역할처럼 ACL 글의 따옴표를 벗김 (작업 869 PR 2,
+ *   docs/chromite/model-fixes.md "따옴표로 싸인 것처럼 보이는 이름")
  */
 public class PostgreUtils {
 
@@ -771,7 +773,8 @@ public class PostgreUtils {
                 continue;
             }
             String privString = permString.substring(0, divPos2);
-            String grantorName = permString.substring(divPos2 + 1);
+            // The ACL text quotes a name such as my-role
+            String grantorName = DBUtils.getUnQuotedIdentifier(owner.getDatabase().getDataSource(), permString.substring(divPos2 + 1));
             PostgreRoleReference grantor = new PostgreRoleReference(owner.getDatabase(), grantorName, null);
             List<PostgrePrivilegeGrant> privileges = new ArrayList<>();
             for (int k = 0; k < privString.length(); k++) {

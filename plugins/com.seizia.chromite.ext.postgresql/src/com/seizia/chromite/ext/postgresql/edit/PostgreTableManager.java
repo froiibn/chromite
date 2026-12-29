@@ -48,6 +48,8 @@ import java.util.Map;
  * - 2026-11-08 ALTER TABLE … PARTITION BY를 지움: PostgreSQL에 없는 문장이고 Partition by는 이제 저장된 테이블에서 고칠 수 없음
  *   (docs/chromite/model-fixes.md "PostgreSQL Partition by")
  * - 2026-12-29 상위 테이블, 테이블스페이스, 외부 서버를 읽지 못하면 문장 대신 오류 (작업 1083, docs/chromite/table-ddl-read-errors.md)
+ * - 2026-12-29 Chromite: 이름을 바꿀 때 옛 이름을 서버의 이름으로 쌈. 따옴표로 싸인 것처럼 보이는 이름은 다른 객체를 가리켰다 (작업 869 PR 2,
+ *   docs/chromite/model-fixes.md "따옴표로 싸인 것처럼 보이는 이름")
  */
 public class PostgreTableManager extends PostgreTableManagerBase implements DBEObjectRenamer<PostgreTableBase> {
 
@@ -214,7 +216,7 @@ public class PostgreTableManager extends PostgreTableManagerBase implements DBEO
                 "Rename table",
                 "ALTER " + table.getTableTypeName() + " " + //$NON-NLS-1$
                     DBUtils.getQuotedIdentifier(table.getSchema()) + "." +
-                    DBUtils.getQuotedIdentifier(table.getDataSource(), command.getOldName()) +
+                    table.getDataSource().getSQLDialect().getQuotedObjectName(command.getOldName()) +
                     " RENAME TO " + DBUtils.getQuotedIdentifier(table.getDataSource(), command.getNewName())) //$NON-NLS-1$
         );
     }

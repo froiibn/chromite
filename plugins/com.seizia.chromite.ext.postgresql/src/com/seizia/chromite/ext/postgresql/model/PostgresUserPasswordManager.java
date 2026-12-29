@@ -30,6 +30,11 @@ import org.jkiss.utils.CommonUtils;
 
 import java.sql.SQLException;
 
+/**
+ * 변경 이력:
+ * - 2026-12-29 Chromite: 서버의 이름은 따옴표로 싸인 것처럼 보여도 다시 쌈. 다른 객체를 가리켰다 (작업 869 PR 2,
+ *   docs/chromite/model-fixes.md "따옴표로 싸인 것처럼 보이는 이름")
+ */
 public class PostgresUserPasswordManager implements DBAUserPasswordManager {
 
     private PostgreDataSource dataSource;
@@ -47,7 +52,7 @@ public class PostgresUserPasswordManager implements DBAUserPasswordManager {
         dataSource.validateUserPassword(monitor, userName, oldPassword);
         try (JDBCSession session = DBUtils.openMetaSession(monitor, dataSource, "Change user password")) {
             session.enableLogging(false);
-            JDBCUtils.executeSQL(session, "ALTER USER " + DBUtils.getQuotedIdentifier(dataSource, userName) + " WITH PASSWORD " + SQLUtils.quoteString(dataSource, CommonUtils.notEmpty(newPassword)));
+            JDBCUtils.executeSQL(session, "ALTER USER " + dataSource.getSQLDialect().getQuotedObjectName(userName) + " WITH PASSWORD " + SQLUtils.quoteString(dataSource, CommonUtils.notEmpty(newPassword)));
         } catch (SQLException e) {
             throw new DBCException("Error changing user password", e);
         }

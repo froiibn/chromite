@@ -24,6 +24,7 @@ import com.seizia.chromite.model.DBUtils;
 import com.seizia.chromite.model.impl.jdbc.JDBCUtils;
 import com.seizia.chromite.model.meta.Property;
 import com.seizia.chromite.model.runtime.DBRProgressMonitor;
+import com.seizia.chromite.model.sql.SQLDialect;
 import org.jkiss.utils.ArrayUtils;
 import org.jkiss.utils.CommonUtils;
 
@@ -40,6 +41,10 @@ import java.util.Map;
  * Change history:
  * - 2026-12-25 Chromite: the DDL quotes the names, names the functions with their schemas and leaves out an empty OPTIONS;
  *   the validator is looked up in its own schema, not the handler's (defect 713, docs/chromite/postgresql-foreign-options.md).
+ *
+ * 변경 이력:
+ * - 2026-12-29 Chromite: 서버의 이름은 따옴표로 싸인 것처럼 보여도 다시 쌈. 다른 객체를 가리켰다 (작업 869 PR 2,
+ *   docs/chromite/model-fixes.md "따옴표로 싸인 것처럼 보이는 이름")
  */
 public class PostgreForeignDataWrapper extends PostgreInformation implements PostgreScriptObject {
 
@@ -128,7 +133,8 @@ public class PostgreForeignDataWrapper extends PostgreInformation implements Pos
 
     @NotNull
     private String getFunctionNameInSQL(@NotNull String schemaName, @NotNull String functionName) {
-        return DBUtils.getQuotedIdentifier(getDataSource(), schemaName) + "." + DBUtils.getQuotedIdentifier(getDataSource(), functionName);
+        SQLDialect dialect = getDataSource().getSQLDialect();
+        return dialect.getQuotedObjectName(schemaName) + "." + dialect.getQuotedObjectName(functionName);
     }
 
     @Override

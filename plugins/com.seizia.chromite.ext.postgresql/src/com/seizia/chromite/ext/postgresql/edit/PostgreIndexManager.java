@@ -58,6 +58,8 @@ import java.util.Map;
  *   refused the same way now (defect 479, docs/chromite/postgresql-table-ddl-constraints.md).
  * - 2026-12-28 Chromite: that constraint gets the name on the server, not the text typed, which may be in quotes (task 869,
  *   docs/chromite/model-fixes.md "따옴표로 싸인 것처럼 보이는 이름").
+ * - 2026-12-29 Chromite: 이름을 바꿀 때 옛 이름을 서버의 이름으로 쌈. 따옴표로 싸인 것처럼 보이는 이름은 다른 객체를 가리켰다 (작업 869 PR 2,
+ *   docs/chromite/model-fixes.md "따옴표로 싸인 것처럼 보이는 이름")
  */
 public class PostgreIndexManager extends SQLIndexManager<PostgreIndex, PostgreTableBase> implements DBEObjectRenamer<PostgreIndex> {
 
@@ -172,7 +174,7 @@ public class PostgreIndexManager extends SQLIndexManager<PostgreIndex, PostgreTa
                 new SQLDatabasePersistAction(
                         "Rename index",
                         "ALTER INDEX " + DBUtils.getQuotedIdentifier(index.getTable().getContainer()) + "." + //$NON-NLS-1$
-                                DBUtils.getQuotedIdentifier(dataSource, command.getOldName()) +
+                                dataSource.getSQLDialect().getQuotedObjectName(command.getOldName()) +
                                 " RENAME TO " + DBUtils.getQuotedIdentifier(dataSource, command.getNewName())) //$NON-NLS-1$
         );
     }

@@ -47,6 +47,8 @@ import java.util.Map;
  * 변경 이력:
  * - 2026-11-08 소유자를 고르지 않은 새 스키마에 {@code AUTHORIZATION public}을 쓰던 것: 소유자 ID 0이 PUBLIC 의사 역할로 읽혀
  *   CREATE SCHEMA가 "role "public" does not exist"로 실패했다. ID 0이면 AUTHORIZATION을 쓰지 않는다 (docs/chromite/swing-create-objects.md)
+ * - 2026-12-29 Chromite: 이름을 바꿀 때 옛 이름을 서버의 이름으로 쌈. 따옴표로 싸인 것처럼 보이는 이름은 다른 객체를 가리켰다 (작업 869 PR 2,
+ *   docs/chromite/model-fixes.md "따옴표로 싸인 것처럼 보이는 이름")
  */
 public class PostgreSchemaManager extends SQLObjectEditor<PostgreSchema, PostgreDatabase> implements DBEObjectRenamer<PostgreSchema> {
 
@@ -122,7 +124,7 @@ public class PostgreSchemaManager extends SQLObjectEditor<PostgreSchema, Postgre
         actions.add(
             new SQLDatabasePersistAction(
                 "Rename schema",
-                "ALTER SCHEMA " + DBUtils.getQuotedIdentifier(command.getObject().getDataSource(), command.getOldName()) + //$NON-NLS-1$
+                "ALTER SCHEMA " + command.getObject().getDataSource().getSQLDialect().getQuotedObjectName(command.getOldName()) + //$NON-NLS-1$
                     " RENAME TO " + DBUtils.getQuotedIdentifier(command.getObject().getDataSource(), command.getNewName())) //$NON-NLS-1$
         );
     }
