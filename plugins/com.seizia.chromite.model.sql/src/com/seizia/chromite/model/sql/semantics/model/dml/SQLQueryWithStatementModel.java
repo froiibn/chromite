@@ -77,7 +77,7 @@ public class SQLQueryWithStatementModel extends SQLQueryModelContent {
         if (target == null || statement instanceof SQLQueryUpdateModel) {
             this.sourcesScope = null;
         } else {
-            // These statements have no scope for every place of a table: FROM of the query behind INSERT, USING of MERGE.
+            // These statements have no scope for every place of a table, such as USING of MERGE.
             // UPDATE has them, and what is left there is the place of the columns to set.
             this.sourcesScope = new SQLQueryLexicalScope();
             this.sourcesScope.setInterval(Interval.of(target.getInterval().b + 2, Integer.MAX_VALUE));

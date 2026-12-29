@@ -42,6 +42,12 @@ import java.util.Comparator;
 import java.util.EnumSet;
 import java.util.List;
 
+/**
+ * T-SQL procedures: the semantic model and the completion
+ * <p>
+ * 변경 이력:
+ * - 2026-12-30 Chromite: UPDATE의 모델을 UPDATE 키워드 자리에서 찾음. SET의 대상이 하위 노드가 되어 그 자리에는 대상의 노드가 있음 (작업 1347)
+ */
 public class SqlServerProceduralTest extends ProceduralDialectTestBase {
     @NotNull
     @Override
@@ -267,7 +273,7 @@ public class SqlServerProceduralTest extends ProceduralDialectTestBase {
      * </ul></li>
      * <li>UPDATE and variable target:
      * <ul>
-     * <li>The node at {@code SET @value} is an UPDATE model.</li>
+     * <li>The node at the {@code UPDATE} keyword is an UPDATE model.</li>
      * <li>The first SET target is a target-reference expression.</li>
      * <li>That target has a local variable.</li>
      * <li>That target has no script variable.</li>
@@ -295,7 +301,7 @@ public class SqlServerProceduralTest extends ProceduralDialectTestBase {
         Assertions.assertSame(variableNames.getFirst(), variableNames.getLast().getDefinition());
         Assertions.assertInstanceOf(SQLQuerySymbolOrigin.ScriptVariableRef.class, variableNames.getLast().getOrigin());
         SQLQueryUpdateModel update = Assertions.assertInstanceOf(
-            SQLQueryUpdateModel.class, model.findNodeContaining(sql.indexOf("SET @value") + 5));
+            SQLQueryUpdateModel.class, model.findNodeContaining(sql.indexOf("UPDATE tab") + 1));
         SQLQueryValueTargetReferenceExpression variableTarget = Assertions.assertInstanceOf(
             SQLQueryValueTargetReferenceExpression.class, update.getSetClauseList().getFirst().targets.getFirst());
         Assertions.assertNotNull(variableTarget.getLocalVariable());
