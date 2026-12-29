@@ -75,6 +75,7 @@ import java.util.stream.Collectors;
  * - 2026-12-28 Chromite: 디스크 공간 알림({@link DBPConnectionType#isAlertDiskSpace})과 비율도 같은 방식 (작업 816)
  * - 2026-12-28 Chromite: 복사한 드라이버가 원본의 설정을 받음 (작업 954, docs/chromite/driver-copies.md)
  * - 2026-12-29 Chromite: 연결 유형을 저장하지 못하면 화면에 보임 (작업 1221, docs/chromite/settings-files.md)
+ * - 2026-12-29 Chromite: 연결 유형 파일을 읽지 못했으면 저장하지 않음 (작업 1245, docs/chromite/settings-files.md)
  */
 public class DataSourceProviderRegistry implements DBPDataSourceProviderRegistry {
     private static final Log log = Log.getLog(DataSourceProviderRegistry.class);
@@ -102,6 +103,8 @@ public class DataSourceProviderRegistry implements DBPDataSourceProviderRegistry
     private final Map<String, DBPConnectionType> connectionTypes = new LinkedHashMap<>();
     private final Object connectionTypesReloadLock = new Object();
     private final SaveErrorNotice typesSaveError = new SaveErrorNotice();
+    // Saving would write only the types that were read
+    private volatile Throwable typesReadError;
     private final Map<String, ExternalResourceDescriptor> resourceContributions = new LinkedHashMap<>();
 
     private final List<EditorContributionDescriptor> editorContributors = new ArrayList<>();
@@ -719,15 +722,12 @@ public class DataSourceProviderRegistry implements DBPDataSourceProviderRegistry
     private void reloadConnectionTypes() {
         synchronized (connectionTypesReloadLock) {
             Map<String, DBPConnectionType> reloadedConnectionTypes = getSystemConnectionTypes();
-            boolean loaded = loadConnectionTypes(reloadedConnectionTypes);
+            typesReadError = loadConnectionTypes(reloadedConnectionTypes);
             DBPCompanyPolicy.getCurrent().addTypes(reloadedConnectionTypes);
             synchronized (connectionTypes) {
-                if (loaded) {
+                if (typesReadError == null || connectionTypes.isEmpty()) {
                     connectionTypes.clear();
                     connectionTypes.putAll(reloadedConnectionTypes);
-                } else if (connectionTypes.isEmpty()) {
-                    connectionTypes.putAll(getSystemConnectionTypes());
-                    DBPCompanyPolicy.getCurrent().addTypes(connectionTypes);
                 }
             }
         }
@@ -742,7 +742,12 @@ public class DataSourceProviderRegistry implements DBPDataSourceProviderRegistry
         return systemConnectionTypes;
     }
 
-    private boolean loadConnectionTypes(@NotNull Map<String, DBPConnectionType> target) {
+    /**
+     * @param target gets the types up to the damaged place if the file is damaged
+     * @return why the file was not read or not read to its end
+     */
+    @Nullable
+    private Throwable loadConnectionTypes(@NotNull Map<String, DBPConnectionType> target) {
         try {
             String ctConfig = DBWorkbench.getPlatform().getConfigurationController().loadConfigurationFile(RegistryConstants.CONNECTION_TYPES_FILE_NAME);
             if (!CommonUtils.isEmpty(ctConfig)) {
@@ -750,13 +755,13 @@ public class DataSourceProviderRegistry implements DBPDataSourceProviderRegistry
                     new SAXReader(is).parse(new ConnectionTypeParser(target));
                 } catch (XMLException ex) {
                     log.warn("Can't load connection types config from " + RegistryConstants.CONNECTION_TYPES_FILE_NAME, ex);
-                    return false;
+                    return new DBException("Error parsing configuration file '" + RegistryConstants.CONNECTION_TYPES_FILE_NAME + "'", ex);
                 }
             }
-            return true;
+            return null;
         } catch (Exception ex) {
             log.warn("Error parsing connection types", ex);
-            return false;
+            return ex;
         }
     }
 
@@ -817,6 +822,11 @@ public class DataSourceProviderRegistry implements DBPDataSourceProviderRegistry
 
     @Override
     public void saveConnectionTypes() {
+        Throwable readError = typesReadError;
+        if (readError != null) {
+            typesSaveError.failed(RegistryMessages.connection_types_title, RegistryMessages.connection_types_not_saved_unread, readError);
+            return;
+        }
         try {
             List<DBPConnectionType> connectionTypesSnapshot;
             synchronized (connectionTypes) {

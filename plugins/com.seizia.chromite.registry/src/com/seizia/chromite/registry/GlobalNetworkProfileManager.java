@@ -58,6 +58,8 @@ import java.util.stream.Collectors;
  * - 2026-12-19 다시 시작한 뒤 전역 프로필을 비밀 없이 읽어(연결할 때만 읽음), Network Profiles의 OK가 모든 전역 프로필의 저장된
  *   사용자 이름과 SSH·프록시 비밀번호를 지웠다. 읽을 때 비밀도 읽는다(결함 455, docs/chromite/swing-conn-advanced.md "네트워크 프로필")
  * - 2026-12-29 저장하지 못한 것과 비밀을 읽지 못해 저장하지 않은 것을 화면에 보임 (작업 1221, docs/chromite/settings-files.md)
+ * - 2026-12-29 파일을 읽지 못했으면 저장하지 않음. 손상된 파일이 프로필을 쓰는 모든 곳에서 예외를 내던 것도 고침
+ *   (작업 1245, docs/chromite/settings-files.md)
  */
 public final class GlobalNetworkProfileManager extends DBWNetworkProfileManager implements DBWNetworkProfileUsageProvider {
     public static final String CONFIG_FILE_NAME = "network-profiles.json";
@@ -68,6 +70,8 @@ public final class GlobalNetworkProfileManager extends DBWNetworkProfileManager 
     // IDs of the loaded profiles whose secrets could not be read
     private final Set<String> unreadSecrets = ConcurrentHashMap.newKeySet();
     private final SaveErrorNotice saveError = new SaveErrorNotice();
+    // Saving would write a file without the profiles that were not read
+    private volatile Throwable readError;
 
     GlobalNetworkProfileManager(@NotNull DBPPlatform platform) {
         this.platform = platform;
@@ -100,6 +104,7 @@ public final class GlobalNetworkProfileManager extends DBWNetworkProfileManager 
     @NotNull
     @Override
     protected List<DBWNetworkProfile> loadProfiles() {
+        readError = null;
         try {
             String npConfig = DBWorkbench.getPlatform().getConfigurationController().loadConfigurationFile(CONFIG_FILE_NAME);
             if (!CommonUtils.isEmpty(npConfig)) {
@@ -117,8 +122,10 @@ public final class GlobalNetworkProfileManager extends DBWNetworkProfileManager 
                 }
                 return profiles;
             }
-        } catch (DBException e) {
+        } catch (DBException | RuntimeException e) {
             log.error("Error loading global network profiles", e);
+            readError = e instanceof DBException
+                ? e : new DBException("Error parsing configuration file '" + CONFIG_FILE_NAME + "'", e);
         }
         return super.loadProfiles();
     }
@@ -150,6 +157,11 @@ public final class GlobalNetworkProfileManager extends DBWNetworkProfileManager 
 
     @Override
     public void saveSettings() {
+        Throwable error = readError;
+        if (error != null) {
+            saveError.failed(RegistryMessages.network_profiles_title, RegistryMessages.network_profiles_not_saved_unread, error);
+            return;
+        }
         try {
             List<DBWNetworkProfile> profiles = getProfiles();
             DataSourceParser.ContextParameters contextParameters = new DataSourceParser.ContextParameters(
@@ -193,7 +205,8 @@ public final class GlobalNetworkProfileManager extends DBWNetworkProfileManager 
     public void removeProfile(@NotNull DBWNetworkProfile profile) {
         super.removeProfile(profile);
         unreadSecrets.remove(profile.getProfileId());
-        if (usesGlobalSecretController()) {
+        // A profile that was not read can have the same name: its saved login stays
+        if (usesGlobalSecretController() && readError == null) {
             try {
                 DBSSecretController secretController = getSecretController();
                 secretController.setPrivateSecretValue(profile.getSecretKeyId(), null);
