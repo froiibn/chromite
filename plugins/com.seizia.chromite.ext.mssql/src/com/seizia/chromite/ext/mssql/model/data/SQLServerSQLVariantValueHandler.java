@@ -20,7 +20,9 @@ package com.seizia.chromite.ext.mssql.model.data;
 import com.seizia.chromite.ext.mssql.SQLServerConstants;
 import com.seizia.chromite.model.DBPDataSource;
 import com.seizia.chromite.model.DBUtils;
+import com.seizia.chromite.model.DBValueFormatting;
 import com.seizia.chromite.model.data.DBDContent;
+import com.seizia.chromite.model.data.DBDDisplayFormat;
 import com.seizia.chromite.model.data.DBDExactTime;
 import com.seizia.chromite.model.data.DBDValueBinder;
 import com.seizia.chromite.model.exec.DBCException;
@@ -34,6 +36,7 @@ import com.seizia.chromite.model.struct.DBSTypedObject;
 import com.seizia.chromite.utils.ContentUtils;
 import org.jkiss.code.NotNull;
 import org.jkiss.code.Nullable;
+import org.jkiss.utils.CommonUtils;
 
 import java.math.BigDecimal;
 import java.math.BigInteger;
@@ -45,7 +48,14 @@ import java.time.LocalDate;
 import java.time.LocalDateTime;
 import java.time.LocalTime;
 import java.time.OffsetDateTime;
+import java.time.ZoneOffset;
+import java.time.format.DateTimeFormatter;
+import java.time.format.DateTimeFormatterBuilder;
+import java.time.format.DateTimeParseException;
+import java.time.format.ResolverStyle;
+import java.time.temporal.ChronoField;
 import java.time.temporal.Temporal;
+import java.time.temporal.TemporalAccessor;
 import java.util.Date;
 import java.util.UUID;
 
@@ -60,6 +70,8 @@ import java.util.UUID;
  * 변경 이력:
  * - 2026-12-29 값의 형식을 지킴. 쓰이지 않던 처리기라 모든 값이 nvarchar로 저장되었다 (작업 1259, docs/chromite/swing-data-transfer.md
  *   "sql_variant의 값")
+ * - 2026-12-29 값이 든 칸에 친 글을 그 값의 종류로 읽음({@link #getValueOfKind}). 표에서 고친 값이 모두 nvarchar가 되었다. {@code time}의 소수 초를
+ *   보임: 보이는 글을 복사하면 잘렸다 (작업 1254, 같은 문서)
  */
 public class SQLServerSQLVariantValueHandler extends JDBCStringValueHandler implements DBDValueBinder {
 
@@ -67,6 +79,22 @@ public class SQLServerSQLVariantValueHandler extends JDBCStringValueHandler impl
 
     // Of decimal. The driver cuts off a longer fraction without an error
     private static final int MAX_DIGITS = 38;
+    private static final int MAX_YEAR = 9999;
+    private static final int MAX_OFFSET_HOURS = 14;
+
+    private static final DateTimeFormatter TIME_FORMAT = new DateTimeFormatterBuilder()
+        .appendPattern("HH:mm:ss")
+        .appendFraction(ChronoField.NANO_OF_SECOND, 0, SQLServerConstants.TIME_DIGITS, true)
+        .toFormatter()
+        .withResolverStyle(ResolverStyle.STRICT);
+    // The texts of the driver's values: a date, and one with a time and an offset
+    private static final DateTimeFormatter DATE_FORMAT = new DateTimeFormatterBuilder()
+        .appendValue(ChronoField.YEAR, 4)
+        .appendPattern("-MM-dd[ ")
+        .append(TIME_FORMAT)
+        .appendPattern("[ xxx]]")
+        .toFormatter()
+        .withResolverStyle(ResolverStyle.STRICT);
 
     @Nullable
     @Override
@@ -98,6 +126,117 @@ public class SQLServerSQLVariantValueHandler extends JDBCStringValueHandler impl
         }
         Object value = toTypedValue(object);
         return value != null ? value : super.getValueFromObject(session, type, object, copy, validateValue);
+    }
+
+    /**
+     * With all digits of a time, and a value set in the grid as the driver's value that is read after it is saved.
+     */
+    @NotNull
+    @Override
+    public String getValueDisplayString(@NotNull DBSTypedObject column, @Nullable Object value, @NotNull DBDDisplayFormat format) {
+        if (value instanceof LocalDateTime || value instanceof OffsetDateTime) {
+            return DATE_FORMAT.format((Temporal) value);
+        }
+        String text = super.getValueDisplayString(column, value, format);
+        return value instanceof Time time ? DBValueFormatting.addFraction(text, time) : text;
+    }
+
+    /**
+     * Reads a text that was typed or pasted over a value as a value of the same kind: a number, a date, a time or a truth value.
+     * The server would store the text as nvarchar, which is not equal to such a value. The column's texts do not follow the user's
+     * formats, so only the form that the grid shows is read; any other text may mean something else.
+     * <p>
+     * The kind stays, the type follows the text: with the old type the server could refuse or round the value.
+     *
+     * @param value the value that the cell had
+     * @return the text if it is not a value of that kind
+     */
+    @NotNull
+    public Object getValueOfKind(@NotNull DBSTypedObject column, @NotNull Object value, @NotNull String text) {
+        if (text.equals(getValueDisplayString(column, value, DBDDisplayFormat.EDIT))) {
+            return value;
+        }
+        Object read = switch (value) {
+            case Number number -> readNumber(number, text);
+            case Boolean bool -> text.equals(Boolean.toString(!bool)) ? !bool : null;
+            case Time time -> readTime(text);
+            case Date date -> readDate(text);
+            case Temporal date -> readDate(text);
+            default -> SQLServerDateTimeOffsetHandler.toOffsetDateTime(value) == null ? null : readDate(text);
+        };
+        return CommonUtils.notNull(read, text);
+    }
+
+    /**
+     * An integer in a cell of an integer is of the cell's type or the next one that holds it, any other number a decimal with the
+     * digits of the text. Only a cell of a floating point number gets one, if it holds the number of the text.
+     */
+    @Nullable
+    private static Number readNumber(@NotNull Number value, @NotNull String text) {
+        if (text.length() > MAX_DIGITS + 3) {
+            // More than the digits, a sign, a zero and a point: too many digits
+            return null;
+        }
+        try {
+            BigDecimal number = new BigDecimal(text);
+            // 007, +5, 1e3 are other texts
+            BigDecimal decimal = number.scale() >= 0 && number.scale() <= MAX_DIGITS && number.precision() <= MAX_DIGITS
+                && (text.equals(number.toString()) || text.equals(number.toPlainString())) ? number : null;
+            if (value instanceof Float && isTextOf(Float.valueOf(text), text, decimal)) {
+                return Float.valueOf(text);
+            }
+            if ((value instanceof Float || value instanceof Double) && isTextOf(Double.valueOf(text), text, decimal)) {
+                return Double.valueOf(text);
+            }
+            if (decimal == null || decimal.scale() > 0 || decimal.toBigInteger().bitLength() >= Long.SIZE) {
+                return decimal;
+            }
+            long integer = decimal.longValue();
+            return switch (value) {
+                case Short number16 when integer == (short) integer -> (short) integer;
+                case Short number16 when integer == (int) integer -> (int) integer;
+                case Integer number32 when integer == (int) integer -> (int) integer;
+                case Short number16 -> integer;
+                case Integer number32 -> integer;
+                case Long number64 -> integer;
+                default -> decimal;
+            };
+        } catch (NumberFormatException e) {
+            return null;
+        }
+    }
+
+    /**
+     * Whether a floating point number is the one of the text, not the nearest to it.
+     */
+    private static boolean isTextOf(@NotNull Number number, @NotNull String text, @Nullable BigDecimal decimal) {
+        return text.equals(number.toString()) || decimal != null && new BigDecimal(number.toString()).compareTo(decimal) == 0;
+    }
+
+    @Nullable
+    private static Time readTime(@NotNull String text) {
+        try {
+            return new DBDExactTime(LocalTime.parse(text, TIME_FORMAT));
+        } catch (DateTimeParseException e) {
+            return null;
+        }
+    }
+
+    /**
+     * A date, one with a time or one with an offset too, as the text has them.
+     */
+    @Nullable
+    private static Temporal readDate(@NotNull String text) {
+        try {
+            TemporalAccessor date = DATE_FORMAT.parseBest(text, OffsetDateTime::from, LocalDateTime::from, LocalDate::from);
+            // The server keeps the instant, whose year has to be one of its years too
+            int year = date instanceof OffsetDateTime dateTime ? dateTime.withOffsetSameInstant(ZoneOffset.UTC).getYear() : date.get(ChronoField.YEAR);
+            boolean known = year > 0 && year <= MAX_YEAR && date.get(ChronoField.YEAR) > 0
+                && !(date instanceof OffsetDateTime dateTime && Math.abs(dateTime.getOffset().getTotalSeconds()) > MAX_OFFSET_HOURS * 3600);
+            return known ? (Temporal) date : null;
+        } catch (DateTimeParseException e) {
+            return null;
+        }
     }
 
     /**
