@@ -126,6 +126,7 @@ import java.util.concurrent.TimeUnit;
  * - 2026-12-29 {@link UnansweredLogin}: 묻지 못하는 실행이 저장되지 않은 비밀번호 없이 로그인하다 서버가 거절하면, 같은 설정으로는 다시 로그인하지 않음.
  *   예약할 때마다 거절된 로그인이 쌓였다. 처음부터 막지 않는 것은 비밀번호 없이 들어가는 서버가 있기 때문이다 (작업 1252,
  *   docs/chromite/task-scheduling.md "저장되지 않은 비밀번호")
+ * - 2026-12-29 파일이 밖에서 바뀌어 저장하지 않은 오류는 레지스트리가 물으므로 보이지 않음 (작업 1218, docs/chromite/connection-files.md "밖에서 바뀐 파일")
  */
 public class DataSourceDescriptor
     implements
@@ -1018,9 +1019,11 @@ public class DataSourceDescriptor
 
         Throwable lastError = registry.getLastError();
         if (lastError != null) {
-            DBWorkbench.getPlatformUI().showError(RegistryMessages.connections_title,
-                lastError instanceof DataSourceRegistry.ConnectionsNotSavedException ? null : RegistryMessages.connections_not_saved,
-                lastError);
+            if (!DataSourceRegistry.isAsked(lastError)) {
+                DBWorkbench.getPlatformUI().showError(RegistryMessages.connections_title,
+                    lastError instanceof DataSourceRegistry.ConnectionsNotSavedException ? null : RegistryMessages.connections_not_saved,
+                    lastError);
+            }
             return false;
         }
 

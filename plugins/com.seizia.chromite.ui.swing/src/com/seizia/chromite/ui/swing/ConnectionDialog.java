@@ -42,6 +42,7 @@ import com.seizia.chromite.model.navigator.DBNEvent;
 import com.seizia.chromite.model.runtime.AbstractJob;
 import com.seizia.chromite.model.runtime.DBRProgressMonitor;
 import com.seizia.chromite.registry.DataSourceDescriptor;
+import com.seizia.chromite.registry.DataSourceRegistry;
 import com.seizia.chromite.registry.driver.DriverDescriptor;
 import com.seizia.chromite.runtime.DBInterruptedException;
 import com.seizia.chromite.runtime.DBWorkbench;
@@ -146,6 +147,7 @@ import java.util.StringTokenizer;
  * - 2026-12-26 새 연결의 읽기 전용 칸은 고른 연결 유형을 따름({@link ConnectionSettingsPanel#followTypeReadOnly}) (작업 722,
  *   docs/chromite/production-protection.md "새 연결을 읽기 전용으로")
  * - 2026-12-26 회사가 주는 연결은 드라이버를 바꾸지 않음 (작업 740, docs/chromite/company-policy.md "회사가 주는 연결")
+ * - 2026-12-29 파일이 밖에서 바뀌어 저장하지 않은 오류는 레지스트리가 물으므로 보이지 않음 (작업 1218, docs/chromite/connection-files.md "밖에서 바뀐 파일")
  */
 final class ConnectionDialog extends JDialog {
 
@@ -505,7 +507,7 @@ final class ConnectionDialog extends JDialog {
         }
         // The registry keeps a save failure (the secure storage could not keep the password) as its last error
         Throwable saveError = registry.getLastError();
-        if (saveError != null) {
+        if (saveError != null && !DataSourceRegistry.isAsked(saveError)) {
             DBWorkbench.getPlatformUI().showError(ConnectionMessages.dialog_save_failed_title, ConnectionMessages.dialog_save_failed, saveError);
         }
         return dataSource;
@@ -619,7 +621,7 @@ final class ConnectionDialog extends JDialog {
             }
             // The registry keeps a save failure (the secure storage could not keep the password) as its last error
             Throwable saveError = registry.getLastError();
-            if (saveError != null) {
+            if (saveError != null && !DataSourceRegistry.isAsked(saveError)) {
                 DBWorkbench.getPlatformUI().showError(ConnectionMessages.dialog_save_failed_title, ConnectionMessages.dialog_save_failed, saveError);
             }
             registered = true;

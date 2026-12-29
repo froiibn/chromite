@@ -39,4 +39,12 @@ public interface DBServiceConnections {
         return null;
     }
 
+    /**
+     * Whether the user waits for what the current thread does. False in a run without the user (a schedule) and in a call of the
+     * Agent: they must not make the user answer questions.
+     */
+    default boolean isUserAction() {
+        return true;
+    }
+
 }

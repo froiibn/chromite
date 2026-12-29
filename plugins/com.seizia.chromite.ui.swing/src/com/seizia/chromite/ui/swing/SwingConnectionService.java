@@ -26,6 +26,7 @@ import org.eclipse.osgi.util.NLS;
 import org.jkiss.code.NotNull;
 import org.jkiss.code.Nullable;
 import com.seizia.chromite.model.DBPDataSourceContainer;
+import com.seizia.chromite.model.ai.agent.AIToolExecutor;
 import com.seizia.chromite.model.runtime.DBRProgressListener;
 import com.seizia.chromite.model.runtime.DBRProgressMonitor;
 import com.seizia.chromite.runtime.DBServiceConnections;
@@ -60,6 +61,7 @@ import java.util.WeakHashMap;
  *   (앱 변경 404, docs/chromite/swing-frontend.md "저장하지 않은 비밀번호로 연결")
  * - 2026-12-26 연결 중인 Job을 직접 기다리던 것을 {@code connect}에 맡김: 예약된 Job만 기다려, 다른 호출자의 스레드에서 도는 연결이면 바로
  *   포기했다. 함께 받은 실패는 한 번만 보임(결함 726, docs/chromite/connection-lifecycle.md "함께 온 연결 요청")
+ * - 2026-12-29 {@link #isUserAction}: 예약 실행과 Agent의 호출이 연결을 저장하지 못했을 때 사용자에게 묻지 않게 함 (작업 1218)
  */
 public class SwingConnectionService implements DBServiceConnections {
 
@@ -94,6 +96,11 @@ public class SwingConnectionService implements DBServiceConnections {
             });
             connectJob.schedule();
         }
+    }
+
+    @Override
+    public boolean isUserAction() {
+        return UnattendedRuns.current() == null && !AIToolExecutor.isRunning();
     }
 
     /**

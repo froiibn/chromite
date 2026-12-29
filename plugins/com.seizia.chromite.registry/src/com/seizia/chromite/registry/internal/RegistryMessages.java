@@ -115,6 +115,11 @@ public class RegistryMessages extends NLS {
     public static String connections_not_saved;
     public static String connections_not_saved_unread;
     public static String connections_not_saved_changed;
+    public static String connections_changed;
+    public static String connections_changed_reload;
+    public static String connections_changed_later;
+    public static String connections_changed_open;
+    public static String connections_changed_unread;
     public static String connections_not_saved_missing;
     public static String connections_missing;
     public static String connections_missing_one;

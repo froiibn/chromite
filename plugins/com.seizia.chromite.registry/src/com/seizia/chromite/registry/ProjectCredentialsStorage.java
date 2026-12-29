@@ -35,6 +35,8 @@ import java.nio.charset.StandardCharsets;
 import java.nio.file.Files;
 import java.nio.file.Path;
 import java.time.OffsetDateTime;
+import java.util.Arrays;
+import java.util.HashSet;
 import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
@@ -64,6 +66,8 @@ import java.util.stream.Stream;
  * - 2026-12-29 읽지 못한 저장소를 지우지 말고 옮기라고 안내함 (작업 1207)
  * - 2026-12-29 저장된 로그인을 읽지 못했다고 시작할 때 한 번 알림({@link #showUnreadStorage}): 서버의 "비밀번호가 틀림" 오류만 보였다
  *   (작업 1235, docs/chromite/credential-storage.md)
+ * - 2026-12-29 읽지 않은 예전 파일은 저장이 지우지 않음: 실행 중에 백업에서 되돌려 놓은 파일을 다음 저장이 읽지 않고 지웠다
+ *   ({@link #isFileChanged}, 작업 1218, docs/chromite/connection-files.md "밖에서 바뀐 파일")
  */
 public final class ProjectCredentialsStorage {
 
@@ -80,6 +84,9 @@ public final class ProjectCredentialsStorage {
     // Credential files whose stored value could not be read in this session (folder + file name)
     private static final Set<String> unreadable = ConcurrentHashMap.newKeySet();
     private static volatile boolean storageUnread;
+    // The old files that stayed after load() (folder + file name) with their content, and those of them it could not read
+    private static final Map<String, byte[]> keptFiles = new ConcurrentHashMap<>();
+    private static final Set<String> unreadFiles = ConcurrentHashMap.newKeySet();
 
     private ProjectCredentialsStorage() {
     }
@@ -98,6 +105,7 @@ public final class ProjectCredentialsStorage {
         @NotNull String fileName
     ) throws DBException {
         Path legacyFile = metadataFolder.resolve(fileName);
+        rememberFile(metadataFolder, fileName);
         Map<String, Map<String, Map<String, String>>> stored;
         try {
             stored = parse(ChromiteSecureStorage.get(getPath(metadataFolder, fileName)));
@@ -124,6 +132,7 @@ public final class ProjectCredentialsStorage {
         Map<String, Map<String, Map<String, String>>> legacy = readLegacyFile(legacyFile);
         if (legacy == null) {
             // Damaged file: keep it, the stored values are used
+            unreadFiles.add(getId(metadataFolder, fileName));
             return stored;
         }
         Map<String, Map<String, Map<String, String>>> merged = merge(stored, legacy);
@@ -136,6 +145,59 @@ public final class ProjectCredentialsStorage {
             log.error("Saved passwords of " + metadataFolder + " were not moved to the secure storage; the old file is kept", e);
         }
         return merged;
+    }
+
+    private static void rememberFile(@NotNull Path metadataFolder, @NotNull String fileName) {
+        String id = getId(metadataFolder, fileName);
+        unreadFiles.remove(id);
+        keptFiles.remove(id);
+        Path file = metadataFolder.resolve(fileName);
+        if (Files.exists(file)) {
+            try {
+                keptFiles.put(id, Files.readAllBytes(file));
+            } catch (IOException e) {
+                log.debug("Can't read " + file, e); //$NON-NLS-1$
+            }
+        }
+    }
+
+    /**
+     * Whether an old credentials file is there that {@link #load} has not seen, for example copied back from a backup.
+     */
+    static synchronized boolean isFileChanged(@NotNull Path metadataFolder, @NotNull String fileName) throws DBException {
+        Path file = metadataFolder.resolve(fileName);
+        if (Files.notExists(file)) {
+            return false;
+        }
+        try {
+            return !Arrays.equals(Files.readAllBytes(file), keptFiles.get(getId(metadataFolder, fileName)));
+        } catch (IOException e) {
+            throw new DBException("Can't read " + fileName, e);
+        }
+    }
+
+    /**
+     * The data source and profile IDs that {@link #load} would take a login for from a file it has not seen.
+     *
+     * @throws DBException if that file can't be read
+     */
+    @NotNull
+    static synchronized Set<String> findNewLogins(@NotNull Path metadataFolder, @NotNull String fileName) throws DBException {
+        if (!isFileChanged(metadataFolder, fileName)) {
+            return Set.of();
+        }
+        Map<String, Map<String, Map<String, String>>> legacy = readLegacyFile(metadataFolder.resolve(fileName));
+        if (legacy == null) {
+            throw new DBException("Can't read " + fileName);
+        }
+        Map<String, Map<String, Map<String, String>>> stored = parse(ChromiteSecureStorage.get(getPath(metadataFolder, fileName)));
+        Set<String> ids = new HashSet<>();
+        merge(stored, legacy).forEach((id, login) -> {
+            if (stored == null || !login.equals(stored.get(id))) {
+                ids.add(id);
+            }
+        });
+        return ids;
     }
 
     /**
@@ -152,7 +214,7 @@ public final class ProjectCredentialsStorage {
 
     /**
      * Saves the credentials of one configuration storage (no credentials remove the stored value) and deletes an old
-     * credentials file, whose content {@link #load} merged into the saved credentials.
+     * credentials file, whose content {@link #load} merged into the saved credentials. A file it did not read stays.
      *
      * @throws DBException if the secure storage is not available, failed, or could not be read in this session
      */
@@ -176,7 +238,9 @@ public final class ProjectCredentialsStorage {
             throw new DBSecurityException("Saved passwords were not saved: " + e.getMessage()
                 + " Passwords are never saved in a file instead.", e);
         }
-        deleteLegacyFiles(metadataFolder, fileName);
+        if (!unreadFiles.contains(getId(metadataFolder, fileName)) && !isFileChanged(metadataFolder, fileName)) {
+            deleteLegacyFiles(metadataFolder, fileName);
+        }
     }
 
     /**
@@ -292,6 +356,7 @@ public final class ProjectCredentialsStorage {
     }
 
     private static void deleteLegacyFiles(@NotNull Path metadataFolder, @NotNull String fileName) {
+        keptFiles.remove(getId(metadataFolder, fileName));
         for (Path file : List.of(
             metadataFolder.resolve(fileName),
             metadataFolder.resolve(BACKUP_PREFIX + fileName + BACKUP_SUFFIX)

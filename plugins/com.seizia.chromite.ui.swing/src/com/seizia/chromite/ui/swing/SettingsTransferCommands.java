@@ -29,6 +29,7 @@ import com.seizia.chromite.model.app.DBPProject;
 import com.seizia.chromite.model.qm.QMConstants;
 import com.seizia.chromite.model.runtime.VoidProgressMonitor;
 import com.seizia.chromite.registry.ConnectionTransfer;
+import com.seizia.chromite.registry.DataSourceRegistry;
 import com.seizia.chromite.registry.RegistryConstants;
 import com.seizia.chromite.registry.SettingsBackup;
 import com.seizia.chromite.registry.SettingsTransfer;
@@ -92,6 +93,8 @@ import java.util.List;
  * - 2026-12-26 회사 정책이 끈 도구 창을 되돌릴지({@code .comesBack})도 이 PC의 상태 키 (작업 739, docs/chromite/company-policy.md)
  * - 2026-12-29 읽을 수 없어 내보내지 못한 연결을 결과에 적고, 거부되는 연결 가져오기는 백업 전에 살핌 (작업 1203, docs/chromite/connection-files.md)
  * - 2026-12-29 내보내지 못한 네트워크 프로필을 결과에 적음 (작업 1266, docs/chromite/connection-transfer.md "네트워크 프로필")
+ * - 2026-12-29 파일이 밖에서 바뀌어 저장하지 않은 오류는 레지스트리가 물으므로 보이지 않음
+ *   (작업 1218, docs/chromite/connection-files.md "밖에서 바뀐 파일")
  */
 final class SettingsTransferCommands {
 
@@ -793,7 +796,9 @@ final class SettingsTransferCommands {
             // Before the backup: an undo must not put back connections that this import did not replace
             ConnectionTransfer.checkImport(registry, importFile, actions);
         } catch (DBException e) {
-            DBWorkbench.getPlatformUI().showError(ConnectionTransferMessages.transfer_import_title, ConnectionTransferMessages.transfer_import_failed, e);
+            if (!DataSourceRegistry.isAsked(e)) {
+                DBWorkbench.getPlatformUI().showError(ConnectionTransferMessages.transfer_import_title, ConnectionTransferMessages.transfer_import_failed, e);
+            }
             return;
         }
         List<DBPDataSourceContainer> replaced = new ArrayList<>();
@@ -817,7 +822,9 @@ final class SettingsTransferCommands {
         try {
             result = ConnectionTransfer.importConnections(new VoidProgressMonitor(), registry, importFile, actions);
         } catch (DBException e) {
-            DBWorkbench.getPlatformUI().showError(ConnectionTransferMessages.transfer_import_title, ConnectionTransferMessages.transfer_import_failed, e);
+            if (!DataSourceRegistry.isAsked(e)) {
+                DBWorkbench.getPlatformUI().showError(ConnectionTransferMessages.transfer_import_title, ConnectionTransferMessages.transfer_import_failed, e);
+            }
             return;
         } finally {
             // New folders appear in the navigator and Registered Servers
@@ -871,7 +878,9 @@ final class SettingsTransferCommands {
                 monitor -> backup.readReplacedConnections());
             result = backup.undo(new VoidProgressMonitor(), getConfigFiles(), connections);
         } catch (DBException e) {
-            DBWorkbench.getPlatformUI().showError(SettingsTransferMessages.settings_undo_title, SettingsTransferMessages.settings_undo_failed, e);
+            if (!DataSourceRegistry.isAsked(e)) {
+                DBWorkbench.getPlatformUI().showError(SettingsTransferMessages.settings_undo_title, SettingsTransferMessages.settings_undo_failed, e);
+            }
             return;
         } finally {
             DBPProject project = DBWorkbench.getPlatform().getWorkspace().getActiveProject();

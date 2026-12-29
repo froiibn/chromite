@@ -102,6 +102,7 @@ import java.util.Map;
  * - 2026-12-29 들어갈 그룹은 미리 보기의 처음 값이 되고 거기서 바꿈. 다른 도구에서 가져오기도 가져온 연결의 ID를 돌려줌 (작업 1162)
  * - 2026-12-29 읽을 수 없어 내보내지 못한 연결을 결과에 적음 (작업 1203, docs/chromite/connection-files.md)
  * - 2026-12-29 새 이름으로 더하거나 없는 네트워크 프로필을 결과에 적음 (작업 1266, docs/chromite/connection-transfer.md "네트워크 프로필")
+ * - 2026-12-29 파일이 밖에서 바뀌어 저장하지 않은 오류는 레지스트리가 물으므로 보이지 않음 (작업 1218, docs/chromite/connection-files.md "밖에서 바뀐 파일")
  */
 final class ConnectionTransferCommands {
 
@@ -266,7 +267,9 @@ final class ConnectionTransferCommands {
         try {
             result = ConnectionTransfer.importConnections(new VoidProgressMonitor(), registry, importFile, actions);
         } catch (DBException e) {
-            DBWorkbench.getPlatformUI().showError(ConnectionTransferMessages.transfer_import_title, ConnectionTransferMessages.transfer_import_failed, e);
+            if (!DataSourceRegistry.isAsked(e)) {
+                DBWorkbench.getPlatformUI().showError(ConnectionTransferMessages.transfer_import_title, ConnectionTransferMessages.transfer_import_failed, e);
+            }
             return List.of();
         } finally {
             importFile.clearAccounts();
@@ -301,7 +304,7 @@ final class ConnectionTransferCommands {
                 ? JOptionPane.INFORMATION_MESSAGE : JOptionPane.WARNING_MESSAGE);
         // Saving the imported connections keeps a failure (the secure storage could not keep the passwords) as the last error
         Throwable saveError = registry.getLastError();
-        if (saveError != null) {
+        if (saveError != null && !DataSourceRegistry.isAsked(saveError)) {
             DBWorkbench.getPlatformUI().showError(ConnectionTransferMessages.transfer_import_title,
                 ConnectionTransferMessages.transfer_import_save_failed, saveError);
         }
