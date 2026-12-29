@@ -277,6 +277,8 @@ import java.util.stream.Stream;
  *   docs/chromite/schema-compare.md "서버가 바꿔 저장하는 형식 이름")
  * - 2026-12-29 소수 형식의 식별 열과 그것을 참조하는 열은 MySQL과 MariaDB에서 BIGINT가 됨({@link #mapType}). 서버가 소수 형식의 AUTO_INCREMENT를
  *   거절했다 (작업 1210, docs/chromite/schema-compare.md "소수 형식의 식별 열")
+ * - 2026-12-29 PostgreSQL 대상과, 자릿수 없는 소수 형식의 SQL Server·MySQL 대상에서도 BIGINT가 됨({@link #isIdentityRefused}). 자동 증가가 빠지거나
+ *   테이블이 만들어지지 않았다 (작업 1058, 같은 문서의 같은 곳)
  * - 2026-12-29 SQL Server 열의 SPARSE, COLUMN_SET, MASKED, ROWGUIDCOL({@link #readAttributes})과 XML 스키마 컬렉션({@link #getXmlType})을 비교함:
  *   달라도 같다고 나왔다 (작업 1076, docs/chromite/schema-compare.md "SQL Server 열의 성질")
  * - 2026-12-29 정의가 다른 뷰의 설명을 읽지 못하면 뷰를 보류함({@link #checkLazyDescriptions}): Oracle 뷰의 정의에는 설명이 들어 있어, 읽지 못한 설명
@@ -297,7 +299,9 @@ public final class SchemaComparer {
      */
     private static final int MAX_FOLDER_DEPTH = 3;
     // As normalizeType gives it
-    private static final Pattern WHOLE_DECIMAL = Pattern.compile("numeric\\(\\d+(?:,0)?\\)"); //$NON-NLS-1$
+    private static final Pattern WHOLE_DECIMAL = Pattern.compile("numeric\\((\\d+)(?:,0)?\\)"); //$NON-NLS-1$
+    // Every number of so many digits is a BIGINT
+    private static final int BIGINT_DIGITS = 18;
     private static final String TYPE_BIGINT = "BIGINT"; //$NON-NLS-1$
     private static final Pattern WHITESPACE = Pattern.compile("\\s+"); //$NON-NLS-1$
     /**
@@ -1902,9 +1906,9 @@ public final class SchemaComparer {
     }
 
     /**
-     * The type a column gets in another database type: the one the data transfer maps it to, but BIGINT for a decimal of MySQL or
-     * MariaDB that gets AUTO_INCREMENT, which they take on integers only (1063), and for the columns whose foreign keys lead to
-     * it, as both sides of a key must have one type.
+     * The type a column gets in another database type: the one the data transfer maps it to, but BIGINT for an identity
+     * whose mapped type the target refuses one on ({@link #isIdentityRefused}), and for the columns whose foreign keys lead
+     * to it, as both sides of a key must have one type.
      */
     @NotNull
     static String mapType(
@@ -1913,9 +1917,34 @@ public final class SchemaComparer {
         @NotNull DBSEntityAttribute sourceColumn
     ) throws DBException {
         String type = DBStructUtils.mapTargetDataType(target, sourceColumn, true);
-        boolean decimal = SchemaScriptGenerator.DIALECT_MYSQL.equals(target.getDataSource().getSQLDialect().getDialectId())
-            && (WHOLE_DECIMAL.matcher(normalizeType(type)).matches() || DBStructUtils.isDecimalWithoutPrecision(sourceColumn));
-        return decimal && holdsAutoIncrement(monitor, sourceColumn, new HashSet<>()) ? TYPE_BIGINT : type;
+        // MySQL takes AUTO_INCREMENT only on a column that a key starts with; without one the column keeps its type
+        boolean needsKey = SchemaScriptGenerator.DIALECT_MYSQL.equals(target.getDataSource().getSQLDialect().getDialectId());
+        return isIdentityRefused(target, sourceColumn, type) && holdsAutoIncrement(monitor, sourceColumn, needsKey, new HashSet<>())
+            ? TYPE_BIGINT
+            : type;
+    }
+
+    /**
+     * Whether an identity of the source that {@link #mapType} makes a BIGINT can hold values that a BIGINT can't.
+     */
+    static boolean isNarrowedIdentity(@NotNull DBSObjectContainer target, @NotNull DBSEntityAttribute sourceColumn) throws DBException {
+        String type = DBStructUtils.mapTargetDataType(target, sourceColumn, true);
+        if (!isIdentityRefused(target, sourceColumn, type)) {
+            return false;
+        }
+        Matcher digits = WHOLE_DECIMAL.matcher(normalizeType(type));
+        return DBStructUtils.isDecimalWithoutPrecision(sourceColumn) || digits.matches() && Integer.parseInt(digits.group(1)) > BIGINT_DIGITS;
+    }
+
+    /**
+     * Whether the target refuses an identity on the type a column is mapped to. MySQL (1063) and PostgreSQL take integers only, SQL
+     * Server decimals without decimals too (2749). A source type without precision is mapped to one with decimals.
+     */
+    private static boolean isIdentityRefused(@NotNull DBSObjectContainer target, @NotNull DBSEntityAttribute sourceColumn, @NotNull String type) {
+        String dialect = target.getDataSource().getSQLDialect().getDialectId();
+        boolean integersOnly = SchemaScriptGenerator.DIALECT_MYSQL.equals(dialect) || SchemaScriptGenerator.DIALECT_POSTGRESQL.equals(dialect);
+        return (integersOnly || SchemaScriptGenerator.DIALECT_SQLSERVER.equals(dialect)) && DBStructUtils.isDecimalWithoutPrecision(sourceColumn)
+            || integersOnly && WHOLE_DECIMAL.matcher(normalizeType(type)).matches();
     }
 
     /**
@@ -1924,13 +1953,14 @@ public final class SchemaComparer {
     private static boolean holdsAutoIncrement(
         @NotNull DBRProgressMonitor monitor,
         @NotNull DBSEntityAttribute column,
+        boolean needsKey,
         @NotNull Set<DBSEntityAttribute> visited
     ) throws DBException {
         if (!visited.add(column)) {
             return false;
         }
         DBSEntity table = column.getParentObject();
-        if (isIdentity(monitor, column) && startsKey(monitor, table, column.getName())) {
+        if (isIdentity(monitor, column) && (!needsKey || startsKey(monitor, table, column.getName()))) {
             return true;
         }
         for (DBSEntityAssociation key : getForeignKeys(monitor, table)) {
@@ -1942,7 +1972,7 @@ public final class SchemaComparer {
             }
             try {
                 DBSEntityAttribute referenced = DBUtils.findObject(getColumns(monitor, referencedTable), referencedNames.get(position));
-                if (referenced != null && holdsAutoIncrement(monitor, referenced, visited)) {
+                if (referenced != null && holdsAutoIncrement(monitor, referenced, needsKey, visited)) {
                     return true;
                 }
             } catch (DBException e) {

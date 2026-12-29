@@ -330,6 +330,8 @@ import java.util.regex.Pattern;
  *   (작업 1064, docs/chromite/mssql-schema-ddl.md "인덱스와 키의 옵션")
  * - 2026-12-29 Chromite: 서버의 이름은 따옴표로 싸인 것처럼 보여도 다시 쌈. 다른 객체를 가리켰다 (작업 869 PR 2,
  *   docs/chromite/model-fixes.md "따옴표로 싸인 것처럼 보이는 이름")
+ * - 2026-12-29 BIGINT가 된 식별 열의 원본 형식이 더 큰 값을 담을 수 있으면 주석을 씀 (작업 1058, docs/chromite/schema-compare.md
+ *   "소수 형식의 식별 열")
  */
 public final class SchemaScriptGenerator {
 
@@ -361,11 +363,12 @@ public final class SchemaScriptGenerator {
         "(?:(?:tiny|medium|long)?(?:text|blob)|json)\\b.*", Pattern.CASE_INSENSITIVE); //$NON-NLS-1$
     private static final String CLAUSE_PRIMARY_KEY = "PRIMARY KEY"; //$NON-NLS-1$
     private static final String CLAUSE_UNIQUE = "UNIQUE"; //$NON-NLS-1$
+    static final String DIALECT_POSTGRESQL = "postgresql"; //$NON-NLS-1$
     /**
      * The dialect whose ALTER SEQUENCE changes a sequence's type in place and keeps its current value (PostgreSQL 10+
      * {@code AS <type>}, an extension of the SQL standard). Its manager doesn't write it (the type isn't updatable there).
      */
-    private static final String DIALECT_ALTER_SEQUENCE_TYPE = "postgresql"; //$NON-NLS-1$
+    private static final String DIALECT_ALTER_SEQUENCE_TYPE = DIALECT_POSTGRESQL;
     /**
      * SQLite takes a foreign key to a table that is not there yet (it looks the table up when rows change), so tables that
      * reference each other can be made with their foreign keys. It never adds a NOT NULL column without a default, not even
@@ -2316,6 +2319,10 @@ public final class SchemaScriptGenerator {
             pending.add(new PendingGeneration(column, property.getId(), value));
         } else {
             properties.setPropertyValue(monitor, column, property, value);
+        }
+        if (!result.isSameDialect() && SchemaComparer.isNarrowedIdentity(result.getTarget(), sourceColumn)) {
+            notes.add(comment(NLS.bind(SchemaCompareMessages.script_identity_narrowed, table.getName() + "." + sourceColumn.getName(), //$NON-NLS-1$
+                sourceColumn.getFullTypeName())));
         }
         if (result.isSameDialect()) {
             // The first value and the step (SQL Server IDENTITY(seed, increment)): the driver's own properties
