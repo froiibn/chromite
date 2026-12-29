@@ -63,7 +63,7 @@
 ### 거절된 문장의 오류 (2026-12-29, 작업 1316)
 
 Oracle 드라이버는 서버가 거절한 문장을 오류의 원인(`OracleDatabaseException`)에 넣는다. 로그는 원인까지 쓰므로, 26.5.1까지는 거절된 문장의 비밀번호가
-`chromite-debug.log`에 남았다. 화면의 오류에는 보이지 않는다.
+`chromite-debug.log`에 남았다. 화면의 오류에는 보이지 않는다. 비밀번호가 없는 문장도 로그에는 쓰지 않는다([support-tools.md](support-tools.md) "오류에 실린 문장").
 
 기록하지 않는 문장이 실패하면 `DBExecUtils.withoutStatement`가 드라이버의 메시지, SQLState, 오류 번호, 스택만 담은 오류로 바꾼다. 데이터베이스를 가리지
 않는다. 쓰는 곳:

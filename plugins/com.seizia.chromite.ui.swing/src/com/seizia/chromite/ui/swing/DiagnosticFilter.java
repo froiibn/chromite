@@ -51,6 +51,8 @@ import java.util.regex.Pattern;
  *
  * 변경 이력:
  * - 2026-12-15 최초 작성 (앱 변경 388, docs/chromite/support-tools.md)
+ * - 2026-12-29 {@link #SQL}: Oracle 드라이버의 오류에 실린 문장은 첫 낱말을 가리지 않고 지움. 26.5.1까지의 로그에 남아 있다
+ *   (작업 1317, docs/chromite/support-tools.md "오류에 실린 문장")
  */
 final class DiagnosticFilter {
 
@@ -74,7 +76,8 @@ final class DiagnosticFilter {
             + "user(?:[_-]?name)?|uid|login|host(?:name)?|server|address|database|db|catalog|schema|instance|url)\\b[\"']?\\s*[=:]\\s*)"
             + "[^\\s,;&)}]+"); //$NON-NLS-1$
     private static final Pattern SQL = Pattern.compile(
-        "(?i)\\b(?:select\\b|insert\\s+into\\b|update\\s+\\S+\\s+set\\b|delete\\s+from\\b|merge\\s+into\\b|truncate\\s+table\\b|upsert\\b|"
+        // First what Oracle's driver writes in front of the statement in its error, which may start with any word
+        "(?i)\\b(?:sql\\s+=|select\\b|insert\\s+into\\b|update\\s+\\S+\\s+set\\b|delete\\s+from\\b|merge\\s+into\\b|truncate\\s+table\\b|upsert\\b|"
             + "(?:create|alter|drop)(?:\\s+or\\s+replace)?\\s+(?:table|view|index|unique|clustered|procedure|proc|function|trigger|sequence|"
             + "schema|database|user|role|login|package|type|synonym|materialized|temporary|temp|global|tablespace|event|session|system|extension)\\b|"
             + "with\\s+(?:recursive\\s+)?\\S+\\s+as\\s*\\(|exec(?:ute)?\\s+(?:immediate\\b|[\\w.\\[\\]\"]+)|call\\s+[\\w.\"]+\\s*\\(|"
