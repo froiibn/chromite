@@ -67,6 +67,7 @@ import java.util.concurrent.CopyOnWriteArraySet;
  * - 2026-12-29 작업을 저장하지 못하면 화면에 보임 (작업 1221, docs/chromite/settings-files.md)
  * - 2026-12-29 작업 파일을 읽지 못했으면 저장하지 않고, 읽지 못한 작업 하나는 파일에 있던 그대로 다시 씀. 손상된 파일이 시작을 막던 것도 고침
  *   (작업 1245, docs/chromite/settings-files.md)
+ * - 2026-12-29 읽지 못한 작업의 이름({@link #getUnreadTaskNames}): 시작할 때 알린다 (작업 1262, docs/chromite/settings-files.md)
  */
 public class TaskManagerImpl implements DBTTaskManager {
 
@@ -91,6 +92,7 @@ public class TaskManagerImpl implements DBTTaskManager {
     private Throwable readError;
     // Tasks of the file that can't be read, by ID, as they are there
     private final Map<String, JsonElement> unreadTasks = new LinkedHashMap<>();
+    private final List<String> unreadTaskNames = new ArrayList<>();
 
     public TaskManagerImpl(BaseProjectImpl projectMetadata, Path statisticsFolder) {
         this.projectMetadata = projectMetadata;
@@ -98,6 +100,22 @@ public class TaskManagerImpl implements DBTTaskManager {
         this.systemDateFormat = new SimpleDateFormat(GeneralUtils.DEFAULT_TIMESTAMP_PATTERN, Locale.ENGLISH);
         systemDateFormat.setTimeZone(TimeZone.getTimeZone(TimezoneRegistry.getUserDefaultTimezone()));
         loadConfiguration();
+    }
+
+    /**
+     * Whether the whole file could not be read; there are no tasks then.
+     */
+    public boolean isUnread() {
+        return readError != null;
+    }
+
+    /**
+     * The tasks that the user misses: damaged ones, and those of an unknown type (of an extension that is not installed)
+     * only if they have a schedule.
+     */
+    @NotNull
+    public List<String> getUnreadTaskNames() {
+        return unreadTaskNames;
     }
 
     @NotNull
@@ -468,6 +486,9 @@ public class TaskManagerImpl implements DBTTaskManager {
                     if (taskDescriptor == null) {
                         log.error("Can't find task descriptor " + task);
                         unreadIds.add(id);
+                        if (taskJSON.containsKey(TaskConstants.TAG_SCHEDULE)) {
+                            unreadTaskNames.add(label);
+                        }
                         continue;
                     }
 
@@ -503,6 +524,8 @@ public class TaskManagerImpl implements DBTTaskManager {
             } catch (Exception e) {
                 log.warn("Error parsing task configuration", e);
                 unreadIds.add(id);
+                unreadTaskNames.add(taskMap.getValue() instanceof Map<?, ?> map
+                    ? CommonUtils.toString(map.get(TaskConstants.TAG_LABEL), id) : id);
             }
 
         }
