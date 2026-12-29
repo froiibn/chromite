@@ -24,6 +24,7 @@ import com.seizia.chromite.model.DBPDataKind;
 import com.seizia.chromite.model.DBPDataSource;
 import com.seizia.chromite.model.DBPDataTypeProvider;
 import com.seizia.chromite.model.data.DBDBinaryFormatter;
+import com.seizia.chromite.model.exec.DBCAttributeMetaData;
 import com.seizia.chromite.model.exec.jdbc.JDBCDatabaseMetaData;
 import com.seizia.chromite.model.exec.jdbc.JDBCSession;
 import com.seizia.chromite.model.impl.data.formatters.BinaryFormatterHexString;
@@ -37,6 +38,8 @@ import org.jkiss.utils.CommonUtils;
 
 import java.sql.Types;
 import java.util.Locale;
+import java.util.regex.Matcher;
+import java.util.regex.Pattern;
 
 /**
  * H2 dialect
@@ -52,6 +55,9 @@ import java.util.Locale;
  * - 2026-12-28 Chromite: MySQL YEAR와 SQL Server tinyint(0~255)는 SMALLINT. TIMESTAMP와 TINYINT가 값을 거절했다 (작업 903,
  *   docs/chromite/swing-data-transfer.md "대상이 거절하던 형식")
  * - 2026-12-29 Chromite: DEC에도 자릿수를 쓰고, 정밀도만 있는 DECIMAL(5)의 정밀도를 지킴 (작업 1151, docs/chromite/swing-data-transfer.md "H2의 DECIMAL")
+ * - 2026-12-29 Chromite: TIMESTAMP, 시간대가 있는 시각, INTERVAL, 배열의 자릿수를 씀({@link #getTypeNameWithDigits}). 다른 DB의 7~9자리 시각도 그
+ *   자릿수로 만듦. TIMESTAMP(9)가 6자리가 되어 값이 오류 없이 반올림되었다 (작업 1161, docs/chromite/swing-data-transfer.md
+ *   "H2의 자릿수가 이름 안에 있는 형식")
  */
 public class H2SQLDialect extends GenericSQLDialect {
 
@@ -60,6 +66,21 @@ public class H2SQLDialect extends GenericSQLDialect {
     // More characters than a value of any other database here has
     private static final int MAX_TEXT_LENGTH = 1073741823;
     private static final String TYPE_TIME = "TIME";
+    private static final String TYPE_TIMESTAMP = "TIMESTAMP";
+    private static final String TYPE_ARRAY = "ARRAY";
+    private static final int TIMESTAMP_DEFAULT_DIGITS = 6;
+    private static final int MAX_FRACTION_DIGITS = 9;
+    private static final int INTERVAL_DEFAULT_LEADING_DIGITS = 2;
+    private static final int INTERVAL_DEFAULT_FRACTION_DIGITS = 6;
+    private static final int ARRAY_DEFAULT_LENGTH = 65536;
+    // The name without digits: groups 1 and 2 of a time, 1 and 2 of an interval. The digits themselves are not needed
+    private static final Pattern TIMESTAMP_PATTERN = Pattern.compile(
+        "(TIMESTAMP|TIME)\\s*(?:\\(\\s*\\d+\\s*\\))?((?:\\s+WITH\\s+TIME\\s+ZONE)?)", Pattern.CASE_INSENSITIVE);
+    private static final Pattern INTERVAL_PATTERN = Pattern.compile(
+        "(INTERVAL\\s+[A-Z]+)\\s*(?:\\([\\d\\s,]+\\))?((?:\\s*TO\\s+[A-Z]+)?)\\s*(?:\\([\\d\\s]+\\))?", Pattern.CASE_INSENSITIVE);
+    private static final Pattern ARRAY_PATTERN = Pattern.compile(".*\\sARRAY(?:\\s*\\[\\s*\\d+\\s*])?", Pattern.CASE_INSENSITIVE | Pattern.DOTALL);
+    // What the common code reads: VARCHAR(5), NUMERIC(9, 3)
+    private static final Pattern DIGITS_AT_END_PATTERN = Pattern.compile("[^()]+\\(\\s*\\d+\\s*(?:,\\s*\\d+\\s*)?\\)");
     private static final String SQLSERVER_DIALECT_ID = "sqlserver"; //$NON-NLS-1$
 
     @NotNull
@@ -152,15 +173,24 @@ public class H2SQLDialect extends GenericSQLDialect {
             // MySQL reads YEAR as a number. SQL Server's tinyint goes up to 255
             return getLocalTypeName(targetTypeProvider, "SMALLINT");
         }
+        // Of the databases here Oracle has up to 9 digits and SQL Server 7, the others 6
+        int digits = CommonUtils.toInt(source.getScale());
+        boolean moreDigits = digits > TIMESTAMP_DEFAULT_DIGITS && digits <= MAX_FRACTION_DIGITS;
         if (source.getTypeID() == Types.TIME) {
             // TIME without a precision rounds to seconds
-            return addModifiers(getLocalTypeName(targetTypeProvider, TYPE_TIME), "(6)");
+            return addModifiers(getLocalTypeName(targetTypeProvider, TYPE_TIME), moreDigits ? "(" + digits + ")" : "(6)");
         }
         if (typeName.equals("date") && source.getTypeID() == Types.TIMESTAMP) {
             // Oracle DATE has a time
             return getLocalTypeName(targetTypeProvider, "TIMESTAMP");
         }
-        return DBStructUtils.isTimestampWithTimeZone(source) ? getLocalTypeName(targetTypeProvider, "TIMESTAMP WITH TIME ZONE") : null;
+        if (DBStructUtils.isTimestampWithTimeZone(source)) {
+            String zonedType = getLocalTypeName(targetTypeProvider, "TIMESTAMP WITH TIME ZONE");
+            String zonedTypeWithDigits = zonedType == null || !moreDigits ? null : getNameWithDigits(zonedType, 0, digits);
+            return zonedTypeWithDigits == null ? zonedType : zonedTypeWithDigits;
+        }
+        return moreDigits && source.getTypeID() == Types.TIMESTAMP
+            ? addModifiers(getLocalTypeName(targetTypeProvider, TYPE_TIMESTAMP), "(" + digits + ")") : null;
     }
 
     /**
@@ -173,6 +203,85 @@ public class H2SQLDialect extends GenericSQLDialect {
         return source.getMaxLength() > 0 ? addModifiers(typeName, "(" + MAX_TEXT_LENGTH + ")") : typeName;
     }
 
+    /**
+     * The driver tells the digits of these types apart from the name: those of a time as the scale, the length of an array and the
+     * first digits of an interval as the precision of a result's column or the size of a table's column.
+     */
+    @Nullable
+    @Override
+    public String getTypeNameWithDigits(@NotNull DBSTypedObject typedObject, boolean newColumn) {
+        String typeName = typedObject.getTypeName();
+        if (typedObject instanceof H2TableColumn column) {
+            // A new column has its digits in the name
+            return column.isPersisted() ? getNameWithDigits(typeName, column.getMaxLength(), column.getScale()) : null;
+        }
+        return typedObject instanceof DBCAttributeMetaData
+            ? getNameWithDigits(typeName, CommonUtils.toInt(typedObject.getPrecision()), typedObject.getScale()) : null;
+    }
+
+    /**
+     * @param size the length of an array, the first digits of an interval
+     * @return null for a type that has no digits of this kind, and for the digits a type has when they are not written
+     */
+    @Nullable
+    private static String getNameWithDigits(@NotNull String typeName, long size, @Nullable Integer scale) {
+        String name = typeName.toUpperCase(Locale.ENGLISH);
+        if (name.endsWith(" " + TYPE_ARRAY)) {
+            return size > 0 && size < ARRAY_DEFAULT_LENGTH ? typeName + "[" + size + "]" : null;
+        }
+        if (!hasTimeDigits(typeName)) {
+            return null;
+        }
+        int digits = scale == null || scale > MAX_FRACTION_DIGITS ? -1 : scale;
+        if (!name.startsWith("INTERVAL ")) {
+            boolean timestamp = name.startsWith(TYPE_TIMESTAMP);
+            if (digits < 0 || digits == (timestamp ? TIMESTAMP_DEFAULT_DIGITS : 0)) {
+                return null;
+            }
+            int length = timestamp ? TYPE_TIMESTAMP.length() : TYPE_TIME.length();
+            return typeName.substring(0, length) + "(" + digits + ")" + typeName.substring(length);
+        }
+        String leading = size <= 0 || size == INTERVAL_DEFAULT_LEADING_DIGITS ? "" : String.valueOf(size);
+        String fraction = !name.endsWith("SECOND") || digits < 0 || digits == INTERVAL_DEFAULT_FRACTION_DIGITS ? "" : String.valueOf(digits);
+        if (leading.isEmpty() && fraction.isEmpty()) {
+            return null;
+        }
+        int to = name.indexOf(" TO ");
+        if (to < 0) {
+            // INTERVAL SECOND(5, 9): both in one pair of brackets
+            return typeName + "(" + (leading.isEmpty() ? INTERVAL_DEFAULT_LEADING_DIGITS : leading) + (fraction.isEmpty() ? "" : ", " + fraction) + ")";
+        }
+        return typeName.substring(0, to) + (leading.isEmpty() ? "" : "(" + leading + ")") + typeName.substring(to) +
+            (fraction.isEmpty() ? "" : "(" + fraction + ")");
+    }
+
+    /**
+     * @return the name to find the type by, null if the text is one the common code reads: digits at its end or none
+     */
+    @Nullable
+    static String getNameWithoutInnerDigits(@NotNull String fullTypeName) {
+        Matcher time = TIMESTAMP_PATTERN.matcher(fullTypeName);
+        Matcher interval = INTERVAL_PATTERN.matcher(fullTypeName);
+        Matcher matcher = time.matches() ? time : interval.matches() ? interval : null;
+        if (matcher != null) {
+            // TIME(9) has its digits at the end
+            return matcher.group(1).equalsIgnoreCase(TYPE_TIME) && matcher.group(2).isEmpty() ? null : matcher.group(1) + matcher.group(2);
+        }
+        if (ARRAY_PATTERN.matcher(fullTypeName).matches()) {
+            return TYPE_ARRAY;
+        }
+        int bracket = fullTypeName.indexOf('(');
+        return bracket <= 0 || DIGITS_AT_END_PATTERN.matcher(fullTypeName).matches() ? null : fullTypeName.substring(0, bracket).trim();
+    }
+
+    /**
+     * Whether a type, given by its name without digits, is a time or an interval with digits that may stand inside the name.
+     */
+    static boolean hasTimeDigits(@NotNull String plainName) {
+        return !plainName.equalsIgnoreCase(TYPE_TIME) &&
+            (TIMESTAMP_PATTERN.matcher(plainName).matches() || INTERVAL_PATTERN.matcher(plainName).matches());
+    }
+
     @Override
     public String getColumnTypeModifiers(
         @NotNull DBPDataSource dataSource,
@@ -180,6 +289,10 @@ public class H2SQLDialect extends GenericSQLDialect {
         @NotNull String typeName,
         @NotNull DBPDataKind dataKind
     ) {
+        if (typeName.indexOf('(') > 0 || ARRAY_PATTERN.matcher(typeName).matches()) {
+            // The digits are in the name
+            return null;
+        }
         if (typeName.equalsIgnoreCase(TYPE_TIME)) {
             // H2 gives the digits of a column's seconds as its scale, a type text TIME(6) sets the precision only
             int digits = CommonUtils.toInt(column.getScale() == null ? column.getPrecision() : column.getScale());
