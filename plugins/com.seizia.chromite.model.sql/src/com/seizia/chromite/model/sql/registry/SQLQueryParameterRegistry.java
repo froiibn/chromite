@@ -24,15 +24,16 @@ import org.jkiss.dbeaver.DBException;
 import com.seizia.chromite.Log;
 import com.seizia.chromite.runtime.DBWorkbench;
 import com.seizia.chromite.utils.GeneralUtils;
+import com.seizia.chromite.utils.WholeFileWriter;
 import org.jkiss.utils.xml.SAXListener;
 import org.jkiss.utils.xml.SAXReader;
 import org.jkiss.utils.xml.XMLBuilder;
 import org.jkiss.utils.xml.XMLException;
 import org.xml.sax.Attributes;
 
+import java.io.ByteArrayOutputStream;
 import java.io.IOException;
 import java.io.InputStream;
-import java.io.OutputStream;
 import java.nio.file.Files;
 import java.nio.file.Path;
 import java.util.ArrayList;
@@ -40,6 +41,10 @@ import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
 
+/**
+ * 변경 이력:
+ * - 2026-12-29 저장이 끊겨도 파일이 온전하게 {@link WholeFileWriter}로 씀 (작업 1213, docs/chromite/settings-files.md)
+ */
 public class SQLQueryParameterRegistry {
     private static final Log log = Log.getLog(SQLQueryParameterRegistry.class);
 
@@ -88,6 +93,7 @@ public class SQLQueryParameterRegistry {
 
     private void loadParameters() {
         Path storeFile = DBWorkbench.getPlatform().getLocalConfigurationFile(CONFIG_FILE_NAME);
+        WholeFileWriter.deleteLeftover(storeFile);
         if (!Files.exists(storeFile)) {
             return;
         }
@@ -107,7 +113,8 @@ public class SQLQueryParameterRegistry {
 
     public void save() {
         Path storeFile = DBWorkbench.getPlatform().getLocalConfigurationFile(CONFIG_FILE_NAME);
-        try (OutputStream os = Files.newOutputStream(storeFile)) {
+        try {
+            ByteArrayOutputStream os = new ByteArrayOutputStream();
             XMLBuilder xml = new XMLBuilder(os, GeneralUtils.UTF8_ENCODING);
             xml.setBeautify(true);
             xml.startElement("bindings");
@@ -119,6 +126,7 @@ public class SQLQueryParameterRegistry {
             }
             xml.endElement();
             xml.flush();
+            WholeFileWriter.write(storeFile, os.toByteArray());
         } catch (IOException ex) {
             log.warn("IO error", ex);
         }

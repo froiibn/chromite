@@ -50,6 +50,7 @@
 | 전역 설정, 제품 기능 설정, 셸 명령과 확장의 승인 | `GlobalSettings`, `ProductConfigRegistry`, `ConfirmedActionsStore` |
 | 저장된 비밀번호(OS 보안 저장소 `secure_storage`)와 그 상태 파일 | `ChromiteSecureStorage`. 바꾸기 전에 되읽어 확인한다([credential-storage.md](credential-storage.md)) |
 | 작업 공간 파일 저장소, 설정 가져오기 되돌리기 | `LocalFileController`, `SettingsBackup` |
+| SQL 변수(`sql-variables-*.json`), 쿼리 매개변수의 값(`parameter-bindings.xml`) | `SQLVariablesRegistry`, `SQLQueryParameterRegistry` |
 
 Eclipse 환경 설정(`.prefs`)은 Eclipse가 스스로 임시 파일을 거쳐 쓴다.
 
@@ -124,3 +125,4 @@ upstream은 이 파일들을 원래 자리에 바로 쓴다.
   104개가 온전하지 않았고, 이 방법으로는 115개 모두 온전했다. 기존 테스트를 `mvn verify`로 실행했고 새 테스트는 없다.
 - 2026-12-29 연결 유형, 작업, 전역 네트워크 프로필의 저장 실패를 화면에 한 번 보임 (작업 1221). 회귀 테스트는 실행하지 않았다.
 - 2026-12-29 읽지 못한 연결 유형, 작업, 전역 네트워크 프로필의 파일에 쓰지 않음 (작업 1245). 회귀 테스트는 실행하지 않았다.
+- 2026-12-29 SQL 변수와 쿼리 매개변수의 값도 이렇게 씀 (작업 1213). 회귀 테스트는 실행하지 않았다.
