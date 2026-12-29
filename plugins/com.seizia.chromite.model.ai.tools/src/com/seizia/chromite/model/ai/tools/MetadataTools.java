@@ -24,6 +24,7 @@ import org.jkiss.code.Nullable;
 import org.jkiss.dbeaver.DBException;
 import com.seizia.chromite.Log;
 import com.seizia.chromite.ext.postgresql.PostgreConstants;
+import com.seizia.chromite.ext.sqlite.model.SQLiteDataSource;
 import com.seizia.chromite.model.DBPDataSource;
 import com.seizia.chromite.model.DBPDataSourceContainer;
 import com.seizia.chromite.model.DBPOverloadedObject;
@@ -110,6 +111,8 @@ import java.util.Set;
  *   프로시저를 각각 적음 (작업 780, docs/chromite/ai-agent.md "루틴의 종류")
  * - 2026-12-29 지금 DB를 {@link AgentNames#currentDatabase}로 물음. MySQL 드라이버가 기억하던 DB의 목록과 정의를 답했다. 세션에 DB가 없으면 거절함
  *   (작업 1216, docs/chromite/ai-agent.md "호출의 DB와 드라이버")
+ * - 2026-12-29 SQLite 기본 키의 열을 드라이버가 아니라 DB에서 읽음({@link AgentValues#readSQLiteKey}). {@code describeTable}이 정렬 규칙을 붙인 이름과 주석에 적힌 열을 키라고 했다
+ *   (작업 1081, docs/chromite/ai-agent.md "SQLite의 기본 키")
  */
 public class MetadataTools extends AgentTool {
 
@@ -423,6 +426,12 @@ public class MetadataTools extends AgentTool {
             while (rs != null && rs.next()) {
                 columns.put(rs.getInt("KEY_SEQ"), rs.getString("COLUMN_NAME"));
                 keyName = rs.getString("PK_NAME");
+            }
+        }
+        if (dataSource instanceof SQLiteDataSource) {
+            columns.clear();
+            for (String column : AgentValues.readSQLiteKey(meta.getConnection(), name)) {
+                columns.put(columns.size(), column);
             }
         }
         if (columns.isEmpty()) {

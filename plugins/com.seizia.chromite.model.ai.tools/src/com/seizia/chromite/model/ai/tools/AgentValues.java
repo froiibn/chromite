@@ -169,6 +169,8 @@ import java.util.regex.Pattern;
  *   (작업 1059, docs/chromite/ai-agent.md "SQL Server의 varchar 열")
  * - 2026-12-29 PostgreSQL enum 열에 값을 넣음. 드라이버가 VARCHAR라고 하여 서버가 거절했다 (작업 1061, docs/chromite/ai-agent.md "PostgreSQL의 enum 열")
  * - 2026-12-29 JSON의 참과 거짓을 수의 열에 1과 0으로 넣음. MySQL {@code BOOLEAN}이 거절되었다 (작업 1062, docs/chromite/ai-agent.md "수로 담는 참과 거짓")
+ * - 2026-12-29 SQLite 기본 키의 열을 드라이버가 아니라 DB에서 읽음({@link #readSQLiteKey}). {@code describeTable}이 정렬 규칙을 붙인 이름과 주석에 적힌 열을 키라고 했다
+ *   (작업 1081, docs/chromite/ai-agent.md "SQLite의 기본 키")
  */
 final class AgentValues {
 
@@ -555,6 +557,28 @@ final class AgentValues {
             }
         }
         return types;
+    }
+
+    /**
+     * The primary key's columns in the key's order. The driver cuts them out of the text of the CREATE TABLE, with their
+     * collations and from comments.
+     */
+    @NotNull
+    static List<String> readSQLiteKey(@NotNull Connection connection, @NotNull AgentNames.QName table) throws SQLException {
+        List<String> columns = new ArrayList<>();
+        try (PreparedStatement statement = connection.prepareStatement(
+            "SELECT name FROM pragma_table_xinfo(?" + (table.schema() == null ? ")" : ", ?)") + " WHERE pk > 0 ORDER BY pk")) {
+            statement.setString(1, table.name());
+            if (table.schema() != null) {
+                statement.setString(2, table.schema());
+            }
+            try (ResultSet rs = statement.executeQuery()) {
+                while (rs.next()) {
+                    columns.add(rs.getString(1));
+                }
+            }
+        }
+        return columns;
     }
 
     /**
@@ -1249,11 +1273,15 @@ final class AgentValues {
      * Column sets of the primary key and the unique indexes of a table.
      */
     @NotNull
-    static List<Set<String>> uniqueKeys(@NotNull Connection connection, @NotNull AgentNames.QName table) throws SQLException {
+    static List<Set<String>> uniqueKeys(
+        @NotNull Connection connection,
+        @NotNull DBPDataSource dataSource,
+        @NotNull AgentNames.QName table
+    ) throws SQLException {
         DatabaseMetaData meta = connection.getMetaData();
         List<Set<String>> keys = new ArrayList<>();
         // The primary key also comes back as a unique index: keep each column set once
-        Set<String> pk = primaryKey(connection, table);
+        Set<String> pk = primaryKey(connection, dataSource, table);
         if (!pk.isEmpty()) {
             keys.add(pk);
         }
@@ -1279,8 +1307,18 @@ final class AgentValues {
      * The primary key's columns in lower case, empty when the driver tells none.
      */
     @NotNull
-    static Set<String> primaryKey(@NotNull Connection connection, @NotNull AgentNames.QName table) throws SQLException {
+    static Set<String> primaryKey(
+        @NotNull Connection connection,
+        @NotNull DBPDataSource dataSource,
+        @NotNull AgentNames.QName table
+    ) throws SQLException {
         Set<String> columns = new HashSet<>();
+        if (dataSource instanceof SQLiteDataSource) {
+            for (String column : readSQLiteKey(connection, table)) {
+                columns.add(column.toLowerCase(Locale.ROOT));
+            }
+            return columns;
+        }
         try (ResultSet rs = connection.getMetaData().getPrimaryKeys(table.catalog(), table.schema(), table.name())) {
             while (rs.next()) {
                 columns.add(rs.getString("COLUMN_NAME").toLowerCase(Locale.ROOT));

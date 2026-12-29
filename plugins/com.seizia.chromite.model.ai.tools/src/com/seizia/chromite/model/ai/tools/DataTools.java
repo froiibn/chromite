@@ -645,7 +645,7 @@ public class DataTools extends AgentTool implements AIToolOtherConnections, AITo
             AgentNames.QName name = AgentNames.resolve(connection, family, table);
             String quoted = name.quoted(dataSource);
             AgentValues.TableColumns columns = AgentValues.columns(connection, dataSource, name);
-            List<Set<String>> uniqueKeys = AgentValues.uniqueKeys(connection, name);
+            List<Set<String>> uniqueKeys = AgentValues.uniqueKeys(connection, dataSource, name);
             int count = 0;
             int keyNumber = 0;
             StoredRowKey storedRowKey = new StoredRowKey();
@@ -725,11 +725,9 @@ public class DataTools extends AgentTool implements AIToolOtherConnections, AITo
                                     " runSql with typeof(" + e.getKey() + ") = 'blob' or 'text' in the condition.", null, new JsonObject());
                             }
                         }
-                        Set<String> primaryKey = AgentValues.primaryKey(connection, name);
+                        Set<String> primaryKey = AgentValues.primaryKey(connection, dataSource, name);
                         String advice = "Add columns to the key that tell the rows apart; if none does, ask the user.";
-                        // SQLite's driver may name a primary key column with its collation, which is no column of the table
-                        if (!primaryKey.isEmpty() && !keyNames.containsAll(primaryKey)
-                            && columns.types().keySet().stream().map(c -> c.toLowerCase(Locale.ROOT)).toList().containsAll(primaryKey)) {
+                        if (!primaryKey.isEmpty() && !keyNames.containsAll(primaryKey)) {
                             advice = "Use the primary key " + primaryKey + ".";
                         } else if (dataSource instanceof PostgreDataSource postgres && postgres.getServerType().supportsInheritance()
                             && countRows(connection, runner, "ONLY " + quoted + where, keyValues, keyTypes) == 1) {
