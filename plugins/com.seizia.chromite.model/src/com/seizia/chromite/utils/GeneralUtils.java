@@ -81,8 +81,8 @@ import java.util.regex.Pattern;
  *   (작업 1176, docs/chromite/shell-command-approval.md "변수")
  * - 2026-12-29 Chromite: {@link #replaceVariables}가 글 처음의 변수 뒤에 글자가 하나뿐이어도 그 글자를 남기고, {@code ''}를 모든 변수에서
  *   빈 값으로 읽고, 자리마다 자기 기본값을 씀. 전에는 글의 첫 변수만 달랐다(작업 1180, docs/chromite/variables.md)
- * - 2026-12-29 Chromite: {@link #makeExceptionStatus(Throwable)}의 상태에 드라이버가 오류의 원인에 넣은 문장이 없음. 이 상태를 {@link Log}와
- *   Eclipse의 작업 관리자가 플랫폼 로그에 쓴다(작업 1317, docs/chromite/support-tools.md "오류에 실린 문장")
+ * - 2026-12-29 Chromite: {@link #getExceptionMessage}의 글에 드라이버가 오류의 원인에 넣은 문장이 없음
+ *   (작업 1317, docs/chromite/support-tools.md "오류에 실린 문장")
  */
 public class GeneralUtils {
     private static final Log log = Log.getLog(GeneralUtils.class);
@@ -893,7 +893,7 @@ public class GeneralUtils {
                 severity,
                 ModelPreferences.PLUGIN_ID,
                 getExceptionMessage(ex),
-                LoggedError.of(ex));
+                ex);
         } else {
             if (nextError != null) {
                 List<IStatus> errorChain = new ArrayList<>();
@@ -911,7 +911,7 @@ public class GeneralUtils {
                     0,
                     errorChain.toArray(new IStatus[0]),
                     getExceptionMessage(ex),
-                    LoggedError.of(ex));
+                    ex);
             } else {
                 // keep license errors available to the UI; other wrappers would duplicate the cause details
                 return new MultiStatus(
@@ -919,7 +919,7 @@ public class GeneralUtils {
                     0,
                     new IStatus[]{makeExceptionStatus(severity, cause, true)},
                     getExceptionMessage(ex),
-                    nested || ex instanceof DBCDriverLicenseException ? LoggedError.of(ex) : null);
+                    nested || ex instanceof DBCDriverLicenseException ? ex : null);
             }
         }
     }

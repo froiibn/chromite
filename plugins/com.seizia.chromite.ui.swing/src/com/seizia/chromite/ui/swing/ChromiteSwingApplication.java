@@ -27,6 +27,7 @@ import org.jkiss.code.NotNull;
 import org.jkiss.code.Nullable;
 import com.seizia.chromite.Log;
 import com.seizia.chromite.LogOutputStream;
+import com.seizia.chromite.LoggedError;
 import com.seizia.chromite.ModelPreferences;
 import com.seizia.chromite.model.DBConstants;
 import com.seizia.chromite.model.app.DBPPlatform;
@@ -65,6 +66,8 @@ import java.time.Instant;
 import java.util.List;
 import java.util.concurrent.CountDownLatch;
 import java.util.function.Predicate;
+import java.util.logging.Handler;
+import java.util.logging.Logger;
 
 /**
  * Chromite Swing 프런트엔드의 Equinox 애플리케이션 진입점.
@@ -150,6 +153,8 @@ import java.util.function.Predicate;
  *   docs/chromite/workspace-switch.md "작업 영역의 경로")
  * - 2026-12-29 폴더를 만들거나 쓸 수 없어서 못 연 작업 공간을 다른 Chromite가 쓴다고 하지 않고 그 이유를 말함 (작업 1226)
  * - 2026-12-29 {@code -data}로 준 네트워크 폴더에 닿지 않으면 창 없이 멈춰 있던 시작이 그 이유를 말함 (작업 1233)
+ * - 2026-12-29 드라이버가 스스로 쓰는 기록의 오류에도 문장이 없음({@link #initDriverLog}, 작업 1317, docs/chromite/support-tools.md
+ *   "오류에 실린 문장")
  */
 public class ChromiteSwingApplication extends DesktopApplicationImpl {
 
@@ -730,6 +735,23 @@ public class ChromiteSwingApplication extends DesktopApplicationImpl {
             System.setErr(new PrintStream(new TeeOutputStream(debugWriter, oldSystemErr), true));
         } catch (IOException e) {
             e.printStackTrace(System.err);
+        }
+        initDriverLog();
+    }
+
+    /**
+     * Drivers write to {@code java.util.logging}, whose console handler prints to stderr and so into the debug log:
+     * Oracle's driver writes the error of a canceled statement that way. After stderr is replaced, because the handler
+     * keeps the stream it finds when it is created here.
+     */
+    private static void initDriverLog() {
+        for (Handler handler : Logger.getLogger("").getHandlers()) { //$NON-NLS-1$
+            handler.setFilter(record -> {
+                if (record.getThrown() != null) {
+                    record.setThrown(LoggedError.of(record.getThrown()));
+                }
+                return true;
+            });
         }
     }
 
