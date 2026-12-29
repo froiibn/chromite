@@ -41,6 +41,10 @@ import java.util.Map;
 
 /**
  * Oracle table manager
+ *
+ * 변경 이력:
+ * - 2026-12-29 Chromite: 새 테이블의 주석을 열의 주석처럼 테이블에서 읽어 씀. 속성을 거치지 않고 넣은 주석(데이터 전송)이 말없이 빠졌다
+ *   (작업 1258, docs/chromite/swing-data-transfer.md "새 테이블의 주석")
  */
 public class OracleTableManager extends SQLTableManager<OracleTable, OracleSchema> implements DBEObjectRenamer<OracleTable> {
 
@@ -103,7 +107,7 @@ public class OracleTableManager extends SQLTableManager<OracleTable, OracleSchem
         @NotNull Map<String, Object> options
     ) throws DBException {
         OracleTable table = command.getObject();
-        if (command.getProperty("comment") != null) { //$NON-NLS-1$
+        if (command.getProperty("comment") != null || !table.isPersisted() && !CommonUtils.isEmpty(table.getComment())) { //$NON-NLS-1$
             actions.add(new SQLDatabasePersistAction(
                 "Comment table",
                 "COMMENT ON TABLE " + table.getFullyQualifiedName(DBPEvaluationContext.DDL) +

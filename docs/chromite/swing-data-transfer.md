@@ -3358,7 +3358,7 @@ MariaDB `items`·`tags`, SQL Server `dbo.customers`에 지울 행 2개). 한국�
 - 이미 있는 테이블에 더하는 새 열은 NULL을 받는다. 있던 행에는 값이 없어 서버가 NOT NULL을 거절한다.
 - PostgreSQL의 `serial` 열에는 NULL을 쓰지 않는다(`PostgreTableColumnManager`). 형식이 스스로 NOT NULL이고, 함께 쓰면 서버가 거절한다. `serial` 열이 있는 테이블의 쿼리로 새 테이블을
   만들 때와, 테이블 디자이너에서 NOT NULL을 끈 `serial` 열을 더할 때다.
-- 쿼리로 만드는 새 테이블에는 주석을 달지 않는다. 26.5.1까지는 앱 안의 글 "SQL Query"가 주석이 되었다(작업 1234, `getSourceDescription`).
+- 쿼리로 만드는 새 테이블에는 주석을 달지 않는다(테이블과 뷰의 주석은 아래 "새 테이블의 주석"). 26.5.1까지는 앱 안의 글 "SQL Query"가 주석이 되었다(작업 1234, `getSourceDescription`).
 - MySQL의 날짜 `0000-00-00`은 NOT NULL과 관계없이 옮겨지지 않는다. 글자 그대로 보내고 대상 서버가 거절한다(PostgreSQL 22008, strict 모드의 MySQL 1292).
 - 확인(시험 서버와 SQLite 파일): PostgreSQL, SQL Server, MySQL, MariaDB의 테이블(정수, `numeric(9,2)`, `varchar(20)`, 긴 글자, 이진, 소수 자리가 있는 시각, NULL을 받는 열)을 같은 제품과
   Oracle, SQL Server, PostgreSQL, SQLite의 새 테이블로. 빈 글자와 빈 이진 값을 Oracle로. PostgreSQL과 SQL Server의 쿼리, MySQL의 뷰, PostgreSQL의 `LEFT JOIN`.
@@ -3367,6 +3367,22 @@ MariaDB `items`·`tags`, SQL Server `dbo.customers`에 지울 행 2개). 한국�
 - 확인하지 않은 것: Oracle 원본, H2와 그 밖의 대상, 디자이너의 `serial` 열, 외부 테이블의 행(대상의 정의만 확인).
 - 2026-12-29 작업 1230(`chromite/task-1230-transfer-not-null`). 회귀 테스트는 실행하지 않았다. 영향받을 수 있는 기능: 새 테이블을 만드는 모든 복사와 파일 가져오기,
   PostgreSQL 테이블 디자이너와 스키마 비교의 `serial` 열
+
+## 새 테이블의 주석 (2026-12-29, 작업 1258)
+
+데이터 전송이 만드는 새 테이블은 원본 테이블과 열의 주석을 받는다. 26.5.1까지는 Oracle이 양쪽에서, MySQL과 MariaDB가 원본일 때 빠졌다.
+
+- **Oracle로 옮길 때:** 테이블의 주석이 말없이 사라졌다. `OracleTableManager`가 `COMMENT ON TABLE`을 "comment" 속성이 바뀐 명령에만 썼는데, 전송(`transferComment`)은 테이블에 주석을
+  바로 넣는다. 이제 새 테이블에 주석이 있으면 쓴다. 열의 주석은 전부터 이렇게 썼다. 매핑의 테이블 속성에서 주석을 바꾸거나 비우면 전처럼 그 값이 이긴다.
+- **Oracle에서 옮길 때:** 앱에서 주석을 아직 보지 않은 테이블이면 테이블과 열의 주석이 모두 빠졌다. 모델은 주석을 처음 볼 때 읽는데(`DBPObjectWithLazyDescription`), 전송은 읽은 것만 보았다.
+  이제 `DatabaseTransferUtils.getSourceDescription`이 서버에서 읽는다. Vertica도 같은 방식이다.
+- **MySQL과 MariaDB에서 옮길 때:** 같은 까닭으로 테이블의 주석이 빠졌다(열의 주석은 열과 함께 읽는다). `MySQLTable`도 이제 `DBPObjectWithLazyDescription`이다. 그래서 ER 다이어그램에서
+  설명을 보일 때도 읽는다.
+- SQLite에는 주석이 없어 옮기지 않는다.
+- 서버가 주석 읽기를 거절하면 주석 없이 옮기고, 객체의 이름과 이유를 로그에 경고로 남긴다(작업의 로그에도 보인다). MySQL 계열의 일부 서버는 테이블의 상태를 묻는 질의에 답하지 않을 수 있는데,
+  주석 때문에 예약한 복사가 멈추면 안 된다. 주석은 메타데이터 세션에서 읽어 옮기는 세션에는 영향이 없다.
+- 확인하지 않은 것: Vertica, H2, 뷰의 주석(코드 경로는 같다).
+- 2026-12-29 작업 1258(`chromite/task-1258-transfer-comments`). 회귀 테스트는 실행하지 않았다. 영향받을 수 있는 기능: 새 테이블을 만드는 데이터 전송, Oracle에서 테이블 만들기, MySQL의 ER 다이어그램.
 
 ## 결과에 없는 원본 열 (2026-12-29, 작업 1229)
 

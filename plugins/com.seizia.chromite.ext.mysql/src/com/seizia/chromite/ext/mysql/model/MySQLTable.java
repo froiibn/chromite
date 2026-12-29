@@ -62,9 +62,12 @@ import java.util.*;
  * - 2026-12-28 {@link #loadAdditionalInfo}: 테이블의 상태를 이름이 같은 행에서만 읽음. 이름을 {@code LIKE}의 패턴으로 보내 {@code a_b}가 {@code a1b}의
  *   엔진, 문자 집합, 설명을 보였다 (작업 1117, docs/chromite/model-fixes.md "MySQL·MariaDB의 패턴으로 읽히는 테이블 이름")
  * - 2026-12-29 외래 키의 열이 목록에 없으면 새 열을 한 번 읽고, 그래도 없으면 테이블에 적음 (작업 1083, docs/chromite/unread-table-parts.md)
+ * - 2026-12-29 {@link #getDescription(DBRProgressMonitor)}: 설명은 테이블의 상태와 함께 나중에 읽으므로, 필요한 곳이 읽게 할 수 있음. 데이터 전송이
+ *   아직 보지 않은 테이블의 주석을 잃었다 (작업 1258, docs/chromite/swing-data-transfer.md "새 테이블의 주석")
  */
 public class MySQLTable extends MySQLTableBase
-    implements DBPObjectStatistics, DBPReferentialIntegrityController, DBSPartitionContainer, DBSEntityConstrainable, DBSDescriptionEditable
+    implements DBPObjectStatistics, DBPReferentialIntegrityController, DBSPartitionContainer, DBSEntityConstrainable, DBSDescriptionEditable,
+    DBPObjectWithLazyDescription
 {
     private static final Log log = Log.getLog(MySQLTable.class);
 
@@ -863,6 +866,12 @@ public class MySQLTable extends MySQLTableBase
     public String getDescription()
     {
         return additionalInfo.description;
+    }
+
+    @Nullable
+    @Override
+    public String getDescription(@NotNull DBRProgressMonitor monitor) throws DBException {
+        return getAdditionalInfo(monitor).description;
     }
 
     @Override
