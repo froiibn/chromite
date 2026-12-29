@@ -235,6 +235,7 @@ public class MySQLConstants {
     public static final String TYPE_MULTILINESTRING = "multilinestring";
     public static final String TYPE_MULTIPOLYGON = "multipolygon";
     public static final String TYPE_GEOMETRYCOLLECTION = "geometrycollection";
+    public static final String TYPE_GEOMCOLLECTION = "geomcollection";
     public static final String TYPE_GEOGRAPHY = "geography";
     public static final String TYPE_GEOGRAPHYPOINT = "geographypoint";
 
