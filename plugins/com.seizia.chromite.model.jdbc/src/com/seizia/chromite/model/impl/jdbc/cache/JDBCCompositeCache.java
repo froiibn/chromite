@@ -558,7 +558,13 @@ public abstract class JDBCCompositeCache<
                     log.debug("Can't read the objects of " + parent.getName() + " with its new columns", e);
                 }
             }
-            objects.values().forEach(columns -> columns.forEach(JDBCTable::addMissingColumn));
+            for (Map<JDBCTable<?, ?>, String> columns : objects.values()) {
+                columns.forEach((table, column) -> {
+                    if (column != null) {
+                        table.addMissingColumn(column);
+                    }
+                });
+            }
             for (OBJECT object : objects.keySet()) {
                 noteUnread(
                     parent,
@@ -574,9 +580,10 @@ public abstract class JDBCCompositeCache<
     /**
      * For {@link #fetchObjectRow}: the object uses a column of the table that the model doesn't have.
      *
-     * @param column what the server says of the column, its name or its number
+     * @param column what the server says of the column, its name or its number. Null when it may be an expression that the driver
+     *     gives in place of a column: only the object is unread then, not the list of columns
      */
-    protected final void noteMissingColumn(@NotNull OBJECT object, @NotNull JDBCTable<?, ?> table, @NotNull String column) {
+    protected final void noteMissingColumn(@NotNull OBJECT object, @NotNull JDBCTable<?, ?> table, @Nullable String column) {
         missingColumns.computeIfAbsent(object, k -> new IdentityHashMap<>()).put(table, column);
     }
 

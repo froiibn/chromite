@@ -112,6 +112,7 @@ import java.util.concurrent.ConcurrentHashMap;
 * - 2026-12-29 외래 키의 참조 테이블이 읽어 둔 목록에 없으면 그 이름을 서버에서 읽음({@link #findTable}). 다른 스키마의 새 테이블을 가리키는 키가 열 없이 남아
 *   Schema Compare가 대상의 키를 지웠다 (작업 1146, docs/chromite/schema-compare.md "다른 스키마의 테이블을 가리키는 외래 키")
 * - 2026-12-29 {@link #isObjectNameUsed} (작업 1122, docs/chromite/swing-table-designer.md "테이블의 새 이름은 저장까지 디자이너에만")
+* - 2026-12-29 모델에 없는 열이나 인덱스를 쓰는 키와 인덱스를 테이블에 적음 (작업 1083, docs/chromite/unread-table-parts.md)
 */
 public class SQLServerSchema implements DBSSchema, DBPSaveableObject, DBPQualifiedObject, DBPRefreshableObject, DBPSystemObject, SQLServerObject, DBSProcedureContainer, DBSObjectWithScript, DBPObjectStatisticsCollector {
 
@@ -1068,6 +1069,10 @@ public class SQLServerSchema implements DBSSchema, DBPSaveableObject, DBPQualifi
             long indexColumnId = JDBCUtils.safeGetInt(dbResult, "index_column_id");
             long columnId = JDBCUtils.safeGetInt(dbResult, "column_id");
             SQLServerTableColumn tableColumn = columnId == 0 ? null : parent.getAttribute(session.getProgressMonitor(), columnId);
+            if (tableColumn == null && columnId != 0) {
+                noteMissingColumn(object, parent, "#" + columnId); //$NON-NLS-1$
+                return null;
+            }
             int ordinal = JDBCUtils.safeGetInt(dbResult, "key_ordinal");
             boolean ascending = JDBCUtils.safeGetInt(dbResult, "is_descending_key") == 0;
             boolean included = JDBCUtils.safeGetInt(dbResult, "is_included_column") == 1;
@@ -1144,6 +1149,11 @@ public class SQLServerSchema implements DBSSchema, DBPSaveableObject, DBPQualifi
             boolean isSystemNamed = JDBCUtils.safeGetInt(resultSet, "is_system_named") != 0;
             // Null when the table's index list was read before the key was created: kept without its index (no columns)
             SQLServerTableIndex index = table.getIndex(session.getProgressMonitor(), indexId);
+            if (index == null) {
+                noteUnread(table, DBSPartiallyRead.Part.CONSTRAINT, name, "its index was not found");
+            } else if (DBSPartiallyRead.isUnread(table, DBSPartiallyRead.Part.INDEX, index)) {
+                noteUnread(table, DBSPartiallyRead.Part.CONSTRAINT, name, "a column of its index was not found");
+            }
             DBSEntityConstraintType cType = "PK".equals(type) ? DBSEntityConstraintType.PRIMARY_KEY : DBSEntityConstraintType.UNIQUE_KEY;
             // Not every server has the column: a key is enforced where it can't be declared otherwise
             boolean enforced = JDBCUtils.safeGetBoolean(resultSet, "is_enforced", true);
@@ -1276,10 +1286,18 @@ public class SQLServerSchema implements DBSSchema, DBPSaveableObject, DBPQualifi
 
             SQLServerTableBase fkTable = object.getParentObject();
             SQLServerTableBase refTable = object.getReferencedTable();
-            SQLServerTableColumn fkColumn = fkTable.getAttribute(monitor, JDBCUtils.safeGetLong(dbResult, "parent_column_id"));
+            long fkColumnId = JDBCUtils.safeGetLong(dbResult, "parent_column_id");
+            SQLServerTableColumn fkColumn = fkTable.getAttribute(monitor, fkColumnId);
+            if (fkColumn == null) {
+                noteMissingColumn(object, fkTable, "#" + fkColumnId); //$NON-NLS-1$
+            }
             // No referenced table when its key was not found (fetchObject): its rows are left out like rows of an unknown column
             // (a column without a referenced column would break the callers that join on it), so the foreign key has no columns
-            SQLServerTableColumn refColumn = refTable == null ? null : refTable.getAttribute(monitor, JDBCUtils.safeGetLong(dbResult, "referenced_column_id"));
+            long refColumnId = JDBCUtils.safeGetLong(dbResult, "referenced_column_id");
+            SQLServerTableColumn refColumn = refTable == null ? null : refTable.getAttribute(monitor, refColumnId);
+            if (refTable != null && refColumn == null) {
+                noteMissingColumn(object, refTable, "#" + refColumnId); //$NON-NLS-1$
+            }
             if (fkColumn == null || refColumn == null) {
                 return null;
             }

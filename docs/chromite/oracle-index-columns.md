@@ -10,7 +10,7 @@
 Oracle은 내림차순 열을 식으로 저장한다. `ALL_IND_COLUMNS.COLUMN_NAME`은 숨은 열 `SYS_NC…$`이고, 진짜 열은 `ALL_IND_EXPRESSIONS.COLUMN_EXPRESSION`에 따옴표로 싼 이름(`"CODE"`)으로
 있다. 인덱스 캐시는 이 식을 이미 함께 읽고 있어 조회는 그대로다.
 
-- `OracleSchema.IndexCache.getDescendingColumn`: 식이 따옴표로 싼 이름 하나이고 테이블에 그 열이 있으면 그 열로 읽고 식을 비운다.
+- `OracleSchema.IndexCache.getDescendingColumnName`: 식이 따옴표로 싼 이름 하나이고 테이블에 그 열이 있으면 그 열로 읽고 식을 비운다. 그 열이 모델에 없으면 읽지 못한 것으로 적는다([unread-table-parts.md](unread-table-parts.md)).
 - 다른 식(`UPPER("CODE")`)은 전과 같이 식 인덱스로 읽는다.
 
 ## 확인

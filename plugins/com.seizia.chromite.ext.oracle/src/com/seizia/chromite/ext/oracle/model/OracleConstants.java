@@ -212,6 +212,7 @@ public class OracleConstants {
     static final String COLUMN_IDENTITY_COLUMN = "IDENTITY_COLUMN";
     static final String COLUMN_IDENTITY_GENERATION = "IDENTITY_GENERATION";
     static final String COLUMN_IDENTITY_OF = "IDENTITY_OF";
+    static final String COLUMN_NESTED_TABLE_ID = "NESTED_TABLE_ID"; //$NON-NLS-1$
     // ALL_MVIEWS.UPDATABLE, which the table cache joins under this alias
     static final String VIEW_MVIEWS = "MVIEWS";
     static final String COLUMN_MVIEW_UPDATABLE = "MVIEW_UPDATABLE";

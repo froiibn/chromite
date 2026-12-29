@@ -40,6 +40,9 @@ import java.util.Locale;
 
 /**
  * Index cache implementation
+ *
+ * 변경 이력:
+ * - 2026-12-29 모델에 없는 열을 쓰는 인덱스를 테이블에 적음 (작업 1083, docs/chromite/unread-table-parts.md)
  */
 public class IndexCache extends JDBCCompositeCache<GenericStructContainer, GenericTableBase, GenericTableIndex, GenericTableIndexColumn> {
 
@@ -144,6 +147,8 @@ public class IndexCache extends JDBCCompositeCache<GenericStructContainer, Gener
         GenericTableColumn tableColumn = parent.getAttribute(session.getProgressMonitor(), columnName);
         if (tableColumn == null) {
             log.debug("Column '" + columnName + "' not found in table '" + parent.getName() + "' for index '" + object.getName() + "'");
+            // Some drivers give an expression of the index here
+            noteMissingColumn(object, parent, null);
             return null;
         }
 

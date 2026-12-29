@@ -435,6 +435,9 @@ public abstract class OracleTableBase extends JDBCTable<OracleDataSource, Oracle
             return null;
         } else {
             OracleTableBase refTable = refSchema.getTableCache().getObject(monitor, refSchema, tableName);
+            if (refTable == null && tableName != null) {
+                refTable = refSchema.getTableCache().readReferencedTable(monitor, refSchema, tableName);
+            }
             if (refTable == null) {
                 log.warn("Referenced table '" + tableName + "' not found in schema '" + ownerName + "'");
             }
