@@ -45,6 +45,7 @@ import com.seizia.chromite.model.struct.rdb.DBSSchema;
 import com.seizia.chromite.runtime.DBWorkbench;
 import com.seizia.chromite.tools.transfer.DTUtils;
 import com.seizia.chromite.tools.transfer.internal.DTMessages;
+import com.seizia.chromite.tools.transfer.stream.StreamEntityMapping;
 import org.jkiss.utils.CommonUtils;
 
 import java.util.*;
@@ -65,6 +66,8 @@ import java.util.*;
  *   "저장한 작업이 모르는 열")
  * - 2026-12-29 Chromite: 저장한 매핑이 옮기는데 원본에 없는 열을 앎({@link #getColumnsGone}). 그 작업은 말없이 그 열을 빼고 성공이라 했다
  *   (작업 1302, 같은 문서 "원본에서 사라진 열")
+ * - 2026-12-29 Chromite: 머리글이 있어야 하는 파일에 줄이 하나도 없으면 저장한 열이 모두 사라진 것으로 봄. 작업은 말없이 성공했다
+ *   (작업 1305, 같은 문서 "내용이 없는 파일")
  */
 public class DatabaseMappingContainer implements DatabaseMappingObject {
 
@@ -497,7 +500,8 @@ public class DatabaseMappingContainer implements DatabaseMappingObject {
         }
         unknownAttributes.clear();
         columnsGone = List.of();
-        if (!attributeMappings.isEmpty()) {
+        // An empty file has no columns, and without its header the saved ones are gone
+        if (!attributeMappings.isEmpty() || source instanceof StreamEntityMapping file && file.isHeaderMissing()) {
             Map<String, Object> attrsSection = JSONUtils.getObject(settings, "attributes");
             if (attrsSection.isEmpty()) {
                 unknownAttributes.addAll(attributeMappings);

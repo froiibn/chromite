@@ -49,6 +49,7 @@ public class StreamEntityMapping implements DBSEntity, DBSDataContainer, DBPQual
     private final String entityName;
     private final List<StreamDataImporterColumnInfo> streamColumns = new ArrayList<>();
     private final boolean child;
+    private boolean headerMissing;
 
     public StreamEntityMapping(@NotNull Path inputFile) {
         this(inputFile, getEntityNameFromFile(inputFile), false);
@@ -190,6 +191,17 @@ public class StreamEntityMapping implements DBSEntity, DBSDataContainer, DBPQual
 
     public List<StreamDataImporterColumnInfo> getStreamColumns() {
         return streamColumns;
+    }
+
+    /**
+     * Whether the settings say that the file has a header, and it has no line at all.
+     */
+    public boolean isHeaderMissing() {
+        return headerMissing;
+    }
+
+    public void setHeaderMissing(boolean headerMissing) {
+        this.headerMissing = headerMissing;
     }
 
     public boolean isChild() {

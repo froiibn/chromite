@@ -50,7 +50,10 @@ public interface IStreamDataImporter extends IDataTransferProcessor {
     ) throws DBException {
     }
 
-    void runImport(
+    /**
+     * @return the number of rows read, without the header
+     */
+    long runImport(
         @NotNull DBRProgressMonitor monitor,
         @NotNull DBPDataSource streamDataSource,
         @NotNull InputStream inputStream,
