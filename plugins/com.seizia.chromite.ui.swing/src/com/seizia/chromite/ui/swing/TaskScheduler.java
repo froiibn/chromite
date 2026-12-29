@@ -107,6 +107,7 @@ import java.util.Map;
  *   docs/chromite/swing-database-tasks.md "스크립트가 도는 세션과 DB")
  * - 2026-12-27 취소를 누른 예약 실행도 취소가 아닌 까닭으로 실패했으면 알림 (작업 852,
  *   docs/chromite/swing-database-tasks.md "실행을 취소했을 때의 결과")
+ * - 2026-12-29 저장할 비밀번호가 없는 인증 방식의 연결을 거절하지 않음 (작업 1252, {@link UnattendedRuns#isPasswordMissing})
  */
 final class TaskScheduler implements DBTTaskListener {
 
@@ -589,7 +590,7 @@ final class TaskScheduler implements DBTTaskListener {
             }
         }
         for (DBPDataSourceContainer container : connections) {
-            if (isPasswordMissing(container)) {
+            if (UnattendedRuns.isPasswordMissing(container)) {
                 result.add(NLS.bind(DatabaseTasksMessages.tasks_schedule_no_password, container.getName()));
             }
             if (DTSavedTasks.isScriptTask(task.getType()) && !autoCommitScript && isManualCommit(container)) {
@@ -614,19 +615,6 @@ final class TaskScheduler implements DBTTaskListener {
     private static boolean isDatabaseTarget(@NotNull DBTTask task) {
         return DTSavedTasks.isTransferTask(task.getType())
             && !getDatabaseConsumer(task).isEmpty();
-    }
-
-    private static boolean isPasswordMissing(@NotNull DBPDataSourceContainer container) {
-        if (container.isConnected() || CommonUtils.isEmpty(container.getConnectionConfiguration().getUserName())) {
-            return false;
-        }
-        try {
-            return !container.isCredentialsSaved();
-        } catch (DBException e) {
-            log.debug("Can't read whether the credentials are saved", e);
-            // Unknown: a scheduled run must not end up asking for them
-            return true;
-        }
     }
 
     private static boolean hasOpenTransaction(@NotNull DBPDataSourceContainer container) {
@@ -771,7 +759,7 @@ final class TaskScheduler implements DBTTaskListener {
             connections.add(getConnection(task));
         }
         for (DBPDataSourceContainer container : connections) {
-            if (isPasswordMissing(container)) {
+            if (UnattendedRuns.isPasswordMissing(container)) {
                 throw new DBException(NLS.bind(DatabaseTasksMessages.tasks_schedule_no_password, container.getName()));
             }
             if (script != null && !script.isAutoCommit() && isManualCommit(container)) {

@@ -97,6 +97,7 @@ import java.util.concurrent.ConcurrentHashMap;
  *   모달 오류 창으로 메인 창을 막던 것(무인 실행으로 바꾸고 까닭을 기록에 남김), 끝낼 때 "실행 중인 작업"에 나오지 않던 것, 읽을 수 없는 일정
  * - 2026-12-26 매개변수 값의 이름은 대소문자를 가리지 않음. 빈 값은 값이 없는 것(기본값), 기본값도 없는 필수 매개변수는 실행하지 않고 오류로 기록
  *   (앱 변경 728, docs/chromite/swing-query-library.md "예약 실행")
+ * - 2026-12-29 저장할 비밀번호가 없는 인증 방식의 연결을 거절하지 않음 (작업 1252, {@link UnattendedRuns#isPasswordMissing})
  */
 final class QueryScheduler {
 
@@ -310,7 +311,7 @@ final class QueryScheduler {
         String server = container.getName();
         try {
             if (!container.isConnected()) {
-                if (!container.isCredentialsSaved() && !CommonUtils.isEmpty(container.getConnectionConfiguration().getUserName())) {
+                if (UnattendedRuns.isPasswordMissing(container)) {
                     return new QueryLibraryHistory.Run(start, server, 0, 0, QueryLibraryHistory.Status.SKIPPED,
                         ToolsMessages.scheduler_password_not_saved, List.of());
                 }

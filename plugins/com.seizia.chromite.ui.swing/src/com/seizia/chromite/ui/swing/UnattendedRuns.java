@@ -17,6 +17,8 @@
 package com.seizia.chromite.ui.swing;
 
 import com.seizia.chromite.Log;
+import com.seizia.chromite.model.DBPDataSourceContainer;
+import com.seizia.chromite.model.connection.DBPConnectionConfiguration;
 import com.seizia.chromite.model.runtime.DBRQuestionRefusedException;
 import com.seizia.chromite.ui.swing.internal.ConnectionMessages;
 import com.seizia.chromite.ui.swing.internal.DatabaseTasksMessages;
@@ -26,6 +28,7 @@ import org.eclipse.core.runtime.jobs.JobChangeAdapter;
 import org.eclipse.osgi.util.NLS;
 import org.jkiss.code.NotNull;
 import org.jkiss.code.Nullable;
+import org.jkiss.dbeaver.DBException;
 import org.jkiss.utils.CommonUtils;
 
 import java.util.List;
@@ -58,6 +61,8 @@ import java.util.concurrent.CopyOnWriteArrayList;
  * - 2026-12-27 거절한 질문, 승인으로 본 명령, 건너뛴 화면의 글을 {@link DatabaseTasksMessages}로 옮김: 한국어 화면에 영어로 나왔다
  *   (작업 895, docs/chromite/task-scheduling.md "무인 실행")
  * - 2026-12-29 여러 연결의 테스트({@link ConnectionTestRun})도 묻지 않는 실행으로 표시함. 승인된 것으로 보는 명령은 없다 (작업 1164)
+ * - 2026-12-29 {@link #isPasswordMissing}: 저장된 작업과 라이브러리 쿼리의 예약 실행이 같은 확인을 씀. 저장할 비밀번호가 없는 인증 방식(Windows, OS,
+ *   pgpass)은 비밀번호가 없는 것이 아니다 (작업 1252, docs/chromite/task-scheduling.md "무인 실행")
  */
 final class UnattendedRuns {
 
@@ -148,6 +153,27 @@ final class UnattendedRuns {
         }
         Job job = Job.getJobManager().currentJob();
         return job == null ? null : RUNS.get(job);
+    }
+
+    /**
+     * Whether an unattended run would have to ask for the password of the connection. Asked before the run, so that nothing
+     * goes to the server. The conditions are those under which the connect asks ({@code DataSourceDescriptor}): an
+     * authentication without a password to save (Windows, operating system, password file) asks nothing, whatever user name is
+     * left in the settings.
+     */
+    static boolean isPasswordMissing(@NotNull DBPDataSourceContainer container) {
+        DBPConnectionConfiguration configuration = container.getConnectionConfiguration();
+        if (container.isConnected() || CommonUtils.isEmpty(configuration.getUserName())
+            || container.getDriver().isAnonymousAccess() || !configuration.getAuthModel().isCredentialsPromptRequired()) {
+            return false;
+        }
+        try {
+            return !container.isCredentialsSaved();
+        } catch (DBException e) {
+            log.debug("Can't read whether the credentials are saved", e);
+            // Unknown: a scheduled run must not end up asking for them
+            return true;
+        }
     }
 
     /**
