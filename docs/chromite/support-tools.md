@@ -92,6 +92,8 @@ Oracle 드라이버는 서버가 거절한 문장을 오류의 원인(`oracle.jd
   - `AIToolExecutor`: Agent 도구의 오류를 디버그 로그에 쓸 글.
   - `ChromiteSwingApplication.initDriverLog`: 드라이버가 `java.util.logging`에 스스로 쓰는 기록. 표준 오류를 거쳐 디버그 로그에 들어간다. Oracle
     드라이버는 취소된 문장의 오류를 이렇게 쓴다.
+  - `TaskRunJob`(작업 1319): 저장된 작업의 실행 기록에 남기는 스택. Database Tasks의 마지막 결과가 이 스택의 가장 안쪽 원인을 보일 수 있다. 기록의 오류 글은
+    예외의 메시지라 문장이 없었다. 실행한 문장을 차례로 적는 작업의 실행 로그는 그대로다.
 - 상태의 글(`GeneralUtils.getExceptionMessage`)에도 문장이 없다. 그래서 상태로 여는 오류 창은 문장 없이 서버의 오류 글만 보인다.
 - 부르는 쪽이 받는 오류와 상태에 든 오류는 그대로다. 쿼리 창이 오류 위치를 그 원인에서 읽고, 화면이 상태에 든 예외의 종류로 창을 고른다(끊긴 연결,
   드라이버 클래스, 취소). 사본은 종류를 잃으므로 로그에 쓸 때만 만든다. 실패한 작업의 결과만 사본을 담고, 그것을 읽는 화면은 글만 쓴다.
@@ -203,3 +205,4 @@ IP 주소 선호([platform-startup.md](platform-startup.md))는 작업 공간을
 - 2026-12-29 작업 1177(`chromite/task-1177-settings-file-protection`): 진단 정보가 네트워크 경로의 드라이버 파일을 열어 보지 않음. 회귀 테스트는 실행하지 않았다.
 - 2026-12-29 작업 1317(`chromite/task-1317-statement-in-logs`): Oracle이 거절한 문장이 로그에 남지 않음, 진단 정보의 거르개가 옛 줄의 문장을 첫 낱말을 가리지
   않고 지움. 회귀 테스트는 실행하지 않았다.
+- 2026-12-29 작업 1319(`chromite/task-1319-task-run-record`): 작업의 실행 기록에도 Oracle이 거절한 문장이 남지 않음. 회귀 테스트는 실행하지 않았다.

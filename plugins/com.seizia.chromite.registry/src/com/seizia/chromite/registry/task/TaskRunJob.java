@@ -23,6 +23,7 @@ import org.jkiss.code.NotNull;
 import org.jkiss.code.Nullable;
 import org.jkiss.dbeaver.DBException;
 import com.seizia.chromite.Log;
+import com.seizia.chromite.LoggedError;
 import com.seizia.chromite.model.exec.DBExecUtils;
 import com.seizia.chromite.model.qm.QMTaskExecution;
 import com.seizia.chromite.model.runtime.AbstractJob;
@@ -64,6 +65,7 @@ import java.util.UUID;
  *   취소도 "Canceled"라 무엇이 잘못되었는지 기록에 없었다. 취소로 멈춘 처리기는 오류로 끝나야 한다 (작업 852,
  *   docs/chromite/swing-database-tasks.md "실행을 취소했을 때의 결과")
  * - 2026-12-29 부르는 곳이 없던 시간 제한의 취소를 없앰 (작업 1274, docs/chromite/swing-database-tasks.md "없앤 시간 제한")
+ * - 2026-12-29 실행 기록의 스택에 드라이버가 오류에 넣은 문장이 없음 (작업 1319, docs/chromite/support-tools.md "오류에 실린 문장")
  */
 public class TaskRunJob extends AbstractJob implements DBRRunnableContext {
 
@@ -161,7 +163,7 @@ public class TaskRunJob extends AbstractJob implements DBRRunnableContext {
                             }
                             taskRun.setErrorMessage(errorMessage);
                             StringWriter buf = new StringWriter();
-                            taskError.printStackTrace(new PrintWriter(buf, true));
+                            LoggedError.of(taskError).printStackTrace(new PrintWriter(buf, true));
                             taskRun.setErrorStackTrace(buf.toString());
                             taskLog.info(getExecutionDescription() + " finished with errors in " + elapsedTime.toMillis() + " ms");
                         } else {
