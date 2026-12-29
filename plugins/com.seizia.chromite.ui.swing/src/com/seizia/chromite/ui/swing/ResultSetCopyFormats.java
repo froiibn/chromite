@@ -99,6 +99,8 @@ import java.util.function.Supplier;
  * - 2026-12-29 읽지 않은 값의 주석을 가져온 행의 SQL 내보내기와 함께 씀({@link UnreadValue#toSQLComment}) (작업 1190, docs/chromite/swing-data-transfer.md "읽지 않은 값")
  * - 2026-12-29 이진 값을 파일처럼 {@code 0x…}로 씀 (작업 1223, docs/chromite/swing-result-viewer.md "긴 LOB 칸")
  * - 2026-12-29 큰 값을 읽지 못하면 오류를 보이고 클립보드를 그대로 둠 (작업 1020, 같은 문서 "읽지 못한 큰 값")
+ * - 2026-12-29 SQL INSERT 형식이 따옴표로 시작하고 끝나는 열 이름을 다시 쌈. 다른 열에 썼다 (작업 869 PR 2,
+ *   docs/chromite/model-fixes.md "따옴표로 싸인 것처럼 보이는 이름")
  */
 final class ResultSetCopyFormats {
 
@@ -627,7 +629,7 @@ final class ResultSetCopyFormats {
                 names.append(", "); //$NON-NLS-1$
             }
             String name = source != null ? data.bindings()[columns[i]].getAttribute().getName() : data.columns()[columns[i]];
-            names.append(dataSource != null ? DBUtils.getQuotedIdentifier(dataSource, name) : name);
+            names.append(dataSource != null ? dataSource.getSQLDialect().getQuotedObjectName(name) : name);
         }
         StringBuilder out = new StringBuilder();
         for (int row : rows) {

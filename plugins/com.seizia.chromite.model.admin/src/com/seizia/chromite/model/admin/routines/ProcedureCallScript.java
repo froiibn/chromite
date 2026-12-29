@@ -82,6 +82,8 @@ import java.util.Set;
  * - 2026-12-20 일반 공급자의 SQL Server도 SQL Server 스크립트로 부름({@link #isSqlServer}), 일반 모델의 스칼라 함수는 카탈로그의 결과 종류로
  *   가림({@link #isScalarFunction}). 그 연결은 "그 밖의 드라이버"의 {@code CALL db.s.p(…)}(102)와 {@code SELECT db.s.f(…)}(테이블 반환 함수 4121)로
  *   실패했고 OUTPUT 값도 보이지 않았다 (결함 566, docs/chromite/model-fixes.md "일반 SQL Server 모델의 Execute Procedure")
+ * - 2026-12-29 Chromite: 서버의 이름은 따옴표로 싸인 것처럼 보여도 다시 쌈. 다른 객체를 가리켰다 (작업 869 PR 2,
+ *   docs/chromite/model-fixes.md "따옴표로 싸인 것처럼 보이는 이름")
  */
 public final class ProcedureCallScript {
 
@@ -200,7 +202,7 @@ public final class ProcedureCallScript {
 
     @NotNull
     private static String quote(@NotNull DBSProcedure procedure, @NotNull String name) {
-        return DBUtils.getQuotedIdentifier(procedure.getDataSource(), name);
+        return procedure.getDataSource().getSQLDialect().getQuotedObjectName(name);
     }
 
     /**

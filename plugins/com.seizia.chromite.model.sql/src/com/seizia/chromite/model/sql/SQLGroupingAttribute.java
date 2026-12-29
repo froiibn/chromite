@@ -36,6 +36,10 @@ import java.util.Objects;
 
 /**
  * A column or an expression used as a grouping key
+ *
+ * 변경 이력:
+ * - 2026-12-29 Chromite: 서버의 이름은 따옴표로 싸인 것처럼 보여도 다시 쌈. 다른 객체를 가리켰다 (작업 869 PR 2,
+ *   docs/chromite/model-fixes.md "따옴표로 싸인 것처럼 보이는 이름")
  */
 public abstract class SQLGroupingAttribute {
 
@@ -170,7 +174,7 @@ public abstract class SQLGroupingAttribute {
 
         private static String getAttributeBindingName(@NotNull DBDAttributeBinding binding) {
             if (binding instanceof DBDAttributeBindingMeta && binding.getMetaAttribute() != null) {
-                return DBUtils.getQuotedIdentifier(binding.getDataSource(), binding.getMetaAttribute().getLabel());
+                return binding.getDataSource().getSQLDialect().getQuotedObjectName(binding.getMetaAttribute().getLabel());
             } else {
                 return binding.getFullyQualifiedName(DBPEvaluationContext.DML);
             }

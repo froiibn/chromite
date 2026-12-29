@@ -52,6 +52,8 @@ import java.util.regex.Pattern;
  * - 2026-11-08 최초 작성 (docs/chromite/schema-compare.md)
  * - 2026-12-06 비교용 {@link #unqualify} 추가. 스크립트를 돌린 뒤 다시 비교해도 MySQL·MariaDB·Oracle 뷰가 "정의 다름"으로 남았다
  *   (docs/chromite/schema-compare.md "정의 비교의 한정자")
+ * - 2026-12-29 Chromite: 서버의 이름은 따옴표로 싸인 것처럼 보여도 다시 쌈. 다른 객체를 가리켰다. 이름에 따옴표가 있는 스키마도 정의에서 찾음 (작업 869 PR 2,
+ *   docs/chromite/model-fixes.md "따옴표로 싸인 것처럼 보이는 이름")
  */
 public final class SchemaNameMapper {
 
@@ -92,16 +94,20 @@ public final class SchemaNameMapper {
             for (String[] pair : quotes) {
                 if (pair.length == 2 && !CommonUtils.isEmpty(pair[0]) && !CommonUtils.isEmpty(pair[1])) {
                     replacements.add(new Replacement(
-                        Pattern.compile(Pattern.quote(pair[0] + sourceName + pair[1]) + "(?=\\s*" + separator + ")"), //$NON-NLS-1$ //$NON-NLS-2$
-                        Matcher.quoteReplacement(pair[0] + targetName + pair[1])));
+                        Pattern.compile(Pattern.quote(quote(pair, sourceName)) + "(?=\\s*" + separator + ")"), //$NON-NLS-1$ //$NON-NLS-2$
+                        Matcher.quoteReplacement(quote(pair, targetName))));
                 }
             }
+        }
+        if (dialect.isQuotedIdentifier(sourceName)) {
+            // Without quotes around it such a name stands for another one
+            return;
         }
         // Unquoted: a whole identifier (no identifier character or quote before it), case-insensitive as unquoted names are
         replacements.add(new Replacement(
             Pattern.compile("(?<![\\w$#@\"`\\[\\]])" + Pattern.quote(sourceName) + "(?=\\s*" + separator + ")", //$NON-NLS-1$ //$NON-NLS-2$ //$NON-NLS-3$
                 Pattern.CASE_INSENSITIVE | Pattern.UNICODE_CASE),
-            Matcher.quoteReplacement(DBUtils.getQuotedIdentifier(targetDataSource, targetName))));
+            Matcher.quoteReplacement(dialect.getQuotedObjectName(targetName))));
     }
 
     private void addQualifiers(@Nullable DBSObject targetObject) {
@@ -115,13 +121,24 @@ public final class SchemaNameMapper {
         if (quotes != null) {
             for (String[] pair : quotes) {
                 if (pair.length == 2 && !CommonUtils.isEmpty(pair[0]) && !CommonUtils.isEmpty(pair[1])) {
-                    qualifiers.add(Pattern.compile(Pattern.quote(pair[0] + name + pair[1]) + separator));
+                    qualifiers.add(Pattern.compile(Pattern.quote(quote(pair, name)) + separator));
                 }
             }
+        }
+        if (dialect.isQuotedIdentifier(name)) {
+            return;
         }
         // Unquoted: case-insensitive, as a definition keeps the case its author typed (Oracle: app_v2. for APP_V2)
         qualifiers.add(Pattern.compile("(?<![\\w$#@\"`\\[\\]])" + Pattern.quote(name) + separator, //$NON-NLS-1$
             Pattern.CASE_INSENSITIVE | Pattern.UNICODE_CASE));
+    }
+
+    /**
+     * The name as definitions have it in this pair of quotes: a closing quote in the name is written twice.
+     */
+    @NotNull
+    private static String quote(@NotNull String[] pair, @NotNull String name) {
+        return pair[0] + name.replace(pair[1], pair[1] + pair[1]) + pair[1];
     }
 
     @Nullable
@@ -173,7 +190,7 @@ public final class SchemaNameMapper {
      */
     @NotNull
     public String qualify(@NotNull String targetName) {
-        String quoted = DBUtils.getQuotedIdentifier(targetDataSource, targetName);
+        String quoted = targetDataSource.getSQLDialect().getQuotedObjectName(targetName);
         if (target instanceof DBPDataSource) {
             return quoted;
         }

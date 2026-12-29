@@ -82,6 +82,8 @@ import java.util.Set;
  * - 2026-11-06 최초 작성 (docs/chromite/swing-security.md)
  * - 2026-11-08 열 권한, 기본 권한(ALTER DEFAULT PRIVILEGES) (docs/chromite/swing-security.md "열 권한과 기본 권한")
  * - 2026-12-15 Oracle 전용 종류(PACKAGE, TYPE)는 이 방언이 만들지 않으므로 대상 글을 만들지 않는다 (앱 변경 362)
+ * - 2026-12-29 Chromite: 서버의 이름은 따옴표로 싸인 것처럼 보여도 다시 쌈. 다른 객체를 가리켰다 (작업 869 PR 2,
+ *   docs/chromite/model-fixes.md "따옴표로 싸인 것처럼 보이는 이름")
  */
 final class PostgreSecurityDialect extends SecurityDialect {
 
@@ -347,7 +349,9 @@ final class PostgreSecurityDialect extends SecurityDialect {
     @Override
     public List<SecurityStatement> generateScript(@NotNull SecurityPrincipal original, @NotNull SecurityPrincipal edited) {
         List<SecurityStatement> statements = new ArrayList<>();
-        String name = quote(edited.getName());
+        // A new name is what the user typed, maybe in quotes
+        String name = !edited.isNew() && edited.getName().equals(original.getName())
+            ? quote(edited.getName()) : DBUtils.getQuotedIdentifier(dataSource, edited.getName());
         if (edited.isNew()) {
             StringBuilder options = new StringBuilder();
             for (Map.Entry<String, Boolean> option : edited.getOptions().entrySet()) {

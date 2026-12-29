@@ -52,6 +52,8 @@ import java.util.List;
  *   (결함 466, docs/chromite/swing-explorer-object-actions.md "SQL 생성 MERGE의 별칭")
  * - 2026-12-27 원본 SELECT의 키 값을 {@link #appendKeyValue}로 씀: ON이 그 값의 형식으로 비교한다 (작업 856,
  *   docs/chromite/swing-result-generate-sql.md "키 조건의 문자 값")
+ * - 2026-12-29 Chromite: 서버의 이름은 따옴표로 싸인 것처럼 보여도 다시 쌈. 다른 객체를 가리켰다 (작업 869 PR 2,
+ *   docs/chromite/model-fixes.md "따옴표로 싸인 것처럼 보이는 이름")
  */
 public class SQLGeneratorMergeFromData extends SQLGeneratorResultSet {
 
@@ -185,6 +187,6 @@ public class SQLGeneratorMergeFromData extends SQLGeneratorResultSet {
     @NotNull
     private static String getColumnName(@NotNull DBDAttributeBinding column) {
         DBSEntityAttribute attribute = column.getEntityAttribute();
-        return attribute != null ? DBUtils.getQuotedIdentifier(attribute) : DBUtils.getQuotedIdentifier(column.getDataSource(), column.getName());
+        return attribute != null ? DBUtils.getQuotedIdentifier(attribute) : DBUtils.getQuotedIdentifier(column.getDataSource(), column);
     }
 }

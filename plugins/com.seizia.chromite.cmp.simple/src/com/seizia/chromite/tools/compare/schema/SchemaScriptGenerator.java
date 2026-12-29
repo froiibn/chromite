@@ -49,6 +49,7 @@ import com.seizia.chromite.model.impl.sql.edit.struct.SQLTableColumnManager;
 import com.seizia.chromite.model.impl.sql.edit.struct.SQLTableManager;
 import com.seizia.chromite.model.runtime.DBRProgressMonitor;
 import com.seizia.chromite.model.sql.SQLConstants;
+import com.seizia.chromite.model.sql.SQLDialect;
 import com.seizia.chromite.model.sql.SQLUtils;
 import com.seizia.chromite.model.struct.DBSAttributeCollation;
 import com.seizia.chromite.model.struct.DBSCollationProvider;
@@ -327,6 +328,8 @@ import java.util.regex.Pattern;
  * - 2026-12-29 새 열에 원본의 자릿수를 옮기는 규칙을 데이터 옮기기와 함께 씀({@link DBStructUtils#copyDigits}) (작업 914)
  * - 2026-12-29 SQL Server 인덱스의 옵션을 제자리에서 바꾸고({@link #changeIndexOptions}), 다시 만들어야 하는 것과 대상 서버가 모르는 것은 주석을 씀
  *   (작업 1064, docs/chromite/mssql-schema-ddl.md "인덱스와 키의 옵션")
+ * - 2026-12-29 Chromite: 서버의 이름은 따옴표로 싸인 것처럼 보여도 다시 쌈. 다른 객체를 가리켰다 (작업 869 PR 2,
+ *   docs/chromite/model-fixes.md "따옴표로 싸인 것처럼 보이는 이름")
  */
 public final class SchemaScriptGenerator {
 
@@ -1233,7 +1236,7 @@ public final class SchemaScriptGenerator {
             descriptionsLost = true;
             return;
         }
-        List<DBPSaveableObject> marked = new ArrayList<>();
+        Map<DBPSaveableObject, String> marked = new IdentityHashMap<>();
         try {
             markPersisted(table, marked);
             markPersisted(object, marked);
@@ -1244,9 +1247,7 @@ public final class SchemaScriptGenerator {
                 descriptionsLost = true;
             }
         } finally {
-            for (DBPSaveableObject saveable : marked) {
-                saveable.setPersisted(false);
-            }
+            unmarkPersisted(marked);
         }
     }
 
@@ -1553,7 +1554,7 @@ public final class SchemaScriptGenerator {
             createTables.add(comment(NLS.bind(SchemaCompareMessages.script_cannot_create, getFullName(sourceTable))));
             return;
         }
-        namedTable.setName(tableName);
+        namedTable.setName(getTypedName(tableName));
         List<DBEPersistAction> notes = new ArrayList<>();
         List<DBEPersistAction> missingTypes = new ArrayList<>();
         List<PendingGeneration> pending = new ArrayList<>();
@@ -1654,7 +1655,7 @@ public final class SchemaScriptGenerator {
             "ALTER TABLE " + qualifiedName + " SET (" + SchemaComparer.getVersioningClause(versioning, //$NON-NLS-1$ //$NON-NLS-2$
                 versioning.containsKey(SchemaComparer.VERSIONING_SYSTEM_NAMED) ? null
                     // The server takes no database name here
-                    : DBUtils.getQuotedIdentifier(result.getTarget()) + "." + DBUtils.getQuotedIdentifier(targetDataSource, historyTable)) + ")")); //$NON-NLS-1$ //$NON-NLS-2$
+                    : DBUtils.getQuotedIdentifier(result.getTarget()) + "." + targetDataSource.getSQLDialect().getQuotedObjectName(historyTable)) + ")")); //$NON-NLS-1$ //$NON-NLS-2$
         if (result.getSource().getChild(monitor, historyTable) instanceof DBSTable sourceHistory) {
             List<String> indexes = new ArrayList<>();
             for (DBSTableIndex index : SchemaComparer.getIndexes(monitor, sourceHistory, sourceHistory, true)) {
@@ -1738,7 +1739,8 @@ public final class SchemaScriptGenerator {
             boolean primary = key == primaryKey;
             SQLCreateTableKeys.createKey(monitor, newTable.context(), keyManager, newTable.table(),
                 primary ? DBSEntityConstraintType.PRIMARY_KEY : DBSEntityConstraintType.UNIQUE_KEY,
-                getNewKeyName(newTable, key, primary ? SUFFIX_PRIMARY_KEY : SUFFIX_UNIQUE_KEY, usedNames), columns, newTable.options());
+                getTypedName(getNewKeyName(newTable, key, primary ? SUFFIX_PRIMARY_KEY : SUFFIX_UNIQUE_KEY, usedNames)),
+                columns, newTable.options());
         }
     }
 
@@ -1827,7 +1829,7 @@ public final class SchemaScriptGenerator {
             instanceof GenericTableForeignKey foreignKey)) {
             throw new DBException("Foreign key columns can't be set for " + newTable.table().getClass().getName());
         }
-        foreignKey.setName(getNewKeyName(newTable, key, SUFFIX_FOREIGN_KEY, usedNames));
+        foreignKey.setName(getTypedName(getNewKeyName(newTable, key, SUFFIX_FOREIGN_KEY, usedNames)));
         foreignKey.setReferencedConstraint(new ReferencedColumns(targetReferenced, refColumns));
         if (key instanceof DBSTableForeignKey sourceKey) {
             foreignKey.setDeleteRule(sourceKey.getDeleteRule());
@@ -1905,7 +1907,7 @@ public final class SchemaScriptGenerator {
             usedNames.add(key.getName().toLowerCase(Locale.ROOT));
             return key.getName();
         }
-        String baseName = newTable.table().getName() + suffix;
+        String baseName = names.getTargetName(newTable.sourceTable().getName()) + suffix;
         String name = baseName;
         for (int i = 2; !usedNames.add(name.toLowerCase(Locale.ROOT)); i++) {
             name = baseName + i;
@@ -2003,7 +2005,7 @@ public final class SchemaScriptGenerator {
         if (!(column instanceof DBPNamedObject2 namedColumn)) {
             throw new DBException("Column name can't be set for " + column.getClass().getName());
         }
-        namedColumn.setName(names.getTargetName(sourceColumn.getName()));
+        namedColumn.setName(getTypedName(names.getTargetName(sourceColumn.getName())));
         String fullType = getTargetType(sourceColumn);
         String schemaType = getTargetSchemaType(sourceColumn);
         if (schemaType != null && !setUserType(column, fullType, schemaType)) {
@@ -2427,7 +2429,7 @@ public final class SchemaScriptGenerator {
         if (pending.isEmpty()) {
             return;
         }
-        List<DBPSaveableObject> marked = new ArrayList<>();
+        Map<DBPSaveableObject, String> marked = new IdentityHashMap<>();
         try {
             markPersisted(table, marked);
             for (PendingGeneration generation : pending) {
@@ -2443,17 +2445,44 @@ public final class SchemaScriptGenerator {
             }
             render(context, new HashMap<>(), autoGeneration);
         } finally {
-            for (DBPSaveableObject object : marked) {
-                object.setPersisted(false);
+            unmarkPersisted(marked);
+        }
+    }
+
+    /**
+     * The name to give a new object: like the text the user types for one, so a name whose quotes belong to it needs quotes
+     * around it.
+     */
+    @NotNull
+    private String getTypedName(@NotNull String name) {
+        SQLDialect dialect = targetDataSource.getSQLDialect();
+        return dialect.isQuotedIdentifier(name) ? dialect.getQuotedObjectName(name) : name;
+    }
+
+    /**
+     * Lets a new object stand for the one the script has made by then, with its name on the server, until
+     * {@link #unmarkPersisted}.
+     *
+     * @param marked gets the object with the name it had, null for one without a name
+     */
+    private void markPersisted(@NotNull Object object, @NotNull Map<DBPSaveableObject, String> marked) {
+        if (object instanceof DBPSaveableObject saveable && !saveable.isPersisted()) {
+            marked.put(saveable, object instanceof DBPNamedObject named ? named.getName() : null);
+            saveable.setPersisted(true);
+            SQLDialect dialect = targetDataSource.getSQLDialect();
+            if (dialect.isObjectNamePlain() && object instanceof DBPNamedObject2 named) {
+                named.setName(dialect.getUnquotedIdentifier(named.getName()));
             }
         }
     }
 
-    private static void markPersisted(@NotNull Object object, @NotNull List<DBPSaveableObject> marked) {
-        if (object instanceof DBPSaveableObject saveable && !saveable.isPersisted()) {
-            saveable.setPersisted(true);
-            marked.add(saveable);
-        }
+    private static void unmarkPersisted(@NotNull Map<DBPSaveableObject, String> marked) {
+        marked.forEach((object, name) -> {
+            object.setPersisted(false);
+            if (object instanceof DBPNamedObject2 named) {
+                named.setName(name);
+            }
+        });
     }
 
     /**
@@ -3647,7 +3676,7 @@ public final class SchemaScriptGenerator {
         List<String> quoted = new ArrayList<>();
         for (String sourceName : sourceColumnNames) {
             DBSEntityAttribute column = getTargetColumn(sourceTable, sourceName);
-            quoted.add(DBUtils.getQuotedIdentifier(targetDataSource, column != null ? column.getName() : names.getTargetName(sourceName)));
+            quoted.add(targetDataSource.getSQLDialect().getQuotedObjectName(column != null ? column.getName() : names.getTargetName(sourceName)));
         }
         return String.join(", ", quoted); //$NON-NLS-1$
     }
@@ -3899,7 +3928,7 @@ public final class SchemaScriptGenerator {
      */
     private void appendConstraintName(@NotNull StringBuilder sql, @NotNull DBSEntity sourceTable, @NotNull DBSEntityConstraint key) {
         if (result.isSameDialect() && !CommonUtils.isEmpty(key.getName()) && isDeclaredName(sourceTable, key.getName())) {
-            sql.append("CONSTRAINT ").append(DBUtils.getQuotedIdentifier(targetDataSource, key.getName())).append(' '); //$NON-NLS-1$
+            sql.append("CONSTRAINT ").append(targetDataSource.getSQLDialect().getQuotedObjectName(key.getName())).append(' '); //$NON-NLS-1$
         }
     }
 
@@ -3990,7 +4019,7 @@ public final class SchemaScriptGenerator {
         }
         StringBuilder sql = new StringBuilder("ALTER TABLE ").append(DBUtils.getObjectFullName(table, DBPEvaluationContext.DDL)).append(" ADD "); //$NON-NLS-1$ //$NON-NLS-2$
         if (!CommonUtils.isEmpty(key.getName()) && isDeclaredName(table, key.getName())) {
-            sql.append("CONSTRAINT ").append(DBUtils.getQuotedIdentifier(targetDataSource, key.getName())).append(' '); //$NON-NLS-1$
+            sql.append("CONSTRAINT ").append(targetDataSource.getSQLDialect().getQuotedObjectName(key.getName())).append(' '); //$NON-NLS-1$
         }
         return addForeignKey(sql, quoteColumns(SchemaComparer.getColumnNames(monitor, key)),
             DBUtils.getObjectFullName(referenced, DBPEvaluationContext.DDL), quoteColumns(referencedColumns), key);
@@ -4017,7 +4046,7 @@ public final class SchemaScriptGenerator {
     private String quoteColumns(@NotNull List<String> columnNames) {
         List<String> quoted = new ArrayList<>();
         for (String name : columnNames) {
-            quoted.add(DBUtils.getQuotedIdentifier(targetDataSource, name));
+            quoted.add(targetDataSource.getSQLDialect().getQuotedObjectName(name));
         }
         return String.join(", ", quoted); //$NON-NLS-1$
     }
@@ -4371,7 +4400,7 @@ public final class SchemaScriptGenerator {
             }
         }
         String sql = "CREATE " + (index.isUnique() ? "UNIQUE " : "") + "INDEX " //$NON-NLS-1$ //$NON-NLS-2$ //$NON-NLS-3$ //$NON-NLS-4$
-            + DBUtils.getQuotedIdentifier(targetDataSource, names.getTargetName(index.getName()))
+            + targetDataSource.getSQLDialect().getQuotedObjectName(names.getTargetName(index.getName()))
             + " ON " + tableName + " (" + String.join(", ", parts) + ")"; //$NON-NLS-1$ //$NON-NLS-2$ //$NON-NLS-3$ //$NON-NLS-4$
         if (!included.isEmpty() && SchemaComparer.hasIncludedColumns(targetDataSource)) {
             sql += " INCLUDE (" + String.join(", ", included) + ")"; //$NON-NLS-1$ //$NON-NLS-2$ //$NON-NLS-3$

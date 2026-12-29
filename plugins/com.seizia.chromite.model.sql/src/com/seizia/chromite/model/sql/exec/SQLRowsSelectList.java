@@ -42,6 +42,7 @@ import java.util.Set;
  *
  * 변경 이력:
  * - 2026-12-26 최초 작성: 큰 값이 든 행의 미리 보기가 힙을 다 썼다 (docs/chromite/swing-sql-exec-safety.md "바뀔 행 미리 보기")
+ * - 2026-12-29 따옴표로 시작하고 끝나는 열 이름도 다시 쌈. 다른 열을 읽었다 (작업 869 PR 2)
  *
  * @param text         the select list
  * @param sizedColumns the columns (from 0) whose large values are left out. After the columns of the table the SELECT has one
@@ -88,7 +89,10 @@ record SQLRowsSelectList(@NotNull String text, @NotNull List<Integer> sizedColum
         List<String> sizes = new ArrayList<>();
         List<Integer> sizedColumns = new ArrayList<>();
         for (DBCAttributeMetaData attribute : attributes) {
-            String name = dialect.getQuotedIdentifier(attribute.getName(), true, true);
+            // In quotes always. Those that the server gives are part of the name
+            String name = dialect.isQuotedIdentifier(attribute.getName())
+                ? dialect.getQuotedObjectName(attribute.getName())
+                : dialect.getQuotedIdentifier(attribute.getName(), true, true);
             String size = getSize(dialect.getDialectId(), attribute, name);
             if (size != null) {
                 sizedColumns.add(names.size());
