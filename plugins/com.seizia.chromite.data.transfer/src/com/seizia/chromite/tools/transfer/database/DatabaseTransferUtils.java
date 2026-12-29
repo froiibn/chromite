@@ -22,7 +22,6 @@ import org.jkiss.code.Nullable;
 import org.jkiss.dbeaver.DBException;
 import com.seizia.chromite.Log;
 import com.seizia.chromite.model.*;
-import com.seizia.chromite.model.data.DBDAttributeBinding;
 import com.seizia.chromite.model.edit.*;
 import com.seizia.chromite.model.exec.*;
 import com.seizia.chromite.model.impl.DBObjectNameCaseTransformer;
@@ -76,6 +75,7 @@ import java.util.*;
  * - 2026-12-28 Chromite: {@link #executeDDL}은 오류 때도 실행한 문장의 수를 돌려주고, 수동 커밋이면 롤백함. 전에는 그 트랜잭션이 열린 채
  *   남았다 (작업 1128, docs/chromite/swing-data-transfer.md "대상 테이블을 만들다 취소하면")
  * - 2026-12-29 Chromite: 새 열에 원본의 자릿수를 옮기는 규칙을 스키마 비교와 함께 씀({@link DBStructUtils#copyDigits}) (작업 914)
+ * - 2026-12-29 Chromite: 테이블의 열이 아닌 쿼리 결과의 열도 관리자에게 줌 (작업 1004, docs/chromite/sqlite-untyped-columns.md "쿼리 결과의 새 열")
 */
 public class DatabaseTransferUtils {
 
@@ -161,6 +161,7 @@ public class DatabaseTransferUtils {
             if (updateMappingAttributes || force) {
                 for (DatabaseMappingAttribute attr : containerMapping.getAttributeMappings(monitor)) {
                     if (attr.getMappingType() == DatabaseMappingType.create || (attr.getMappingType().isValid() && force)) {
+                        attr.keepTypeOrigin();
                         attr.updateMappingType(monitor, false, false);
                         if (attr.getTarget() == null) {
                             log.debug("Can't find target attribute '" + attr.getTargetName() + "' in '" + containerMapping.getTargetName() + "'");
@@ -523,7 +524,7 @@ public class DatabaseTransferUtils {
                     }
                     options.put(
                         SQLTableColumnManager.OPTION_SOURCE_COLUMN,
-                        attributeMapping.getSource() instanceof DBDAttributeBinding binding ? binding.getEntityAttribute() : attributeMapping.getSource());
+                        attributeMapping.getSourceTableColumn() != null ? attributeMapping.getSourceTableColumn() : attributeMapping.getSource());
                     DBSEntityAttribute newAttribute = attributeManager.createNewObject(monitor, commandContext, table, null, options);
                     if (!(newAttribute instanceof DBPNamedObject2 namedObject2)) {
                         throw new DBException("Table column name cannot be set for " + attrClass.getName());
