@@ -268,6 +268,8 @@ import java.util.stream.Stream;
  *   (작업 1083, docs/chromite/unread-table-parts.md)
  * - 2026-12-29 서버가 읽기를 거절한 객체는 그것만 보류하고 비교를 계속함({@link #checkRefused}): 읽을 수 없는 객체 하나가 모든 비교를 막지 않게 한다
  *   (작업 1083, 같은 문서)
+ * - 2026-12-29 서버가 다른 이름으로 저장하는 형식을 같게 봄({@link StoredTypeNames}). 스크립트를 실행한 뒤에도 같은 차이가 다시 나왔다 (작업 1134,
+ *   docs/chromite/schema-compare.md "서버가 바꿔 저장하는 형식 이름")
  */
 public final class SchemaComparer {
 
@@ -1280,7 +1282,7 @@ public final class SchemaComparer {
                     child.addDifference(SchemaCompareItem.Property.TYPE, sourceDeclared.toString(), targetDeclared.toString());
                 }
             } else if (sourceSchemaType == null && targetSchemaType == null) {
-                if (!isSameType(sourceType, targetType)) {
+                if (!isSameType(sourceType, targetType, sourceColumn)) {
                     child.addDifference(SchemaCompareItem.Property.TYPE,
                         sameDialect ? sourceType : sourceColumn.getFullTypeName() + " → " + sourceType, targetType); //$NON-NLS-1$
                 }
@@ -1768,9 +1770,11 @@ public final class SchemaComparer {
      * True when two types are the same in the target. Between database types the mapped type may be another name of the
      * target's type (PostgreSQL {@code int} and {@code int4}, {@code serial4} for an int column with a sequence): both
      * names are then looked up in the target's data types and match by JDBC type and data kind with the same modifiers.
+     * {@link StoredTypeNames} knows the names that differ in their modifiers too.
      */
-    private boolean isSameType(@NotNull String sourceType, @NotNull String targetType) {
-        if (normalizeType(sourceType).equals(normalizeType(targetType))) {
+    private boolean isSameType(@NotNull String sourceType, @NotNull String targetType, @NotNull DBSEntityAttribute sourceColumn) {
+        if (normalizeType(sourceType).equals(normalizeType(targetType))
+            || StoredTypeNames.isSame(target.getDataSource().getSQLDialect().getDialectId(), sourceType, targetType, sourceColumn)) {
             return true;
         }
         if (sameDialect || !getModifiers(sourceType).equals(getModifiers(targetType))) {
