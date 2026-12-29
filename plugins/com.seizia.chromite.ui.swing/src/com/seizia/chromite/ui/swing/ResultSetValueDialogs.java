@@ -113,6 +113,8 @@ import java.util.Set;
  * - 2026-12-19 {@code SET} 확인란과 값 보기의 커서 행이 결과 표처럼 한 줄로 보임: 줄바꿈이 빠져 "a⏎b"가 "ab"로 보였다. 확인란의 결과 글자는
  *   허용 값에서 만듦 (결함 486, docs/chromite/swing-value-editors.md "SET", "커서 보기")
  * - 2026-12-29 앞부분만 보이는 항목은 읽기 전용: 잘린 글이 값으로 저장됐다 (작업 1209, docs/chromite/swing-data-transfer.md "잘린 글")
+ * - 2026-12-29 배열 처리기가 없는 DB에서 NULL로 둔 배열 칸을 빈 배열로 엶. <code>{}</code>라는 글이 요소로 있었다
+ *   (작업 1260, docs/chromite/array-text.md)
  */
 final class ResultSetValueDialogs {
 
@@ -335,7 +337,7 @@ final class ResultSetValueDialogs {
         if (collection == null) {
             // A cell set to NULL holds no value object: the handler makes an empty array, or for a column edited in its
             // dialog only (no value of text) the column's NULL collection
-            Object made = model.isDialogOnlyColumn(column) ? model.parseObject(column, null) : model.parseObject(column, "{}"); //$NON-NLS-1$
+            Object made = model.isDialogOnlyColumn(column) ? model.parseObject(column, null) : model.makeEmptyArray(column);
             collection = made instanceof DBDCollection c ? c : null;
         }
         if (collection == null || collection.getComponentType() == null) {

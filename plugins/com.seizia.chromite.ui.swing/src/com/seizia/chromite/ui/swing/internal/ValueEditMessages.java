@@ -31,6 +31,7 @@ import org.eclipse.osgi.util.NLS;
  * - 2026-12-17 Oracle 컬렉션 열은 글자로 고치지 않음({@code valueedit_collection_dialog_only}, 결함 432)
  * - 2026-12-19 대화상자로만 고치는 열의 안에 든 배열·구조체({@code valueedit_nested_not_editable}, 결함 441)
  * - 2026-12-19 줄바꿈이 있는 항목을 고치지 않는 까닭({@code valueedit_line_break_read_only}, {@code valueedit_line_break_not_editable}, 결함 464)
+ * - 2026-12-29 요소가 어디서 나뉘는지 확실하지 않은 배열의 글({@code valueedit_array_text_uncertain}, 작업 1260)
  */
 public class ValueEditMessages extends NLS {
     private static final String BUNDLE_NAME = "com.seizia.chromite.ui.swing.internal.ValueEditMessages"; //$NON-NLS-1$
@@ -73,6 +74,7 @@ public class ValueEditMessages extends NLS {
     public static String valueedit_struct_all_null;
     public static String valueedit_struct_dialog_only;
     public static String valueedit_collection_dialog_only;
+    public static String valueedit_array_text_uncertain;
 
     // View Value: structures and cursors not edited (ResultSetValueDialogs, ResultSetCursorView, ResultSetViewerPanel)
     public static String valueedit_view_value;

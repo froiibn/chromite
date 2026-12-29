@@ -75,6 +75,8 @@ import java.util.regex.Pattern;
  *   docs/chromite/oracle-new-types.md).
  * - 2026-12-29 Chromite: the type of the elements is known from the name of the array type where the driver gives no more
  *   (작업 1260, docs/chromite/array-text.md).
+ * - 2026-12-29 Chromite: a NULL array has the element type that the name of its column's type tells. It had a default type
+ *   (INTERVAL YEAR in H2), which is what the value editor made the new elements of (작업 1260, docs/chromite/array-text.md).
  */
 public class JDBCCollection extends AbstractDatabaseList implements DBDValueCloneable {
 
@@ -287,6 +289,11 @@ public class JDBCCollection extends AbstractDatabaseList implements DBDValueClon
             }
             if (arrayType != null) {
                 elementType = arrayType.getComponentType(monitor);
+            }
+            if (elementType == null && array == null) {
+                // No array to ask for the type of its elements
+                String elementTypeName = getElementTypeName(column.getTypeName());
+                elementType = elementTypeName == null ? null : dataSource.getLocalDataType(elementTypeName);
             }
         } catch (DBException e) {
             log.debug("Error getting array component type", e);

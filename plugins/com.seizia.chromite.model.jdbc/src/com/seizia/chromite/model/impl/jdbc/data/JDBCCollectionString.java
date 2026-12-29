@@ -43,8 +43,8 @@ import java.util.regex.Pattern;
  *
  * 설계: the text comes from a driver that gives its arrays as text, or is typed, pasted or imported. The elements are cut at
  * every comma, which is right for numbers but not for texts: {@code [a,b]} is one element or two. Nobody can tell from the
- * text, so {@link #getArrayValue} stores it only where one reading is possible. The check is made there, not when the
- * collection is made, because a text that is only read and shown needs no elements. A collection whose elements were set
+ * text, so {@link #checkCertain} lets it be stored only where one reading is possible. The check is made when it is stored,
+ * not when the collection is made, because a text that is only read and shown needs no elements. A collection whose elements were set
  * one by one (the value editor) is stored as it is.
  *
  * 변경 이력:
@@ -119,18 +119,29 @@ public class JDBCCollectionString extends JDBCCollection {
 
     @Override
     public Array getArrayValue() throws DBCException {
-        if (!isModified() && !isNull() && !isCertain()) {
-            throw new DBCException("The array was not stored: the text " + CommonUtils.truncateString(value, MAX_ERROR_TEXT_LENGTH)
-                + " doesn't tell for certain where each element begins and ends."
-                + " Accepted are [1,2] for numbers, booleans and dates, and [a] for one text without quotes, brackets and commas.");
-        }
+        // Also an array inside a structure, which no array handler binds
+        checkCertain();
         return super.getArrayValue();
     }
 
     /**
-     * Whether the text can be read in one way only.
+     * @throws DBCException the text can be read in more than one way
      */
-    private boolean isCertain() {
+    public void checkCertain() throws DBCException {
+        if (!isCertain()) {
+            throw new DBCException("The array was not stored: the text " + CommonUtils.truncateString(value, MAX_ERROR_TEXT_LENGTH)
+                + " doesn't tell for certain where each element begins and ends."
+                + " Accepted are [1,2] for numbers, booleans and dates, and [a] for one text without quotes, brackets and commas.");
+        }
+    }
+
+    /**
+     * Whether the elements are known: the text can be read in one way only, or they were set one by one.
+     */
+    public boolean isCertain() {
+        if (isModified() || isNull()) {
+            return true;
+        }
         boolean list = value.startsWith("[") && value.endsWith("]") && value.length() > 1;
         String elements = list ? value.substring(1, value.length() - 1) : value;
         if (elements.isEmpty()) {

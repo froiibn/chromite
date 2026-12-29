@@ -27,9 +27,8 @@ import com.seizia.chromite.model.exec.jdbc.JDBCPreparedStatement;
 import com.seizia.chromite.model.exec.jdbc.JDBCResultSet;
 import com.seizia.chromite.model.exec.jdbc.JDBCSession;
 import com.seizia.chromite.model.impl.jdbc.data.JDBCCollection;
-import com.seizia.chromite.model.struct.DBSDataType;
+import com.seizia.chromite.model.impl.jdbc.data.JDBCCollectionString;
 import com.seizia.chromite.model.struct.DBSTypedObject;
-import com.seizia.chromite.model.struct.DBSTypedObjectEx;
 import org.jkiss.utils.CommonUtils;
 
 import java.sql.Array;
@@ -48,6 +47,11 @@ import java.util.Collection;
  *   (defect 457, docs/chromite/swing-value-editors.md).
  * - 2026-12-29 Chromite: a collection made from text knows the array column, so that a text whose elements are not certain is
  *   refused when it is stored (작업 1260, docs/chromite/array-text.md).
+ * - 2026-12-29 Chromite: the array of a new row is NULL ({@link #createNewValueObject}). An empty array was stored instead of the
+ *   column's default, and where the driver doesn't tell the type of the elements (H2, generic databases) no row could be
+ *   added (작업 1260, docs/chromite/array-text.md).
+ * - 2026-12-29 Chromite: a text whose elements are not certain is refused in every array column. PostgreSQL, Oracle and H2
+ *   bind the elements themselves and took the uncertain ones of another database (작업 1260, docs/chromite/array-text.md).
  *
  * @author Serge Rider
  */
@@ -109,26 +113,12 @@ public class JDBCArrayValueHandler extends JDBCComplexValueHandler {
         return true;
     }
 
+    /**
+     * A NULL array: an untouched cell of a new row is left to the default of the column. An empty array would be stored.
+     */
     @Override
     public Object createNewValueObject(@NotNull DBCSession session, @NotNull DBSTypedObject type) throws DBCException {
-        DBSDataType dataType;
-        if (type instanceof DBSDataType dbsDataType) {
-            dataType = dbsDataType;
-        } else if (type instanceof DBSTypedObjectEx dbsTypedObjectEx) {
-            dataType = dbsTypedObjectEx.getDataType();
-        } else {
-            throw new DBCException("Can't determine array element data type: " + type.getFullTypeName());
-        }
-        try {
-            DBSDataType componentType = dataType == null ? null : dataType.getComponentType(session.getProgressMonitor());
-            if (componentType == null) {
-                throw new DBCException("Can't determine component data type from " + dataType);
-            }
-            Array array = ((JDBCSession) session).createArrayOf(componentType.getFullTypeName(), new Object[0]);
-            return getValueFromObject(session, type, array, false, false);
-        } catch (Exception e) {
-            throw new DBCException("Error creating JDBC array " + type.getFullTypeName(), e);
-        }
+        return getValueFromObject(session, type, null, false, false);
     }
 
     @NotNull
@@ -138,6 +128,13 @@ public class JDBCArrayValueHandler extends JDBCComplexValueHandler {
             return col.makeArrayString(format, '{', '}');
         }
         return super.getValueDisplayString(column, value, format);
+    }
+
+    @Override
+    protected void checkValueToBind(@Nullable Object value) throws DBCException {
+        if (value instanceof JDBCCollectionString text) {
+            text.checkCertain();
+        }
     }
 
     @Override
