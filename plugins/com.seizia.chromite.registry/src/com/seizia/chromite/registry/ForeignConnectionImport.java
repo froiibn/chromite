@@ -88,10 +88,10 @@ public final class ForeignConnectionImport {
 
     // Property names and values of the SSH tunnel handler. They are SSHConstants of the net.ssh bundle, which depends on this
     // bundle and so cannot be referenced here; keep them equal.
-    private static final String SSH_PROP_AUTH_TYPE = "authType"; //$NON-NLS-1$
-    private static final String SSH_PROP_KEY_PATH = "keyPath"; //$NON-NLS-1$
+    static final String SSH_PROP_AUTH_TYPE = "authType"; //$NON-NLS-1$
+    static final String SSH_PROP_KEY_PATH = "keyPath"; //$NON-NLS-1$
     private static final String SSH_AUTH_PASSWORD = "PASSWORD"; //$NON-NLS-1$
-    private static final String SSH_AUTH_PUBLIC_KEY = "PUBLIC_KEY"; //$NON-NLS-1$
+    static final String SSH_AUTH_PUBLIC_KEY = "PUBLIC_KEY"; //$NON-NLS-1$
     private static final String SSH_AUTH_AGENT = "AGENT"; //$NON-NLS-1$
     // The MySQL SSL handler and its cipher, "require SSL" and "verify server certificate" properties: MySQLConstants of the
     // ext.mysql bundle, which depends on this bundle and so cannot be referenced here; keep them equal

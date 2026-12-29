@@ -242,6 +242,7 @@ final class ConnectionTransferCommands {
         Map<String, ConnectionTransfer.ConflictAction> actions = ConnectionImportDialog.open(
             parent, file.getFileName().toString(), importFile, registry, folder);
         if (actions == null) {
+            importFile.clearAccounts();
             return List.of();
         }
         ConnectionTransfer.ImportResult result;
@@ -251,6 +252,7 @@ final class ConnectionTransferCommands {
             DBWorkbench.getPlatformUI().showError(ConnectionTransferMessages.transfer_import_title, ConnectionTransferMessages.transfer_import_failed, e);
             return List.of();
         } finally {
+            importFile.clearAccounts();
             // New folders appear in the navigator and Registered Servers
             RegisteredServerCommands.updateConfig(registry);
         }
