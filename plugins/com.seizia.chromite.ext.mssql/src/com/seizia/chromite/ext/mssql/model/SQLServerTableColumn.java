@@ -24,7 +24,9 @@ import com.seizia.chromite.Log;
 import com.seizia.chromite.ext.mssql.SQLServerConstants;
 import com.seizia.chromite.ext.mssql.SQLServerUtils;
 import com.seizia.chromite.model.*;
+import com.seizia.chromite.model.exec.DBCConnectException;
 import com.seizia.chromite.model.exec.DBCException;
+import com.seizia.chromite.model.exec.DBExecUtils;
 import com.seizia.chromite.model.exec.jdbc.JDBCPreparedStatement;
 import com.seizia.chromite.model.exec.jdbc.JDBCResultSet;
 import com.seizia.chromite.model.exec.jdbc.JDBCSession;
@@ -83,6 +85,8 @@ import java.util.Set;
  *   지워지면 보면 안 되는 사용자에게 값이 보인다 (작업 1072, docs/chromite/schema-compare.md "SQL Server 열이 지키는 성질")
  * - 2026-12-28 Chromite: 형식을 바꿀 때 자릿수가 없는 옛 형식의 0을 버림({@link #setDataType}): 글자 열이 {@code datetime2(0)}이 되어
  *   소수 초를 잃었다 (작업 903, docs/chromite/schema-compare.md "바꾸는 열의 크기")
+ * - 2026-12-29 Chromite: SPARSE, MASKED, XML 스키마 컬렉션, ROWGUIDCOL, COLUMN_SET을 숨은 속성으로 내놓고 새 열이 원본의 것을 받음
+ *   ({@link #copyAttributes}). 새 테이블과 DDL에서 말없이 빠졌다 (작업 1076, docs/chromite/mssql-schema-ddl.md "열의 성질")
  */
 public class SQLServerTableColumn extends JDBCTableColumn<SQLServerTableBase> implements
     DBSTableColumn, DBSTypedObjectEx, DBPNamedObject2, DBPOrderedObject, DBPHiddenObject,
@@ -90,6 +94,9 @@ public class SQLServerTableColumn extends JDBCTableColumn<SQLServerTableBase> im
     SQLServerExtendedPropertyOwner, DBSDescriptionEditable, DBSAttributeCollation, DBSAttributeGenerated,
     DBSAttributeValueGuard {
     private static final Log log = Log.getLog(SQLServerTableColumn.class);
+
+    // Before the name of a schema collection whose column takes whole documents only
+    private static final String XML_DOCUMENT = "DOCUMENT ";
 
     private static final Set<String> TYPES_WITH_SCALE = Set.of(
         SQLServerConstants.TYPE_DECIMAL,
@@ -107,6 +114,18 @@ public class SQLServerTableColumn extends JDBCTableColumn<SQLServerTableBase> im
     private boolean hidden;
     private boolean computedPersisted;
     private String computedDefinition;
+    private boolean sparse;
+    private boolean columnSet;
+    private boolean rowGuidCol;
+    // Their values are read when asked for: few columns have them
+    private boolean masked;
+    private String maskingFunction;
+    private long xmlCollectionId;
+    private boolean xmlDocument;
+    private String xmlSchema;
+    private String missingXmlSchema;
+    private boolean xmlSchemaUnread;
+    private String copiedTypeName;
     private String defaultConstraintName;
     private boolean defaultConstraintSystemNamed;
     private String defaultConstraintDescription;
@@ -238,6 +257,12 @@ public class SQLServerTableColumn extends JDBCTableColumn<SQLServerTableBase> im
         this.description = JDBCUtils.safeGetString(dbResult, "description");
         this.computedPersisted = JDBCUtils.safeGetInt(dbResult, "is_persisted") != 0;
         this.computedDefinition = JDBCUtils.safeGetString(dbResult, "computed_definition");
+        this.sparse = JDBCUtils.safeGetBoolean(dbResult, "is_sparse");
+        this.columnSet = JDBCUtils.safeGetBoolean(dbResult, "is_column_set");
+        this.rowGuidCol = JDBCUtils.safeGetBoolean(dbResult, "is_rowguidcol");
+        this.masked = JDBCUtils.safeGetBoolean(dbResult, "is_masked");
+        this.xmlCollectionId = JDBCUtils.safeGetLong(dbResult, "xml_collection_id");
+        this.xmlDocument = JDBCUtils.safeGetBoolean(dbResult, "is_xml_document");
     }
 
     @NotNull
@@ -475,6 +500,169 @@ public class SQLServerTableColumn extends JDBCTableColumn<SQLServerTableBase> im
         this.computedPersisted = computedPersisted;
     }
 
+    @Property(hidden = true, editable = true, updatable = true)
+    public boolean isSparse() {
+        return sparse;
+    }
+
+    public void setSparse(boolean sparse) {
+        this.sparse = sparse;
+    }
+
+    /**
+     * Whether the column has all sparse columns of the table in one XML value. It can only be made so.
+     */
+    @Property(hidden = true)
+    public boolean isColumnSet() {
+        return columnSet;
+    }
+
+    @Property(hidden = true, editable = true, updatable = true)
+    public boolean isRowGuidCol() {
+        return rowGuidCol;
+    }
+
+    public void setRowGuidCol(boolean rowGuidCol) {
+        this.rowGuidCol = rowGuidCol;
+    }
+
+    /**
+     * The function of the data mask as the body of a string literal, null without a mask. Fails when there is one that can't be
+     * read: the column must not look like one without a mask.
+     */
+    @Nullable
+    @Property(hidden = true, editable = true, updatable = true)
+    public String getMaskingFunction(@NotNull DBRProgressMonitor monitor) throws DBException {
+        if (masked && maskingFunction == null) {
+            maskingFunction = readAttribute(monitor, this::readMaskingFunction);
+        }
+        return maskingFunction;
+    }
+
+    public void setMaskingFunction(@Nullable String maskingFunction) {
+        this.maskingFunction = maskingFunction;
+        this.masked = maskingFunction != null;
+    }
+
+    /**
+     * The argument of the xml type ({@link RepeatedAttributes#xmlSchema}), null without a schema collection. Fails like
+     * {@link #getMaskingFunction}.
+     */
+    @Nullable
+    @Property(hidden = true, editable = true, updatable = true)
+    public String getXmlSchema(@NotNull DBRProgressMonitor monitor) throws DBException {
+        if (xmlCollectionId != 0 && xmlSchema == null) {
+            xmlSchema = readAttribute(monitor, session -> readXmlSchema(session, xmlCollectionId, xmlDocument));
+        }
+        return xmlSchema;
+    }
+
+    public void setXmlSchema(@Nullable String xmlSchema) {
+        this.xmlSchema = xmlSchema;
+        this.xmlCollectionId = 0;
+    }
+
+    /**
+     * Whether the server doesn't show which schema collection the column, or the one it is made like, has: the right to read a
+     * table doesn't include the collections of its columns. Then the DDL and a new column are plain xml with a comment: unlike
+     * a mask, a collection hides no value. An error that isn't about the collection, such as a lost connection, is thrown.
+     */
+    public boolean isXmlSchemaUnread(@NotNull DBRProgressMonitor monitor) throws DBException {
+        if (!xmlSchemaUnread) {
+            try {
+                getXmlSchema(monitor);
+            } catch (DBException e) {
+                for (Throwable cause = e; cause != null; cause = cause.getCause()) {
+                    if (cause instanceof DBCConnectException) {
+                        throw e;
+                    }
+                }
+                if (monitor.isCanceled() || DBExecUtils.isAnswerLost(getDataSource(), e) || DBExecUtils.isExecutionCanceled(getDataSource(), e)
+                    || DBExecUtils.discoverErrorType(getDataSource(), e) == DBPErrorAssistant.ErrorType.TRANSACTION_ABORTED) {
+                    throw e;
+                }
+                log.debug("Can't read the XML schema collection of " + getName(), e);
+                return true;
+            }
+        }
+        return xmlSchemaUnread;
+    }
+
+    /**
+     * The schema collection a new column can't have because its database has none of this name.
+     */
+    @Nullable
+    @Property(hidden = true)
+    public String getMissingXmlSchema(@NotNull DBRProgressMonitor monitor) throws DBException {
+        if (missingXmlSchema == null && !isPersisted() && xmlSchema != null && !isXmlSchemaThere(monitor, xmlSchema)) {
+            return xmlSchema;
+        }
+        return missingXmlSchema;
+    }
+
+    /**
+     * Whether a new column has the type of the column it is made like ({@link #copyAttributes}): what the server takes with that
+     * type it may refuse with another.
+     */
+    public boolean isCopiedType() {
+        return copiedTypeName == null || copiedTypeName.equals(getTypeName());
+    }
+
+    /**
+     * Gives a new column the attributes of another SQL Server column, which can be of another database. A collection of the
+     * source table's schema is looked for in the schema of this table.
+     *
+     * @param wholeTable the table is made too: a saved table can have what refuses SPARSE and ROWGUIDCOL
+     * @param columnSet  whether it can be a column set
+     */
+    public void copyAttributes(
+        @NotNull DBRProgressMonitor monitor,
+        @NotNull SQLServerTableColumn source,
+        boolean wholeTable,
+        boolean columnSet
+    ) throws DBException {
+        this.copiedTypeName = source.getTypeName();
+        this.sparse = wholeTable && source.isSparse();
+        this.rowGuidCol = wholeTable && source.isRowGuidCol();
+        this.columnSet = columnSet && source.isColumnSet();
+        setMaskingFunction(source.getMaskingFunction(monitor));
+        this.xmlSchemaUnread = source.isXmlSchemaUnread(monitor);
+        String collection = xmlSchemaUnread ? null : source.getXmlSchema(monitor);
+        if (collection != null) {
+            String document = collection.startsWith(XML_DOCUMENT) ? XML_DOCUMENT : "";
+            String name = collection.substring(document.length());
+            String sourceSchema = quoteName(source.getTable().getSchema().getName()) + ".";
+            if (name.startsWith(sourceSchema)) {
+                name = quoteName(getTable().getSchema().getName()) + "." + name.substring(sourceSchema.length());
+            }
+            if (isXmlSchemaThere(monitor, name)) {
+                setXmlSchema(document + name);
+            } else {
+                missingXmlSchema = name;
+            }
+        }
+    }
+
+    /**
+     * What the server's QUOTENAME makes of a name.
+     */
+    @NotNull
+    private static String quoteName(@NotNull String name) {
+        return "[" + name.replace("]", "]]") + "]";
+    }
+
+    /**
+     * Whether the database of the table has the collection.
+     *
+     * @param xmlSchema like {@link #getXmlSchema}
+     */
+    private boolean isXmlSchemaThere(@NotNull DBRProgressMonitor monitor, @NotNull String xmlSchema) throws DBException {
+        String name = xmlSchema.startsWith(XML_DOCUMENT) ? xmlSchema.substring(XML_DOCUMENT.length()) : xmlSchema;
+        return readAttribute(monitor, session -> JDBCUtils.queryString(session,
+            "SELECT x.name FROM " + getSystemTableName("xml_schema_collections") + " x JOIN " + getSystemTableName("schemas")
+                + " s ON s.schema_id = x.schema_id WHERE QUOTENAME(s.name) + '.' + QUOTENAME(x.name) = ?", name)) != null;
+    }
+
     @Property(viewable = false, order = 80)
     @Override
     public boolean isHidden() {
@@ -641,30 +829,48 @@ public class SQLServerTableColumn extends JDBCTableColumn<SQLServerTableBase> im
                     xmlCollectionId = JDBCUtils.safeGetLong(dbResult, "xml_collection_id");
                 }
             }
-            String maskingFunction = null;
-            if (masked) {
-                maskingFunction = JDBCUtils.queryString(session,
-                    "SELECT masking_function FROM " + getSystemTableName("masked_columns") + " WHERE object_id = ? AND column_id = ?",
-                    getTable().getObjectId(), getObjectId());
-                if (CommonUtils.isEmpty(maskingFunction)) {
-                    throw new DBException("Can't read the masking function of the column " + getName());
-                }
-            }
-            String xmlSchema = null;
-            if (xmlCollectionId != 0) {
-                xmlSchema = JDBCUtils.queryString(session,
-                    "SELECT QUOTENAME(s.name) + '.' + QUOTENAME(x.name) FROM " + getSystemTableName("xml_schema_collections") + " x JOIN "
-                        + getSystemTableName("schemas") + " s ON s.schema_id = x.schema_id WHERE x.xml_collection_id = ?",
-                    xmlCollectionId);
-                if (CommonUtils.isEmpty(xmlSchema)) {
-                    throw new DBException("Can't read the XML schema collection of the column " + getName());
-                }
-                xmlSchema = (document ? "DOCUMENT " : "") + xmlSchema;
-            }
-            return new RepeatedAttributes(xmlSchema, sparse, maskingFunction);
+            return new RepeatedAttributes(xmlCollectionId == 0 ? null : readXmlSchema(session, xmlCollectionId, document), sparse,
+                masked ? readMaskingFunction(session) : null);
         } catch (SQLException e) {
             throw new DBCException("Error reading the column attributes", e);
         }
+    }
+
+    private interface AttributeReader {
+        @Nullable
+        String read(@NotNull JDBCSession session) throws SQLException, DBException;
+    }
+
+    @Nullable
+    private String readAttribute(@NotNull DBRProgressMonitor monitor, @NotNull AttributeReader reader) throws DBException {
+        try (JDBCSession session = DBUtils.openMetaSession(monitor, this, "Read column attributes")) {
+            return reader.read(session);
+        } catch (SQLException e) {
+            throw new DBCException("Error reading the column attributes", e);
+        }
+    }
+
+    @NotNull
+    private String readMaskingFunction(@NotNull JDBCSession session) throws SQLException, DBException {
+        String function = JDBCUtils.queryString(session,
+            "SELECT masking_function FROM " + getSystemTableName("masked_columns") + " WHERE object_id = ? AND column_id = ?",
+            getTable().getObjectId(), getObjectId());
+        if (CommonUtils.isEmpty(function)) {
+            throw new DBException("Can't read the masking function of the column " + getName());
+        }
+        return function;
+    }
+
+    @NotNull
+    private String readXmlSchema(@NotNull JDBCSession session, long collectionId, boolean document) throws SQLException, DBException {
+        String name = JDBCUtils.queryString(session,
+            "SELECT QUOTENAME(s.name) + '.' + QUOTENAME(x.name) FROM " + getSystemTableName("xml_schema_collections") + " x JOIN "
+                + getSystemTableName("schemas") + " s ON s.schema_id = x.schema_id WHERE x.xml_collection_id = ?",
+            collectionId);
+        if (CommonUtils.isEmpty(name)) {
+            throw new DBException("Can't read the XML schema collection of the column " + getName());
+        }
+        return (document ? XML_DOCUMENT : "") + name;
     }
 
     /**
@@ -712,6 +918,16 @@ public class SQLServerTableColumn extends JDBCTableColumn<SQLServerTableBase> im
                         // 1: the history table of another
                         addObstacle(obstacles, JDBCUtils.safeGetInt(dbResult, "temporal_type") == 1, "HISTORY TABLE");
                         addObstacle(obstacles, JDBCUtils.safeGetInt(dbResult, "ledger_type") != 0, "LEDGER");
+                    }
+                }
+            }
+            // 3: a clustered columnstore index, which holds all columns
+            try (JDBCPreparedStatement dbStat = session.prepareStatement("SELECT DISTINCT data_compression_desc FROM "
+                + getSystemTableName("partitions") + " WHERE object_id = ? AND (data_compression IN (1, 2) OR data_compression >= 3 AND index_id <= 1)")) {
+                dbStat.setLong(1, tableId);
+                try (JDBCResultSet dbResult = dbStat.executeQuery()) {
+                    while (dbResult.next()) {
+                        obstacles.computeIfAbsent("DATA_COMPRESSION", kind -> new ArrayList<>()).add(dbResult.getString(1));
                     }
                 }
             }

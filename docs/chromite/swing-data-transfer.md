@@ -3193,3 +3193,12 @@ MariaDB `items`·`tags`, SQL Server `dbo.customers`에 지울 행 2개). 한국�
   영향받을 수 있는 기능: 데이터 옮기기와 붙여넣기의 글자 열, PostgreSQL 복합 값의 격자 글, 배열과 복합 값의 SQL 생성과 내보내기.
 - 2026-12-29 데이터 전송이 원본의 NULL을 기본값이 있는 열에도 NULL로 넣음(작업 1191, `chromite/task-1191-transfer-null`, 위 "기본값이 있는 열의 NULL"). 회귀 테스트는 실행하지 않았다. 영향받을 수
   있는 기능: 모든 DB로의 테이블·쿼리 복사와 파일 가져오기, 저장된 전송 작업, 고유 키가 겹칠 때 갱신, 트리거가 있는 SQL Server 테이블로 보내기, 값을 글로 쓰는 INSERT
+
+## SQL Server 열의 성질 (2026-12-29, 작업 1076)
+
+- 새 SQL Server 테이블은 원본 열의 `MASKED`, `SPARSE`, `ROWGUIDCOL`, XML 스키마 컬렉션을 받는다([mssql-schema-ddl.md](mssql-schema-ddl.md) "열의 성질"). 26.5.0까지는 말없이 빠졌다.
+- 다른 제품의 새 테이블은 가림이 없어, 가린 열의 값이 그대로 보인다. 마법사는 따로 알리지 않는다.
+- 열 집합(`COLUMN_SET`)은 새 테이블에 쓰지 않는다. 열 집합이 있으면 `SELECT *`가 희소 열 대신 XML 하나를 돌려주고 한 `INSERT`가 둘을 함께 쓸 수 없다. XML을 거친 값은 실수의 마지막 자리와 `xml` 안의 공백을 잃는다.
+- 한계: 원본 테이블에 열 집합이 있으면 `SELECT *`에 희소 열이 없어, 새 테이블의 희소 열은 NULL이고 값은 열 집합의 XML 열에만 있다.
+
+- 2026-12-29 작업 1076(`chromite/task-1076-column-attributes`). 회귀 테스트는 실행하지 않았다. 영향받을 수 있는 기능: SQL Server에서 SQL Server로 가는 데이터 전송의 새 테이블.

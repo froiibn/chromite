@@ -59,6 +59,8 @@ public class SQLServerMessages extends NLS {
     // Chromite: database file properties (docs/chromite/mssql-storage.md)
     public static String storage_growth_none;
     public static String storage_size_unlimited;
+    public static String column_xml_schema_missing;
+    public static String column_xml_schema_unread;
 
     // Chromite: a definition the server does not give (docs/chromite/schema-compare.md "읽을 수 없는 정의")
     public static String source_unavailable;
