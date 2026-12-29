@@ -41,6 +41,8 @@ import java.util.regex.Pattern;
  * - 2026-12-28 {@link #classify}: 문장 하나의 분류를 한 번에. 기록된 문장이 결과를 기억한다({@code QMMStatementExecuteInfo.getTextTraits},
  *   작업 1099, docs/chromite/idle-transactions.md "문장 분류")
  * - 2026-12-29 MariaDB {@code BEGIN NOT ATOMIC}을 트랜잭션 시작으로 보지 않음 (작업 978, docs/chromite/idle-transactions.md "문장 분류")
+ * - 2026-12-29 {@link #isBeginOnly}: 실패하면 트랜잭션을 시작하지 않은 것이 확실한 글 (작업 1296, docs/chromite/idle-transactions.md
+ *   "문장이 1,000개를 넘을 때")
  */
 public final class QMStatementClassifier {
 
@@ -49,6 +51,10 @@ public final class QMStatementClassifier {
     private static final Pattern BEGIN = Pattern.compile(
         "^(BEGIN\\s*;?\\s*$|BEGIN\\s+(TRAN|TRANSACTION|WORK|ISOLATION|READ|NOT(?!\\s+ATOMIC\\b)|DEFERRABLE|DEFERRED|IMMEDIATE|EXCLUSIVE|DISTRIBUTED)\\b"
             + "|START\\s+TRANSACTION\\b)",
+        Pattern.CASE_INSENSITIVE);
+    // Nothing else in the text: T-SQL needs no semicolon before the next statement
+    private static final Pattern BEGIN_ONLY = Pattern.compile(
+        "^(BEGIN|START)(\\s+(TRAN|TRANSACTION|WORK|DEFERRED|IMMEDIATE|EXCLUSIVE))*\\s*;?\\s*$",
         Pattern.CASE_INSENSITIVE);
     // COMMIT, ROLLBACK (not to a savepoint), END (PostgreSQL)
     private static final Pattern END = Pattern.compile(
@@ -109,6 +115,13 @@ public final class QMStatementClassifier {
      */
     static boolean isSetting(@Nullable String text) {
         return SETTING.matcher(strip(text)).find();
+    }
+
+    /**
+     * Whether the text is one statement that begins a transaction and nothing more.
+     */
+    public static boolean isBeginOnly(@Nullable String text) {
+        return BEGIN_ONLY.matcher(strip(text)).find();
     }
 
     /**

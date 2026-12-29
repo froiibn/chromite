@@ -47,6 +47,7 @@ import com.seizia.chromite.model.runtime.DBRProgressMonitor;
 import com.seizia.chromite.model.sql.SQLImplicitCommit;
 import com.seizia.chromite.model.runtime.LoggingProgressMonitor;
 import com.seizia.chromite.runtime.DBWorkbench;
+import com.seizia.chromite.runtime.qm.QMOpenWork;
 import com.seizia.chromite.runtime.qm.QMRegistryImpl;
 import com.seizia.chromite.runtime.qm.QMTransactionTracker;
 import org.jkiss.utils.CommonUtils;
@@ -126,12 +127,15 @@ import java.util.function.Consumer;
  * - 2026-12-28 {@link #getTransactionState}: 문장의 글을 읽을 때마다 다시 분류하지 않고 문장이 기억한 분류를 씀(작업 1099)
  * - 2026-12-29 COMMIT이 아닌 문장(MySQL·MariaDB의 START TRANSACTION, LOCK TABLES, DDL, Oracle의 DDL)이 이미 커밋한 문장을 열린 트랜잭션의
  *   문장으로 세지 않음. 커밋된 INSERT가 "변경 있음"으로 보였다 (작업 1165, docs/chromite/idle-transactions.md "커밋하는 다른 문장")
+ * - 2026-12-29 {@link #getTransactionState}: 문장이 1,000개를 넘으면 그 앞의 BEGIN과 변경을 추적기의 기록({@link QMOpenWork})에서 읽음
+ *   (작업 1296, docs/chromite/idle-transactions.md "문장이 1,000개를 넘을 때")
  */
 public class QMUtils {
 
     private static final Log log = Log.getLog(QMUtils.class);
 
-    // Statements looked at, at most, for one transaction state (auto-commit mode without a probe has no end to stop at)
+    // Statements looked at, at most, for one transaction state (auto-commit mode without a probe has no end to stop at).
+    // The counts end there; what the older ones left open is in QMOpenWork
     private static final int MAX_TRANSACTION_STATEMENTS = 1000;
 
     private static QMRegistryImpl qmRegistry;
@@ -300,14 +304,22 @@ public class QMUtils {
             }
             if (!ended) {
                 walked.add(exec);
-                Boolean control = exec.getTextTraits().transactionControl();
+                Boolean control = exec.getTransactionControl();
                 if (Boolean.TRUE.equals(control)) {
                     begun = walked.copy();
                     begunInAutoCommit = exec.getSavepoint() == null;
                 }
-                // A COMMIT that failed may have left the transaction open (SQLite at a deferred constraint)
-                ended = Boolean.FALSE.equals(control) && !exec.hasError();
+                ended = Boolean.FALSE.equals(control);
             }
+        }
+        QMOpenWork work = tracked == null || looked < MAX_TRANSACTION_STATEMENTS ? null : tracked.work();
+        if (work != null) {
+            if (!ended && work.begin() > 0) {
+                begun = walked.copy();
+                begunInAutoCommit = work.begunInAutoCommit();
+            }
+            (begunInAutoCommit ? begun : ofMode).addEarlier(work.user());
+            internal.addEarlier(work.internal());
         }
         boolean explicit = begun != null;
         StatementCounts counts = begunInAutoCommit ? begun : ofMode;
@@ -746,6 +758,23 @@ public class QMUtils {
         void add(@NotNull QMTransactionTracker.UnloggedWork work) {
             count += work.statements();
             updates += work.changes();
+            start = start == 0 ? work.start() : Math.min(start, work.start());
+            last = Math.max(last, work.last());
+        }
+
+        // Statements before the ones looked at. How many is not known, only that there were some
+        void addEarlier(@Nullable QMOpenWork.Statements work) {
+            if (work == null) {
+                return;
+            }
+            count = Math.max(count, 1);
+            if (work.changes()) {
+                updates = Math.max(updates, 1);
+            }
+            lockingRead |= work.lockingRead();
+            if (work.setting()) {
+                settings = Math.max(settings, 1);
+            }
             start = start == 0 ? work.start() : Math.min(start, work.start());
             last = Math.max(last, work.last());
         }
