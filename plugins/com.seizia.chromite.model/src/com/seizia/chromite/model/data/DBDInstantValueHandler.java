@@ -33,6 +33,8 @@ import java.time.ZoneId;
  * 변경 이력:
  * - 2026-12-28 Chromite: 만듦. 파일과 글 열의 시간대 없는 글을 서버마다 다른 순간으로 읽었다 (작업 977, docs/chromite/date-input.md
  *   "순간을 담는 열")
+ * - 2026-12-29 Chromite: 화면 형식이 기본인지 답함({@link #isDefaultFormat}). 내보내기가 사용자가 정한 자리를 바꾸지 않는다 (작업 1184,
+ *   docs/chromite/exact-times.md "CSV와 XML")
  */
 public interface DBDInstantValueHandler {
 
@@ -51,4 +53,9 @@ public interface DBDInstantValueHandler {
      */
     @Nullable
     OffsetDateTime toInstant(@NotNull LocalDateTime wallTime, @NotNull ZoneId zone);
+
+    /**
+     * Whether the values of a column are shown in the default pattern, not in one that the user has set in the options or for an export.
+     */
+    boolean isDefaultFormat(@NotNull DBSTypedObject type);
 }

@@ -57,6 +57,7 @@ import java.util.regex.Pattern;
  *   (작업 983, docs/chromite/missing-times.md)
  * - 2026-12-28 Chromite: 이진 값의 글을 따옴표로 묶고({@link #writeBinaryValue}), NULL인 LOB을 다른 NULL처럼 씀. 쉼표나 따옴표가 든 이진 값이
  *   있는 파일은 다시 읽을 수 없었고, NULL이 0x나 빈 글이 되었다 (작업 1007, docs/chromite/swing-data-transfer.md "내보낸 이진 값")
+ * - 2026-12-29 Chromite: 시각의 소수 초를 모든 자리로 씀 (작업 1184, docs/chromite/exact-times.md "CSV와 XML")
  */
 public class DataExporterCSV extends StreamExporterAbstract implements IAppendableDataExporter {
 
@@ -264,7 +265,7 @@ public class DataExporterCSV extends StreamExporterAbstract implements IAppendab
                     DTUtils.closeContents(resultSet, content);
                 }
             } else {
-                String stringValue = super.getValueDisplayString(column, row[i]);
+                String stringValue = getFileDisplayString(column, row[i]);
                 boolean quote = false;
                 if (column.getDataKind() == DBPDataKind.ARRAY) {
                     stringValue = editArrayPrefixAndSuffix(dataExporterArrayFormat, stringValue);

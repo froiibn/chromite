@@ -277,6 +277,7 @@ import java.util.function.Consumer;
  * - 2026-12-29 키가 NULL인 행에서 외래 키를 따라가면 결과를 바꾸지 않고 상태 줄에 까닭을 보임 (작업 1178, docs/chromite/swing-grid-navigation.md
  *   "NULL이 있는 키")
  * - 2026-12-29 값 전체가 아닌 칸의 내용을 내보내기에 줌(표의 {@code Host.getExportContent}) (작업 1209, docs/chromite/swing-data-transfer.md "잘린 글")
+ * - 2026-12-29 CSV 내보내기에 칸의 값을 줌: 표가 줄여 보이는 소수 초를 쓴다 (작업 1184, docs/chromite/exact-times.md "CSV와 XML")
  */
 final class ResultSetViewerPanel extends JPanel {
 
@@ -513,6 +514,20 @@ final class ResultSetViewerPanel extends JPanel {
                     : DBValueFormatting.isDisplayedInPart(value) ? ResultSetCellContent.ofWholeText(() -> getWholeText(column, value))
                     : null;
                 return content != null && (content.isPartial() || content.getBytesInMemory() != null) ? content : null;
+            }
+
+            @NotNull
+            @Override
+            public List<Object[]> getCellValues() {
+                ResultSetEditModel editModel = ResultSetViewerPanel.this.fetched.editModel();
+                if (editModel == null) {
+                    return ResultSetViewerPanel.this.fetched.source().cellValues();
+                }
+                List<Object[]> values = new ArrayList<>(editModel.getRowCount());
+                for (int row = 0; row < editModel.getRowCount(); row++) {
+                    values.add(editModel.getRow(row).values.clone());
+                }
+                return values;
             }
 
             @NotNull

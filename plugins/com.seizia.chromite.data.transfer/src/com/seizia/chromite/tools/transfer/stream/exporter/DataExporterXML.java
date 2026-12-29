@@ -38,6 +38,9 @@ import java.io.Reader;
 
 /**
  * XML Exporter
+ *
+ * 변경 이력:
+ * - 2026-12-29 Chromite: 시각의 소수 초를 모든 자리로 씀 (작업 1184, docs/chromite/exact-times.md "CSV와 XML")
  */
 public class DataExporterXML extends StreamExporterAbstract {
 
@@ -121,7 +124,7 @@ public class DataExporterXML extends StreamExporterAbstract {
                     DTUtils.closeContents(resultSet, content);
                 }
             } else {
-                writeTextCell(super.getValueDisplayString(column, row[i]));
+                writeTextCell(getFileDisplayString(column, row[i]));
             }
             out.write("</" + columnName + ">\n");
         }

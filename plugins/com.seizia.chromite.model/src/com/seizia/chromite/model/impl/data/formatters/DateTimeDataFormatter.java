@@ -20,7 +20,9 @@ package com.seizia.chromite.model.impl.data.formatters;
 import org.jkiss.code.NotNull;
 import org.jkiss.code.Nullable;
 import com.seizia.chromite.model.data.DBDDataFormatter;
+import com.seizia.chromite.model.data.DBDDataFormatterProfile;
 import com.seizia.chromite.model.data.DBDExactTime;
+import com.seizia.chromite.model.data.DBDFormatSettings;
 import com.seizia.chromite.model.struct.DBSTypedObject;
 import org.jkiss.utils.CommonUtils;
 import org.jkiss.utils.time.ExtendedDateFormat;
@@ -80,6 +82,8 @@ import java.util.regex.Pattern;
  *   refused as one with a sign (task 1035, docs/chromite/bc-dates.md).
  * - 2026-12-28 Chromite: {@link #toIsoText} reads years after 9999 as PostgreSQL writes them (12026-01-01), and
  *   {@link #isAfterYear9999} tells them for the servers that have none (task 1042, docs/chromite/bc-dates.md).
+ * - 2026-12-29 Chromite: tells whether the user has set the pattern ({@link #isDefaultPattern}) (task 1184,
+ *   docs/chromite/exact-times.md "CSV와 XML").
  */
 public class DateTimeDataFormatter implements DBDDataFormatter {
 
@@ -135,6 +139,14 @@ public class DateTimeDataFormatter implements DBDDataFormatter {
         position = new FieldPosition(0);
         dateTimePattern = new DateTimePattern(pattern, locale);
         offsetParts = DateTimePattern.splitAt(sdfPattern, 'Z');
+    }
+
+    /**
+     * Whether the settings have the default pattern for a type of formatter.
+     */
+    public static boolean isDefaultPattern(@NotNull DBDFormatSettings settings, @NotNull String formatterId) {
+        DBDDataFormatterProfile profile = settings.getDataFormatterProfile();
+        return !profile.getFormatterProperties(profile.getPreferenceStore(), formatterId).containsKey(PROP_PATTERN);
     }
 
     /**
