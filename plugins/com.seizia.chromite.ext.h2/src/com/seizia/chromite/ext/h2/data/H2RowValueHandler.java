@@ -21,7 +21,6 @@ import com.seizia.chromite.model.DBPDataSource;
 import com.seizia.chromite.model.exec.DBCException;
 import com.seizia.chromite.model.exec.DBCResultSet;
 import com.seizia.chromite.model.exec.DBCSession;
-import com.seizia.chromite.model.exec.jdbc.JDBCResultSet;
 import com.seizia.chromite.model.impl.data.DefaultValueHandler;
 import com.seizia.chromite.model.sql.SQLConstants;
 import com.seizia.chromite.model.struct.DBSTypedObject;
@@ -46,6 +45,7 @@ import java.util.regex.Pattern;
  *
  * 변경 이력:
  * - 2026-12-29 최초 작성 (작업 909, docs/chromite/swing-data-transfer.md "H2의 JSON과 ROW")
+ * - 2026-12-29 표가 읽은 행에서도 값을 받음: "가져온 행 내보내기"가 ClassCastException으로 멈췄다 (작업 1082, 같은 문서)
  */
 public class H2RowValueHandler extends DefaultValueHandler {
 
@@ -70,7 +70,8 @@ public class H2RowValueHandler extends DefaultValueHandler {
         int index
     ) throws DBCException {
         try {
-            Object value = ((JDBCResultSet) resultSet).getObject(index + 1);
+            // Of the driver, or an H2RowValue of the rows that a grid has read
+            Object value = resultSet.getAttributeValue(index);
             return value instanceof ResultSet row ? new H2RowValue(row, getRowText(row, false)) : value;
         } catch (SQLException e) {
             throw new DBCException(e, session.getExecutionContext());
