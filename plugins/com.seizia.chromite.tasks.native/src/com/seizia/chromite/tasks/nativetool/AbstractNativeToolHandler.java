@@ -47,14 +47,17 @@ import com.seizia.chromite.runtime.ui.UIServiceSystemAgent;
 import com.seizia.chromite.tasks.nativetool.messages.NativeToolMessages;
 import com.seizia.chromite.utils.GeneralUtils;
 import org.jkiss.utils.CommonUtils;
-import org.jkiss.utils.IOUtils;
 
 import java.io.*;
 import java.lang.reflect.InvocationTargetException;
+import java.nio.file.FileSystemException;
 import java.nio.file.Files;
 import java.nio.file.Path;
 import java.text.NumberFormat;
 import java.util.*;
+import java.util.concurrent.CompletableFuture;
+import java.util.concurrent.CompletionException;
+import java.util.concurrent.TimeUnit;
 
 /**
  * Runs a native database tool (dump, restore) for a task.
@@ -75,10 +78,17 @@ import java.util.*;
  *   (작업 847, docs/chromite/swing-backup-restore.md "작업 창의 끝")
  * - 2026-12-29 Chromite: 스크립트를 UTF-8로 읽어 다시 쓰던 {@code TextFileTransformerJob}을 지움: 읽지 못한 바이트를 대체 문자로 바꿔 보냈다. 이제 모든
  *   도구가 파일을 바이트 그대로 받는다 (작업 1079, docs/chromite/script-file-charset.md)
+ * - 2026-12-29 Chromite: 스크립트를 끝까지 보내지 못하면(취소, 읽기 오류, 앱 종료) 도구를 먼저 끝내고 입력을 나중에 닫음({@link #endTool}). 입력이 먼저 닫히면
+ *   클라이언트가 그때까지 받은 글을 문장으로 실행한다: {@code WHERE} 앞에서 잘린 {@code DELETE}가 모든 행을 지웠다. 읽기 오류는 성공이 아니라 실패로
+ *   끝남 (작업 1248, docs/chromite/swing-backup-restore.md "끝까지 보내지 못한 스크립트")
  */
 public abstract class AbstractNativeToolHandler<SETTINGS extends AbstractNativeToolSettings<BASE_OBJECT>, BASE_OBJECT extends DBSObject, PROCESS_ARG> implements DBTTaskHandler, DBTTaskImportTransformer, DBTTaskInfoCollector {
 
+    private static final int END_TIMEOUT_SECONDS = 10;
+
     private String taskErrorMessage;
+    // Sends the script of the running tool, null if the tool gets none from here
+    private volatile BinaryFileTransformerJob scriptJob;
 
     @Override
     public boolean transformTaskState(@NotNull Map<String, Object> state, @NotNull Map<String, String> projectNames) {
@@ -237,6 +247,9 @@ public abstract class AbstractNativeToolHandler<SETTINGS extends AbstractNativeT
         Log log
     ) throws IOException, InterruptedException {
         monitor.beginTask(task.getType().getName(), 1);
+        scriptJob = null;
+        Process process = null;
+        Thread shutdownHook = null;
         try {
             monitor.subTask("Start native tool " + getClass().getSimpleName());
             final List<String> commandLine = getCommandLine(settings, arg);
@@ -251,10 +264,18 @@ public abstract class AbstractNativeToolHandler<SETTINGS extends AbstractNativeT
                 processBuilder.redirectErrorStream(true);
             }
             setupProcessParameters(monitor, settings, arg, processBuilder);
-            Process process = processBuilder.start();
+            process = processBuilder.start();
+            Process tool = process;
+            // Before the tool gets anything: when the application ends, the system closes the tool's input. A tool that gets no
+            // script from here may go on to its end.
+            Thread hook = new Thread(() -> {
+                if (scriptJob != null) {
+                    endTool(tool, log);
+                }
+            }, "End native tool"); //$NON-NLS-1$
+            Runtime.getRuntime().addShutdownHook(hook);
+            shutdownHook = hook;
             startProcessHandler(monitor, task, settings, arg, processBuilder, process, log);
-
-
 
             monitor.subTask("Executing");
             Thread.sleep(100);
@@ -263,13 +284,24 @@ public abstract class AbstractNativeToolHandler<SETTINGS extends AbstractNativeT
             for (; ; ) {
                 Thread.sleep(100);
                 if (monitor.isCanceled() && process.isAlive()) {
-                    process.destroy();
+                    if (scriptJob != null) {
+                        endTool(process, log);
+                    } else {
+                        // On Linux and macOS a request to end: pg_dump and pg_restore then cancel their statement on the server
+                        process.destroy();
+                    }
                     stopped = true;
+                }
+                if (!stopped && scriptJob != null && scriptJob.error != null) {
+                    throw scriptJob.error;
                 }
                 try {
                     final int exitCode = process.exitValue();
                     if (stopped && exitCode != 0) {
                         // The exit code of a tool that was stopped here is not an error of the tool
+                        if (scriptJob != null && scriptJob.sent) {
+                            settings.getLogWriter().println(NativeToolMessages.native_tool_handler_log_script_stopped);
+                        }
                         throw new InterruptedException();
                     }
                     validateErrorCode(exitCode);
@@ -287,9 +319,44 @@ public abstract class AbstractNativeToolHandler<SETTINGS extends AbstractNativeT
             log.error("Process error: " + e.getMessage());
             throw new IOException(e);
         } finally {
+            if (process != null && process.isAlive()) {
+                endTool(process, log);
+            }
+            if (shutdownHook != null) {
+                try {
+                    Runtime.getRuntime().removeShutdownHook(shutdownHook);
+                } catch (IllegalStateException e) {
+                    // The application is ending, and the hook is running
+                }
+            }
             monitor.done();
         }
         return CommonUtils.isEmpty(taskErrorMessage);
+    }
+
+    /**
+     * Ends the tool and the processes it started, and closes its input only when they are gone. A client that sees the end of its
+     * input runs what it has got as a statement, also a DELETE whose WHERE was not sent yet.
+     */
+    private static void endTool(@NotNull Process process, @NotNull Log log) {
+        // The tool may be a script that started the client: the client has the same input
+        List<ProcessHandle> processes = new ArrayList<>();
+        processes.add(process.toHandle());
+        process.descendants().forEach(processes::add);
+        processes.forEach(ProcessHandle::destroyForcibly);
+        try {
+            CompletableFuture.allOf(processes.stream().map(ProcessHandle::onExit).toArray(CompletableFuture[]::new))
+                .orTimeout(END_TIMEOUT_SECONDS, TimeUnit.SECONDS)
+                .join();
+        } catch (CompletionException e) {
+            log.error("The native tool did not end, so its input is left open", e);
+            return;
+        }
+        try {
+            process.getOutputStream().close();
+        } catch (IOException e) {
+            log.debug("Can't close the input of the ended tool", e);
+        }
     }
 
     /**
@@ -469,12 +536,17 @@ public abstract class AbstractNativeToolHandler<SETTINGS extends AbstractNativeT
         }
     }
 
-    public static class BinaryFileTransformerJob extends Thread {
+    /**
+     * Sends a script to the tool. Closes the tool's input only after the whole script: see {@link #endTool}.
+     */
+    public class BinaryFileTransformerJob extends Thread {
         private final DBRProgressMonitor monitor;
         private final DBTTask task;
         private final OutputStream output;
         private final Path inputFile;
         private final Log log;
+        private volatile boolean sent;
+        private volatile IOException error;
 
         public BinaryFileTransformerJob(DBRProgressMonitor monitor, DBTTask task, Path inputFile, OutputStream stream, Log log) {
             super(task.getName());
@@ -483,6 +555,7 @@ public abstract class AbstractNativeToolHandler<SETTINGS extends AbstractNativeT
             this.output = stream;
             this.inputFile = inputFile;
             this.log = log;
+            scriptJob = this;
         }
 
         @Override
@@ -494,23 +567,37 @@ public abstract class AbstractNativeToolHandler<SETTINGS extends AbstractNativeT
                 Files.size(inputFile))
             ) {
                 byte[] buffer = new byte[100000];
-                while (!monitor.isCanceled()) {
-                    int readSize = scriptStream.read(buffer);
-                    if (readSize < 0) {
-                        break;
+                for (int size; (size = scriptStream.read(buffer)) >= 0; ) {
+                    if (monitor.isCanceled() || !send(buffer, size)) {
+                        return;
                     }
-                    output.write(buffer, 0, readSize);
-                    output.flush();
                 }
-                output.flush();
+            } catch (Throwable e) {
+                String reason = e instanceof IOException && !(e instanceof FileSystemException) ? e.getMessage() : e.toString();
+                log.debug("Can't read the script", e);
+                // Without the cause: the user is shown the innermost error, which would hide what was executed
+                error = new IOException("Can't read the script '" + inputFile + "' to its end: " + reason + (sent
+                    ? ". Statements before that place may already have been executed"
+                    : ". Nothing of it was executed"));
+                return;
+            }
+            try {
+                output.close();
             } catch (IOException e) {
                 log.error(e);
-            } finally {
-                try {
-                    output.close();
-                } catch (IOException e) {
-                    log.error(e);
-                }
+            }
+        }
+
+        private boolean send(@NotNull byte[] buffer, int size) {
+            sent = true;
+            try {
+                output.write(buffer, 0, size);
+                output.flush();
+                return true;
+            } catch (IOException e) {
+                // The tool has ended, and its exit code tells whether that is an error: a script may quit it
+                log.error(e);
+                return false;
             }
         }
     }

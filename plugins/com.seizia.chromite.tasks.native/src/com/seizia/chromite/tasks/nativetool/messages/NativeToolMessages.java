@@ -25,6 +25,7 @@ public class NativeToolMessages extends NLS {
 
     public static String native_tool_handler_log_task;
     public static String native_tool_handler_log_finished_task;
+    public static String native_tool_handler_log_script_stopped;
 
     static {
         NLS.initializeMessages(BUNDLE_NAME, NativeToolMessages.class);
