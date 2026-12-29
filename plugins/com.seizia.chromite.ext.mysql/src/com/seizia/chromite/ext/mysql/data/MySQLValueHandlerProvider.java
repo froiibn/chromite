@@ -25,6 +25,7 @@ import com.seizia.chromite.model.DBPDataSource;
 import com.seizia.chromite.model.data.DBDFormatSettings;
 import com.seizia.chromite.model.data.DBDValueHandler;
 import com.seizia.chromite.model.data.DBDValueHandlerProvider;
+import com.seizia.chromite.model.impl.jdbc.data.handlers.JDBCContentValueHandler;
 import com.seizia.chromite.model.impl.jdbc.data.handlers.JDBCObjectValueHandler;
 import com.seizia.chromite.model.impl.jdbc.data.handlers.JDBCStringValueHandler;
 import com.seizia.chromite.model.struct.DBSTypedObject;
@@ -37,6 +38,7 @@ import java.util.Locale;
  * 변경 이력:
  * - 2026-12-29 Chromite: MariaDB의 INET4·INET6을 글로 묶음. 값도 NULL도 묶지 못해 저장과 복사가 실패했다 (작업 1228,
  *   docs/chromite/swing-data-transfer.md "여러 행 INSERT와 NULL")
+ * - 2026-12-30 Chromite: MariaDB의 VECTOR를 바이트로 묶음. 값을 묶지 못해 복사가 실패했다 (작업 1333, 같은 문서의 "MariaDB의 VECTOR 열")
  */
 public class MySQLValueHandlerProvider implements DBDValueHandlerProvider {
 
@@ -77,6 +79,9 @@ public class MySQLValueHandlerProvider implements DBDValueHandlerProvider {
             case MySQLConstants.TYPE_INET4:
             case MySQLConstants.TYPE_INET6:
                 return JDBCStringValueHandler.INSTANCE;
+            case MySQLConstants.TYPE_VECTOR:
+                // The driver gives the bytes of the numbers, and the server takes only them
+                return JDBCContentValueHandler.INSTANCE;
         }
 
         return null;

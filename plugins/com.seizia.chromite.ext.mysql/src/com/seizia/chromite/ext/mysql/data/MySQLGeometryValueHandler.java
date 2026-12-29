@@ -55,6 +55,9 @@ import java.sql.SQLException;
  * MySQL의 형식은 SRID 4바이트 뒤에 WKB가 온다. 다른 곳에서 온 바이트는 앞의 SRID가 없을 수 있어, 바이트 전체가 어느 형식인지 본다({@link #isWholeWKB}).
  * 둘 다 맞으면 MySQL의 형식이다. 앞의 몇 바이트만 보면 좌표를 SRID나 형식으로 읽을 수 있다.
  *
+ * SQL Server의 형식은 알아보고 거절만 한다({@link #isWholeSQLServerForm}). 그 드라이버의 {@code Geometry} 클래스로 읽지 않는 까닭은 말없이 다른 기하를
+ * 주는 값이 있기 때문이다: 21억을 넘는 정수 좌표는 2147483647이 되고, 묶음 안의 묶음은 도형이 다른 묶음으로 옮겨 간다(mssql-jdbc 13.4.0에서 확인).
+ *
  * 변경 이력:
  * - 2026-12-28 Chromite: MySQL 8의 SQL 글에 좌표 순서를 씀. 전에는 위도와 경도가 바뀌어 저장되었음. NATIVE 글자 대신
  *   리터럴({@link #getValueLiteral})로 옮김: 서버의 종류와 버전을 알아야 함 (작업 995, docs/chromite/swing-result-generate-sql.md)
@@ -62,6 +65,8 @@ import java.sql.SQLException;
  *   (작업 1330, docs/chromite/swing-data-transfer.md "MySQL과 MariaDB의 기하 열")
  * - 2026-12-30 Chromite: 어디서 온 값이든 Z나 M이 있으면 거절함({@link #checkFlat}). 글자 열, CSV, 다른 DB의 기하에서는 말없이 빠졌다.
  *   서버의 값은 따로 읽어 거절하지 않음({@link #fetchColumnValue}) (작업 1335, 같은 문서의 같은 곳)
+ * - 2026-12-30 Chromite: SQL Server의 기하를 옮길 방법과 함께 거절함. 전에는 "Unknown WKB type 12"였고, 빈 기하는 빈 MULTIPOINT로 읽혔다
+ *   (작업 1333, 같은 문서의 같은 곳)
  */
 public class MySQLGeometryValueHandler extends GISGeometryValueHandler {
 
@@ -71,6 +76,13 @@ public class MySQLGeometryValueHandler extends GISGeometryValueHandler {
     private static final int WKB_Z = 0x80000000;
     private static final int WKB_M = 0x40000000;
     private static final int WKB_SRID = 0x20000000;
+
+    // Properties of a value in SQL Server's form. The others are: valid, more than a hemisphere
+    private static final int SQL_SERVER_Z = 0x01;
+    private static final int SQL_SERVER_M = 0x02;
+    private static final int SQL_SERVER_SINGLE_POINT = 0x08;
+    private static final int SQL_SERVER_SINGLE_LINE = 0x10;
+    private static final int SQL_SERVER_PROPERTIES = 0x3F;
 
     private static final int MAX_ERROR_VALUE_LENGTH = 100;
 
@@ -141,14 +153,55 @@ public class MySQLGeometryValueHandler extends GISGeometryValueHandler {
             value = parsed;
         }
         byte[] bytes = value instanceof JDBCContentBytes content ? content.getRawValue() : value instanceof byte[] array ? array : null;
-        if (bytes != null && !isWholeWKB(bytes, Integer.BYTES) && isWholeWKB(bytes, 0)) {
-            try {
-                value = new WKBReader().read(bytes);
-            } catch (ParseException | RuntimeException e) {
-                throw new DBCException("Error parsing geometry value from WKB", e);
+        if (bytes != null && !isWholeWKB(bytes, Integer.BYTES)) {
+            if (isWholeWKB(bytes, 0)) {
+                try {
+                    value = new WKBReader().read(bytes);
+                } catch (ParseException | RuntimeException e) {
+                    throw new DBCException("Error parsing geometry value from WKB", e);
+                }
+            } else if (isWholeSQLServerForm(bytes)) {
+                throw new DBCException("The column can't read the binary form of SQL Server's geometry and geography. "
+                    + "Use STAsBinary() or ToString() of the value in the source query");
             }
         }
         return value;
+    }
+
+    /**
+     * Whether the bytes are one geometry or geography in the form that SQL Server stores and its driver gives ([MS-SSCLRT] 2.1).
+     * WKBReader takes the empty ones for an empty multipoint.
+     */
+    private static boolean isWholeSQLServerForm(@NotNull byte[] bytes) {
+        ByteBuffer buffer = ByteBuffer.wrap(bytes).order(ByteOrder.LITTLE_ENDIAN);
+        try {
+            // SRID
+            buffer.getInt();
+            int version = buffer.get();
+            int properties = buffer.get();
+            if (version != 1 && version != 2 || (properties & ~SQL_SERVER_PROPERTIES) != 0) {
+                return false;
+            }
+            int pointLength = (2 + ((properties & SQL_SERVER_Z) != 0 ? 1 : 0) + ((properties & SQL_SERVER_M) != 0 ? 1 : 0)) * Double.BYTES;
+            if ((properties & SQL_SERVER_SINGLE_POINT) != 0) {
+                skip(buffer, 1, pointLength);
+            } else if ((properties & SQL_SERVER_SINGLE_LINE) != 0) {
+                skip(buffer, 2, pointLength);
+            } else {
+                skip(buffer, readCount(buffer), pointLength);
+                // Figures: an attribute and an offset
+                skip(buffer, readCount(buffer), Byte.BYTES + Integer.BYTES);
+                // Shapes: two offsets and a type
+                skip(buffer, readCount(buffer), 2 * Integer.BYTES + Byte.BYTES);
+                if (version == 2 && buffer.hasRemaining()) {
+                    // Segments of curves
+                    skip(buffer, readCount(buffer), Byte.BYTES);
+                }
+            }
+        } catch (BufferUnderflowException e) {
+            return false;
+        }
+        return !buffer.hasRemaining();
     }
 
     /**
@@ -182,11 +235,11 @@ public class MySQLGeometryValueHandler extends GISGeometryValueHandler {
                 boolean hasM = (type & WKB_M) != 0 || (isoDimensions & 2) != 0;
                 int pointLength = (2 + (hasZ ? 1 : 0) + (hasM ? 1 : 0)) * Double.BYTES;
                 switch (code % 1000) {
-                    case WKBConstants.wkbPoint -> skipPoints(buffer, 1, pointLength);
-                    case WKBConstants.wkbLineString -> skipPoints(buffer, readCount(buffer), pointLength);
+                    case WKBConstants.wkbPoint -> skip(buffer, 1, pointLength);
+                    case WKBConstants.wkbLineString -> skip(buffer, readCount(buffer), pointLength);
                     case WKBConstants.wkbPolygon -> {
                         for (long rings = readCount(buffer); rings > 0; rings--) {
-                            skipPoints(buffer, readCount(buffer), pointLength);
+                            skip(buffer, readCount(buffer), pointLength);
                         }
                     }
                     case WKBConstants.wkbMultiPoint, WKBConstants.wkbMultiLineString, WKBConstants.wkbMultiPolygon,
@@ -206,8 +259,8 @@ public class MySQLGeometryValueHandler extends GISGeometryValueHandler {
         return Integer.toUnsignedLong(buffer.getInt());
     }
 
-    private static void skipPoints(@NotNull ByteBuffer buffer, long count, int pointLength) {
-        long length = count * pointLength;
+    private static void skip(@NotNull ByteBuffer buffer, long count, int itemLength) {
+        long length = count * itemLength;
         if (length > buffer.remaining()) {
             throw new BufferUnderflowException();
         }
