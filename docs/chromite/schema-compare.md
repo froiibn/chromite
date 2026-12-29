@@ -2194,5 +2194,6 @@ SQL Server 2022(`chr_schema_compare` DB의 `cmp_ms` 스키마). 화면 문구는
   영향받을 수 있는 기능: 스키마 비교의 열 형식 차이.
 - 2026-12-29 작업 1210(`chromite/task-1210-auto-increment-type`): MySQL과 MariaDB에서 자동 증가가 걸리는 소수 형식의 열과 그것을 참조하는 열을 `BIGINT`로 만듦(위 "소수 형식의 식별 열").
   회귀 테스트는 실행하지 않았다. 영향받을 수 있는 기능: Oracle, SQL Server, PostgreSQL에서 MySQL과 MariaDB로 가는 스키마 비교.
+- 2026-12-29 작업 1212(`chromite/task-1212-temporal-tables`): SQL Server의 시스템 버전 관리 테이블을 이력까지 만들고 비교함([mssql-schema-ddl.md](mssql-schema-ddl.md) "시스템 버전 관리 테이블"). 회귀 테스트는 실행하지 않았다.
 - 2026-12-29 작업 1076(`chromite/task-1076-column-attributes`): SQL Server 열의 `MASKED`, `SPARSE`, `ROWGUIDCOL`, `COLUMN_SET`, XML 스키마 컬렉션을 비교하고 씀(위 "SQL Server 열의 성질"). 회귀 테스트는 실행하지 않았다.
   영향받을 수 있는 기능: SQL Server가 원본이거나 대상인 스키마 비교.

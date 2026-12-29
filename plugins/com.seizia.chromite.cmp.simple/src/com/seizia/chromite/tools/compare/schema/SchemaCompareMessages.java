@@ -55,6 +55,7 @@ import org.eclipse.osgi.util.NLS;
  * - 2026-12-29 {@code script_table_*unread}, {@code script_object_held}, {@code script_object_unread}, {@code script_description_unread}
  *   (작업 1083, docs/chromite/unread-table-parts.md)
  * - 2026-12-29 {@code script_routine_unread} (작업 1187, docs/chromite/postgresql-unlisted-types.md)
+ * - 2026-12-29 {@code script_history_*} (작업 1212, docs/chromite/mssql-schema-ddl.md "시스템 버전 관리 테이블")
  */
 public class SchemaCompareMessages extends NLS {
     private static final String BUNDLE_NAME = "com.seizia.chromite.tools.compare.schema.SchemaCompareMessages"; //$NON-NLS-1$
@@ -129,6 +130,10 @@ public class SchemaCompareMessages extends NLS {
     public static String script_object_held;
     public static String script_object_unread;
     public static String script_description_unread;
+    public static String script_history_table;
+    public static String script_history_table_schema;
+    public static String script_history_table_name;
+    public static String script_history_indexes;
     public static String error_not_connected;
     public static String error_container_missing;
     public static String error_container_filtered;

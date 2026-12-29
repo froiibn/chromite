@@ -57,6 +57,8 @@ import java.util.Map;
  * - 2026-12-20 Chromite: 통계를 스키마·테이블 이름으로 읽음(일반 SQL Server 모델과 같은 문장). 문장이 테이블마다 한 행을 돌려주어 파티션된
  *   테이블과 필터 인덱스가 있는 테이블의 행 수·크기가 한 파티션·인덱스의 값이 아니라 테이블 전체다 (결함 620, docs/chromite/model-fixes.md
  *   "일반 SQL Server 모델의 테이블 통계")
+ * - 2026-12-29 Chromite: 시스템 버전 관리(이력 테이블, 보존 기간)를 테이블 목록과 함께 읽음({@link #getSystemVersioning}). 버전 관리 테이블이
+ *   DDL과 새 테이블에서 보통 테이블이 되었다 (작업 1212, docs/chromite/mssql-schema-ddl.md "시스템 버전 관리 테이블")
  * - 2026-12-28 Chromite: Babelfish인지를 드라이버가 아니라 서버의 답으로 (작업 954, docs/chromite/sqlserver-server-kind.md)
  */
 public class SQLServerTable extends SQLServerTableBase
@@ -65,6 +67,11 @@ public class SQLServerTable extends SQLServerTableBase
 
     private static final String DISABLE_REFERENTIAL_INTEGRITY_STATEMENT = "ALTER TABLE ? NOCHECK CONSTRAINT ALL";
     private static final String ENABLE_REFERENTIAL_INTEGRITY_STATEMENT = "ALTER TABLE ? WITH CHECK CHECK CONSTRAINT ALL";
+    // sys.tables.temporal_type
+    private static final int TEMPORAL_HISTORY_TABLE = 1;
+    private static final int TEMPORAL_SYSTEM_VERSIONED = 2;
+    // Before the name that the server gives a history table without one
+    private static final String HISTORY_TABLE_PREFIX = "MSSQL_TemporalHistoryFor_"; //$NON-NLS-1$
     // sys.data_spaces.type of a partition scheme
     private static final String DATA_SPACE_PARTITION_SCHEME = "PS"; //$NON-NLS-1$
 
@@ -78,12 +85,90 @@ public class SQLServerTable extends SQLServerTableBase
     private transient volatile DataSpace lobDataSpace;
     private transient volatile boolean lobDataSpaceRead;
 
+    private int temporalType;
+    private String historySchema;
+    private String historyTable;
+    private String historyRetention;
+
     public SQLServerTable(SQLServerSchema schema) {
         super(schema);
     }
 
     public SQLServerTable(@NotNull SQLServerSchema catalog, @NotNull ResultSet dbResult, @NotNull String name) {
         super(catalog, dbResult, name);
+        this.temporalType = JDBCUtils.safeGetInt(dbResult, "temporal_type");
+        if (temporalType == TEMPORAL_SYSTEM_VERSIONED) {
+            this.historySchema = JDBCUtils.safeGetString(dbResult, "history_schema");
+            this.historyTable = JDBCUtils.safeGetString(dbResult, "history_table");
+            // -1: kept forever, as without the option
+            int retention = JDBCUtils.safeGetInt(dbResult, "history_retention_period");
+            if (retention > 0) {
+                this.historyRetention = retention + " " + JDBCUtils.safeGetString(dbResult, "history_retention_period_unit_desc");
+            }
+        }
+    }
+
+    /**
+     * The history of a system-versioned temporal table.
+     *
+     * @param systemNamed whether the server made up the table's name
+     * @param retention   such as {@code 6 MONTH}, null for ever
+     */
+    public record SystemVersioning(@NotNull String schema, @NotNull String table, boolean systemNamed, @Nullable String retention) {
+    }
+
+    /**
+     * The table's history, null for a table without one. Fails when the server doesn't show the history table: the table must not
+     * look like one without versions.
+     */
+    @Nullable
+    public SystemVersioning getSystemVersioning() throws DBException {
+        if (temporalType != TEMPORAL_SYSTEM_VERSIONED) {
+            return null;
+        }
+        if (historySchema == null || historyTable == null) {
+            throw new DBException("Can't read the history table of " + getName());
+        }
+        return new SystemVersioning(historySchema, historyTable, historyTable.startsWith(HISTORY_TABLE_PREFIX), historyRetention);
+    }
+
+    /**
+     * How long the history is kept, such as {@code 6 MONTH}, null for ever: known without the history table too.
+     */
+    @Nullable
+    public String getHistoryRetention() {
+        return historyRetention;
+    }
+
+    /**
+     * {@link #getSystemVersioning} for Schema Compare, which reads it by this name: {@code schema}, {@code table},
+     * {@code systemNamed} (only if so) and {@code retention} (only if limited).
+     */
+    @Nullable
+    @Property(hidden = true)
+    public Map<String, String> getSystemVersioningOptions() throws DBException {
+        SystemVersioning versioning = getSystemVersioning();
+        if (versioning == null) {
+            return null;
+        }
+        Map<String, String> options = new HashMap<>();
+        options.put("schema", versioning.schema());
+        options.put("table", versioning.table());
+        if (versioning.systemNamed()) {
+            options.put("systemNamed", Boolean.TRUE.toString());
+        }
+        if (versioning.retention() != null) {
+            options.put("retention", versioning.retention());
+        }
+        return options;
+    }
+
+    /**
+     * Whether the table holds the old rows of a temporal table. The server makes and changes it with that table.
+     */
+    @Property(hidden = true)
+    public boolean isHistoryTable() {
+        return temporalType == TEMPORAL_HISTORY_TABLE;
     }
 
     @Override

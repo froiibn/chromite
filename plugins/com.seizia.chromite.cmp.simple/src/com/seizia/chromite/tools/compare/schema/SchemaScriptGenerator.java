@@ -316,6 +316,8 @@ import java.util.regex.Pattern;
  *   대상만 가리는 열은 그대로 두고, 가리지 못하는 다른 종류의 DB에는 주석을 씀 (작업 1076, docs/chromite/schema-compare.md "SQL Server 열의 성질")
  * - 2026-12-29 읽지 못한 열·키·인덱스가 있는 테이블: 비교할 수 없는 것은 문장 대신 주석, 열을 읽지 못한 새 테이블은 만들지 않음 (작업 1083,
  *   docs/chromite/unread-table-parts.md)
+ * - 2026-12-29 SQL Server 시스템 버전 관리 테이블을 기간과 기록까지 만듦({@link #addSystemVersioning}). 있는 테이블의 것은 주석으로만 알림 (작업 1212,
+ *   docs/chromite/mssql-schema-ddl.md "시스템 버전 관리 테이블")
  * - 2026-12-29 저장된 값이 바뀌는 열을 볼 때 도메인을 바탕 형식으로 봄({@link #keepStoredValues}) (작업 903, docs/chromite/swing-data-transfer.md
  *   "도메인과 uuid")
  * - 2026-12-29 서버가 읽기를 거절한 객체와 설명: 문장 대신 이유를 쓴 주석 (작업 1083, 같은 문서)
@@ -575,6 +577,10 @@ public final class SchemaScriptGenerator {
     private final List<DBEPersistAction> addIndexes = new ArrayList<>();
     private final List<DBEPersistAction> addDependentIndexes = new ArrayList<>();
     private final List<DBEPersistAction> addForeignKeys = new ArrayList<>();
+    /**
+     * SQL Server takes a history for a table with a primary key only, and refuses some foreign keys after it as before it.
+     */
+    private final List<DBEPersistAction> systemVersioning = new ArrayList<>();
     private final List<DBEPersistAction> createCode = new ArrayList<>();
     /**
      * Descriptions set or cleared in place, after the objects they are on are replaced.
@@ -761,7 +767,7 @@ public final class SchemaScriptGenerator {
         List<DBEPersistAction> actions = new ArrayList<>();
         for (List<DBEPersistAction> phase : List.of(dropForeignKeys, dropCode, dropDependentIndexes, dropIndexes, dropKeys, dropColumns,
             dropTables, dropSequences, sequences, createTables, columns, addClusteredIndexes, addKeys, autoGeneration, addIndexes,
-            addDependentIndexes, addForeignKeys, createCode, descriptions)) {
+            addDependentIndexes, addForeignKeys, systemVersioning, createCode, descriptions)) {
             actions.addAll(phase);
         }
         if (descriptionsLost) {
@@ -1016,6 +1022,8 @@ public final class SchemaScriptGenerator {
                 columns.add(comment(NLS.bind(SchemaCompareMessages.script_cannot_change_table, table, CLAUSE_CHECK)));
             } else if (difference.property() == SchemaCompareItem.Property.DEFINITION) {
                 columns.add(comment(NLS.bind(SchemaCompareMessages.script_table_definition_differs, table)));
+            } else if (difference.property() == SchemaCompareItem.Property.OPTIONS && isBetweenSQLServers()) {
+                columns.add(comment(NLS.bind(SchemaCompareMessages.script_cannot_change_table, table, SchemaComparer.CLAUSE_SYSTEM_VERSIONING)));
             } else if (difference.property() == SchemaCompareItem.Property.OPTIONS) {
                 columns.add(comment(NLS.bind(SchemaCompareMessages.script_cannot_change_options, new Object[]{table,
                     CommonUtils.isEmpty(difference.sourceValue()) ? "-" : difference.sourceValue(), //$NON-NLS-1$
@@ -1105,7 +1113,7 @@ public final class SchemaScriptGenerator {
         @NotNull Map<String, DBSEntityAttribute> newColumns
     ) throws DBException {
         describeNew(table, table, sourceTable);
-        for (DBSEntityAttribute sourceColumn : SchemaComparer.getColumns(monitor, sourceTable)) {
+        for (DBSEntityAttribute sourceColumn : SchemaComparer.getColumns(monitor, sourceTable, result.isSameDialect())) {
             DBSEntityAttribute column = newColumns.get(sourceColumn.getName());
             if (column != null) {
                 describeNew(table, column, sourceColumn);
@@ -1277,6 +1285,11 @@ public final class SchemaScriptGenerator {
             phase.add(comment(NLS.bind(SchemaCompareMessages.script_cannot_drop, getNoteName(object))));
             return;
         }
+        DBEPersistAction periodNote = kind == SchemaCompareItem.Kind.COLUMN ? notePeriodColumn(object.getParentObject().getName(), object) : null;
+        if (periodNote != null) {
+            phase.add(periodNote);
+            return;
+        }
         if (keysInCreateTable && kind == SchemaCompareItem.Kind.FOREIGN_KEY) {
             droppedForeignKeys.computeIfAbsent(object.getParentObject(), table -> new ArrayList<>()).add(object);
             return;
@@ -1400,10 +1413,25 @@ public final class SchemaScriptGenerator {
                 return;
             }
         }
-        String unreadMask = getUnreadMask(SchemaComparer.getColumns(monitor, sourceTable));
+        String unreadMask = getUnreadMask(SchemaComparer.getColumns(monitor, sourceTable, result.isSameDialect()));
         if (unreadMask != null) {
             createTables.add(noteRefused(sourceTable, unreadMask));
             return;
+        }
+        Map<String, String> versioning = null;
+        if (isBetweenSQLServers()) {
+            DBEPersistAction note;
+            try {
+                versioning = SchemaComparer.readSystemVersioning(monitor, sourceTable);
+                note = getVersioningObstacle(sourceTable, versioning);
+            } catch (DBException e) {
+                SchemaComparer.checkRefused(monitor, e, sourceTable);
+                note = noteRefused(sourceTable, SchemaComparer.getReason(e));
+            }
+            if (note != null) {
+                createTables.add(note);
+                return;
+            }
         }
         Class<? extends DBSObject> tableClass = target.getPrimaryChildType(monitor);
         SQLObjectEditor<DBSEntity, DBSObject> tableManager = tableClass == null ? null : getManager(tableClass, SQLObjectEditor.class);
@@ -1430,7 +1458,7 @@ public final class SchemaScriptGenerator {
         List<DBEPersistAction> missingTypes = new ArrayList<>();
         List<PendingGeneration> pending = new ArrayList<>();
         Map<String, DBSEntityAttribute> newColumns = new LinkedHashMap<>();
-        for (DBSEntityAttribute sourceColumn : SchemaComparer.getColumns(monitor, sourceTable)) {
+        for (DBSEntityAttribute sourceColumn : SchemaComparer.getColumns(monitor, sourceTable, result.isSameDialect())) {
             options.put(SQLTableColumnManager.OPTION_SOURCE_COLUMN, sourceColumn);
             DBSEntityAttribute column = columnManager.createNewObject(monitor, context, table, null, options);
             if (column == null) {
@@ -1480,6 +1508,69 @@ public final class SchemaScriptGenerator {
                 addNew(foreignKey, addForeignKeys, addForeignKey(qualifiedName, sourceTable, foreignKey));
             }
         }
+        if (versioning != null) {
+            addSystemVersioning(sourceTable, qualifiedName, versioning);
+        }
+    }
+
+    /**
+     * Why a SQL Server table isn't made: it is the history of a temporal table, or a temporal table whose history the target can't
+     * have where the source has it. An ordinary table in its place would keep no history. Null when it can be made.
+     */
+    @Nullable
+    private DBEPersistAction getVersioningObstacle(@NotNull DBSEntity sourceTable, @Nullable Map<String, String> versioning) throws DBException {
+        if (SchemaComparer.isHistoryTable(monitor, sourceTable)) {
+            return comment(NLS.bind(SchemaCompareMessages.script_history_table, getNoteName(sourceTable)));
+        }
+        if (versioning == null) {
+            return null;
+        }
+        String historyTable = versioning.get(SchemaComparer.VERSIONING_TABLE);
+        if (!result.getSource().getName().equals(versioning.get(SchemaComparer.VERSIONING_SCHEMA))) {
+            return comment(NLS.bind(SchemaCompareMessages.script_history_table_schema, getNoteName(sourceTable),
+                versioning.get(SchemaComparer.VERSIONING_SCHEMA) + "." + historyTable)); //$NON-NLS-1$
+        }
+        return versioning.containsKey(SchemaComparer.VERSIONING_SYSTEM_NAMED) || result.getTarget().getChild(monitor, historyTable) == null ? null
+            : comment(NLS.bind(SchemaCompareMessages.script_history_table_name, getNoteName(sourceTable), historyTable));
+    }
+
+    /**
+     * Starts the versioning of a new table. The server makes the history table, with a clustered index only.
+     */
+    private void addSystemVersioning(
+        @NotNull DBSEntity sourceTable,
+        @NotNull String qualifiedName,
+        @NotNull Map<String, String> versioning
+    ) throws DBException {
+        String historyTable = versioning.get(SchemaComparer.VERSIONING_TABLE);
+        systemVersioning.add(new SQLDatabasePersistAction("Start system versioning", //$NON-NLS-1$
+            "ALTER TABLE " + qualifiedName + " SET (" + SchemaComparer.getVersioningClause(versioning, //$NON-NLS-1$ //$NON-NLS-2$
+                versioning.containsKey(SchemaComparer.VERSIONING_SYSTEM_NAMED) ? null
+                    // The server takes no database name here
+                    : DBUtils.getQuotedIdentifier(result.getTarget()) + "." + DBUtils.getQuotedIdentifier(targetDataSource, historyTable)) + ")")); //$NON-NLS-1$ //$NON-NLS-2$
+        if (result.getSource().getChild(monitor, historyTable) instanceof DBSTable sourceHistory) {
+            List<String> indexes = new ArrayList<>();
+            for (DBSTableIndex index : SchemaComparer.getIndexes(monitor, sourceHistory, sourceHistory, true)) {
+                if (!SchemaComparer.isClustered(index)) {
+                    indexes.add(index.getName());
+                }
+            }
+            if (!indexes.isEmpty()) {
+                systemVersioning.add(comment(NLS.bind(SchemaCompareMessages.script_history_indexes,
+                    getNoteName(sourceHistory), String.join(", ", indexes)))); //$NON-NLS-1$
+            }
+        }
+    }
+
+    /**
+     * The comment for a period column that only one of two SQL Server tables has, null for another column: the server takes both of
+     * them with the period only, and drops none of them with it.
+     */
+    @Nullable
+    private DBEPersistAction notePeriodColumn(@NotNull String tableName, @NotNull DBSObject column) throws DBException {
+        Object period = isBetweenSQLServers() ? SchemaComparer.readHiddenProperty(monitor, column, SchemaComparer.PROP_PERIOD_CLAUSE) : null;
+        return period == null ? null
+            : comment(NLS.bind(SchemaCompareMessages.script_cannot_change_column, tableName + "." + column.getName(), period)); //$NON-NLS-1$
     }
 
     /**
@@ -1730,6 +1821,11 @@ public final class SchemaScriptGenerator {
         SQLObjectEditor<DBSEntityAttribute, DBSEntity> columnManager = getColumnManager(targetTable.getClass());
         if (columnManager == null || !columnManager.canCreateObject(targetTable)) {
             columns.add(comment(NLS.bind(SchemaCompareMessages.script_cannot_create, getNoteName(sourceColumn))));
+            return;
+        }
+        DBEPersistAction periodNote = notePeriodColumn(targetTable.getName(), sourceColumn);
+        if (periodNote != null) {
+            columns.add(periodNote);
             return;
         }
         if (isSQLite() && sourceColumn.isRequired() && !isAutoGenerationStored(targetTable, sourceColumn) && getTargetDefault(targetTable, sourceColumn, new ArrayList<>()) == null) {
@@ -2420,6 +2516,11 @@ public final class SchemaScriptGenerator {
         @NotNull List<DBEPersistAction> notes
     ) throws DBException {
         String name = targetColumn.getParentObject().getName() + "." + targetColumn.getName(); //$NON-NLS-1$
+        Object sourcePeriod = SchemaComparer.readHiddenProperty(monitor, sourceColumn, SchemaComparer.PROP_PERIOD_CLAUSE);
+        Object targetPeriod = SchemaComparer.readHiddenProperty(monitor, targetColumn, SchemaComparer.PROP_PERIOD_CLAUSE);
+        if (!Objects.equals(sourcePeriod, targetPeriod)) {
+            notes.add(comment(NLS.bind(SchemaCompareMessages.script_cannot_change_column, name, sourcePeriod != null ? sourcePeriod : targetPeriod)));
+        }
         if (isSet(sourceColumn, SchemaComparer.PROP_COLUMN_SET) != isSet(targetColumn, SchemaComparer.PROP_COLUMN_SET)) {
             notes.add(comment(NLS.bind(SchemaCompareMessages.script_cannot_change_column, name, SchemaComparer.CLAUSE_COLUMN_SET)));
             return;

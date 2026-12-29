@@ -87,6 +87,8 @@ import java.util.Set;
  *   소수 초를 잃었다 (작업 903, docs/chromite/schema-compare.md "바꾸는 열의 크기")
  * - 2026-12-29 Chromite: SPARSE, MASKED, XML 스키마 컬렉션, ROWGUIDCOL, COLUMN_SET을 숨은 속성으로 내놓고 새 열이 원본의 것을 받음
  *   ({@link #copyAttributes}). 새 테이블과 DDL에서 말없이 빠졌다 (작업 1076, docs/chromite/mssql-schema-ddl.md "열의 성질")
+ * - 2026-12-29 Chromite: 시스템 버전 관리 테이블의 기간 열({@link #getPeriodClause}). 숨은 열은 새 테이블에서 빠지고 다른 하나는 보통 열이 되었다
+ *   (작업 1212, docs/chromite/mssql-schema-ddl.md "시스템 버전 관리 테이블")
  */
 public class SQLServerTableColumn extends JDBCTableColumn<SQLServerTableBase> implements
     DBSTableColumn, DBSTypedObjectEx, DBPNamedObject2, DBPOrderedObject, DBPHiddenObject,
@@ -94,6 +96,9 @@ public class SQLServerTableColumn extends JDBCTableColumn<SQLServerTableBase> im
     SQLServerExtendedPropertyOwner, DBSDescriptionEditable, DBSAttributeCollation, DBSAttributeGenerated,
     DBSAttributeValueGuard {
     private static final Log log = Log.getLog(SQLServerTableColumn.class);
+
+    private static final int GENERATED_AS_ROW_START = 1;
+    private static final int GENERATED_AS_ROW_END = 2;
 
     // Before the name of a schema collection whose column takes whole documents only
     private static final String XML_DOCUMENT = "DOCUMENT ";
@@ -117,6 +122,8 @@ public class SQLServerTableColumn extends JDBCTableColumn<SQLServerTableBase> im
     private boolean sparse;
     private boolean columnSet;
     private boolean rowGuidCol;
+    // sys.columns.generated_always_type
+    private int generatedAlwaysType;
     // Their values are read when asked for: few columns have them
     private boolean masked;
     private String maskingFunction;
@@ -260,6 +267,7 @@ public class SQLServerTableColumn extends JDBCTableColumn<SQLServerTableBase> im
         this.sparse = JDBCUtils.safeGetBoolean(dbResult, "is_sparse");
         this.columnSet = JDBCUtils.safeGetBoolean(dbResult, "is_column_set");
         this.rowGuidCol = JDBCUtils.safeGetBoolean(dbResult, "is_rowguidcol");
+        this.generatedAlwaysType = JDBCUtils.safeGetInt(dbResult, "generated_always_type");
         this.masked = JDBCUtils.safeGetBoolean(dbResult, "is_masked");
         this.xmlCollectionId = JDBCUtils.safeGetLong(dbResult, "xml_collection_id");
         this.xmlDocument = JDBCUtils.safeGetBoolean(dbResult, "is_xml_document");
@@ -527,6 +535,31 @@ public class SQLServerTableColumn extends JDBCTableColumn<SQLServerTableBase> im
     }
 
     /**
+     * Whether the column has the start of the time in which a row of a temporal table is valid.
+     */
+    public boolean isPeriodStart() {
+        return generatedAlwaysType == GENERATED_AS_ROW_START;
+    }
+
+    /**
+     * Whether the column has the end of that time.
+     */
+    public boolean isPeriodEnd() {
+        return generatedAlwaysType == GENERATED_AS_ROW_END;
+    }
+
+    /**
+     * What makes the column one of a temporal table's period, as its declaration has it, null for another column. Such a column
+     * can be hidden, but it belongs to the table's definition.
+     */
+    @Nullable
+    @Property(hidden = true)
+    public String getPeriodClause() {
+        return !isPeriodStart() && !isPeriodEnd() ? null
+            : "GENERATED ALWAYS AS ROW " + (isPeriodStart() ? "START" : "END") + (hidden ? " HIDDEN" : "");
+    }
+
+    /**
      * The function of the data mask as the body of a string literal, null without a mask. Fails when there is one that can't be
      * read: the column must not look like one without a mask.
      */
@@ -613,18 +646,23 @@ public class SQLServerTableColumn extends JDBCTableColumn<SQLServerTableBase> im
      * source table's schema is looked for in the schema of this table.
      *
      * @param wholeTable the table is made too: a saved table can have what refuses SPARSE and ROWGUIDCOL
-     * @param columnSet  whether it can be a column set
+     * @param likeSource whether the table is or gets like the source's: only then it can be a column set, or in a new table a
+     *                    period column
      */
     public void copyAttributes(
         @NotNull DBRProgressMonitor monitor,
         @NotNull SQLServerTableColumn source,
         boolean wholeTable,
-        boolean columnSet
+        boolean likeSource
     ) throws DBException {
         this.copiedTypeName = source.getTypeName();
         this.sparse = wholeTable && source.isSparse();
         this.rowGuidCol = wholeTable && source.isRowGuidCol();
-        this.columnSet = columnSet && source.isColumnSet();
+        this.columnSet = likeSource && source.isColumnSet();
+        if (likeSource && !getTable().isPersisted()) {
+            this.generatedAlwaysType = source.isPeriodStart() || source.isPeriodEnd() ? source.generatedAlwaysType : 0;
+            this.hidden = generatedAlwaysType != 0 && source.isHidden();
+        }
         setMaskingFunction(source.getMaskingFunction(monitor));
         this.xmlSchemaUnread = source.isXmlSchemaUnread(monitor);
         String collection = xmlSchemaUnread ? null : source.getXmlSchema(monitor);

@@ -17,19 +17,24 @@
  */
 package com.seizia.chromite.ext.mssql.edit;
 
+import org.eclipse.osgi.util.NLS;
 import org.jkiss.code.NotNull;
 import org.jkiss.code.Nullable;
 import org.jkiss.dbeaver.DBException;
+import com.seizia.chromite.ext.mssql.SQLServerMessages;
 import com.seizia.chromite.ext.mssql.model.*;
 import com.seizia.chromite.model.DBConstants;
 import com.seizia.chromite.model.DBPEvaluationContext;
+import com.seizia.chromite.model.DBUtils;
 import com.seizia.chromite.model.edit.DBECommandContext;
 import com.seizia.chromite.model.edit.DBEPersistAction;
 import com.seizia.chromite.model.exec.DBCExecutionContext;
 import com.seizia.chromite.model.impl.edit.SQLDatabasePersistAction;
+import com.seizia.chromite.model.impl.edit.SQLDatabasePersistActionComment;
 import com.seizia.chromite.model.impl.sql.edit.SQLObjectEditor;
 import com.seizia.chromite.model.messages.ModelMessages;
 import com.seizia.chromite.model.runtime.DBRProgressMonitor;
+import com.seizia.chromite.model.struct.DBSEntityAttribute;
 import com.seizia.chromite.model.struct.DBSEntityConstraint;
 import com.seizia.chromite.model.struct.DBSEntityConstraintType;
 import com.seizia.chromite.model.struct.DBSObject;
@@ -70,6 +75,8 @@ import java.util.Map;
  * - 2026-12-20 Chromite: a new table made like a saved one ({@code SQLTableManager#OPTION_STORAGE_SOURCE}) is written on that
  *   one's partition scheme or filegroup and {@code TEXTIMAGE_ON}. Schema Compare made a partitioned table unpartitioned, so
  *   its partition-aligned clustered columnstore index failed with 35316 (defect 614, docs/chromite/mssql-schema-ddl.md "파티션").
+ * - 2026-12-29 Chromite: a temporal table has its period, hidden period columns too, and in the DDL its versioning. It was written
+ *   as an ordinary table without a word (task 1212, docs/chromite/mssql-schema-ddl.md "시스템 버전 관리 테이블").
  * - 2026-12-29 Chromite: a comment for a column whose XML schema collection can't be read or isn't in the target (task 1076,
  *   docs/chromite/mssql-schema-ddl.md "열의 성질").
  */
@@ -127,9 +134,83 @@ public class SQLServerTableManager extends SQLServerBaseTableManager<SQLServerTa
         if (alter || !(table instanceof SQLServerTable sqlServerTable)) {
             return;
         }
+        appendDataSpace(monitor, sqlServerTable, ddl, options);
+        // A new table made like a saved one gets its versioning later: that needs the primary key
+        if (table.isPersisted()) {
+            appendSystemVersioning(sqlServerTable, ddl);
+        }
+    }
+
+    /**
+     * {@code WITH (SYSTEM_VERSIONING = ON (HISTORY_TABLE = …))}: the server makes the history table, or takes one that is there.
+     * One it named itself gets such a name again where the DDL runs, as does one that can't be read, which gets a comment
+     * ({@link #addHistoryTableComment}): the right to read a table doesn't include its history table.
+     */
+    private static void appendSystemVersioning(@NotNull SQLServerTable table, @NotNull StringBuilder ddl) {
+        List<String> arguments = new ArrayList<>();
+        try {
+            SQLServerTable.SystemVersioning versioning = table.getSystemVersioning();
+            if (versioning == null) {
+                return;
+            }
+            if (!versioning.systemNamed()) {
+                arguments.add("HISTORY_TABLE = " + DBUtils.getQuotedIdentifier(table.getDataSource(), versioning.schema()) //$NON-NLS-1$
+                    + "." + DBUtils.getQuotedIdentifier(table.getDataSource(), versioning.table())); //$NON-NLS-1$
+            }
+        } catch (DBException e) {
+            // addHistoryTableComment says it
+        }
+        if (table.getHistoryRetention() != null) {
+            arguments.add("HISTORY_RETENTION_PERIOD = " + table.getHistoryRetention()); //$NON-NLS-1$
+        }
+        ddl.append(" WITH (SYSTEM_VERSIONING = ON"); //$NON-NLS-1$
+        if (!arguments.isEmpty()) {
+            ddl.append(" (").append(String.join(", ", arguments)).append(")"); //$NON-NLS-1$ //$NON-NLS-2$ //$NON-NLS-3$
+        }
+        ddl.append(")"); //$NON-NLS-1$
+    }
+
+    /**
+     * Says that the DDL of a saved table doesn't name its history table because the server doesn't show it.
+     */
+    private static void addHistoryTableComment(@NotNull List<DBEPersistAction> actions, @NotNull SQLServerTable table) {
+        try {
+            table.getSystemVersioning();
+        } catch (DBException e) {
+            actions.add(new SQLDatabasePersistActionComment(table.getDataSource(), NLS.bind(SQLServerMessages.table_history_unread, table.getName())));
+        }
+    }
+
+    @Nullable
+    @Override
+    protected String getTableElement(@NotNull DBRProgressMonitor monitor, @NotNull SQLServerTableBase table) throws DBException {
+        SQLServerTableColumn start = null;
+        SQLServerTableColumn end = null;
+        for (SQLServerTableColumn column : CommonUtils.safeCollection(table.getAttributes(monitor))) {
+            if (column.isPeriodStart()) {
+                start = column;
+            } else if (column.isPeriodEnd()) {
+                end = column;
+            }
+        }
+        return start == null || end == null ? null
+            : "PERIOD FOR SYSTEM_TIME (" + DBUtils.getQuotedIdentifier(start) + ", " + DBUtils.getQuotedIdentifier(end) + ")"; //$NON-NLS-1$ //$NON-NLS-2$ //$NON-NLS-3$
+    }
+
+    @Override
+    protected boolean isIncludeColumnInDDL(@NotNull DBSEntityAttribute column) {
+        return super.isIncludeColumnInDDL(column) || column instanceof SQLServerTableColumn tableColumn && tableColumn.getPeriodClause() != null;
+    }
+
+    private static void appendDataSpace(
+        @NotNull DBRProgressMonitor monitor,
+        @NotNull SQLServerTable sqlServerTable,
+        @NotNull StringBuilder ddl,
+        @NotNull Map<String, Object> options
+    ) {
         // A saved table's own DDL places it only on a partition scheme. A new table made like a saved one (Schema Compare)
         // goes where that one is, a filegroup too: the database's default filegroup may be another
-        boolean copy = !table.isPersisted();
+        boolean copy = !sqlServerTable.isPersisted();
         SQLServerTable placed = sqlServerTable;
         if (copy) {
             placed = options.get(OPTION_STORAGE_SOURCE) instanceof SQLServerTable source && source.isPersisted() ? source : null;
@@ -255,6 +336,9 @@ public class SQLServerTableManager extends SQLServerBaseTableManager<SQLServerTa
     ) throws DBException {
         super.addObjectExtraActions(monitor, executionContext, actionList, command, options);
         SQLServerTableBase tableBase = command.getObject();
+        if (tableBase.isPersisted() && tableBase instanceof SQLServerTable table) {
+            addHistoryTableComment(actionList, table);
+        }
         for (SQLServerTableColumn column : CommonUtils.safeCollection(tableBase.getAttributes(monitor))) {
             SQLServerTableColumnManager.addXmlSchemaComment(monitor, actionList, column);
         }
