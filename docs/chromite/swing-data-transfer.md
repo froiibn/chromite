@@ -2189,7 +2189,7 @@ CSV의 글이 이진 열(`bytea`, `varbinary`, `BLOB`, `RAW` 등)로 가면 파�
   - 가져오기는 대상 테이블을 만들거나 바꾸거나 비우기 전에 끝난다. 오류가 첫 글의 행, 대상 열, 설정 이름과 고를 값을 말한다. 행은 머리글을 빼고 센다. 파일이 여럿이면 모든 파일을 먼저 본다.
   - 설정이 없고 이진 열로 가는 열이 있을 때만 파일을 한 번 더 읽는다(`DataImporterCSV.checkImport`).
   - 새 테이블이나 새 열은 고른 형식이 이진인지 본다. 앱이 그 이름의 형식을 찾지 못하면 미리 알 수 없고, 가져오는 중에 그 행을 거절한다. 이때는 건너뛸 수 있고, 대량 로드면 하나도 넣지 않는다.
-  - 빈 글은 거절하지 않는다. 형식과 관계없이 길이가 0인 값이다(Oracle은 NULL).
+  - 빈 글은 거절하지 않는다. 형식과 관계없이 길이가 0인 값이다(Oracle은 `RAW`면 NULL, `BLOB`이면 빈 BLOB).
   - NULL은 거절하지 않는다. "빈 문자열을 NULL로"나 "NULL 문자열"로 NULL이 된 칸, 열이 모자란 행의 칸이 그렇다.
   - 다른 데이터베이스에서 오는 글은 이 규칙이 아니라 UTF-8 바이트다(위 "다른 DB의 글은 글의 바이트").
 - 저장된 작업에는 이 설정이 없으므로 "not set"이다. **동작이 바뀐 곳:** PostgreSQL, MySQL, MariaDB, SQLite, Oracle `RAW`에서 표시한 글이 이제 그 바이트로 저장된다. 전에는 `0x616263`이라는 여덟 글자가 저장되었다. 표시가 없는 글을 이진 열로 가져오던 작업은 이제 시작할 때 실패한다. 글자를 저장하던 작업은 "text"를, SQL Server나 Oracle `BLOB`에 16진수를 넣던 작업은 "hex"를 고르면 전과 같은 값이다.
@@ -2837,6 +2837,13 @@ strict 모드의 서버에는 전과 똑같이 보낸다.
     있다. 복사는 "여러 행 INSERT 문에 값을 직접 쓰기"를 켜면 된다.
   - `JSON`과 `ROW`의 배열도 요소를 같은 방법으로 읽는다. `ROW` 배열을 H2로 보낼 때는 전처럼 드라이버가 준 행을 쓴다. 위의 H2 문제는 여기에 남아 있다.
 - 그대로 둔 것: 새 테이블을 만들 때 다른 DB의 JSON은 H2에서 전처럼 `CLOB`이 된다. 이미 있는 H2 `JSON` 열에는 이제 들어간다.
+
+### Oracle의 빈 BLOB
+
+- 증상: 길이가 0인 이진 값이 Oracle `BLOB` 열에 NULL로 저장되었다. 알리지 않았다. 26.5.1도 같다.
+- 원인: Oracle은 0바이트로 묶은 값과 `HEXTORAW('')`를 NULL로 읽는다.
+- 고침: 빈 LOB을 묶는다(`OracleBLOBValueHandler.bindParameter`). 드라이버의 `oracle.sql.BLOB.getEmptyBLOB()`이다. 문장에 글로 쓸 때는 `EMPTY_BLOB()`이다.
+- `RAW`와 글자 열은 그대로다. `RAW`는 빈 값을 담지 못한다. 빈 글은 Oracle에서 NULL이고 `CLOB`도 전처럼 NULL이다.
 
 ### 정밀도 없는 수
 
@@ -3542,3 +3549,4 @@ MySQL, MariaDB, Oracle은 사용자가 `INVISIBLE`로 선언한 열을 `SELECT *
   영향받을 수 있는 기능: 키워드를 `UPDATE OR`로 고른 SQL 내보내기
 - 2026-12-29 PostgreSQL `money`를 다른 DB의 수 열에 수로 넣음(작업 909, `chromite/task-909-transfer-value-rest`, 위 "PostgreSQL의 money"). 회귀 테스트는 실행하지 않았다. 영향받을 수 있는 기능: `money` 열의 데이터 옮기기.
 - 2026-12-29 H2의 `JSON`과 `ROW`를 글로 읽음(작업 909, `chromite/task-909-h2-json-row`, 위 "H2의 JSON과 ROW"). 회귀 테스트는 실행하지 않았다. 영향받을 수 있는 기능: H2의 그 열을 보이는 표, 내보내기, SQL 만들기, 데이터 옮기기.
+- 2026-12-29 길이가 0인 값을 Oracle `BLOB`에 빈 BLOB으로 저장함(작업 909, 같은 브랜치, 위 "Oracle의 빈 BLOB"). 회귀 테스트는 실행하지 않았다. 영향받을 수 있는 기능: Oracle `BLOB` 열에 쓰는 데이터 옮기기, CSV 가져오기, 표 편집.
