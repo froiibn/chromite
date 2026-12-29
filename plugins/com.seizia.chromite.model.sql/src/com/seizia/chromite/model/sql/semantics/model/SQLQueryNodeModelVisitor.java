@@ -187,6 +187,12 @@ public interface SQLQueryNodeModelVisitor<T, R> {
     R visitRowsCteSubquery(@NotNull SQLQueryRowsCteSubqueryModel cteSubquery, T arg);
 
     /**
+     * Visit INSERT, UPDATE, DELETE or MERGE statement with common table expressions (CTE)
+     */
+    @Nullable
+    R visitTableStatementWith(@NotNull SQLQueryWithStatementModel withStatement, T arg);
+
+    /**
      * Visit DELETE statement
      */
     @Nullable

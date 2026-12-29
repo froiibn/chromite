@@ -38,6 +38,14 @@ import java.util.function.Function;
 import java.util.function.Supplier;
 import java.util.stream.Collectors;
 
+/**
+ * The rows sources a part of a query can name: tables, aliases and common table expressions
+ * <p>
+ * 설계: 바꾸지 않고 새 맥락을 만들어 넘긴다. 같은 맥락을 쿼리의 여러 부분이 함께 쓰기 때문이다.
+ * <p>
+ * 변경 이력:
+ * - 2026-12-30 Chromite: WITH의 이름을 뺀 맥락 (작업 1340, docs/chromite/swing-sql-completion.md "INSERT, UPDATE, DELETE, MERGE 앞의 WITH")
+ */
 public class SQLQueryRowsSourceContext {
 
     private static final Log log = Log.getLog(SQLQueryRowsSourceContext.class);
@@ -435,6 +443,14 @@ public class SQLQueryRowsSourceContext {
             }
         }
         return this.setDynamicRowsSources(this.dynamicTableSources.put(newSourceEntries));
+    }
+
+    /**
+     * Prepare new semantic context by hiding the common table expressions: for a place where only a real table can stand
+     */
+    @NotNull
+    public final SQLQueryRowsSourceContext withoutCteSources() {
+        return this.setDynamicRowsSources(UnmodifiableMap.emptyMap());
     }
 
     @NotNull

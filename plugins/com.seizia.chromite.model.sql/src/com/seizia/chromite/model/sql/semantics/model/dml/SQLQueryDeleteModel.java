@@ -44,6 +44,8 @@ import java.util.stream.Stream;
  * 아니므로 {@code getRowsSource()}에 넣지 않고 따로 두어, 조건의 이름을 풀 때만 함께 본다.
  * <p>
  * 변경 이력:
+ * - 2026-12-30 Chromite: 지울 테이블 자리에 WITH의 이름을 내놓지 않음
+ *   (작업 1340, docs/chromite/swing-sql-completion.md "INSERT, UPDATE, DELETE, MERGE 앞의 WITH")
  * - 2026-12-29 Chromite: 조인, USING, FROM 앞의 대상 이름을 읽음 (작업 1278, docs/chromite/swing-sql-completion.md "DELETE의 다른 테이블")
  */
 public class SQLQueryDeleteModel extends SQLQueryModelContent {
@@ -169,7 +171,11 @@ public class SQLQueryDeleteModel extends SQLQueryModelContent {
         }
 
         if (this.sourceScope != null) {
-            this.sourceScope.setSymbolsOrigin(new SQLQuerySymbolOrigin.RowsSourceRef(context));
+            // The place of the changed table alone: a name of WITH cannot stand there in most databases
+            boolean isTargetOnly = this.getSyntaxNode().findFirstChildOfName(STMKnownRuleNames.deleteSources) == null
+                && this.getSyntaxNode().findFirstChildOfName(STMKnownRuleNames.deleteJoin) == null;
+            this.sourceScope.setSymbolsOrigin(
+                new SQLQuerySymbolOrigin.RowsSourceRef(isTargetOnly ? context.withoutCteSources() : context));
         }
 
         if (this.whereClause != null) {
