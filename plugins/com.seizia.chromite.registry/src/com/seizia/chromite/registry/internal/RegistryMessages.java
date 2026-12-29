@@ -95,6 +95,7 @@ public class RegistryMessages extends NLS {
     public static String connection_types_title;
     public static String connection_types_not_saved;
     public static String connection_types_not_saved_unread;
+    public static String drivers_title;
     public static String drivers_not_saved_unread;
     public static String network_profiles_title;
     public static String network_profiles_not_saved;
@@ -104,6 +105,10 @@ public class RegistryMessages extends NLS {
     public static String tasks_title;
     public static String tasks_not_saved;
     public static String tasks_not_saved_unread;
+    public static String tasks_damaged;
+    public static String settings_unread_title;
+    public static String settings_unread;
+    public static String settings_unread_schedules;
     public static String connections_title;
     public static String connections_damaged;
     public static String connections_unread;

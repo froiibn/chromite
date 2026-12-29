@@ -132,6 +132,7 @@ Chromite가 실행 중일 때 정해진 시각에 저절로 돌게 한다. 로�
   부르지 않고 그 이유로 실패한 실행이 된다.
 - 암호가 저장되지 않았는지는 연결이 물을 조건과 같게 본다(`UnattendedRuns.isPasswordMissing`, 라이브러리 쿼리의 예약 실행도 같다): 사용자 이름이 있고 인증 방식이 로그인을 묻는
   방식인데 저장되지 않은 것. 저장할 암호가 없는 방식(SQL Server의 Windows 인증과 AD 통합 인증, Oracle OS 인증, PostgreSQL pgpass)은 설정에 사용자 이름이 남아 있어도 걸리지 않는다.
+  SQL Server의 관리 ID와 MFA 인증은 사용자 이름을 물으므로, pgpass 파일을 드라이버가 스스로 읽는 기본 인증은 암호 칸이 있으므로 저장하지 않으면 걸린다.
   빈 암호로 로그인하는 연결은 암호를 저장해 두면(빈 칸으로) 돈다. 저장하지 않으면 빈 암호인지 잊은 것인지 모르므로 실행하지 않는다. 이 확인은 작업의 연결(내보내기와 복사의 원본,
   스크립트의 연결)과 쿼리의 연결에 하고, 복사 대상과 SSH 터널은 아래 "저장되지 않은 비밀번호"를 따른다.
 - 작업 확인(복원)은 동의 지문이 맞으면 다시 묻지 않는다(`isTaskConfirmed`, 로그 "The task's confirmation was given when its schedule was turned on").

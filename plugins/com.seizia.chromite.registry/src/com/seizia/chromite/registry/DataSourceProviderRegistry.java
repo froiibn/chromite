@@ -688,6 +688,14 @@ public class DataSourceProviderRegistry implements DBPDataSourceProviderRegistry
         }
     }
 
+    boolean isDriversUnread() {
+        return driversReadError != null;
+    }
+
+    boolean isConnectionTypesUnread() {
+        return typesReadError != null;
+    }
+
     public void saveDrivers() throws DBException {
         saveDrivers(DBWorkbench.getPlatform().getConfigurationController());
     }

@@ -69,6 +69,7 @@ import com.seizia.chromite.model.struct.rdb.DBSCatalog;
 import com.seizia.chromite.model.struct.rdb.DBSSchema;
 import com.seizia.chromite.registry.DataSourceRegistry;
 import com.seizia.chromite.registry.ProjectCredentialsStorage;
+import com.seizia.chromite.registry.UnreadSettingsNotice;
 import com.seizia.chromite.runtime.DBWorkbench;
 import com.seizia.chromite.utils.GeneralUtils;
 import com.seizia.chromite.utils.PrefUtils;
@@ -470,6 +471,7 @@ import java.util.stream.Collectors;
  * - 2026-12-29 File 메뉴에서 가져온 연결을 Registered Servers에 보임 (작업 1162, docs/chromite/connection-transfer.md)
  * - 2026-12-29 쿼리 디자이너 문서 탭({@link QueryDesignerPanel}) (docs/chromite/query-designer.md)
  * - 2026-12-29 창을 연 뒤 읽을 수 없는 연결을 알림 (작업 1203, docs/chromite/connection-files.md)
+ * - 2026-12-29 읽을 수 없는 드라이버, 연결 유형, 네트워크 프로필, 작업도 알림 (작업 1262, docs/chromite/settings-files.md)
  * - 2026-12-29 쿼리 창의 문장을 쿼리 디자이너로 여는 항목: Query 메뉴와 편집기의 오른쪽 클릭 (docs/chromite/query-designer.md "쿼리 창의 문장")
  */
 final class MainFrame extends JFrame implements SqlEditorPanel.Host, ObjectExplorerPanel.QueryWindows, TableDesignerPanel.Host, QueryLibraryPanel.Host,
@@ -1220,6 +1222,7 @@ final class MainFrame extends JFrame implements SqlEditorPanel.Host, ObjectExplo
                     recovery.start();
                     UndoScripts.scheduleCleanup();
                     ProjectCredentialsStorage.showUnreadStorage();
+                    UnreadSettingsNotice.show();
                     for (DBPDataSourceRegistry registry : listenedRegistries) {
                         if (registry instanceof DataSourceRegistry<?> files) {
                             files.showDamagedConnections();
