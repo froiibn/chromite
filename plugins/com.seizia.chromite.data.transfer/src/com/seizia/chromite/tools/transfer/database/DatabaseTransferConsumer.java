@@ -49,6 +49,7 @@ import com.seizia.chromite.model.navigator.DBNUtils;
 import com.seizia.chromite.model.qm.QMUtils;
 import com.seizia.chromite.model.runtime.DBRProgressMonitor;
 import com.seizia.chromite.model.runtime.VoidProgressMonitor;
+import com.seizia.chromite.model.sql.SQLDialect;
 import com.seizia.chromite.model.sql.SQLDialectInsertReplaceMethod;
 import com.seizia.chromite.model.sql.SQLUtils;
 import com.seizia.chromite.model.struct.*;
@@ -211,6 +212,8 @@ import java.util.regex.Pattern;
  *   docs/chromite/swing-data-transfer.md "PostgreSQL의 money")
  * - 2026-12-29 모든 열을 건너뛰면 대상을 건드리기 전에 거절함({@link #checkMappedColumns}). 원본의 행 수만큼 빈 행을 넣고 성공이라 했다
  *   (작업 1269, docs/chromite/swing-data-transfer.md "모든 열을 건너뛴 테이블")
+ * - 2026-12-29 원본의 두 열이 대상의 한 열로 가거나 대상 열의 이름을 SQL이 다른 열로 읽으면 대상을 건드리기 전에 거절함
+ *   ({@link #checkTargetColumns}) (작업 979, docs/chromite/generic-keys.md "이름이 따옴표째인 열")
  */
 @DBSerializable(DatabaseTransferConsumer.NODE_ID)
 public class DatabaseTransferConsumer implements IDataTransferConsumer<DatabaseConsumerSettings, IDataTransferProcessor>,
@@ -1985,6 +1988,41 @@ public class DatabaseTransferConsumer implements IDataTransferConsumer<DatabaseC
         if (!attributes.isEmpty() && attributes.stream().allMatch(a -> a.getMappingType() == DatabaseMappingType.skip)) {
             throw new DBException(NLS.bind(DTMessages.database_transfer_consumer_no_columns,
                 containerMapping.getSource().getName(), containerMapping.getTargetName()));
+        }
+        checkTargetColumns(monitor, container.getDataSource(), attributes);
+    }
+
+    /**
+     * Refuses a target column that the INSERT would write as another one, and two source columns that go into one target column:
+     * a new column gets its name as typed, so {@code "v"} becomes {@code v}. A recreated target was dropped before the server
+     * refused the new table.
+     */
+    private void checkTargetColumns(
+        @NotNull DBRProgressMonitor monitor,
+        @NotNull DBPDataSource dataSource,
+        @NotNull Collection<DatabaseMappingAttribute> attributes
+    ) throws DBException {
+        SQLDialect dialect = dataSource.getSQLDialect();
+        Map<String, String> sources = new HashMap<>();
+        for (DatabaseMappingAttribute attribute : attributes) {
+            String column;
+            if (attribute.getMappingType() == DatabaseMappingType.existing && attribute.getTarget() != null) {
+                DBStructUtils.checkWrittenNames(monitor, attribute.getTarget());
+                column = attribute.getTarget().getName();
+            } else if (attribute.getMappingType() == DatabaseMappingType.create) {
+                String name = DBUtils.getQuotedIdentifier(dataSource, attribute.getTargetName());
+                column = dialect.isQuotedIdentifier(name)
+                    ? dialect.getUnquotedIdentifier(name)
+                    : dialect.storesUnquotedCase().transform(name);
+            } else {
+                continue;
+            }
+            String source = attribute.getSource() == null ? column : attribute.getSource().getName();
+            String other = sources.put(column, source);
+            if (other != null) {
+                throw new DBException(NLS.bind(DTMessages.database_transfer_consumer_same_column,
+                    new Object[] {containerMapping.getSource().getName(), other, source, column, containerMapping.getTargetName()}));
+            }
         }
     }
 

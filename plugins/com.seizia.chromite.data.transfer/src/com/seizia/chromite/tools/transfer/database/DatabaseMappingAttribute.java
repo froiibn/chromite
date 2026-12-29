@@ -32,6 +32,7 @@ import com.seizia.chromite.tools.transfer.registry.DataTransferRegistry;
 import com.seizia.chromite.tools.transfer.stream.StreamDataImporterColumnInfo;
 import org.jkiss.utils.CommonUtils;
 
+import java.util.Collection;
 import java.util.Comparator;
 import java.util.LinkedHashMap;
 import java.util.List;
@@ -53,6 +54,8 @@ import java.util.stream.Collectors;
  *   "쿼리 결과의 새 열")
  * - 2026-12-29 Chromite: 정밀도 없는 수의 새 열의 형식을 앱이 골랐는지 앎({@link #isChosenDecimalType}) (작업 914, docs/chromite/swing-data-transfer.md
  *   "정밀도 없는 수")
+ * - 2026-12-29 Chromite: 대상의 열을 이름 그대로 먼저 찾음({@link #findTarget}). 원본의 열 {@code "v"}가 대상의 {@code v}로 갔다
+ *   (작업 979, docs/chromite/generic-keys.md "이름이 따옴표째인 열")
  */
 public class DatabaseMappingAttribute implements DatabaseMappingObject {
 
@@ -197,11 +200,7 @@ public class DatabaseMappingAttribute implements DatabaseMappingObject {
                 targetAttributes = targetEntity.getAttributes(monitor);
             }
             if (targetAttributes != null && targetEntity.getDataSource() != null) {
-                target = CommonUtils.findBestCaseAwareMatch(
-                    targetAttributes,
-                    DBUtils.getUnQuotedIdentifier(targetEntity.getDataSource(), targetName),
-                    DBSEntityAttribute::getName
-                );
+                target = findTarget(targetAttributes, targetEntity.getDataSource());
             } else {
                 target = null;
             }
@@ -218,11 +217,7 @@ public class DatabaseMappingAttribute implements DatabaseMappingObject {
 
                     if (source.getOrdinalPosition() < suitableTargetAttributes.size()) {
                         DBSEntityAttribute targetAttribute = suitableTargetAttributes.get(source.getOrdinalPosition());
-                        target = CommonUtils.findBestCaseAwareMatch(
-                            targetAttributes,
-                            DBUtils.getUnQuotedIdentifier(targetEntity.getDataSource(), targetName),
-                            DBSEntityAttribute::getName
-                        );
+                        target = findTarget(targetAttributes, targetEntity.getDataSource());
                         if (target != null && !targetAttribute.getName().equalsIgnoreCase(target.getName())) {
                             // In case of violated order (some columns are missing in the source, for example), if it turned out to find a suitable column by name
                             targetName = target.getName();
@@ -278,6 +273,24 @@ public class DatabaseMappingAttribute implements DatabaseMappingObject {
                 targetName = sourceLabelOrName;
             }
         }
+    }
+
+    /**
+     * The column of the target with the target name: one that is called exactly so, quotes included, before the one that the
+     * name means without its quotes.
+     */
+    @Nullable
+    private DBSEntityAttribute findTarget(@NotNull Collection<? extends DBSEntityAttribute> attributes, @NotNull DBPDataSource dataSource) {
+        for (DBSEntityAttribute attribute : attributes) {
+            if (attribute.getName().equals(targetName)) {
+                return attribute;
+            }
+        }
+        return CommonUtils.findBestCaseAwareMatch(
+            attributes,
+            DBUtils.getUnQuotedIdentifier(dataSource, targetName),
+            DBSEntityAttribute::getName
+        );
     }
 
     String getSourceLabelOrName(DBSAttributeBase source, boolean addSpecialTransformation, boolean updateAttributesNames) {
@@ -550,10 +563,7 @@ public class DatabaseMappingAttribute implements DatabaseMappingObject {
                     DBSDataManipulator targetEntity = parent.getTarget();
                     if (targetEntity instanceof DBSEntity dbsEntity) {
                         if (dbsEntity.getDataSource() != null) {
-                            this.target = CommonUtils.findBestCaseAwareMatch(
-                                CommonUtils.safeCollection(dbsEntity.getAttributes(new VoidProgressMonitor())),
-                                DBUtils.getUnQuotedIdentifier(dbsEntity.getDataSource(), targetName),
-                                DBSEntityAttribute::getName);
+                            this.target = findTarget(CommonUtils.safeCollection(dbsEntity.getAttributes(new VoidProgressMonitor())), dbsEntity.getDataSource());
                         }
                     }
                 }
