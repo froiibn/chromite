@@ -51,6 +51,8 @@ public class DataSourceParser {
     private static final Log log = Log.getLog(DataSourceParser.class);
 
     static final String NODE_CONNECTION = "#connection"; //$NON-NLS-1$
+    // Of an ID in the saved credentials, in the place of a data source ID
+    static final String PROFILE_ID_PREFIX = "profile:"; //$NON-NLS-1$
 
     static void saveSecuredCredentials(
         @NotNull ContextParameters contextParameters,
@@ -64,7 +66,7 @@ public class DataSourceParser {
             return;
         }
 
-        String topNodeId = profile != null ? "profile:" + profile.getProfileId() : dataSource.getId();
+        String topNodeId = profile != null ? PROFILE_ID_PREFIX + profile.getProfileId() : dataSource.getId();
         if (subNode == null) subNode = NODE_CONNECTION;
 
         Map<String, String> propMap = new LinkedHashMap<>();
@@ -212,7 +214,7 @@ public class DataSourceParser {
 
         SecureCredentials creds = new SecureCredentials();
 
-        String topNodeId = profile != null ? "profile:" + profile.getProfileId() : dataSource.getId();
+        String topNodeId = profile != null ? PROFILE_ID_PREFIX + profile.getProfileId() : dataSource.getId();
         if (subNode == null) subNode = NODE_CONNECTION;
 
         Map<String, Map<String, String>> subMap = contextParameters.secureProperties.get(topNodeId);

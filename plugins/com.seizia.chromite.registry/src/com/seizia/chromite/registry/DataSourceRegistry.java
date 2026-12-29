@@ -54,10 +54,10 @@ import com.seizia.chromite.utils.RuntimeUtils;
 import org.jkiss.utils.CommonUtils;
 
 import java.io.IOException;
-import java.nio.file.Files;
 import java.nio.file.Path;
 import java.util.*;
 import java.util.concurrent.ConcurrentHashMap;
+import java.util.concurrent.atomic.AtomicBoolean;
 import java.util.concurrent.atomic.AtomicReference;
 import java.util.function.Function;
 import java.util.function.Predicate;
@@ -74,6 +74,8 @@ import java.util.stream.Collectors;
  *   가져오는 데 10초가 넘었다 (작업 1173, docs/chromite/connection-transfer.md)
  * - 2026-12-29 읽지 못한 연결은 파일에 그대로 두고, 파일을 읽지 못했거나 그 파일이 밖에서 바뀌었으면 저장하지 않음: 다음 저장이 읽지 못한 연결과
  *   그 비밀번호를 지웠다 (작업 1203, docs/chromite/connection-files.md)
+ * - 2026-12-29 연결 파일이 없는데 비밀번호가 저장되어 있으면 저장하기 전에 물음({@link #askAboutMissingFile}): 다음 저장이 비밀번호를 지웠다.
+ *   기본 파일이 없다고 빈 파일을 만들지 않음 (작업 1217, docs/chromite/connection-files.md)
  */
 public class DataSourceRegistry<T extends DataSourceDescriptor> implements DBPDataSourceRegistry,
     DataSourcePersistentRegistry, DBPDataSourceRegistryCache {
@@ -111,6 +113,12 @@ public class DataSourceRegistry<T extends DataSourceDescriptor> implements DBPDa
 
     // Why the connection files were not read: then the registry has less than they have and must not be saved
     private volatile Throwable readError;
+    // The read error when the file is missing though passwords are saved for its connections
+    private volatile ConnectionsNotSavedException missingFile;
+    private volatile Set<String> savedPasswords = Set.of();
+    private final AtomicBoolean missingFileAsked = new AtomicBoolean();
+    private volatile boolean passwordsGivenUp;
+    private volatile boolean saveRefused;
     // By storage ID, like in DataSourceParseResults
     private volatile Map<String, List<DamagedConnection>> damagedConnections = Map.of();
     private final Map<String, String> damagedContents = new ConcurrentHashMap<>();
@@ -211,17 +219,11 @@ public class DataSourceRegistry<T extends DataSourceDescriptor> implements DBPDa
                     return storage;
                 }
             }
-            // No default storage. Seems to be an internal error
-            log.warn("no default storage in registry " + this);
-            try {
-                java.nio.file.Path configPath = this.getProject().getMetadataFolder(false).resolve(MODERN_CONFIG_FILE_NAME);
-                Files.createFile(configPath);
-                DBPDataSourceConfigurationStorage defaultStorage = new DataSourceFileStorage(configPath, true);
-                this.storages.add(defaultStorage);
-                return defaultStorage;
-            } catch (IOException e) {
-                throw new IllegalStateException("Unable to create a default storage in registry " + this, e);
-            }
+            // Only other files are there. The first save makes the default one: an empty file could not be told from a damaged one
+            DBPDataSourceConfigurationStorage defaultStorage = new DataSourceFileStorage(
+                getProject().getMetadataFolder(false).resolve(MODERN_CONFIG_FILE_NAME), true);
+            this.storages.add(defaultStorage);
+            return defaultStorage;
         }
     }
 
@@ -718,6 +720,7 @@ public class DataSourceRegistry<T extends DataSourceDescriptor> implements DBPDa
         if (!isSaving()) {
             this.loadDataSources(true);
             showDamagedConnections();
+            askAboutMissingFile();
         }
     }
 
@@ -862,12 +865,18 @@ public class DataSourceRegistry<T extends DataSourceDescriptor> implements DBPDa
     }
 
     private DataSourceParseResults loadDataSources(boolean refresh) {
-       return loadDataSources(
+        missingFile = findMissingFile();
+        DataSourceParseResults results = loadDataSources(
             configurationManager.getConfigurationStorages(),
             configurationManager,
             null,
             refresh,
             true);
+        if (results != null) {
+            // The refused changes are gone: the registry has what the files have
+            saveRefused = false;
+        }
+        return results;
     }
 
     @Nullable
@@ -964,7 +973,7 @@ public class DataSourceRegistry<T extends DataSourceDescriptor> implements DBPDa
             }
         }
 
-        readError = null;
+        readError = missingFile;
         saveErrorShown = false;
         damagedConnections = Map.copyOf(parseResults.damagedConnections);
         damagedContents.clear();
@@ -1010,7 +1019,8 @@ public class DataSourceRegistry<T extends DataSourceDescriptor> implements DBPDa
         }
 
         if (readError != null) {
-            showSaveError(new ConnectionsNotSavedException(RegistryMessages.connections_not_saved_unread, readError));
+            saveRefused = true;
+            showSaveError(createNotSavedError());
             return;
         }
 
@@ -1075,7 +1085,9 @@ public class DataSourceRegistry<T extends DataSourceDescriptor> implements DBPDa
             protected IStatus run(@NotNull DBRProgressMonitor monitor) {
                 if (lastError == error) {
                     lastError = null;
-                    if (!saveErrorShown) {
+                    if (error == missingFile && !missingFileAsked.get()) {
+                        askAboutMissingFile();
+                    } else if (!saveErrorShown) {
                         saveErrorShown = true;
                         DBWorkbench.getPlatformUI().showError(RegistryMessages.connections_title,
                             error instanceof ConnectionsNotSavedException ? null : RegistryMessages.connections_not_saved, error);
@@ -1096,6 +1108,56 @@ public class DataSourceRegistry<T extends DataSourceDescriptor> implements DBPDa
 
     private boolean isDamagedConnection(@NotNull String id) {
         return damagedConnections.values().stream().flatMap(List::stream).anyMatch(connection -> connection.id().equals(id));
+    }
+
+    @NotNull
+    private ConnectionsNotSavedException createNotSavedError() {
+        return readError instanceof ConnectionsNotSavedException error
+            ? error : new ConnectionsNotSavedException(RegistryMessages.connections_not_saved_unread, readError);
+    }
+
+    @Nullable
+    private ConnectionsNotSavedException findMissingFile() {
+        savedPasswords = project.isOpen() && !project.isInMemory() && configurationManager instanceof DataSourceConfigurationManagerNIO files
+            ? files.getPasswordsWithoutFile() : Set.of();
+        if (savedPasswords.isEmpty()) {
+            missingFileAsked.set(false);
+            passwordsGivenUp = false;
+        }
+        return savedPasswords.isEmpty() || passwordsGivenUp
+            ? null : new ConnectionsNotSavedException(NLS.bind(RegistryMessages.connections_not_saved_missing, MODERN_CONFIG_FILE_NAME), null);
+    }
+
+    /**
+     * Asks once what happens to the saved passwords when the connection file is missing. The next save would remove them, so
+     * nothing is saved until the user gives them up.
+     */
+    public void askAboutMissingFile() {
+        ConnectionsNotSavedException missing = missingFile;
+        // Not while another file is unread: saving stays refused then, whatever the answer
+        if (missing == null || readError != missing || !missingFileAsked.compareAndSet(false, true)) {
+            return;
+        }
+        long connections = savedPasswords.stream().filter(id -> !id.startsWith(DataSourceParser.PROFILE_ID_PREFIX)).count();
+        String message = connections == 0 ? RegistryMessages.connections_missing_profiles
+            : connections == 1 ? RegistryMessages.connections_missing_one
+            : RegistryMessages.connections_missing;
+        int choice = DBWorkbench.getPlatformUI().showUserChoice(
+            RegistryMessages.connections_title,
+            NLS.bind(message, MODERN_CONFIG_FILE_NAME, connections),
+            List.of(RegistryMessages.connections_missing_keep, RegistryMessages.connections_missing_remove),
+            List.of(),
+            0,
+            0).choiceIndex;
+        // The file may have been read again meanwhile
+        if (choice == 1 && missingFile == missing && readError == missing) {
+            passwordsGivenUp = true;
+            missingFile = null;
+            readError = null;
+            if (saveRefused) {
+                flushConfig();
+            }
+        }
     }
 
     /**
@@ -1150,7 +1212,7 @@ public class DataSourceRegistry<T extends DataSourceDescriptor> implements DBPDa
      */
     void checkCanSave() throws DBException {
         if (readError != null) {
-            throw new ConnectionsNotSavedException(RegistryMessages.connections_not_saved_unread, readError);
+            throw createNotSavedError();
         }
         for (DBPDataSourceConfigurationStorage storage : configurationManager.getConfigurationStorages()) {
             if (!getDamagedConnections(storage).isEmpty()) {
