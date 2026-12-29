@@ -168,6 +168,7 @@ import java.util.regex.Pattern;
  * - 2026-12-29 SQL Server의 varchar, char, text 열이 담지 못하는 글자를 쓰기 전에 거절함({@link #checkText}). {@code 가}가 {@code ?}로 저장되고 성공이라고 했다
  *   (작업 1059, docs/chromite/ai-agent.md "SQL Server의 varchar 열")
  * - 2026-12-29 PostgreSQL enum 열에 값을 넣음. 드라이버가 VARCHAR라고 하여 서버가 거절했다 (작업 1061, docs/chromite/ai-agent.md "PostgreSQL의 enum 열")
+ * - 2026-12-29 JSON의 참과 거짓을 수의 열에 1과 0으로 넣음. MySQL {@code BOOLEAN}이 거절되었다 (작업 1062, docs/chromite/ai-agent.md "수로 담는 참과 거짓")
  */
 final class AgentValues {
 
@@ -581,9 +582,9 @@ final class AgentValues {
         } else if (sqlType == SQLSERVER_SQL_VARIANT && value instanceof Number) {
             statement.setObject(index, value);
             return;
-        } else if (value instanceof Boolean bool && isNumber(sqlType)) {
+        } else if (isNumber(sqlType) && (value instanceof Boolean || value instanceof JsonPrimitive json && json.isBoolean())) {
             // MySQL and Oracle keep truth values in columns of numbers
-            value = bool ? 1 : 0;
+            value = value.equals(true) || value instanceof JsonPrimitive json && json.getAsBoolean() ? 1 : 0;
         }
         boolean number = value instanceof Number || value instanceof JsonPrimitive primitive && primitive.isNumber();
         boolean truth = value instanceof JsonPrimitive primitive && primitive.isBoolean();
