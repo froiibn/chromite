@@ -93,6 +93,8 @@ import java.util.stream.Collectors;
  *   docs/chromite/unread-table-parts.md)
  * - 2026-12-29 {@link #FLAG_SEPARATE_COLUMNS}로 읽으면 열을 이름으로 읽음 (작업 1229, docs/chromite/swing-data-transfer.md
  *   "결과에 없는 원본 열")
+ * - 2026-12-29 SQL이 다른 열로 읽을 이름의 열로는 데이터를 바꾸지 않음(작업 979, docs/chromite/generic-keys.md
+ *   "이름이 따옴표째인 열")
  */
 public abstract class JDBCTable<DATASOURCE extends DBPDataSource, CONTAINER extends DBSObject>
     extends AbstractTable<DATASOURCE, CONTAINER>
@@ -560,6 +562,7 @@ public abstract class JDBCTable<DATASOURCE extends DBPDataSource, CONTAINER exte
         @NotNull Map<String, Object> options
     ) throws DBCException {
         readRequiredMeta(session.getProgressMonitor());
+        DBStructUtils.checkWrittenNames(session.getProgressMonitor(), attributes);
 
         boolean multiRowInsertSupported = getDataSource().getSQLDialect().getDefaultMultiValueInsertMode() == SQLDialect.MultiValueInsertMode.GROUP_ROWS;
         if (CommonUtils.toBoolean(options.get(DBSDataManipulator.OPTION_USE_MULTI_INSERT)) && multiRowInsertSupported) {
@@ -590,6 +593,7 @@ public abstract class JDBCTable<DATASOURCE extends DBPDataSource, CONTAINER exte
                 Collections.emptyMap());
         }
         readRequiredMeta(session.getProgressMonitor());
+        DBStructUtils.checkWrittenNames(session.getProgressMonitor(), ArrayUtils.concatArrays(updateAttributes, keyAttributes));
 
         DBSAttributeBase[] attributes = ArrayUtils.concatArrays(updateAttributes, keyAttributes);
 
@@ -680,6 +684,7 @@ public abstract class JDBCTable<DATASOURCE extends DBPDataSource, CONTAINER exte
     ) throws DBCException {
 
         readRequiredMeta(session.getProgressMonitor());
+        DBStructUtils.checkWrittenNames(session.getProgressMonitor(), keyAttributes);
 
         return new ExecuteBatchImpl(keyAttributes, null, false) {
             @Override

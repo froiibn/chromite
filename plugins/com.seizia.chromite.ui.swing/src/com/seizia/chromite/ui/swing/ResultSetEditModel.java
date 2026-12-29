@@ -145,6 +145,8 @@ import java.util.Set;
  *   (작업 1209, docs/chromite/swing-data-transfer.md "잘린 글")
  * - 2026-12-29 요소가 어디서 나뉘는지 확실하지 않은 배열의 글을 칠 때 바로 거절함({@link #parseObject}). 저장할 때에야 알았다.
  *   값이 없는 칸의 배열 대화상자는 빈 배열로 엶({@link #makeEmptyArray}) (작업 1260, docs/chromite/array-text.md)
+ * - 2026-12-29 SQL이 다른 열로 읽을 이름의 열은 읽기 전용인 까닭을 말함({@link #getCellReadOnlyText})
+ *   (작업 979, docs/chromite/generic-keys.md "이름이 따옴표째인 열")
  */
 final class ResultSetEditModel implements DBDResultSetModel {
 
@@ -463,6 +465,11 @@ final class ResultSetEditModel implements DBDResultSetModel {
             if (position < 0 || position >= unreadableColumns.length || unreadableColumns[position]) {
                 return EditorMessages.editor_grid_reason_key_unreadable;
             }
+            // A key that the user chose
+            String writeRefusal = DBExecUtils.getWriteRefusal(keyAttribute);
+            if (writeRefusal != null) {
+                return writeRefusal;
+            }
         }
         for (int i = 0; i < bindings.length; i++) {
             if (isEditableColumn(bindings[i], source, unreadableColumns[i], lobColumns[i])) {
@@ -688,6 +695,22 @@ final class ResultSetEditModel implements DBDResultSetModel {
 
     boolean isCellEditable(int rowIndex, int column) {
         return !saving && editableColumns[column] && rows.get(rowIndex).state != RowState.REMOVED;
+    }
+
+    /**
+     * What to tell about a cell of the column that can't be edited.
+     */
+    @NotNull
+    String getCellReadOnlyText(int column) {
+        return CommonUtils.notNull(getWriteRefusal(column), EditorMessages.editor_grid_cell_read_only);
+    }
+
+    /**
+     * Why the column can't be written whatever its table and key are ({@link DBExecUtils#getWriteRefusal}), or null.
+     */
+    @Nullable
+    String getWriteRefusal(int column) {
+        return DBExecUtils.getWriteRefusal(bindings[column]);
     }
 
     /**
