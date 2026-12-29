@@ -46,6 +46,7 @@ import java.sql.SQLException;
  * 변경 이력:
  * - 2026-12-28 Chromite: a value that is no geometry is refused. No parameter was set for it, so a batch stored the value of the
  *   row before (task 947, docs/chromite/swing-data-transfer.md "읽지 못한 값이 앞 행의 값이 되던 것").
+ * - 2026-12-29 Chromite: a NULL of a binary column is a NULL geometry, not a value that is no geometry (task 909, the same section).
  */
 public class GISGeometryValueHandler extends JDBCAbstractValueHandler {
 
@@ -127,7 +128,7 @@ public class GISGeometryValueHandler extends JDBCAbstractValueHandler {
         boolean validateValue
     ) throws DBCException {
         DBGeometry geometry;
-        if (object == null) {
+        if (object == null || !(object instanceof DBGeometry) && DBUtils.isNullValue(object)) {
             geometry = new DBGeometry();
         } else if (object instanceof DBGeometry g) {
             if (copy) {
@@ -137,7 +138,7 @@ public class GISGeometryValueHandler extends JDBCAbstractValueHandler {
             }
         } else if (object instanceof Geometry g) {
             geometry = new DBGeometry(g);
-        } else if (object instanceof byte[] || (object instanceof JDBCContentBytes && !DBUtils.isNullValue(object))) {
+        } else if (object instanceof byte[] || object instanceof JDBCContentBytes) {
             byte[] bytes;
             if (object instanceof JDBCContentBytes cb) {
                 bytes = cb.getRawValue();
