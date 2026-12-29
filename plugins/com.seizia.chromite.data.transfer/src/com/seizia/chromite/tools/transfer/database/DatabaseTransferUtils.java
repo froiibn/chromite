@@ -77,6 +77,8 @@ import java.util.*;
  * - 2026-12-29 Chromite: 새 열에 원본의 자릿수를 옮기는 규칙을 스키마 비교와 함께 씀({@link DBStructUtils#copyDigits}) (작업 914)
  * - 2026-12-29 Chromite: 테이블의 열이 아닌 쿼리 결과의 열도 관리자에게 줌 (작업 1004, docs/chromite/sqlite-untyped-columns.md "쿼리 결과의 새 열")
  * - 2026-12-29 Chromite: 정밀도 없는 수의 새 열은 형식에 자릿수가 있어도 원본의 NOT NULL을 가짐. 전에는 자릿수 없는 DOUBLE이라 가졌다 (작업 914)
+ * - 2026-12-29 Chromite: 새 테이블의 열이 원본 테이블의 NOT NULL을 형식과 관계없이 받고, 쿼리와 뷰의 것은 받지 않음({@link #isNotNullCopied})
+ *   (작업 1230, docs/chromite/swing-data-transfer.md "새 테이블의 NOT NULL")
 */
 public class DatabaseTransferUtils {
 
@@ -86,6 +88,8 @@ public class DatabaseTransferUtils {
 
     // Properties of a new table that its columns take their character set from
     private static final Set<String> TABLE_COLLATION_PROPERTIES = Set.of("charset", "collation"); //$NON-NLS-1$ //$NON-NLS-2$
+
+    private static final String ORACLE_DIALECT_ID = "oracle"; //$NON-NLS-1$
 
     // As the table designer names a new primary key
     private static final String PRIMARY_KEY_SUFFIX = "_pk";
@@ -549,22 +553,18 @@ public class DatabaseTransferUtils {
                             typedAttr.setTypeName(targetAttrType);
                         }
 
-                        DBSAttributeBase sourceAttr = attributeMapping.getSource();
-                        if (!typeModifiersSet && sourceAttr != null) {
-                            DBStructUtils.copyDigits(
-                                sourceAttr,
-                                MappedSourceColumn.of(sourceAttr, executionContext.getDataSource()).getMaxLength(),
-                                typedAttr);
+                        if (!typeModifiersSet) {
+                            DBSAttributeBase sourceAttr = attributeMapping.getSource();
+                            if (sourceAttr != null) {
+                                DBStructUtils.copyDigits(
+                                    sourceAttr,
+                                    MappedSourceColumn.of(sourceAttr, executionContext.getDataSource()).getMaxLength(),
+                                    typedAttr);
+                            }
                         }
-                        if (sourceAttr != null && (!typeModifiersSet || DBStructUtils.isDecimalWithoutPrecision(sourceAttr))) {
-                            // For a number without precision whether or not its type here has digits
-                            typedAttr.setRequired(sourceAttr.isRequired());
-                        }
-                        if (primaryKeyColumn) {
-                            // A key column must be NOT NULL (SQL Server rejects ADD PRIMARY KEY on a nullable column),
-                            // and the line above copies the source flag only for types without modifiers
-                            typedAttr.setRequired(true);
-                        }
+                        // A key column must be NOT NULL (SQL Server rejects ADD PRIMARY KEY on a nullable column)
+                        typedAttr.setRequired(primaryKeyColumn
+                            || createCommand != null && isNotNullCopied(containerMapping.getSource(), attributeMapping, newAttribute));
                     }
 
                     if (newAttribute instanceof DBSAttributeCollation collationAttr) {
@@ -652,6 +652,27 @@ public class DatabaseTransferUtils {
             }
         }
         return Collections.emptyList();
+    }
+
+    /**
+     * Whether a column of a new table gets the NOT NULL of its source column: from a table only. What a query says about its
+     * columns is a guess of the driver or the column of a table behind an outer join, and views are queries. The server doesn't
+     * check the rows of a foreign table, and a transformer can make NULL of any value.
+     */
+    private static boolean isNotNullCopied(
+        @NotNull DBSDataContainer source,
+        @NotNull DatabaseMappingAttribute mapping,
+        @NotNull DBSEntityAttribute newColumn
+    ) {
+        if (mapping.getSource() == null || !mapping.getSource().isRequired() || mapping.getTransformer() != null
+            || !(source instanceof DBSEntity table) || DBUtils.isView(table)
+            || source instanceof DBPForeignObject foreign && foreign.isForeignObject()) {
+            return false;
+        }
+        // Oracle stores '' as NULL, and other databases have it in NOT NULL columns
+        boolean text = newColumn.getDataKind() == DBPDataKind.STRING || newColumn.getDataKind() == DBPDataKind.CONTENT;
+        return !text || !ORACLE_DIALECT_ID.equals(newColumn.getDataSource().getSQLDialect().getDialectId())
+            || source.getDataSource() != null && ORACLE_DIALECT_ID.equals(source.getDataSource().getSQLDialect().getDialectId());
     }
 
     @Nullable

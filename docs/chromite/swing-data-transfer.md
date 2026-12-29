@@ -140,8 +140,8 @@ DBeaver의 데이터 전송(`com.seizia.chromite.data.transfer` 모델 + `.ui` S
   Swing에 객체 편집기가 없어 끄고, 성공하면 대상 테이블마다(최대 5개) "상위 1000개 행 선택" 쿼리 창을 연다(`DataTransferWizard.transferSucceeded`).
 - **형식 매핑은 모델에서:** 새 테이블의 열 형식은 모델의 `DBStructUtils.mapTargetDataType`(SWT와 같음)이 정하고 Swing은 결과를 고치지 않는다.
   잘못 매핑되던 형식(PostgreSQL `int4` → MariaDB `TINYINT`, 문자열 → SQL Server `varchar` 등)은 2026-11-07 모델과 방언에서 고쳤다(아래 "새 테이블의 형식 매핑").
-  모델의 구조 DDL은 2026-11-07 밤부터 원본 테이블의 기본 키를 만든다(아래 "남은 매핑과 기본 키"). 괄호가 있는 형식(`varchar(100)`)은 키 열이 아니면
-  원본의 NOT NULL을 옮기지 않는다(`generateStructTableDDL`, SWT도 같음).
+  모델의 구조 DDL은 2026-11-07 밤부터 원본 테이블의 기본 키를 만든다(아래 "남은 매핑과 기본 키"). NOT NULL은 원본이 테이블일 때 옮긴다
+  (아래 "새 테이블의 NOT NULL").
 - **취소:** 진행 중 Cancel은 내보내기와 같다. 넣던 일괄 처리가 취소되면 모델이 Stop / Retry / Skip / Skip All을 묻고(`DatabaseTransferConsumer`의 일괄 삽입 오류 처리),
   Stop을 누르면 끝난다. 이미 커밋한 행(커밋 간격마다)은 대상에 남는다.
 
@@ -475,7 +475,7 @@ SQL Server·MariaDB 원본 22열). PostgreSQL → SQL Server·MariaDB의 `c_nume
     일반 SQL 경로(`generateTargetTableDDL`의 `PRIMARY KEY (…)`)에만 있었고, 구조 DDL은 늘 쓰인다(`USE_STRUCT_DDL = true`).
   - 고친 것: 원본이 테이블이고 선언된 기본 키가 있으면(`getConstraints`의 `PRIMARY_KEY`, 고유 키·고유 인덱스는 NULL을 허용할 수 있어 쓰지 않음) `CREATE TABLE` 뒤에
     `ALTER TABLE <대상> ADD PRIMARY KEY (<열>…)`를 더한다. 이름은 데이터베이스가 정한다(PostgreSQL `<테이블>_pkey`, SQL Server `PK__…`, Oracle `SYS_C…`).
-    키 열은 NOT NULL로 만든다(SQL Server는 NULL 허용 열에 기본 키를 만들지 못하고, 괄호가 있는 형식은 원본의 NOT NULL이 옮겨지지 않았다).
+    키 열은 NOT NULL로 만든다(SQL Server는 NULL 허용 열에 기본 키를 만들지 못한다).
     키 열 가운데 건너뛴 열이 있으면 만들지 않는다. 대상 DDL 탭에 같은 문장이 보인다. 고유 키·인덱스·외래 키는 옮기지 않는다(아래 "남긴 것").
     `ALTER TABLE … ADD PRIMARY KEY`는 PostgreSQL·SQL Server·MariaDB·Oracle이 같은 문법이라 드라이버별 제약 조건 관리자를 쓰지 않았다.
   - 나중에 키를 더할 수 없는 대상(결함 729, 2026-12-26): SQLite에는 `ALTER TABLE … ADD PRIMARY KEY`가 없어, 기본 키가 있는 테이블을 복사하면 `CREATE TABLE`
@@ -2663,7 +2663,7 @@ strict 모드의 서버에는 전과 똑같이 보낸다.
     안다. MariaDB 드라이버로 MySQL 서버에 연결하면 길이가 바이트(76)라서, 맞지 않는 길이는 모르는 것으로 본다.
   - MySQL과 TiDB 사이는 `convertExternalDataType`이 원본의 형식 글을 그대로 쓴다.
 - 화면에서 바뀐 것은 결과 열의 형식 글뿐이다(`DATETIME` 대신 `DATETIME(6)`). 셀의 값과 복사는 같다.
-- 자릿수를 적은 형식의 새 열은 식이 NOT NULL이어도 NULL을 받는다. 자릿수가 있는 다른 형식도 전부터 그렇다.
+- 쿼리 결과로 만드는 새 테이블의 열은 식이 NOT NULL이어도 NULL을 받는다(아래 "새 테이블의 NOT NULL").
 - MySQL에서 TiDB로 만드는 `ENUM`, `SET`, `MEDIUMTEXT`, `YEAR` 열은 아래 "MySQL 계열 서버 사이의 형식"에서 고쳤다.
 - Oracle, SQL Server, PostgreSQL, H2에서 오는 시각은 전부터 `DATETIME(6)`과 `TIME(6)`이다(작업 903). 7~9자리 값은 6자리가 된다.
 - **26.4.4까지 만든 복사본은 소수 초를 이미 잃었다.** 그 버전에서는 테이블 복사(MySQL과 MariaDB 사이)를 쓰거나, 매핑에서 형식을 `DATETIME(6)`으로 적거나, 테이블을 먼저 만든다.
@@ -2765,7 +2765,7 @@ strict 모드의 서버에는 전과 똑같이 보낸다.
     매핑에서 `DOUBLE`(SQL Server는 `float`)을 고른다.
   - 원본을 미리 훑지 않는다. 거절은 그 행에 이르러 나온다.
 - SQLite의 실수는 십진수로 바꿔 보낸다. SQL Server는 실수 0.1을 `decimal(38,18)`에 0.100000000000000006으로 저장한다.
-- 원본 열의 NOT NULL은 새 열에도 있다. 자릿수가 있는 다른 형식(`VARCHAR(20)`, `NUMERIC(12,2)`)은 전처럼 옮기지 않는다.
+- 원본 열의 NOT NULL은 다른 형식과 같은 규칙으로 옮긴다("새 테이블의 NOT NULL").
 - 스키마 비교는 전에 앱이 만든 열을 다르다고 보여 준다: H2의 `DOUBLE` 열은 `DECFLOAT | DOUBLE PRECISION`, MySQL과 MariaDB의 `DOUBLE`, SQL Server의 `float` 열도 새 형식과 나란히 나온다. 이미 만든 복사본의 값은 돌아오지 않는다.
 - 그대로 둔 것: Agent의 `copyTable`은 자기 표를 쓴다(작업 904). DB2와 Firebird는 서버가 없어 확인하지 못했다.
 
@@ -3017,7 +3017,7 @@ MariaDB `items`·`tags`, SQL Server `dbo.customers`에 지울 행 2개). 한국�
   정밀도 없는 `numeric`을, 밤에 `bit` → `boolean`, Oracle 열 복사의 길이 단위, `MAX_STRING_SIZE`를 고쳤고 `NUMBER(p,0)` → `numeric(p,0)`을 확인 —
   위 "Oracle 대상과 남은 매핑", "남은 매핑과 기본 키")
 - 새 테이블을 만든 뒤의 문장이 실패하면 오류에 실행한 스크립트를 보이고, 이미 만든 빈 테이블은 지우지 않고 남긴다.
-- 새 테이블에는 기본 키만 옮긴다. 고유 키·인덱스·외래 키·CHECK, 기본값, 자동 증가(IDENTITY·AUTO_INCREMENT·AUTOINCREMENT)와 생성 열, 키가 아닌 열의 NOT NULL(괄호가 있는 형식일 때, 모델 그대로)은
+- 새 테이블에는 기본 키만 옮긴다. 고유 키·인덱스·외래 키·CHECK, 기본값, 자동 증가(IDENTITY·AUTO_INCREMENT·AUTOINCREMENT)와 생성 열은
   옮기지 않는다. 모든 DB가 같다. 화면은 이것을 따로 알리지 않고, 대상 DDL 탭의 문장에 없는 것으로만 보인다.
 - `MAX_STRING_SIZE = EXTENDED` 경로는 시험 DB에서 확인하지 못했다.
 - 여러 스키마를 복사할 때 원본 스키마마다 같은 이름의 대상 스키마로 나눠 보내기(모델의 대상 컨테이너가 하나라 다루지 않음).
@@ -3340,6 +3340,32 @@ MariaDB `items`·`tags`, SQL Server `dbo.customers`에 지울 행 2개). 한국�
 - 2026-12-29 작업 1209(`chromite/task-1209-cut-values-in-files`): 표 메뉴의 CSV·Excel 내보내기와 Excel에서 열기가 표에서 잘려 보이는 값을 전부 씀("가져온 행 내보내기"의 "잘린 글"). `abab...`이 값처럼 파일에 쓰였다.
   회귀 테스트는 실행하지 않았다. 영향받을 수 있는 기능: 표 메뉴의 CSV·Excel 내보내기, Excel에서 열기, 가져온 행 내보내기, LOB 복사, 처리기가 없는 이진 값을 보이는 곳
 - 2026-12-29 작업 1209(`chromite/task-1209-short-binary-hex`): 표 메뉴의 CSV·Excel 내보내기와 Excel에서 열기가 짧은 이진 값도 `0x…`로 씀("잘린 글"). 회귀 테스트는 실행하지 않았다. 영향받을 수 있는 기능: 이진 열이 있는 그 파일들, 표에서 고친 이진 값이 있는 가져온 행 내보내기
+
+## 새 테이블의 NOT NULL (2026-12-29, 작업 1230)
+
+26.5.1까지는 대상 형식에 길이나 자릿수가 있으면 NOT NULL이 말없이 빠졌고, 그런 것이 없으면 쿼리의 열에도 붙었다. 드라이버가 쿼리의 열에 대해 알리는 것은 아래 테이블의
+것이어서, `LEFT JOIN`의 결과처럼 NULL이 있는 행에서 전송이 멈췄다. 지금은 형식이 아니라 원본의 종류로 정한다(`DatabaseTransferUtils.isNotNullCopied`).
+
+| 원본 | 새 테이블의 열 |
+|---|---|
+| 테이블 | 원본 열이 NOT NULL이면 NOT NULL |
+| 뷰, 쿼리 | NULL을 받음. 뷰도 쿼리라서 열의 NOT NULL을 믿을 수 없다 |
+| 테이블 → Oracle, 글자와 LOB 열 | NULL을 받음. Oracle은 빈 글자를 NULL로 저장하므로, 다른 제품의 NOT NULL 열에 있는 빈 글자를 거절한다. Oracle 원본이면 NOT NULL |
+| PostgreSQL의 외부 테이블(`DBPForeignObject`) | NULL을 받음. 서버는 외부 테이블의 NOT NULL을 확인하지 않는다 |
+| 매핑에 변환기(NULL로 설정, 상수, 식)가 있는 열 | NULL을 받음. 변환한 값은 NULL일 수 있다 |
+| 기본 키의 열 | 언제나 NOT NULL |
+
+- 이미 있는 테이블에 더하는 새 열은 NULL을 받는다. 있던 행에는 값이 없어 서버가 NOT NULL을 거절한다.
+- PostgreSQL의 `serial` 열에는 NULL을 쓰지 않는다(`PostgreTableColumnManager`). 형식이 스스로 NOT NULL이고, 함께 쓰면 서버가 거절한다. `serial` 열이 있는 테이블의 쿼리로 새 테이블을
+  만들 때와, 테이블 디자이너에서 NOT NULL을 끈 `serial` 열을 더할 때다.
+- MySQL의 날짜 `0000-00-00`은 NOT NULL과 관계없이 옮겨지지 않는다. 글자 그대로 보내고 대상 서버가 거절한다(PostgreSQL 22008, strict 모드의 MySQL 1292).
+- 확인(시험 서버와 SQLite 파일): PostgreSQL, SQL Server, MySQL, MariaDB의 테이블(정수, `numeric(9,2)`, `varchar(20)`, 긴 글자, 이진, 소수 자리가 있는 시각, NULL을 받는 열)을 같은 제품과
+  Oracle, SQL Server, PostgreSQL, SQLite의 새 테이블로. 빈 글자와 빈 이진 값을 Oracle로. PostgreSQL과 SQL Server의 쿼리, MySQL의 뷰, PostgreSQL의 `LEFT JOIN`.
+- 원본 테이블에 NULL이 있는데 NOT NULL로 보이면 대상이 그 행을 거절한다. PostgreSQL 18의 `NOT NULL … NOT VALID`는 전부터 있던 NULL을 그대로 두고, 모델은 이것을 읽지 않는다. SQL Server,
+  Greenplum, Redshift의 외부 테이블은 모델에 공통의 표시가 없어 보통 테이블로 본다.
+- 확인하지 않은 것: Oracle 원본, H2와 그 밖의 대상, 디자이너의 `serial` 열, 외부 테이블의 행(대상의 정의만 확인).
+- 2026-12-29 작업 1230(`chromite/task-1230-transfer-not-null`). 회귀 테스트는 실행하지 않았다. 영향받을 수 있는 기능: 새 테이블을 만드는 모든 복사와 파일 가져오기,
+  PostgreSQL 테이블 디자이너와 스키마 비교의 `serial` 열
 
 ## 결과에 없는 원본 열 (2026-12-29, 작업 1229)
 
