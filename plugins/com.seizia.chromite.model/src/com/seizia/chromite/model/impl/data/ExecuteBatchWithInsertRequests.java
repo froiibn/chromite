@@ -166,7 +166,7 @@ public abstract class ExecuteBatchWithInsertRequests extends ExecuteInsertBatchI
         int rows,
         @NotNull Map<String, Object> options
     ) throws DBCException {
-        String insert = prepareQueryForStatement(session, handlers, firstRow, attributes, table, false, options).toString();
+        String insert = prepareQueryForStatement(session, handlers, firstRow, attributes, table, options).toString();
         DBCStatement statement = session.prepareStatement(
             DBCStatementType.QUERY, rows == 1 ? insert : (insert + ";\n").repeat(rows), false, false, false);
         statement.setStatementSource(source);

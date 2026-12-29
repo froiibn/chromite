@@ -50,9 +50,7 @@ import java.util.StringJoiner;
  * ({@link DBDInsertReplaceMethod#getTrailingClause})에는 그렇게 뺀 열 가운데 데이터베이스가 값을 만드는 열(identity, serial·AUTO_INCREMENT,
  * 생성 열)을 넘기지 않는다. 갱신 절에서 그 열의 값({@code EXCLUDED}, {@code VALUES()})은 새 행에 만든 값이라 충돌한 행의 번호를 바꾸고,
  * 생성 열은 갱신을 거절한다. 뺀 다른 열은 넘긴다: 충돌한 행도 새 행과 같은 값(기본값, 없으면 NULL)이 된다.
- * 여러 행 INSERT({@link ExecuteBatchWithMultipleInsert})는 모든 열을 쓰고 갱신 절 하나를 문장의 모든 행이 함께 쓴다. 그래서 문장의 어느 행이든
- * 그런 열에 NULL을 보내면 그 열을 갱신 절에서 뺀다(MySQL AUTO_INCREMENT는 NULL 대신 새 번호를 만들어 {@code VALUES()}에 넣는다). 행마다
- * 다르게 할 수 없어 같은 문장의 값이 있는 행도 그 열을 바꾸지 않는다. NULL을 보내지 않는 문장은 전과 같다.
+ * 여러 행 INSERT({@link ExecuteBatchWithMultipleInsert})의 문장 하나에는 빼는 열이 같은 행만 들어가므로 같은 규칙이 문장의 모든 행에 맞는다.
  *
  * 변경 이력:
  * - 2026-12-19 Chromite: 갱신 절에서 INSERT가 뺀 identity·serial·AUTO_INCREMENT·생성 열을 뺌. 충돌한 행의 값이 새 시퀀스 값으로 바뀌고,
@@ -65,6 +63,8 @@ import java.util.StringJoiner;
  *   (작업 959, 같은 문서 "트리거가 결과를 내는 테이블")
  * - 2026-12-29 Chromite: {@link DBSDataManipulator#OPTION_WRITE_NULLS}이면 NULL을 보냄. 옮긴 행의 NULL 대신 대상 열의 기본값이 저장되고 성공으로
  *   끝났다 (작업 1191, 같은 문서 "기본값이 있는 열의 NULL")
+ * - 2026-12-29 Chromite: 여러 행 INSERT도 열을 빼므로 문장 만들기를 한 행과 같게 함. {@link #beforeInsert}
+ *   (작업 1228, 같은 문서 "여러 행 INSERT와 NULL")
  */
 public class ExecuteInsertBatchImpl extends ExecuteBatchImpl {
 
@@ -115,8 +115,17 @@ public class ExecuteInsertBatchImpl extends ExecuteBatchImpl {
         boolean writeNulls = CommonUtils.toBoolean(options.get(DBSDataManipulator.OPTION_WRITE_NULLS));
         boolean skipBindValues = CommonUtils.toBoolean(options.get(DBSDataManipulator.OPTION_SKIP_BIND_VALUES));
         for (int i = 0; i < attributes.length; i++) {
-            nullsWritten[i] = writeNulls && isNullWritable(attributes[i]) && (skipBindValues || isNullBindable(session, attributes[i]));
+            nullsWritten[i] = isNullWritten(attributes[i], writeNulls) && (skipBindValues || isNullBindable(session, attributes[i]));
         }
+    }
+
+    /**
+     * Whether a NULL of the column is sent. Otherwise the INSERT is without the column.
+     *
+     * @param writeNulls {@link DBSDataManipulator#OPTION_WRITE_NULLS}
+     */
+    boolean isNullWritten(@NotNull DBSAttributeBase attribute, boolean writeNulls) {
+        return writeNulls && isNullWritable(attribute);
     }
 
     /**
@@ -134,7 +143,7 @@ public class ExecuteInsertBatchImpl extends ExecuteBatchImpl {
      * value the database makes would lose that value.
      */
     private boolean isNullWritable(@NotNull DBSAttributeBase attribute) {
-        DBSAttributeBase column = attribute instanceof DBDAttributeBinding binding ? binding.getEntityAttribute() : attribute;
+        DBSAttributeBase column = getColumn(attribute);
         return column instanceof DBSEntityAttribute entityAttribute
             && entityAttribute.isNullabilityKnown()
             && !entityAttribute.isRequired()
@@ -142,10 +151,15 @@ public class ExecuteInsertBatchImpl extends ExecuteBatchImpl {
             && !table.isView();
     }
 
+    @Nullable
+    static DBSAttributeBase getColumn(@NotNull DBSAttributeBase attribute) {
+        return attribute instanceof DBDAttributeBinding binding ? binding.getEntityAttribute() : attribute;
+    }
+
     /**
-     * Whether a single-row INSERT is without the column because of its value.
+     * Whether the INSERT of a row is without the column because of its value.
      */
-    final boolean isLeftOut(int attributeIndex, @Nullable Object value) {
+    protected final boolean isLeftOut(int attributeIndex, @Nullable Object value) {
         return DBUtils.isNullValue(value) && !nullsWritten[attributeIndex];
     }
 
@@ -161,7 +175,7 @@ public class ExecuteInsertBatchImpl extends ExecuteBatchImpl {
     @NotNull
     @Override
     protected DBCStatement prepareStatement(@NotNull DBCSession session, DBDValueHandler[] handlers, Object[] attributeValues, Map<String, Object> options) throws DBCException {
-        StringBuilder queryForStatement = prepareQueryForStatement(session, handlers, attributeValues, attributes, table,false, options);
+        StringBuilder queryForStatement = prepareQueryForStatement(session, handlers, attributeValues, attributes, table, options);
         // Execute. USe plain statement if binding was disabled
         boolean skipBindValues = CommonUtils.toBoolean(options.get(DBSDataManipulator.OPTION_SKIP_BIND_VALUES));
         DBCStatement dbStat = session.prepareStatement(
@@ -228,19 +242,27 @@ public class ExecuteInsertBatchImpl extends ExecuteBatchImpl {
         return leavingRowsOut;
     }
 
+    /**
+     * Called before an INSERT of other columns than the last one is prepared.
+     *
+     * @param firstRow values of the statement's first row; all its rows are without the same columns
+     */
+    protected void beforeInsert(@NotNull DBCSession session, @NotNull Object[] firstRow) throws DBCException {
+    }
+
     StringBuilder prepareQueryForStatement(
         @NotNull DBCSession session,
         DBDValueHandler[] handlers,
         Object[] attributeValues,
         DBSAttributeBase[] attributes,
         DBSTable table,
-        boolean useMultiRowInsert,
         Map<String, Object> options) throws DBCException {
 
         allColumnsDefault = false;
         
         Assert.isLegal(attributes.length == handlers.length);
-        Assert.isLegal(useMultiRowInsert || attributes.length == attributeValues.length);
+        // One row, or several rows of the same columns one after another
+        Assert.isLegal(attributeValues.length % attributes.length == 0);
 
         // Make query
         String tableName = DBUtils.getEntityScriptName(table, options);
@@ -268,8 +290,9 @@ public class ExecuteInsertBatchImpl extends ExecuteBatchImpl {
                 break;
             }
         }
+        beforeInsert(session, attributeValues);
         DBPDataSource dataSource = session.getDataSource();
-        if (allNulls && !useMultiRowInsert && method instanceof BaseInsertMethod && !useUpsert && dataSource.getSQLDialect().supportsInsertAllDefaultValuesStatement()) {
+        if (allNulls && method instanceof BaseInsertMethod && !useUpsert && dataSource.getSQLDialect().supportsInsertAllDefaultValuesStatement()) {
             allColumnsDefault = true;
             query.setLength(0);
             query.append("INSERT INTO ").append(tableName).append(" DEFAULT VALUES");
@@ -281,15 +304,11 @@ public class ExecuteInsertBatchImpl extends ExecuteBatchImpl {
         // out of the INSERT gets the value the database makes for the new row there (EXCLUDED, VALUES()): the next identity or
         // sequence value would renumber the existing row, and a generated column refuses the update. Other left-out columns
         // stay: they get what the INSERT writes for a new row (the default, else NULL).
-        // A multi-row statement writes every column and has one update part for all its rows: a NULL one of them sends for
-        // such a column becomes the value the database makes (AUTO_INCREMENT) or stays NULL, so the column is left out of
-        // the update part when any row of the statement sends NULL for it.
         List<DBSAttributeBase> updatedAttributes = new ArrayList<>(attributes.length);
         for (int i = 0; i < attributes.length; i++) {
             DBSAttributeBase attribute = attributes[i];
-            boolean leftOut = !useMultiRowInsert && !allNulls && isLeftOut(i, attributeValues[i]);
-            boolean sendsNull = useMultiRowInsert ? hasNullValue(attributeValues, attributes.length, i) : leftOut;
-            if (!sendsNull || !isMadeByDatabase(attribute)) {
+            boolean leftOut = !allNulls && isLeftOut(i, attributeValues[i]);
+            if (!leftOut || !isMadeByDatabase(attribute)) {
                 updatedAttributes.add(attribute);
             }
             if (DBUtils.isPseudoAttribute(attribute) || leftOut) {
@@ -340,20 +359,8 @@ public class ExecuteInsertBatchImpl extends ExecuteBatchImpl {
      * A column whose value the database makes when the INSERT leaves it out: an identity, a sequence default (serial,
      * AUTO_INCREMENT) or a generated column.
      */
-    private static boolean isMadeByDatabase(@NotNull DBSAttributeBase attribute) {
+    static boolean isMadeByDatabase(@NotNull DBSAttributeBase attribute) {
         return attribute.isAutoGenerated() || DBExecUtils.isGeneratedAlways(attribute);
-    }
-
-    /**
-     * Whether a row of a multi-row statement sends NULL for the column. The values hold the statement's rows one after another.
-     */
-    private static boolean hasNullValue(@NotNull Object[] attributeValues, int attributeCount, int attributeIndex) {
-        for (int k = attributeIndex; k < attributeValues.length; k += attributeCount) {
-            if (DBUtils.isNullValue(attributeValues[k])) {
-                return true;
-            }
-        }
-        return false;
     }
 
     private boolean attributeHasDefaultValue(@NotNull DBSAttributeBase attribute) {

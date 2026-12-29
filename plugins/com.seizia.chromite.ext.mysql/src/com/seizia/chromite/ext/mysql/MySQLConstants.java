@@ -248,6 +248,8 @@ public class MySQLConstants {
     public static final String TYPE_SET = "set";
     public static final String TYPE_VARBINARY = "VARBINARY";
     public static final String TYPE_UUID = "uuid";
+    public static final String TYPE_INET4 = "inet4";
+    public static final String TYPE_INET6 = "inet6";
 
     public static final String BIN_FOLDER = "bin";
     public static final String ENV_VAR_MYSQL_PWD = "MYSQL_PWD";

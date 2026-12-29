@@ -17,12 +17,14 @@
 package com.seizia.chromite.ext.mssql.model.data;
 
 import com.seizia.chromite.ext.mssql.SQLServerConstants;
+import com.seizia.chromite.ext.mssql.SQLServerUtils;
 import com.seizia.chromite.model.data.DBDDisplayFormat;
 import com.seizia.chromite.model.data.DBDExactTime;
 import com.seizia.chromite.model.data.DBDFormatSettings;
 import com.seizia.chromite.model.exec.DBCException;
 import com.seizia.chromite.model.exec.DBCResultSet;
 import com.seizia.chromite.model.exec.DBCSession;
+import com.seizia.chromite.model.exec.DBCStatement;
 import com.seizia.chromite.model.exec.jdbc.JDBCPreparedStatement;
 import com.seizia.chromite.model.exec.jdbc.JDBCResultSet;
 import com.seizia.chromite.model.impl.jdbc.data.handlers.JDBCDateTimeValueHandler;
@@ -32,6 +34,7 @@ import org.jkiss.code.Nullable;
 
 import java.sql.SQLException;
 import java.sql.Time;
+import java.sql.Types;
 import java.time.LocalTime;
 
 /**
@@ -43,6 +46,8 @@ import java.time.LocalTime;
  *
  * 변경 이력:
  * - 2026-12-28 최초 작성 (작업 1001, docs/chromite/exact-times.md)
+ * - 2026-12-29 NULL도 글로 묶음. 여러 행 INSERT에 NULL과 소수 초가 있는 시각이 함께 있으면 서버가 거절했다 (작업 1228,
+ *   docs/chromite/swing-data-transfer.md "여러 행 INSERT와 NULL")
  */
 public class SQLServerTimeValueHandler extends JDBCDateTimeValueHandler {
 
@@ -80,15 +85,43 @@ public class SQLServerTimeValueHandler extends JDBCDateTimeValueHandler {
     }
 
     @Override
+    public void bindValueObject(
+        @NotNull DBCSession session,
+        @NotNull DBCStatement statement,
+        @NotNull DBSTypedObject type,
+        int index,
+        @Nullable Object value
+    ) throws DBCException {
+        if (value == null
+            && !isSentAsTime(session)
+            && SQLServerUtils.isDriverMicrosoft(session.getDataSource().getContainer().getDriver())
+        ) {
+            // As text like the values. As a TIME the driver declares it datetime, and in an INSERT of several rows the server
+            // then converts the texts of the other rows to datetime, which has fewer digits. Not known of other drivers
+            try {
+                ((JDBCPreparedStatement) statement).setNull(index + 1, Types.VARCHAR);
+            } catch (SQLException e) {
+                throw new DBCException(e, session.getExecutionContext());
+            }
+            return;
+        }
+        super.bindValueObject(session, statement, type, index, value);
+    }
+
+    @Override
     protected void bindTime(@NotNull DBCSession session, @NotNull JDBCPreparedStatement statement, int parameter, @NotNull Time value)
         throws SQLException {
-        String asDateTime = session.getDataSource().getContainer().getActualConnectionConfiguration()
-            .getProperty(SQLServerConstants.PROP_SEND_TIME_AS_DATETIME);
-        if (Boolean.FALSE.toString().equalsIgnoreCase(asDateTime)) {
+        if (isSentAsTime(session)) {
             statement.setObject(parameter, DBDExactTime.toLocalTime(value));
         } else {
             statement.setString(parameter, getExactTimeText(value, SQLServerConstants.TIME_DIGITS));
         }
+    }
+
+    private static boolean isSentAsTime(@NotNull DBCSession session) {
+        String asDateTime = session.getDataSource().getContainer().getActualConnectionConfiguration()
+            .getProperty(SQLServerConstants.PROP_SEND_TIME_AS_DATETIME);
+        return Boolean.FALSE.toString().equalsIgnoreCase(asDateTime);
     }
 
     @NotNull
