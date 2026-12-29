@@ -58,6 +58,8 @@ import java.util.*;
  * - 2026-12-28 Chromite: {@link #getObjectId}: tells a table from another one that took its name. Not a DBPObjectWithLongId: the
  *   number would become part of the navigator node's id, which saved virtual foreign keys refer to (task 1111,
  *   docs/chromite/swing-explorer-object-actions.md "바꿀 테이블을 서버에 묻기").
+ * - 2026-12-29 Chromite: a failed read of the comments is an error, not an empty comment: Schema Compare took it for a table
+ *   without one and offered to remove the target's (task 1211, docs/chromite/unread-table-parts.md "설명을 읽지 못하면").
  */
 public abstract class OracleTableBase extends JDBCTable<OracleDataSource, OracleSchema>
     implements DBPNamedObject2, DBPRefreshableObject, OracleStatefulObject, DBPObjectWithLazyDescription, DBSEntityConstrainable, DBSDescriptionEditable,
@@ -198,18 +200,16 @@ public abstract class OracleTableBase extends JDBCTable<OracleDataSource, Oracle
     @Property(viewable = true, editable = true, updatable = true, length = PropertyLength.MULTILINE, order = 100,
         visibleIf = OracleTableNotPartitionPropertyValidator.class)
     @LazyProperty(cacheValidator = CommentsValidator.class)
-    public String getComment(DBRProgressMonitor monitor) {
+    public String getComment(DBRProgressMonitor monitor) throws DBException {
         if (comment == null) {
-            comment = "";
             if (isPersisted() && !DBWorkbench.getPlatform().isUnitTestMode()) {
                 try (JDBCSession session = DBUtils.openMetaSession(monitor, this, "Load table comments")) {
-                    comment = queryTableComment(session);
-                    if (comment == null) {
-                        comment = "";
-                    }
-                } catch (Exception e) {
-                    log.error("Can't fetch table '" + getName() + "' comment", e);
+                    comment = CommonUtils.notEmpty(queryTableComment(session));
+                } catch (SQLException e) {
+                    throw new DBDatabaseException(e, getDataSource());
                 }
+            } else {
+                comment = "";
             }
         }
         return comment;
@@ -217,7 +217,7 @@ public abstract class OracleTableBase extends JDBCTable<OracleDataSource, Oracle
 
     @Nullable
     @Override
-    public String getDescription(@NotNull DBRProgressMonitor monitor) {
+    public String getDescription(@NotNull DBRProgressMonitor monitor) throws DBException {
         return getComment(monitor);
     }
 
@@ -246,7 +246,7 @@ public abstract class OracleTableBase extends JDBCTable<OracleDataSource, Oracle
             getTableTypeName());
     }
 
-    void loadColumnComments(DBRProgressMonitor monitor) {
+    void loadColumnComments(DBRProgressMonitor monitor) throws DBException {
         try {
             try (JDBCSession session = DBUtils.openMetaSession(monitor, this, "Load table column comments")) {
                 try (JDBCPreparedStatement stat = session.prepareStatement("SELECT COLUMN_NAME,COMMENTS FROM " +
@@ -272,8 +272,8 @@ public abstract class OracleTableBase extends JDBCTable<OracleDataSource, Oracle
             for (OracleTableColumn col : CommonUtils.safeCollection(getAttributes(monitor))) {
                 col.cacheComment();
             }
-        } catch (Exception e) {
-            log.warn("Error fetching table '" + getName() + "' column comments", e);
+        } catch (SQLException e) {
+            throw new DBDatabaseException(e, getDataSource());
         }
     }
 
