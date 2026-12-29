@@ -24,6 +24,7 @@ import com.google.gson.stream.JsonReader;
 import com.google.gson.stream.JsonWriter;
 import org.eclipse.core.runtime.IStatus;
 import org.eclipse.core.runtime.Status;
+import org.eclipse.osgi.util.NLS;
 import org.jkiss.code.NotNull;
 import org.jkiss.code.Nullable;
 import org.jkiss.dbeaver.DBException;
@@ -72,6 +73,8 @@ import javax.crypto.spec.SecretKeySpec;
  * - 2026-12-29 프로젝트의 설정 파일들을 쓰다가 끊겨도 옛 파일이나 새 파일이 온전하게 {@link WholeFileWriter}로 씀 (작업 1207, docs/chromite/settings-files.md)
  * - 2026-12-29 읽지 못한 프로젝트 설정과 메타데이터 파일에 쓰지 않음({@link UnreadFiles}). 설정을 읽지 못했으면 프로젝트 ID를 이번 실행에만 만든다
  *   (작업 1281, docs/chromite/settings-files.md "읽지 못했을 때")
+ * - 2026-12-29 메타데이터 파일을 쓰기 전에 다시 읽어 실행 중에 밖에서 바뀐 것을 이어받음. 그때 읽지 못하면 잠시 뒤 다시 저장함
+ *   (작업 1286, docs/chromite/settings-files.md "실행 중에 밖에서 바뀌었을 때")
  */
 public abstract class BaseProjectImpl implements DBPProject, DBSSecretSubject {
 
@@ -121,6 +124,8 @@ public abstract class BaseProjectImpl implements DBPProject, DBSSecretSubject {
     private volatile Map<String, String> runtimeProperties = new ConcurrentHashMap<>();
     private volatile Map<String, Object> properties;
     protected volatile Map<String, Map<String, String>> resourceProperties;
+    // As the file last had them: tells what changed here from what changed outside
+    private Map<String, Map<String, String>> savedResourceProperties = Map.of();
     private UUID projectID;
 
     private final Object propertiesSync = new Object();
@@ -655,38 +660,9 @@ public abstract class BaseProjectImpl implements DBPProject, DBSSecretSubject {
             Path mdFile = getMetadataFile();
             WholeFileWriter.deleteLeftover(mdFile);
             if (fileExistsAndNonEmpty(mdFile)) {
-                // Parse metadata
-                Map<String, Map<String, String>> mdCache = new TreeMap<>();
-                try (Reader mdReader = Files.newBufferedReader(mdFile, StandardCharsets.UTF_8)) {
-                    try (JsonReader jsonReader = METADATA_GSON.newJsonReader(mdReader)) {
-                        jsonReader.beginObject();
-                        while (jsonReader.hasNext()) {
-                            String topName = jsonReader.nextName();
-                            if ("resources".equals(topName)) {
-                                jsonReader.beginObject();
-
-                                while (jsonReader.hasNext()) {
-                                    String resourceName = jsonReader.nextName();
-                                    Map<String, String> resProperties = new HashMap<>();
-                                    jsonReader.beginObject();
-                                    while (jsonReader.hasNext()) {
-                                        String propName = jsonReader.nextName();
-                                        String propValue = jsonReader.nextString();
-                                        resProperties.put(propName, propValue);
-                                    }
-                                    jsonReader.endObject();
-                                    if (!resProperties.isEmpty()) {
-                                        mdCache.put(resourceName, resProperties);
-                                    }
-                                }
-                                jsonReader.endObject();
-                            }
-                        }
-
-                        jsonReader.endObject();
-
-                        resourceProperties = mdCache;
-                    }
+                try {
+                    resourceProperties = readMetadata(mdFile);
+                    savedResourceProperties = copyResourceProperties(resourceProperties);
                 } catch (Throwable e) {
                     UnreadFiles.add(mdFile.toString(), ModelMessages.settings_unread_scripts, e);
                 }
@@ -694,6 +670,75 @@ public abstract class BaseProjectImpl implements DBPProject, DBSSecretSubject {
             if (resourceProperties == null) {
                 resourceProperties = new TreeMap<>();
             }
+        }
+    }
+
+    @NotNull
+    private static Map<String, Map<String, String>> readMetadata(@NotNull Path mdFile) throws IOException {
+        Map<String, Map<String, String>> resources = new TreeMap<>();
+        try (JsonReader jsonReader = METADATA_GSON.newJsonReader(Files.newBufferedReader(mdFile, StandardCharsets.UTF_8))) {
+            jsonReader.beginObject();
+            while (jsonReader.hasNext()) {
+                String topName = jsonReader.nextName();
+                if ("resources".equals(topName)) {
+                    jsonReader.beginObject();
+
+                    while (jsonReader.hasNext()) {
+                        String resourceName = jsonReader.nextName();
+                        Map<String, String> resProperties = new HashMap<>();
+                        jsonReader.beginObject();
+                        while (jsonReader.hasNext()) {
+                            String propName = jsonReader.nextName();
+                            String propValue = jsonReader.nextString();
+                            resProperties.put(propName, propValue);
+                        }
+                        jsonReader.endObject();
+                        if (!resProperties.isEmpty()) {
+                            resources.put(resourceName, resProperties);
+                        }
+                    }
+                    jsonReader.endObject();
+                }
+            }
+
+            jsonReader.endObject();
+        }
+        return resources;
+    }
+
+    @NotNull
+    private static Map<String, Map<String, String>> copyResourceProperties(@NotNull Map<String, Map<String, String>> resources) {
+        Map<String, Map<String, String>> copy = new TreeMap<>();
+        resources.forEach((path, properties) -> copy.put(path, new LinkedHashMap<>(properties)));
+        return copy;
+    }
+
+    /**
+     * Takes over the resources that changed in the file since it was last read or written here. If one changed on both
+     * sides, the change made here stays. A missing or empty file is no deletion of all resources.
+     */
+    private void takeOverMetadata(@NotNull Path mdFile) throws IOException {
+        if (!fileExistsAndNonEmpty(mdFile)) {
+            return;
+        }
+        Map<String, Map<String, String>> merged = readMetadata(mdFile);
+        synchronized (resourcesSync) {
+            Map<String, Map<String, String>> fileResources = copyResourceProperties(merged);
+            Set<String> paths = new HashSet<>(resourceProperties.keySet());
+            paths.addAll(savedResourceProperties.keySet());
+            for (String path : paths) {
+                Map<String, String> properties = resourceProperties.get(path);
+                if (Objects.equals(properties, savedResourceProperties.get(path))) {
+                    continue;
+                }
+                if (properties == null) {
+                    merged.remove(path);
+                } else {
+                    merged.put(path, properties);
+                }
+            }
+            savedResourceProperties = fileResources;
+            resourceProperties = merged;
         }
     }
 
@@ -730,6 +775,12 @@ public abstract class BaseProjectImpl implements DBPProject, DBSSecretSubject {
     }
 
     private class ProjectSyncJob extends AbstractJob {
+        private static final int RETRY_DELAY = 5000;
+        // Another program may have the file for a moment; the user is told if it takes longer
+        private static final int TRIES_BEFORE_NOTICE = 3;
+
+        private int failedReads;
+
         ProjectSyncJob() {
             super("Project metadata sync");
         }
@@ -739,13 +790,23 @@ public abstract class BaseProjectImpl implements DBPProject, DBSSecretSubject {
         protected IStatus run(@NotNull DBRProgressMonitor monitor) {
             setName("Project '" + BaseProjectImpl.this.getName() + "' sync job");
 
-            ContentUtils.makeFileBackup(getMetadataFolder(false).resolve(METADATA_STORAGE_FILE));
-
             synchronized (metadataSync) {
                 Path mdFile = getMetadataFolder(true).resolve(METADATA_STORAGE_FILE);
+                try {
+                    takeOverMetadata(mdFile);
+                    failedReads = 0;
+                } catch (IOException | RuntimeException e) {
+                    retryLater(mdFile, e);
+                    return Status.OK_STATUS;
+                }
+                ContentUtils.makeFileBackup(mdFile);
                 if (CommonUtils.isEmpty(resourceProperties) && !Files.exists(mdFile)) {
                     // Nothing to save and metadata file doesn't exist
                     return Status.OK_STATUS;
+                }
+                Map<String, Map<String, String>> resources;
+                synchronized (resourcesSync) {
+                    resources = copyResourceProperties(resourceProperties);
                 }
                 StringWriter mdWriter = new StringWriter();
                 try (JsonWriter jsonWriter = METADATA_GSON.newJsonWriter(mdWriter)) {
@@ -753,7 +814,7 @@ public abstract class BaseProjectImpl implements DBPProject, DBSSecretSubject {
 
                     jsonWriter.name("resources");
                     jsonWriter.beginObject();
-                    for (var resEntry : resourceProperties.entrySet()) {
+                    for (var resEntry : resources.entrySet()) {
                         jsonWriter.name(resEntry.getKey());
                         jsonWriter.beginObject();
                         Map<String, String> resProps = resEntry.getValue();
@@ -768,12 +829,28 @@ public abstract class BaseProjectImpl implements DBPProject, DBSSecretSubject {
                     jsonWriter.endObject();
                     jsonWriter.flush();
                     WholeFileWriter.writeString(mdFile, mdWriter.toString());
+                    synchronized (resourcesSync) {
+                        savedResourceProperties = resources;
+                    }
                 } catch (IOException e) {
                     log.error("Error flushing project metadata", e);
                 }
             }
 
             return Status.OK_STATUS;
+        }
+
+        /**
+         * Writing without the file's content would lose what changed outside. What is to be saved stays in the memory.
+         */
+        private void retryLater(@NotNull Path mdFile, @NotNull Exception error) {
+            failedReads++;
+            if (failedReads == 1) {
+                log.warn("Can't read " + mdFile + " before saving it. The save is tried again", error);
+            } else if (failedReads == TRIES_BEFORE_NOTICE) {
+                UnreadFiles.showNotSaved(NLS.bind(ModelMessages.settings_not_saved, ModelMessages.settings_unread_scripts), error);
+            }
+            schedule(RETRY_DELAY);
         }
     }
 

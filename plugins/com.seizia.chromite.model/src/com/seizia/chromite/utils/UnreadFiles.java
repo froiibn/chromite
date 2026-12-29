@@ -42,6 +42,8 @@ import java.util.Map;
  *
  * 변경 이력:
  * - 2026-12-29 최초 작성 (작업 1281, docs/chromite/settings-files.md "읽지 못했을 때")
+ * - 2026-12-29 알리는 부분({@link #showNotSaved})을 나눔: 저장하기 직전에 읽지 못한 파일은 여기 적지 않고 알리기만 한다. 메모리에 내용이 있어
+ *   읽히는 대로 다시 저장한다 (작업 1286)
  */
 public final class UnreadFiles {
 
@@ -114,20 +116,24 @@ public final class UnreadFiles {
             }
             unread.told = true;
         }
+        showNotSaved(NLS.bind(ModelMessages.settings_unread, unread.description), unread.error);
+        return true;
+    }
+
+    /**
+     * Shows that settings were not saved, by another job: the caller may hold locks and must not wait.
+     */
+    public static void showNotSaved(@NotNull String message, @NotNull Throwable error) {
         AbstractJob job = new AbstractJob("Show that settings were not saved") {
             @NotNull
             @Override
             protected IStatus run(@NotNull DBRProgressMonitor monitor) {
-                DBWorkbench.getPlatformUI().showError(
-                    ModelMessages.settings_unread_title,
-                    NLS.bind(ModelMessages.settings_unread, unread.description),
-                    unread.error);
+                DBWorkbench.getPlatformUI().showError(ModelMessages.settings_unread_title, message, error);
                 return Status.OK_STATUS;
             }
         };
         job.setSystem(true);
         job.schedule();
-        return true;
     }
 
     /**
