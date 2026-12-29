@@ -54,6 +54,9 @@ import java.time.format.DateTimeFormatter;
 import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
+import java.util.Objects;
+import java.util.stream.Collectors;
+import java.util.stream.Stream;
 
 /**
  * 결과 표 하나의 CSV·XLSX 내보내기(복사는 {@link ResultSetCopyFormats#copySelection}).
@@ -107,6 +110,8 @@ import java.util.Map;
  *   (작업 896, docs/chromite/swing-data-transfer.md "읽기 좋은 Excel 파일")
  * - 2026-12-28 오류를 보이는 칸을 NULL로 쓰고 끝난 뒤 그 수를 알림. 오류 글이 값으로 파일에 쓰였다
  *   (작업 1026, docs/chromite/swing-saved-filters-virtual-columns.md "식의 결과")
+ * - 2026-12-29 읽지 않은 LOB의 칸 수도 끝난 뒤 알림. {@code [XML]} 같은 화면의 글이 말없이 파일에 쓰였다
+ *   (작업 1197, docs/chromite/swing-data-transfer.md "읽지 않은 값")
  */
 final class ResultSetExport {
 
@@ -212,11 +217,11 @@ final class ResultSetExport {
         CsvOptions csvOptions = new CsvOptions(lastIncludeHeaders, DELIMITERS[lastDelimiter], lastBom, lastEscapeFormulas);
         Path target = file;
         try {
-            reportErrorCells(EditorMessages.editor_export_csv_title, ProgressDialog.runTask(EditorMessages.editor_export_csv_title, monitor -> {
+            reportLosses(EditorMessages.editor_export_csv_title, ProgressDialog.runTask(EditorMessages.editor_export_csv_title, monitor -> {
                 ResultSetGrid.Data data = reader.read(monitor);
                 writeCsv(monitor, target, data, csvOptions, fullTexts);
                 return data;
-            }));
+            }), fullTexts);
         } catch (DBInterruptedException e) {
             // Canceled: the partial file was removed
         } catch (DBException e) {
@@ -293,9 +298,15 @@ final class ResultSetExport {
 
     /**
      * Asks for the file and options, then writes the fetched rows as an Excel workbook.
+     *
+     * @param partialContents the LOB cells that show only part of their value, by {@link ResultSetGrid#cellKey}
      */
-    static void exportXlsx(@NotNull Component parent, @NotNull ResultSetGrid.Data data) {
-        exportXlsx(parent, RESULTS_NAME, createFetchedRowsNote(data), monitor -> data);
+    static void exportXlsx(
+        @NotNull Component parent,
+        @NotNull ResultSetGrid.Data data,
+        @NotNull Map<Long, ResultSetCellContent> partialContents
+    ) {
+        exportXlsx(parent, RESULTS_NAME, createFetchedRowsNote(data), monitor -> data, partialContents);
     }
 
     /**
@@ -304,7 +315,13 @@ final class ResultSetExport {
      * @param name the file name offered, without the extension
      * @param note what the user should know about the rows, under the options
      */
-    static void exportXlsx(@NotNull Component parent, @NotNull String name, @NotNull JComponent note, @NotNull DataReader reader) {
+    static void exportXlsx(
+        @NotNull Component parent,
+        @NotNull String name,
+        @NotNull JComponent note,
+        @NotNull DataReader reader,
+        @NotNull Map<Long, ResultSetCellContent> partialContents
+    ) {
         JCheckBox headersCheck = new JCheckBox(EditorMessages.editor_export_include_headers, lastXlsxHeaders);
         JPanel options = new JPanel(new GridBagLayout());
         options.setBorder(BorderFactory.createTitledBorder(EditorMessages.editor_export_excel_options));
@@ -323,11 +340,11 @@ final class ResultSetExport {
         lastXlsxHeaders = headersCheck.isSelected();
         boolean headers = lastXlsxHeaders;
         try {
-            reportErrorCells(EditorMessages.editor_export_xlsx_title, ProgressDialog.runTask(EditorMessages.editor_export_xlsx_title, monitor -> {
+            reportLosses(EditorMessages.editor_export_xlsx_title, ProgressDialog.runTask(EditorMessages.editor_export_xlsx_title, monitor -> {
                 ResultSetGrid.Data data = reader.read(monitor);
                 writeXlsx(monitor, file, data, headers);
                 return data;
-            }));
+            }), partialContents);
         } catch (DBInterruptedException e) {
             // Canceled: the partial file was removed
         } catch (DBException e) {
@@ -336,19 +353,32 @@ final class ResultSetExport {
     }
 
     /**
-     * Tells which cells of the file are NULL because the grid shows an error there.
+     * Tells which cells of the file are NULL because the grid shows an error there, and which have the grid's text
+     * ("[CLOB]") because the value was not read.
      */
-    private static void reportErrorCells(@NotNull String title, @NotNull ResultSetGrid.Data data) {
+    private static void reportLosses(
+        @NotNull String title,
+        @NotNull ResultSetGrid.Data data,
+        @NotNull Map<Long, ResultSetCellContent> partialContents
+    ) {
         Map<String, Long> errorCells = new LinkedHashMap<>();
-        for (Object[] row : data.rows()) {
+        Map<String, Long> unreadCells = new LinkedHashMap<>();
+        for (int rowIndex = 0; rowIndex < data.rows().size(); rowIndex++) {
+            Object[] row = data.rows().get(rowIndex);
             for (int i = 0; i < row.length; i++) {
                 if (row[i] instanceof ResultSetGrid.ErrorCell) {
                     errorCells.merge(data.columns()[i], 1L, Long::sum);
                 }
+                ResultSetCellContent content = partialContents.get(ResultSetGrid.cellKey(rowIndex, i));
+                if (content != null && content.isUnread()) {
+                    unreadCells.merge(data.columns()[i], 1L, Long::sum);
+                }
             }
         }
-        String text = DTUtils.describeErrorCells(errorCells);
-        if (text != null) {
+        String text = Stream.of(DTUtils.describeErrorCells(errorCells), DTUtils.describeUnreadCells(unreadCells))
+            .filter(Objects::nonNull)
+            .collect(Collectors.joining(", ")); //$NON-NLS-1$
+        if (!text.isEmpty()) {
             DBWorkbench.getPlatformUI().showWarningNotification(title, text);
         }
     }
@@ -363,8 +393,10 @@ final class ResultSetExport {
     /**
      * Writes the fetched rows as an Excel workbook to a new file of the platform's temporary folder and opens it in the
      * default application for .xlsx files.
+     *
+     * @param partialContents as in {@link #exportXlsx}
      */
-    static void openXlsx(@NotNull ResultSetGrid.Data data) {
+    static void openXlsx(@NotNull ResultSetGrid.Data data, @NotNull Map<Long, ResultSetCellContent> partialContents) {
         Path file;
         try {
             file = ProgressDialog.runTask(EditorMessages.editor_grid_open_xlsx, monitor -> {
@@ -385,7 +417,7 @@ final class ResultSetExport {
             DBWorkbench.getPlatformUI().showError(EditorMessages.editor_grid_open_xlsx, null, e);
             return;
         }
-        reportErrorCells(EditorMessages.editor_grid_open_xlsx, data);
+        reportLosses(EditorMessages.editor_grid_open_xlsx, data, partialContents);
         file.toFile().deleteOnExit();
         Thread thread = new Thread(() -> {
             try {

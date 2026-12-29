@@ -1005,7 +1005,8 @@ final class ResultSetGrid extends JPanel {
 
     /**
      * The LOB contents of every cell that shows only part of its value, for the CSV export, which reads their whole
-     * text one cell at a time while it writes (so that only one cell's text is in memory at once).
+     * text one cell at a time while it writes (so that only one cell's text is in memory at once), and for the CSV and
+     * Excel exports to tell which of them were not read.
      */
     @NotNull
     Map<Long, ResultSetCellContent> getPartialContents() {
@@ -2236,8 +2237,8 @@ final class ResultSetGrid extends JPanel {
                 }
             });
         Action exportCsvAction = createAction(EditorMessages.editor_grid_export_csv, null, () -> ResultSetExport.exportCsv(table, getCurrentData(), getPartialContents()));
-        Action exportXlsxAction = createAction(EditorMessages.editor_grid_export_xlsx, null, () -> ResultSetExport.exportXlsx(table, getCurrentData()));
-        Action openXlsxAction = createAction(EditorMessages.editor_grid_open_xlsx, null, () -> ResultSetExport.openXlsx(getCurrentData()));
+        Action exportXlsxAction = createAction(EditorMessages.editor_grid_export_xlsx, null, () -> ResultSetExport.exportXlsx(table, getCurrentData(), getPartialContents()));
+        Action openXlsxAction = createAction(EditorMessages.editor_grid_open_xlsx, null, () -> ResultSetExport.openXlsx(getCurrentData(), getPartialContents()));
         openXlsxAction.putValue(Action.SHORT_DESCRIPTION, EditorMessages.editor_grid_open_xlsx_tip);
         ContextMenus.setApplies(openXlsxAction, ResultSetExport.canOpenXlsx());
         Action exportDataAction = createAction(EditorMessages.editor_grid_export_data, null, () -> {

@@ -79,6 +79,8 @@ import java.nio.file.Path;
  * - 2026-12-21 값 패널이 읽는 LOB 글({@link #MAX_LOAD_SIZE}자)과 칸의 앞부분({@link #readPreview})을 두 반쪽 문자(UTF-16 서로게이트 쌍) 사이에서 자르지 않음: 자른 곳 뒤 한 자를 더 읽어 정함(결함 656, docs/chromite/swing-frontend.md "화면 글을 자르는 곳의 두 반쪽 문자")
  * - 2026-12-28 {@link #toCopyValue}를 행 복제와 위·아래 행 값 복사도 씀 (작업 975, docs/chromite/swing-grid-editing.md "복사하지 못한 값")
  * - 2026-12-28 메모리에 다 있는 글을 가상 열의 식에 줌({@link #getCompleteText}) (작업 1026, docs/chromite/swing-saved-filters-virtual-columns.md "식의 결과")
+ * - 2026-12-29 DB만 가진 내용인지({@link #isUnread}): 빠른 CSV·Excel 내보내기가 화면의 글을 쓴 칸을 알림 (작업 1197,
+ *   docs/chromite/swing-data-transfer.md "읽지 않은 값")
  */
 final class ResultSetCellContent {
 
@@ -165,6 +167,23 @@ final class ResultSetCellContent {
      */
     boolean isPartial() {
         return partial;
+    }
+
+    /**
+     * Whether only the database has the whole content: a LOB not read, or read in part by the value panel. Those are the
+     * cells that the export of the fetched rows gives as {@link com.seizia.chromite.tools.transfer.stream.UnreadValue}.
+     */
+    boolean isUnread() {
+        Loaded result = loaded;
+        if (!partial || result != null) {
+            return result != null && result.truncated();
+        }
+        DBDContent content;
+        synchronized (this) {
+            content = liveContent;
+        }
+        DBDContentStorage storage = content instanceof JDBCContentLOB lob ? lob.getLoadedContents() : null;
+        return storage == null || !isText() && !(storage instanceof DBDContentCached cached && cached.getCachedValue() instanceof byte[]);
     }
 
     /**
