@@ -31,10 +31,12 @@ import org.jkiss.code.Nullable;
  * 변경 이력:
  * - 2026-12-29 최초 작성 (작업 1214, docs/chromite/bc-dates.md "H2")
  * - 2026-12-29 JSON과 ROW (작업 909, docs/chromite/swing-data-transfer.md "H2의 JSON과 ROW")
+ * - 2026-12-29 GEOMETRY: 기하 값을 매개 변수로 보낼 수 없었다 (작업 1315, 같은 문서 "H2의 기하 열")
  */
 public class H2ValueHandlerProvider implements DBDValueHandlerProvider {
 
     static final String TYPE_JSON = "JSON"; //$NON-NLS-1$
+    private static final String TYPE_GEOMETRY = "GEOMETRY"; //$NON-NLS-1$
     private static final String TYPE_ROW = "ROW"; //$NON-NLS-1$
 
     @Nullable
@@ -56,6 +58,10 @@ public class H2ValueHandlerProvider implements DBDValueHandlerProvider {
     private static DBDValueHandler getObjectHandler(@NotNull String typeName) {
         if (TYPE_JSON.equalsIgnoreCase(typeName)) {
             return H2JSONValueHandler.INSTANCE;
+        }
+        if (typeName.startsWith(TYPE_GEOMETRY)) {
+            // GEOMETRY(POINT Z, 4326) too
+            return H2GeometryValueHandler.INSTANCE;
         }
         return isRow(typeName) ? H2RowValueHandler.INSTANCE : null;
     }

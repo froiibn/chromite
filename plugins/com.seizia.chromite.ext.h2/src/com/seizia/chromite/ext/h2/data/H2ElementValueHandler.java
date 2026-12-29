@@ -16,15 +16,12 @@
  */
 package com.seizia.chromite.ext.h2.data;
 
-import com.seizia.chromite.ext.h2.model.H2SQLDialect;
 import com.seizia.chromite.model.data.DBDDisplayFormat;
 import com.seizia.chromite.model.impl.data.DefaultValueHandler;
 import com.seizia.chromite.model.struct.DBSTypedObject;
 import org.jkiss.code.NotNull;
 import org.jkiss.code.Nullable;
 import org.locationtech.jts.geom.Geometry;
-import org.locationtech.jts.geom.PrecisionModel;
-import org.locationtech.jts.io.WKTWriter;
 
 /**
  * The GEOMETRY elements of an H2 array.
@@ -34,22 +31,17 @@ import org.locationtech.jts.io.WKTWriter;
  * 변경 이력:
  * - 2026-12-29 최초 작성 (작업 1244, docs/chromite/swing-value-editors.md "H2 배열의 글")
  * - 2026-12-29 JSON 요소를 뺌: 열과 같은 처리기가 읽는다({@link H2JSONValueHandler}) (작업 909)
+ * - 2026-12-29 글을 만드는 코드를 {@link H2GeometryValueHandler}로 옮김 (작업 1315)
  */
 final class H2ElementValueHandler extends DefaultValueHandler {
 
     static final H2ElementValueHandler INSTANCE = new H2ElementValueHandler();
 
-    private static final PrecisionModel ALL_DIGITS = new PrecisionModel(1e300);
-
     @NotNull
     @Override
     public String getValueDisplayString(@NotNull DBSTypedObject column, @Nullable Object value, @NotNull DBDDisplayFormat format) {
         if (value instanceof Geometry geometry) {
-            WKTWriter writer = new WKTWriter(4);
-            writer.setOutputOrdinates(H2SQLDialect.getOrdinates(geometry));
-            // Every digit of a coordinate: the default rounds to 16
-            writer.setPrecisionModel(ALL_DIGITS);
-            return (geometry.getSRID() == 0 ? "" : "SRID=" + geometry.getSRID() + ";") + writer.write(geometry);
+            return H2GeometryValueHandler.getText(geometry);
         }
         return super.getValueDisplayString(column, value, format);
     }
