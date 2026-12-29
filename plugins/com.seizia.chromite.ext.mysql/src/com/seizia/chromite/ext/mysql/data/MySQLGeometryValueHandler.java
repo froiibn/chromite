@@ -20,6 +20,7 @@ package com.seizia.chromite.ext.mysql.data;
 import org.jkiss.code.NotNull;
 import org.jkiss.code.Nullable;
 import com.seizia.chromite.data.gis.handlers.GISGeometryValueHandler;
+import com.seizia.chromite.data.gis.handlers.WKGUtils;
 import com.seizia.chromite.ext.mysql.MySQLUtils;
 import com.seizia.chromite.ext.mysql.model.MySQLDataSource;
 import com.seizia.chromite.ext.mysql.model.MySQLTableColumn;
@@ -29,7 +30,19 @@ import com.seizia.chromite.model.data.DBDContent;
 import com.seizia.chromite.model.exec.DBCException;
 import com.seizia.chromite.model.exec.DBCSession;
 import com.seizia.chromite.model.gis.DBGeometry;
+import com.seizia.chromite.model.impl.jdbc.data.JDBCContentBytes;
 import com.seizia.chromite.model.struct.DBSTypedObject;
+import com.seizia.chromite.utils.ContentUtils;
+import org.jkiss.utils.CommonUtils;
+import org.locationtech.jts.geom.Coordinate;
+import org.locationtech.jts.geom.Geometry;
+import org.locationtech.jts.io.ParseException;
+import org.locationtech.jts.io.WKBConstants;
+import org.locationtech.jts.io.WKBReader;
+
+import java.nio.BufferUnderflowException;
+import java.nio.ByteBuffer;
+import java.nio.ByteOrder;
 
 /**
  * MySQLGeometryValueHandler
@@ -37,13 +50,25 @@ import com.seizia.chromite.model.struct.DBSTypedObject;
  * 설계: 서버가 주는 값은 좌표계와 상관없이 x(경도), y(위도) 순서라 그대로 읽고 묶어 쓴다. 글자는 다르다. MySQL 8은 WKT의
  * 좌표를 좌표계가 정한 순서로 읽고, 4326 같은 지리 좌표계는 대부분 위도가 먼저다. 그래서 SQL 글에는 순서를 함께 쓴다.
  *
+ * MySQL의 형식은 SRID 4바이트 뒤에 WKB가 온다. 다른 곳에서 온 바이트는 앞의 SRID가 없을 수 있어, 바이트 전체가 어느 형식인지 본다({@link #isWholeWKB}).
+ * 둘 다 맞으면 MySQL의 형식이다. 앞의 몇 바이트만 보면 좌표를 SRID나 형식으로 읽을 수 있다.
+ *
  * 변경 이력:
  * - 2026-12-28 Chromite: MySQL 8의 SQL 글에 좌표 순서를 씀. 전에는 위도와 경도가 바뀌어 저장되었음. NATIVE 글자 대신
  *   리터럴({@link #getValueLiteral})로 옮김: 서버의 종류와 버전을 알아야 함 (작업 995, docs/chromite/swing-result-generate-sql.md)
+ * - 2026-12-30 Chromite: SRID가 앞에 없는 WKB, 큰 값(BLOB, CLOB), 글만 가진 SQLite의 기하를 받음. 새로 받는 값에 Z나 M이 있으면 거절함
+ *   (작업 1330, docs/chromite/swing-data-transfer.md "MySQL과 MariaDB의 기하 열")
  */
 public class MySQLGeometryValueHandler extends GISGeometryValueHandler {
 
     static final MySQLGeometryValueHandler INSTANCE = new MySQLGeometryValueHandler();
+
+    // Marks of the geometry type in extended WKB
+    private static final int WKB_Z = 0x80000000;
+    private static final int WKB_M = 0x40000000;
+    private static final int WKB_SRID = 0x20000000;
+
+    private static final int MAX_ERROR_VALUE_LENGTH = 100;
 
     public MySQLGeometryValueHandler() {
         setInvertCoordinates(true);
@@ -53,7 +78,11 @@ public class MySQLGeometryValueHandler extends GISGeometryValueHandler {
     @Nullable
     @Override
     public DBGeometry getValueFromObject(@NotNull DBCSession session, @NotNull DBSTypedObject type, @Nullable Object object, boolean copy, boolean validateValue) throws DBCException {
-        final DBGeometry geometry = super.getValueFromObject(session, type, object, copy, validateValue);
+        final Object value = readForeignValue(session, object);
+        final DBGeometry geometry = super.getValueFromObject(session, type, value, copy, validateValue);
+        if (value != object) {
+            checkFlat(geometry);
+        }
         if (geometry.getSRID() == 0) {
             if (type instanceof DBDAttributeBinding binding) {
                 type = binding.getEntityAttribute();
@@ -63,6 +92,115 @@ public class MySQLGeometryValueHandler extends GISGeometryValueHandler {
             }
         }
         return geometry;
+    }
+
+    /**
+     * A large value, the text of a geometry that has only a text (SQLite) and plain WKB, in a form that the general handler reads.
+     *
+     * @return the value itself if it is none of them
+     */
+    @Nullable
+    private static Object readForeignValue(@NotNull DBCSession session, @Nullable Object object) throws DBCException {
+        Object value = object;
+        if (object instanceof DBDContent content && !(object instanceof JDBCContentBytes) && !content.isNull()) {
+            value = ContentUtils.isTextContent(content)
+                ? ContentUtils.getContentStringValue(session.getProgressMonitor(), content)
+                : ContentUtils.getContentBinaryValue(session.getProgressMonitor(), content);
+        } else if (object instanceof DBGeometry geometry && geometry.getRawValue() instanceof String text) {
+            DBGeometry parsed = WKGUtils.parseWKT(text);
+            if (parsed.getSRID() == 0) {
+                parsed.setSRID(geometry.getSRID());
+            }
+            value = parsed;
+        }
+        byte[] bytes = value instanceof JDBCContentBytes content ? content.getRawValue() : value instanceof byte[] array ? array : null;
+        if (bytes != null && !isWholeWKB(bytes, Integer.BYTES) && isWholeWKB(bytes, 0)) {
+            try {
+                value = new WKBReader().read(bytes);
+            } catch (ParseException | RuntimeException e) {
+                throw new DBCException("Error parsing geometry value from WKB", e);
+            }
+        }
+        return value;
+    }
+
+    /**
+     * Whether the bytes from the offset to the end are one WKB geometry. WKBReader tells neither bytes that are left nor a wrong
+     * byte order, and of a stream it takes any count, for which the memory may not be enough.
+     */
+    private static boolean isWholeWKB(@NotNull byte[] bytes, int offset) {
+        if (bytes.length <= offset) {
+            return false;
+        }
+        ByteBuffer buffer = ByteBuffer.wrap(bytes, offset, bytes.length - offset);
+        try {
+            // Not recursive: a collection can be in a collection, and so on
+            for (long geometries = 1; geometries > 0; geometries--) {
+                byte order = buffer.get();
+                if (order != WKBConstants.wkbXDR && order != WKBConstants.wkbNDR) {
+                    return false;
+                }
+                buffer.order(order == WKBConstants.wkbXDR ? ByteOrder.BIG_ENDIAN : ByteOrder.LITTLE_ENDIAN);
+                int type = buffer.getInt();
+                int code = type & ~(WKB_Z | WKB_M | WKB_SRID);
+                // ISO WKB: 1000 more with Z, 2000 more with M
+                int isoDimensions = code / 1000;
+                if (code < 0 || isoDimensions > 3) {
+                    return false;
+                }
+                if ((type & WKB_SRID) != 0) {
+                    buffer.getInt();
+                }
+                boolean hasZ = (type & WKB_Z) != 0 || (isoDimensions & 1) != 0;
+                boolean hasM = (type & WKB_M) != 0 || (isoDimensions & 2) != 0;
+                int pointLength = (2 + (hasZ ? 1 : 0) + (hasM ? 1 : 0)) * Double.BYTES;
+                switch (code % 1000) {
+                    case WKBConstants.wkbPoint -> skipPoints(buffer, 1, pointLength);
+                    case WKBConstants.wkbLineString -> skipPoints(buffer, readCount(buffer), pointLength);
+                    case WKBConstants.wkbPolygon -> {
+                        for (long rings = readCount(buffer); rings > 0; rings--) {
+                            skipPoints(buffer, readCount(buffer), pointLength);
+                        }
+                    }
+                    case WKBConstants.wkbMultiPoint, WKBConstants.wkbMultiLineString, WKBConstants.wkbMultiPolygon,
+                        WKBConstants.wkbGeometryCollection -> geometries += readCount(buffer);
+                    default -> {
+                        return false;
+                    }
+                }
+            }
+        } catch (BufferUnderflowException e) {
+            return false;
+        }
+        return !buffer.hasRemaining();
+    }
+
+    private static long readCount(@NotNull ByteBuffer buffer) {
+        return Integer.toUnsignedLong(buffer.getInt());
+    }
+
+    private static void skipPoints(@NotNull ByteBuffer buffer, long count, int pointLength) {
+        long length = count * pointLength;
+        if (length > buffer.remaining()) {
+            throw new BufferUnderflowException();
+        }
+        buffer.position(buffer.position() + (int) length);
+    }
+
+    /**
+     * The server has no Z and M, and what is sent to it leaves them out without an error.
+     */
+    private static void checkFlat(@NotNull DBGeometry value) throws DBCException {
+        Geometry geometry = value.getGeometry();
+        if (geometry == null) {
+            return;
+        }
+        for (Coordinate coordinate : geometry.getCoordinates()) {
+            if (!Double.isNaN(coordinate.getZ()) || !Double.isNaN(coordinate.getM())) {
+                throw new DBCException("The column can't store the Z and M of the geometry ["
+                    + CommonUtils.truncateString(value.toString(), MAX_ERROR_VALUE_LENGTH) + "]");
+            }
+        }
     }
 
     @Nullable

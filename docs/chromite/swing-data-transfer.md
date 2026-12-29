@@ -2713,6 +2713,23 @@ strict 모드의 서버에는 전과 똑같이 보낸다.
   - Z가 있는 값의 SRID가 4326이면 저장은 되지만 Oracle의 검사(`VALIDATE_GEOMETRY_WITH_CONTEXT`)가 ORA-13029를 준다. 번호를 말없이 바꾸지 않는다.
   - PostGIS가 있는 서버가 없어 PostgreSQL의 기하는 확인하지 못했다.
 
+## MySQL과 MariaDB의 기하 열 (2026-12-30, 작업 1330)
+
+- 증상(작업 1330 전): 다른 DB에서 온 다음 값을 기하 열이 거절했다. SRID가 앞에 없는 WKB, 큰 값(`BLOB`, `CLOB`)의 모든 내용, SQLite 기하 열의 올바른 WKT.
+- 고친 곳: `MySQLGeometryValueHandler.readForeignValue`. 데이터 전송과 CSV 가져오기가 같은 처리기를 쓴다. 그리드의 기하 칸은 전부터 읽기 전용이다.
+- **바이트의 형식:** MySQL의 형식은 SRID 4바이트 뒤에 WKB가 온다. 앞의 몇 바이트로 짐작하지 않고 바이트 전체의 구조(바이트 순서, 형식, 개수, 길이)를 끝까지 본다(`isWholeWKB`).
+
+| 바이트 전체가 맞는 형식 | 읽는 방법 |
+|---|---|
+| MySQL의 형식 | 전과 같다. 앞의 4바이트가 SRID |
+| WKB | SRID 0. 확장 WKB(PostGIS)처럼 값이 SRID를 가지면 그 값 |
+| 둘 다 | MySQL의 형식(전과 같다). 무작위 기하 400,000개에서는 한 번도 나오지 않았다 |
+| 어느 것도 아님 | 전과 같다. WKT의 바이트이면 읽고, 아니면 거절 |
+
+- **SRID를 짐작하지 않는다.** 다만 열이 SRID를 정해 두었으면(`geometry SRID 4326`) SRID가 0인 값은 전부터 그 열의 SRID로 저장한다. 그 열은 다른 SRID를 받지 않는다. WKB도 WKT와 같다.
+- **Z와 M:** 두 서버에는 Z와 M이 없다. 새로 받게 된 값에 Z나 M이 있으면 거절한다. 전부터 받던 글자 열과 CSV의 `POINT Z (5 6 7)`은 지금도 말없이 `POINT (5 6)`으로 저장된다.
+- 남은 것: 16진수 글(`0101…`, `0x0101…`)과 빈 글은 전송과 CSV가 똑같이 거절한다. DuckDB, Exasol, H2GIS, Mimer의 기하 처리기도 큰 값과 글만 가진 기하를 거절한다(코드에서 확인, 서버가 없어 고치지 않았다).
+
 ## 행을 읽을 때 거절하는 값 (2026-12-30, 작업 1264)
 
 - 증상(작업 1264 전): SRID가 앞에 없는 WKB 바이트를 MySQL이나 MariaDB의 기하 열로 옮기면 "Unknown WKB type 0"으로 옮기기가 끝났다. 건너뛸지 묻지 않았고 "모두 건너뛰기"를 골라 두었어도 같았다.
@@ -2730,9 +2747,7 @@ strict 모드의 서버에는 전과 똑같이 보낸다.
 - 그대로 멈추는 것: 읽지 못하는 식(`100 / (`, 어느 행도 쓸 수 없다), 끊긴 연결과 취소, 대량 로드(모두 넣거나 하나도 넣지 않는다). 미리 보기도 전처럼 오류를 낸다.
 - 거절한 값을 쓰는 식도 거절한다. 전에는 오류 표시용 글(`[BLOB]` 등)이 식의 값이 될 수 있었다. 상수와 NULL 변환은 값을 쓰지 않으므로 그 행도 들어간다.
 - 남은 것
-  - SRID가 앞에 없는 WKB는 여전히 저장하지 못한다. 건너뛸 수 있을 뿐이다.
-  - `BLOB` 열의 바이트는 MySQL의 형식이어도 기하 열이 받지 않는다("Unsupported geometry value"). `VARBINARY`는 받는다.
-  - SQLite 기하 열의 WKT는 MySQL의 기하 열에 묶을 때 거절된다.
+  - SRID가 앞에 없는 WKB, `BLOB` 열의 바이트, SQLite의 WKT는 작업 1330부터 저장된다("MySQL과 MariaDB의 기하 열").
   - 서버가 거절한 값은 전처럼 일괄 넣기의 묶음이 통째로 빠진다. 일부만 건너뛰려면 일괄 삽입을 끈다.
 
 ## 읽지 못한 큰 값 (2026-12-29, 작업 1020)
@@ -3386,6 +3401,8 @@ MariaDB `items`·`tags`, SQL Server `dbo.customers`에 지울 행 2개). 한국�
 
 ## 변경 이력
 
+- 2026-12-30 작업 1330(`chromite/task-1330-mysql-geometry-bytes`): MySQL과 MariaDB의 기하 열이 SRID가 앞에 없는 WKB, 큰 값, SQLite의 WKT를 받음("MySQL과 MariaDB의 기하 열"). `MySQLGeometryValueHandler`. 회귀 테스트는 실행하지 않았다.
+  영향받을 수 있는 기능: MySQL과 MariaDB의 기하 열로 하는 데이터 전송과 가져오기, 기하 값 읽기.
 - 2026-12-30 작업 1264(`chromite/task-1264-refuse-row-values`): 읽지 못하거나 대상의 값으로 바꾸지 못한 값과 식의 오류에도 건너뛸지 물음("행을 읽을 때 거절하는 값"). `DatabaseTransferConsumer`, `DataTransferTransformerExpression`. 회귀 테스트는 실행하지 않았다.
   영향받을 수 있는 기능: 데이터베이스로 가는 데이터 전송과 가져오기의 오류 처리, 식 변환.
 - 2026-12-30 작업 1263(`chromite/task-1263-h2-geometry-oracle`): 다른 DB의 기하와 WKT를 Oracle의 `SDO_GEOMETRY` 열에 저장함("Oracle의 SDO_GEOMETRY 열"). `OracleObjectValueHandler`, `OracleCollectionValueHandler`, 새 `OracleGeometryConverter`. 회귀 테스트는 실행하지 않았다.
