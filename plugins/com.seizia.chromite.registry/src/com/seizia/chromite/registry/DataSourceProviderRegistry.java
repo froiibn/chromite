@@ -757,6 +757,20 @@ public class DataSourceProviderRegistry implements DBPDataSourceProviderRegistry
         }
     }
 
+    /**
+     * The connection types a configuration file gives, with the built-in ones it does not have.
+     */
+    @NotNull
+    static Map<String, DBPConnectionType> readConnectionTypes(@NotNull String config) throws XMLException, IOException {
+        Map<String, DBPConnectionType> types = getSystemConnectionTypes();
+        if (!CommonUtils.isEmpty(config)) {
+            try (Reader reader = new StringReader(config)) {
+                new SAXReader(reader).parse(new ConnectionTypeParser(types));
+            }
+        }
+        return types;
+    }
+
     //////////////////////////////////////////////
     // Connection types
 

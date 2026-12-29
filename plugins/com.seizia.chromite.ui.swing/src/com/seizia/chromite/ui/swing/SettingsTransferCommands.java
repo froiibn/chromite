@@ -511,6 +511,7 @@ final class SettingsTransferCommands {
         } catch (IOException e) {
             throw new DBException("Cannot compare the files of the settings file", e);
         }
+        SettingsImportWarnings.mark(preview.changes);
         return preview;
     }
 

@@ -90,6 +90,16 @@ public class SettingsTransferMessages extends NLS {
     public static String settings_action_skip;
     public static String settings_action_replace;
     public static String settings_action_keep_both;
+    public static String settings_import_warning;
+    public static String settings_import_warning_driver;
+    public static String settings_import_on;
+    public static String settings_import_off;
+    public static String settings_import_type_missing;
+    public static String settings_import_item_shell_auth;
+    public static String settings_import_item_license;
+    public static String settings_import_item_ai_schema;
+    public static String settings_import_item_formatter;
+    public static String settings_import_item_formatter_program;
     public static String settings_import_all_conflicts;
     public static String settings_import_apply;
     public static String settings_import_connections;

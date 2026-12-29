@@ -136,6 +136,7 @@ public class DriverManagerMessages extends NLS {
     public static String driverlib_state_not_downloaded;
     public static String driverlib_state_not_downloaded_offline;
     public static String driverlib_state_missing;
+    public static String driverlib_state_network;
     public static String driverlib_optional;
     public static String driverlib_hint;
 
