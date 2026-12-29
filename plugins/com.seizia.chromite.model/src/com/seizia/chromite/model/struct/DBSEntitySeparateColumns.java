@@ -25,19 +25,21 @@ import com.seizia.chromite.model.runtime.DBRProgressMonitor;
 import java.util.List;
 
 /**
- * A table whose {@code SELECT *} gives some of its columns combined in one other column instead of each on its own.
+ * A table whose {@code SELECT *} leaves out some of its columns, or gives them combined in one other column.
  *
- * 설계: SQL Server의 열 집합(COLUMN_SET)이 있는 테이블은 {@code SELECT *}에 희소 열 대신 XML 하나를 준다. 표와 파일은 서버가 준 대로
+ * 설계: SQL Server의 열 집합(COLUMN_SET)이 있는 테이블은 {@code SELECT *}에 희소 열 대신 XML 하나를 주고, MySQL, MariaDB, Oracle은
+ * INVISIBLE 열을 {@code SELECT *}에 주지 않는다. 표와 파일은 서버가 준 대로
  * 보이면 되지만, 열끼리 이어서 다른 테이블로 옮기는 전송은 열마다 값이 있어야 한다. 전송만 이 목록으로 읽는다
  * ({@link DBSDataContainer#FLAG_SEPARATE_COLUMNS}).
  *
  * 변경 이력:
  * - 2026-12-29 만듦 (작업 1229, docs/chromite/swing-data-transfer.md "결과에 없는 원본 열")
+ * - 2026-12-29 INVISIBLE 열이 있는 테이블도 알림 (작업 1246, 같은 문서 "INVISIBLE 열")
  */
 public interface DBSEntitySeparateColumns {
 
     /**
-     * The columns with values of their own, in order. Null when {@code SELECT *} gives them, or when they can't be read by name.
+     * The columns to read by name, in order. Null when {@code SELECT *} gives them, or when they can't be read by name.
      */
     @Nullable
     List<? extends DBSEntityAttribute> getSeparateColumns(@NotNull DBRProgressMonitor monitor) throws DBException;

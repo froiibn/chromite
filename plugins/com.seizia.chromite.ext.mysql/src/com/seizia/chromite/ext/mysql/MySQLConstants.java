@@ -189,6 +189,9 @@ public class MySQLConstants {
     public static final String INDEX_PRIMARY = "PRIMARY";
 
     public static final String EXTRA_AUTO_INCREMENT = "auto_increment";
+    public static final String EXTRA_INVISIBLE = "INVISIBLE";
+    /** The key column that MySQL adds to tables without a key (sql_generate_invisible_primary_key) */
+    public static final String GENERATED_INVISIBLE_KEY = "my_row_id";
 
     public static final String TYPE_NAME_ENUM = "enum";
     public static final String TYPE_NAME_SET = "set";

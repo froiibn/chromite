@@ -18,6 +18,7 @@
 package com.seizia.chromite.ext.mysql.model;
 
 import org.jkiss.code.NotNull;
+import org.jkiss.code.Nullable;
 import com.seizia.chromite.DBDatabaseException;
 import org.jkiss.dbeaver.DBException;
 import com.seizia.chromite.Log;
@@ -37,6 +38,7 @@ import com.seizia.chromite.model.runtime.DBRProgressMonitor;
 import com.seizia.chromite.model.struct.DBSEntity;
 import com.seizia.chromite.model.struct.DBSEntityAttribute;
 import com.seizia.chromite.model.struct.DBSEntityRounded;
+import com.seizia.chromite.model.struct.DBSEntitySeparateColumns;
 import com.seizia.chromite.model.struct.DBSObject;
 import com.seizia.chromite.model.struct.DBStructUtils;
 import com.seizia.chromite.model.struct.cache.DBSObjectCache;
@@ -64,9 +66,11 @@ import java.util.TreeSet;
  *   "MySQL·MariaDB 개체의 정의")
  * - 2026-12-28 Chromite: 어느 FLOAT 열이 반올림되어 오는지 서버에 묻고 저장된 값을 읽는 글을 알려 줌({@link DBSEntityRounded}) (작업 966,
  *   docs/chromite/swing-grid-editing.md "FLOAT 키로 찾는 행")
+ * - 2026-12-29 Chromite: INVISIBLE 열이 있는 테이블의 열({@link #getSeparateColumns}) (작업 1246, docs/chromite/swing-data-transfer.md
+ *   "INVISIBLE 열")
  */
 public abstract class MySQLTableBase extends JDBCTable<MySQLDataSource, MySQLCatalog>
-    implements DBPNamedObject2,DBPRefreshableObject, MySQLSourceObject, DBSEntityRounded
+    implements DBPNamedObject2,DBPRefreshableObject, MySQLSourceObject, DBSEntityRounded, DBSEntitySeparateColumns
 {
     private static final Log log = Log.getLog(MySQLTableBase.class);
 
@@ -136,6 +140,20 @@ public abstract class MySQLTableBase extends JDBCTable<MySQLDataSource, MySQLCat
         List<MySQLTableColumn> columns = new ArrayList<>(childColumns);
         columns.sort(DBUtils.orderComparator());
         return columns;
+    }
+
+    /**
+     * The columns of a table with INVISIBLE ones, which {@code SELECT *} leaves out. Without the key the server made itself: its
+     * numbers mean nothing outside the table, and would collide with those of a target that has such a key too.
+     */
+    @Nullable
+    @Override
+    public List<MySQLTableColumn> getSeparateColumns(@NotNull DBRProgressMonitor monitor) throws DBException {
+        List<MySQLTableColumn> columns = getAttributes(monitor);
+        if (columns.stream().noneMatch(MySQLTableColumn::isInvisible)) {
+            return null;
+        }
+        return columns.stream().filter(column -> !column.isGeneratedInvisibleKey()).toList();
     }
 
     @Override

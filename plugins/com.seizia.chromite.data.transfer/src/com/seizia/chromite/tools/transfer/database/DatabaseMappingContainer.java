@@ -59,6 +59,7 @@ import java.util.*;
  * - 2026-12-28 Chromite: 키를 읽지 못한 테이블을 기억함({@link #hasUnreadKeys}). 전에는 화면 스레드가 형식마다 다시 읽었다 (작업 1098)
  * - 2026-12-29 Chromite: 다른 열을 모아 주는 열(SQL Server의 열 집합)은 잇지 않음 (작업 1229, docs/chromite/swing-data-transfer.md
  *   "결과에 없는 원본 열")
+ * - 2026-12-29 Chromite: Oracle의 INVISIBLE 열도 이음. 저장한 매핑에 없으면 건너뜀 (작업 1246, 같은 문서 "INVISIBLE 열")
  */
 public class DatabaseMappingContainer implements DatabaseMappingObject {
 
@@ -340,10 +341,9 @@ public class DatabaseMappingContainer implements DatabaseMappingObject {
 
     private void readAttributes(@NotNull DBRProgressMonitor monitor) throws DBException {
         List<? extends DBSEntityAttribute> separateColumns = source instanceof DBSEntitySeparateColumns table ? table.getSeparateColumns(monitor) : null;
-        for (DBSAttributeBase attr : DTUtils.getAttributes(monitor, source, this)) {
-            if (separateColumns == null || separateColumns.contains(attr)) {
-                addAttributeMapping(monitor, attr);
-            }
+        // Oracle's model says that INVISIBLE columns are hidden, which the other list leaves out
+        for (DBSAttributeBase attr : separateColumns != null ? separateColumns : DTUtils.getAttributes(monitor, source, this)) {
+            addAttributeMapping(monitor, attr);
         }
     }
 
@@ -429,6 +429,10 @@ public class DatabaseMappingContainer implements DatabaseMappingObject {
                             attrMapping.getSourceLabelOrName(sourceAttr, false, false));
                         if (!attrSettings.isEmpty()) {
                             attrMapping.loadSettings(attrSettings);
+                        } else if (DBUtils.isHiddenObject(sourceAttr)) {
+                            // The user has not seen this column in the saved mapping, which had no hidden ones up to 26.5.1.
+                            // A saved task must not add it to the target
+                            attrMapping.setMappingType(DatabaseMappingType.skip);
                         }
                     }
                 }

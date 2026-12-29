@@ -404,6 +404,15 @@ public class OracleTable extends OracleTablePhysical implements DBPScriptObject,
         return this.allPseudoAttributes;
     }
 
+    /**
+     * Not for a table of objects: {@code SELECT *} gives those as their type says ({@link #appendSelectSource}).
+     */
+    @Nullable
+    @Override
+    public List<OracleTableColumn> getSeparateColumns(@NotNull DBRProgressMonitor monitor) throws DBException {
+        return tableType != null ? null : super.getSeparateColumns(monitor);
+    }
+
     @Override
     protected void appendSelectSource(DBRProgressMonitor monitor, StringBuilder query, String tableAlias, DBDPseudoAttribute rowIdAttribute) throws DBCException {
         if (tableType != null && tableType.getName().equals(OracleConstants.TYPE_NAME_XML)) {

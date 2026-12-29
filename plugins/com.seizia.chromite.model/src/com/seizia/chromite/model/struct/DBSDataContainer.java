@@ -52,7 +52,7 @@ public interface DBSDataContainer extends DBSObject {
     long FLAG_FETCH_SEGMENT         = 1 << 4;
     long FLAG_USE_FETCHED_ROWS      = 1 << 5;
     long FLAG_REFRESH               = 1 << 8;
-    /** Each column on its own, where the table's {@code SELECT *} combines some ({@link DBSEntitySeparateColumns}) */
+    /** Each column on its own, where the table's {@code SELECT *} combines or leaves out some ({@link DBSEntitySeparateColumns}) */
     long FLAG_SEPARATE_COLUMNS      = 1 << 9;
 
     @Nullable
