@@ -3550,3 +3550,4 @@ MySQL, MariaDB, Oracle은 사용자가 `INVISIBLE`로 선언한 열을 `SELECT *
 - 2026-12-29 PostgreSQL `money`를 다른 DB의 수 열에 수로 넣음(작업 909, `chromite/task-909-transfer-value-rest`, 위 "PostgreSQL의 money"). 회귀 테스트는 실행하지 않았다. 영향받을 수 있는 기능: `money` 열의 데이터 옮기기.
 - 2026-12-29 H2의 `JSON`과 `ROW`를 글로 읽음(작업 909, `chromite/task-909-h2-json-row`, 위 "H2의 JSON과 ROW"). 회귀 테스트는 실행하지 않았다. 영향받을 수 있는 기능: H2의 그 열을 보이는 표, 내보내기, SQL 만들기, 데이터 옮기기.
 - 2026-12-29 길이가 0인 값을 Oracle `BLOB`에 빈 BLOB으로 저장함(작업 909, 같은 브랜치, 위 "Oracle의 빈 BLOB"). 회귀 테스트는 실행하지 않았다. 영향받을 수 있는 기능: Oracle `BLOB` 열에 쓰는 데이터 옮기기, CSV 가져오기, 표 편집.
+- 2026-12-29 이진 열의 NULL이 기하 열에서 거절되지 않게 함(작업 909, 같은 브랜치). `GISGeometryValueHandler`가 NULL을 "기하가 아닌 값"으로 보았다. 회귀 테스트는 실행하지 않았다. 영향받을 수 있는 기능: 기하 열로 가는 데이터 옮기기.
