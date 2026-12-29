@@ -113,6 +113,7 @@ Chromite가 실행 중일 때 정해진 시각에 저절로 돌게 한다. 로�
 - 표시된 Job에서 불린 질문은 묻지 않는다. 취소 같은 답을 대신 돌려주지 않고 예외(`UnattendedRuns.QuestionRefused`)를 던져 실행이
   "예약 실행은 물을 수 없습니다. 직접 실행해서 정하십시오: "제목" 내용"(영어 "A scheduled run can't ask, decide it in a run by hand: …")으로 실패한다. 취소를 받은 코드가 그 뒤에 무엇을 할지(건너뛰고 계속, 열어 두기)가 질문마다
   달라 "대신 답함"이 되기 때문이다.
+- 여러 연결의 테스트([connection-transfer.md](connection-transfer.md) "연결 테스트")도 같은 표시를 쓴다. 거절한 질문은 그 서버의 결과가 되고, 승인된 것으로 보는 명령은 없다.
 - 가드가 있는 메서드(각 메서드 첫 줄):
   - `SwingPlatformUI`: `confirmAction`(3·4인수), `showUserChoice`, `showErrorStopRetryIgnore`, `promptUserCredentials`(8인수, 6인수는 이리 옴),
     `promptAuthModelCredentials`, `promptUserPasswordChange`, `promptProperty`(3인수, 2인수는 이리 옴), `promptText`, `acceptLicense`는 거절(실패).
@@ -272,3 +273,4 @@ chr_task_scheduling.dbo", 손 실행도 같음, 스키마 객체 ID가 0). 같�
 - 2026-12-27 작업 892(`chromite/task-892-export-never-looks-complete`): 예약한 내보내기는 다 쓴 파일만 남기고, 쓸 수 없는 폴더는 대체 폴더 대신 실패. 회귀 테스트는 실행하지 않았다.
 - 2026-12-27 작업 895(`chromite/task-895-export-task-parameters`): 거절한 질문, 묻지 않고 실행한 명령, 보이지 않은 화면의 글이 한국어 화면에서 한국어로 나옴
   (전에는 늘 영어였다. 위 확인 결과의 영어 글은 그때의 것이다). 회귀 테스트는 실행하지 않았다.
+- 2026-12-29 작업 1164: 여러 연결의 테스트가 "무인 실행"의 표시를 함께 씀. 예약 실행의 동작은 그대로다. 회귀 테스트는 실행하지 않았다.

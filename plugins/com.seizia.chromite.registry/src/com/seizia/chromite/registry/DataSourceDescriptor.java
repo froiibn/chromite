@@ -118,6 +118,8 @@ import java.util.concurrent.TimeUnit;
  * - 2026-12-29 연결 이벤트 명령의 변수를 승인받기 전에 한 번만 풀고, 승인된 그 인수를 실행함
  *   (작업 1176, docs/chromite/shell-command-approval.md "변수")
  * - 2026-12-29 {@link #persistConfiguration}: 저장 오류의 제목과 글을 번역되는 글로 바꿈 (작업 1207, docs/chromite/settings-files.md)
+ * - 2026-12-29 {@link #askForPassword}: 여러 연결의 테스트에서 질문이 거절되면 그 연결을 끝냄
+ *   (작업 1164, docs/chromite/connection-transfer.md "연결 테스트")
  */
 public class DataSourceDescriptor
     implements
@@ -2415,6 +2417,12 @@ public class DataSourceDescriptor
         DBPAuthInfo authInfo;
         try {
             authInfo = askCredentials(dataSourceContainer, authType, prompt, description, user, password, canSavePassword);
+        } catch (DBRQuestionRefusedException e) {
+            if (dataSourceContainer.isTemporary()) {
+                // A test of many connections asks nothing: this one ends here, without a login
+                throw e;
+            }
+            authInfo = new DBPAuthInfo(user, password, false);
         } catch (Exception e) {
             log.debug(e);
             authInfo = new DBPAuthInfo(user, password, false);

@@ -20,21 +20,16 @@ import com.formdev.flatlaf.util.UIScale;
 import com.seizia.chromite.model.DBPDataSourceContainer;
 import com.seizia.chromite.model.DBPDataSourceFolder;
 import com.seizia.chromite.model.app.DBPDataSourceRegistry;
-import com.seizia.chromite.model.connection.DBPCompanyPolicy;
 import com.seizia.chromite.registry.ConnectionTransferFile;
 import com.seizia.chromite.ui.swing.internal.ConnectionTransferMessages;
 import com.seizia.chromite.ui.swing.internal.CoreMessages;
 import org.eclipse.osgi.util.NLS;
 import org.jkiss.code.NotNull;
 import org.jkiss.code.Nullable;
-import org.jkiss.utils.CommonUtils;
 
 import javax.swing.*;
-import javax.swing.table.AbstractTableModel;
-import javax.swing.table.DefaultTableCellRenderer;
 import java.awt.*;
 import java.awt.event.KeyEvent;
-import java.util.ArrayList;
 import java.util.Arrays;
 import java.util.List;
 
@@ -43,8 +38,7 @@ import java.util.List;
  *
  * 설계:
  * <ul>
- *     <li>목록은 Registered Servers와 같은 순서(그룹 다음 서버, 이름의 자연 정렬, {@link RegisteredServerCommands})로 그룹과 서버를
- *     들여 써서 보인다. 그룹을 체크하면 그 아래 모든 그룹과 서버가 함께 체크된다. 체크한 그룹은 비어 있어도 파일에 남는다.</li>
+ *     <li>목록은 {@link ServerCheckList}다. 체크한 그룹은 비어 있어도 파일에 남는다.</li>
  *     <li>"비밀번호 포함"은 기본으로 켠다(새 PC로 옮기는 것이 이 기능의 목적). 켜면 암호를 두 번 넣어야 하고
  *     {@link ConnectionTransferFile#MIN_PASSPHRASE_LENGTH}자 이상이어야 한다. 끄면 암호 칸을 끄고, 파일이 암호화되지 않는다는 것을 알린다.</li>
  *     <li>암호는 {@link JPasswordField#getPassword()}의 {@code char[]}로만 다루고, 쓰고 나면 지운다(문자열로 만들지 않는다).</li>
@@ -57,30 +51,11 @@ import java.util.List;
  * - 2026-11-16 서버 열을 {@link QueryStatusLine#describeAddress}로: Oracle TNS 연결은 저장된 호스트(localhost) 대신 네트워크 별칭
  *   (앱 변경 #135, docs/chromite/swing-conn-advanced.md "URL 방식 연결의 주소")
  * - 2026-12-26 회사가 주는 연결은 목록에 없음 (작업 740, docs/chromite/company-policy.md "회사가 주는 연결")
+ * - 2026-12-29 목록을 {@link ServerCheckList}로 나눔: 연결 테스트가 같은 목록을 쓴다 (작업 1164)
  */
 final class ConnectionExportDialog extends JDialog {
 
-    private static final int COLUMN_CHECK = 0;
-    private static final int COLUMN_NAME = 1;
-    private static final int COLUMN_HOST = 2;
-
-    /**
-     * A group or server row of the list.
-     */
-    private static final class Row {
-        @NotNull
-        final Object item;
-        final int depth;
-        boolean checked;
-
-        Row(@NotNull Object item, int depth) {
-            this.item = item;
-            this.depth = depth;
-        }
-    }
-
-    private final List<Row> rows = new ArrayList<>();
-    private final RowsModel rowsModel = new RowsModel();
+    private final ServerCheckList list;
     private final JCheckBox includePasswordsCheck = new JCheckBox(ConnectionTransferMessages.transfer_export_include_passwords, true);
     private final JPasswordField passphraseField = new JPasswordField(24);
     private final JPasswordField confirmField = new JPasswordField(24);
@@ -93,24 +68,16 @@ final class ConnectionExportDialog extends JDialog {
 
     private ConnectionExportDialog(@Nullable Window owner, @NotNull DBPDataSourceRegistry registry, @Nullable Object preselect) {
         super(owner, ConnectionTransferMessages.transfer_export_title, ModalityType.APPLICATION_MODAL);
-        addRows(registry, null, 0);
-        preselect(preselect);
-
-        JTable table = new JTable(rowsModel);
-        table.setFillsViewportHeight(true);
-        table.setShowGrid(false);
-        table.setRowHeight(Math.max(table.getRowHeight(), UIScale.scale(22)));
-        table.getColumnModel().getColumn(COLUMN_CHECK).setMaxWidth(UIScale.scale(32));
-        table.getColumnModel().getColumn(COLUMN_NAME).setPreferredWidth(UIScale.scale(300));
-        table.getColumnModel().getColumn(COLUMN_HOST).setPreferredWidth(UIScale.scale(200));
-        table.getColumnModel().getColumn(COLUMN_NAME).setCellRenderer(new NameRenderer());
-        JScrollPane scrollPane = new JScrollPane(table);
+        // The connections of the company policy are not the user's to export
+        list = new ServerCheckList(registry, false, null);
+        list.preselect(preselect);
+        JScrollPane scrollPane = new JScrollPane(list);
         scrollPane.setPreferredSize(new Dimension(UIScale.scale(560), UIScale.scale(280)));
 
         JButton selectAllButton = new JButton(ConnectionTransferMessages.transfer_export_select_all);
         JButton selectNoneButton = new JButton(ConnectionTransferMessages.transfer_export_select_none);
-        selectAllButton.addActionListener(e -> setAllChecked(true));
-        selectNoneButton.addActionListener(e -> setAllChecked(false));
+        selectAllButton.addActionListener(e -> list.setAllChecked(true));
+        selectNoneButton.addActionListener(e -> list.setAllChecked(false));
         JPanel selectButtons = new JPanel(new FlowLayout(FlowLayout.LEFT, 6, 0));
         selectButtons.add(selectAllButton);
         selectButtons.add(selectNoneButton);
@@ -201,24 +168,12 @@ final class ConnectionExportDialog extends JDialog {
 
     @NotNull
     List<DBPDataSourceContainer> getConnections() {
-        List<DBPDataSourceContainer> result = new ArrayList<>();
-        for (Row row : rows) {
-            if (row.checked && row.item instanceof DBPDataSourceContainer container) {
-                result.add(container);
-            }
-        }
-        return result;
+        return list.getConnections();
     }
 
     @NotNull
     List<DBPDataSourceFolder> getFolders() {
-        List<DBPDataSourceFolder> result = new ArrayList<>();
-        for (Row row : rows) {
-            if (row.checked && row.item instanceof DBPDataSourceFolder folder) {
-                result.add(folder);
-            }
-        }
-        return result;
+        return list.getFolders();
     }
 
     /**
@@ -236,56 +191,6 @@ final class ConnectionExportDialog extends JDialog {
         passphraseField.setText(""); //$NON-NLS-1$
         confirmField.setText(""); //$NON-NLS-1$
         dispose();
-    }
-
-    private void addRows(@NotNull DBPDataSourceRegistry registry, @Nullable DBPDataSourceFolder parent, int depth) {
-        for (DBPDataSourceFolder group : RegisteredServerCommands.getGroups(registry, parent)) {
-            Row row = new Row(group, depth);
-            rows.add(row);
-            addRows(registry, group, depth + 1);
-            // A group only connections of the company policy are in is not the user's
-            if (rows.getLast() == row && registry.getTemporaryFolders().contains(group)) {
-                rows.removeLast();
-            }
-        }
-        for (DBPDataSourceContainer server : RegisteredServerCommands.getServers(registry, parent)) {
-            if (!DBPCompanyPolicy.isPolicyConnection(server)) {
-                rows.add(new Row(server, depth));
-            }
-        }
-    }
-
-    private void preselect(@Nullable Object preselect) {
-        if (preselect == null) {
-            setAllChecked(true);
-            return;
-        }
-        for (int i = 0; i < rows.size(); i++) {
-            if (rows.get(i).item == preselect) {
-                setChecked(i, true);
-            }
-        }
-    }
-
-    private void setAllChecked(boolean checked) {
-        for (Row row : rows) {
-            row.checked = checked;
-        }
-        rowsModel.fireTableDataChanged();
-    }
-
-    /**
-     * Checks a row; a group row checks (or unchecks) everything below it.
-     */
-    private void setChecked(int index, boolean checked) {
-        Row row = rows.get(index);
-        row.checked = checked;
-        if (row.item instanceof DBPDataSourceFolder) {
-            for (int i = index + 1; i < rows.size() && rows.get(i).depth > row.depth; i++) {
-                rows.get(i).checked = checked;
-            }
-        }
-        rowsModel.fireTableDataChanged();
     }
 
     private void updatePasswordFields() {
@@ -329,80 +234,5 @@ final class ConnectionExportDialog extends JDialog {
 
     private void showProblem(@NotNull String message) {
         JOptionPane.showMessageDialog(this, message, ConnectionTransferMessages.transfer_export_title, JOptionPane.WARNING_MESSAGE);
-    }
-
-    private final class RowsModel extends AbstractTableModel {
-        @Override
-        public int getRowCount() {
-            return rows.size();
-        }
-
-        @Override
-        public int getColumnCount() {
-            return 3;
-        }
-
-        @Override
-        public String getColumnName(int column) {
-            return switch (column) {
-                case COLUMN_NAME -> ConnectionTransferMessages.transfer_export_column_name;
-                case COLUMN_HOST -> ConnectionTransferMessages.transfer_export_column_host;
-                default -> ""; //$NON-NLS-1$
-            };
-        }
-
-        @Override
-        public Class<?> getColumnClass(int column) {
-            return column == COLUMN_CHECK ? Boolean.class : Object.class;
-        }
-
-        @Override
-        public boolean isCellEditable(int row, int column) {
-            return column == COLUMN_CHECK;
-        }
-
-        @Override
-        public Object getValueAt(int rowIndex, int column) {
-            Row row = rows.get(rowIndex);
-            return switch (column) {
-                case COLUMN_CHECK -> row.checked;
-                case COLUMN_NAME -> row;
-                default -> row.item instanceof DBPDataSourceContainer container ? getHost(container) : ""; //$NON-NLS-1$
-            };
-        }
-
-        @Override
-        public void setValueAt(Object value, int rowIndex, int column) {
-            if (column == COLUMN_CHECK) {
-                setChecked(rowIndex, Boolean.TRUE.equals(value));
-            }
-        }
-    }
-
-    @NotNull
-    private static String getHost(@NotNull DBPDataSourceContainer container) {
-        String address = QueryStatusLine.describeAddress(container);
-        return address != null ? address : CommonUtils.notEmpty(container.getConnectionConfiguration().getUrl());
-    }
-
-    /**
-     * Name with the group or server icon, indented by depth.
-     */
-    private static final class NameRenderer extends DefaultTableCellRenderer {
-        @Override
-        public Component getTableCellRendererComponent(JTable table, Object value, boolean isSelected, boolean hasFocus, int row, int column) {
-            super.getTableCellRendererComponent(table, "", isSelected, hasFocus, row, column); //$NON-NLS-1$
-            if (value instanceof Row item) {
-                if (item.item instanceof DBPDataSourceFolder folder) {
-                    setText(folder.getName());
-                    setIcon(UiIcons.get("folder")); //$NON-NLS-1$
-                } else if (item.item instanceof DBPDataSourceContainer container) {
-                    setText(container.getName());
-                    setIcon(NodeIcons.getDataSourceIcon(container));
-                }
-                setBorder(BorderFactory.createEmptyBorder(0, UIScale.scale(4 + 16 * item.depth), 0, 0));
-            }
-            return this;
-        }
     }
 }
