@@ -167,6 +167,7 @@ import java.util.regex.Pattern;
  *   "이름이 따옴표째인 열")
  * - 2026-12-29 SQL Server의 varchar, char, text 열이 담지 못하는 글자를 쓰기 전에 거절함({@link #checkText}). {@code 가}가 {@code ?}로 저장되고 성공이라고 했다
  *   (작업 1059, docs/chromite/ai-agent.md "SQL Server의 varchar 열")
+ * - 2026-12-29 PostgreSQL enum 열에 값을 넣음. 드라이버가 VARCHAR라고 하여 서버가 거절했다 (작업 1061, docs/chromite/ai-agent.md "PostgreSQL의 enum 열")
  */
 final class AgentValues {
 
@@ -195,6 +196,7 @@ final class AgentValues {
     private static final String POSTGRESQL_CHAR = "char";
     private static final String POSTGRESQL_UTF8 = "UTF8";
     private static final Pattern SQLSERVER_CODE_PAGE_TYPE = Pattern.compile("(var)?char\\b|text\\b");
+    private static final Set<String> POSTGRESQL_TEXTS = Set.of("varchar", "text", POSTGRESQL_NAME);
     // A byte of the type "char" as the server writes it
     private static final Pattern POSTGRESQL_CHAR_OCTAL = Pattern.compile("\\\\[0-7]{3}");
     private static final String SQLITE_MAIN = "main";
@@ -502,7 +504,9 @@ final class AgentValues {
             case PostgreConstants.TYPE_TIMETZ, PostgreConstants.TYPE_MONEY -> Types.OTHER;
             case PostgreConstants.TYPE_BIT, PostgreConstants.TYPE_VARBIT -> Types.BIT;
             case PostgreConstants.TYPE_BOOL -> Types.BOOLEAN;
-            default -> type == Types.SQLXML || type == Types.ARRAY ? Types.OTHER : type;
+            // An enum too is VARCHAR to the driver
+            default -> type == Types.SQLXML || type == Types.ARRAY ||
+                type == Types.VARCHAR && !POSTGRESQL_TEXTS.contains(meta.getColumnTypeName(column)) ? Types.OTHER : type;
         };
     }
 
