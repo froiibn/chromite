@@ -148,6 +148,7 @@ import java.util.function.Predicate;
  * - 2026-12-26 회사 정책을 플랫폼보다 먼저 읽고, 쓸 수 없는 파일이면 메인 창을 연 뒤 알림 (작업 738, docs/chromite/company-policy.md)
  * - 2026-12-29 경로에 빈칸 같은 글자가 있는 작업 공간을 그 폴더에 엶({@link WorkspaceSwitch#lock}, 작업 1222,
  *   docs/chromite/workspace-switch.md "작업 영역의 경로")
+ * - 2026-12-29 폴더를 만들거나 쓸 수 없어서 못 연 작업 공간을 다른 Chromite가 쓴다고 하지 않고 그 이유를 말함 (작업 1226)
  */
 public class ChromiteSwingApplication extends DesktopApplicationImpl {
 
@@ -402,6 +403,8 @@ public class ChromiteSwingApplication extends DesktopApplicationImpl {
         // Only the workspace this start resolved to: a folder the user picks in the question is not handed over
         boolean firstTry = true;
         while (true) {
+            // Locked by another process, unless Equinox could not make or write the folder
+            boolean locked = true;
             try {
                 if (!dataSet) {
                     if (WorkspaceSwitch.lock(instanceLoc, workspacePath)) {
@@ -415,6 +418,7 @@ public class ChromiteSwingApplication extends DesktopApplicationImpl {
                 }
             } catch (Exception e) {
                 log.error("Error locking workspace", e);
+                locked = false;
             }
             // The Chromite holding it comes to the front and opens this start's files; this start ends without a window.
             // When it does not answer (gone, another program's lock, closing, busy) the question below is asked as before
@@ -422,19 +426,22 @@ public class ChromiteSwingApplication extends DesktopApplicationImpl {
                 return false;
             }
             firstTry = false;
-            String message = NLS.bind(CoreMessages.app_cant_lock_message, workspacePath, GeneralUtils.getProductName());
+            String title = locked ? CoreMessages.app_cant_lock_title : CoreMessages.app_cant_open_title;
+            String message = locked
+                ? NLS.bind(CoreMessages.app_cant_lock_message, workspacePath, GeneralUtils.getProductName())
+                : NLS.bind(CoreMessages.app_cant_open_message, workspacePath);
             if (dataSet && !WorkspaceSwitch.isAvailable()) {
-                showStartupError(CoreMessages.app_cant_lock_title, message);
+                showStartupError(title, message);
                 return false;
             }
             // The first start after an update: its window says it, with the log folder and the way back
             if (UpdateProgress.showStartFailure(message, null)) {
                 return false;
             }
-            Path locked = workspacePath;
+            Path refused = workspacePath;
             Path[] chosen = new Path[1];
             try {
-                SwingUtilities.invokeAndWait(() -> chosen[0] = showLockedDialog(locked));
+                SwingUtilities.invokeAndWait(() -> chosen[0] = showLockedDialog(refused, title, message));
             } catch (InvocationTargetException e) {
                 log.error("Error showing the locked workspace", e.getTargetException());
             }
@@ -626,18 +633,18 @@ public class ChromiteSwingApplication extends DesktopApplicationImpl {
     }
 
     /**
-     * The workspace is locked by another running Chromite: another workspace or Exit, in a startup window of its own
-     * ({@link #showStartupDialog}). There is no "ignore the lock" (decision D11). The folder chooser opens over this window,
+     * The workspace is locked by another running Chromite or can't be written: another workspace or Exit, in a startup window
+     * of its own ({@link #showStartupDialog}). There is no "ignore the lock" (decision D11). The folder chooser opens over this window,
      * which stays when the chooser is cancelled. Call in the EDT.
      *
      * @return the chosen folder, or null to exit
      */
     @Nullable
-    private static Path showLockedDialog(@NotNull Path workspace) {
+    private static Path showLockedDialog(@NotNull Path workspace, @NotNull String title, @NotNull String message) {
         String other = CoreMessages.workspace_locked_other;
         String exit = CoreMessages.main_menu_exit;
         JOptionPane pane = new JOptionPane(
-            new Object[]{CoreMessages.app_cant_lock_title, NLS.bind(CoreMessages.app_cant_lock_message, workspace, GeneralUtils.getProductName())},
+            new Object[]{title, message},
             JOptionPane.WARNING_MESSAGE, JOptionPane.DEFAULT_OPTION, null, new Object[]{other, exit}, other);
         Path[] chosen = new Path[1];
         showStartupDialog(pane, value -> {
