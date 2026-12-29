@@ -138,6 +138,8 @@ import java.util.stream.Stream;
  * - 2026-12-29 Chromite: {@link #isNumberHeld} tells whether a column keeps enough of a number (task 914, the same section).
  * - 2026-12-29 Chromite: {@link #getWriteRefusal} finds the columns whose name SQL takes for another column (task 979,
  *   docs/chromite/generic-keys.md "이름이 따옴표째인 열").
+ * - 2026-12-29 Chromite: {@link #isWholeNumberType} for transfers, which refuse a fraction there (task 1251,
+ *   docs/chromite/swing-data-transfer.md "정수 열로 옮기는 소수")
  */
 public final class DBStructUtils {
 
@@ -1073,6 +1075,20 @@ public final class DBStructUtils {
      */
     public static boolean isDecimalWithPrecision(@NotNull DBSTypedObject type) {
         return (type.getTypeID() == Types.NUMERIC || type.getTypeID() == Types.DECIMAL) && !isDecimalWithoutPrecision(type);
+    }
+
+    /**
+     * Whether a type of numbers takes no fraction: INT, and also NUMBER(10,0) or INTEGER of Oracle, whose servers round it.
+     */
+    public static boolean isWholeNumberType(@NotNull DBSTypedObject type) {
+        return switch (type.getTypeID()) {
+            case Types.TINYINT, Types.SMALLINT, Types.INTEGER, Types.BIGINT -> true;
+            // One bit is a truth value: any number but 0 is true
+            case Types.BIT -> CommonUtils.toInt(type.getPrecision()) > 1;
+            case Types.NUMERIC, Types.DECIMAL -> type.getScale() != null && type.getScale() <= 0 && (isDecimalWithPrecision(type)
+                || type instanceof DBSEntityAttribute column && column.getImpliedPrecision() != null);
+            default -> false;
+        };
     }
 
     /**

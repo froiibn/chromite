@@ -33,6 +33,7 @@ import com.seizia.chromite.model.data.DBDInsertReplaceMethod;
 import com.seizia.chromite.model.data.DBDInstantValueHandler;
 import com.seizia.chromite.model.data.DBDNumberTextHandler;
 import com.seizia.chromite.model.data.DBDValueHandler;
+import com.seizia.chromite.model.data.resultset.WholeNumberColumns;
 import com.seizia.chromite.model.edit.DBEPersistAction;
 import com.seizia.chromite.model.exec.*;
 import com.seizia.chromite.model.impl.AbstractExecutionSource;
@@ -214,6 +215,8 @@ import java.util.regex.Pattern;
  *   (작업 1269, docs/chromite/swing-data-transfer.md "모든 열을 건너뛴 테이블")
  * - 2026-12-29 원본의 두 열이 대상의 한 열로 가거나 대상 열의 이름을 SQL이 다른 열로 읽으면 대상을 건드리기 전에 거절함
  *   ({@link #checkTargetColumns}) (작업 979, docs/chromite/generic-keys.md "이름이 따옴표째인 열")
+ * - 2026-12-29 정수 열로 가는 소수를 거절함({@link #refuseFraction}). 2.7이 알림 없이 2, Oracle에서는 3이 되었다 (작업 1251,
+ *   docs/chromite/swing-data-transfer.md "정수 열로 옮기는 소수")
  */
 @DBSerializable(DatabaseTransferConsumer.NODE_ID)
 public class DatabaseTransferConsumer implements IDataTransferConsumer<DatabaseConsumerSettings, IDataTransferProcessor>,
@@ -304,6 +307,8 @@ public class DatabaseTransferConsumer implements IDataTransferConsumer<DatabaseC
         public ZoneId textZone;
 
         private final boolean sourceBits;
+        // The target holds no fraction, and its server or value handler would drop one
+        private boolean wholeNumbers;
         // Of a source whose numbers are texts, null as long as no value was read
         @Nullable
         private Function<String, BigDecimal> numberReader;
@@ -491,6 +496,9 @@ public class DatabaseTransferConsumer implements IDataTransferConsumer<DatabaseC
             if (columnMapping.targetValueHandler instanceof DBDInstantValueHandler handler) {
                 columnMapping.textZone = handler.getTextZone(targetAttr, null);
             }
+            // SQLite keeps a fraction in any column, its handler sends every object
+            columnMapping.wholeNumbers = columnMapping.targetAttr.getTarget() != null && DBStructUtils.isWholeNumberType(targetAttr)
+                && Number.class.isAssignableFrom(columnMapping.targetValueHandler.getValueObjectType(targetAttr));
             columnMapping.targetIndex = targetAttributes.size();
 
             columnMappings[i] = columnMapping;
@@ -680,6 +688,9 @@ public class DatabaseTransferConsumer implements IDataTransferConsumer<DatabaseC
                 if (targetAttr.isFirstRowType()) {
                     attrValue = refuseInexactValue(column, targetType, attrValue);
                 }
+                if (column.valueTransformer == null) {
+                    attrValue = refuseFraction(column, targetType, attrValue);
+                }
                 if (targetAttr.isChosenDecimalType()) {
                     if (!DBStructUtils.isNumberHeld(targetType, attrValue)) {
                         attrValue = refuseNumber(
@@ -744,6 +755,9 @@ public class DatabaseTransferConsumer implements IDataTransferConsumer<DatabaseC
                     throw new DBCException(
                         "Error transforming attribute '" + column.sourceAttr.getName() +
                             "' value with transformer '" + column.targetAttr.getTransformer().getName() + "'", e);
+                }
+                if (column.wholeNumbers) {
+                    rowValues[column.targetIndex] = refuseFraction(column, column.targetAttr.getTarget(), rowValues[column.targetIndex]);
                 }
             }
         }
@@ -1030,6 +1044,39 @@ public class DatabaseTransferConsumer implements IDataTransferConsumer<DatabaseC
             throw error;
         }
         return new RefusedValue(text, error);
+    }
+
+    /**
+     * Without this the value handler cuts 2.7 to 2 and Oracle rounds it to 3, both without an error. NaN, Infinity and numbers that
+     * are too large are refused later.
+     */
+    @Nullable
+    private Object refuseFraction(@NotNull ColumnMapping column, @NotNull DBSTypedObject targetType, @Nullable Object value) throws DBCException {
+        if (!column.wholeNumbers) {
+            return value;
+        }
+        boolean isText = value instanceof String;
+        Object number = isText ? column.targetValueHandler.getValueFromObject(targetSession, targetType, value, false, false) : value;
+        boolean fraction;
+        if (number instanceof Double || number instanceof Float) {
+            double floating = ((Number) number).doubleValue();
+            // For whole numbers a text becomes a double only if it has a fraction, also one that a double can't keep, or is too large
+            fraction = Math.abs(floating) < Long.MAX_VALUE && (isText || WholeNumberColumns.hasFraction((Number) number));
+        } else {
+            fraction = number instanceof Number exact && WholeNumberColumns.hasFraction(exact);
+        }
+        if (fraction) {
+            return refuseNumber(
+                column,
+                targetType,
+                CommonUtils.truncateString(value.toString(), MAX_REFUSED_TEXT_LENGTH),
+                DTMessages.database_transfer_consumer_whole_number);
+        }
+        if (bulkLoadManager != null && number instanceof Number whole && Math.abs(whole.doubleValue()) < Long.MAX_VALUE) {
+            // A bulk load sends texts, and the server refuses 2.0 for an INT
+            return whole.longValue();
+        }
+        return value;
     }
 
     private static boolean isHeldExactly(@NotNull Number number, @NotNull DBSTypedObject type) {

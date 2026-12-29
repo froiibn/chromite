@@ -34,14 +34,15 @@ import java.sql.Types;
 /**
  * Columns whose value handler sends a fraction as a whole number, 2.7 as 2.
  *
- * 설계: 값 처리기는 데이터 전송과 같이 쓰고, 데이터 전송에서는 소수를 자르는 것이 정해진 동작이다. 그래서 처리기를 바꾸지 않고, 사용자가 넣은 값을
- * 저장하는 쪽이 보내기 전에 묻는다. 자르는지는 데이터베이스의 목록이 아니라 열의 형식과 그 열의 처리기로 안다.
+ * 설계: 값 처리기는 키와 검색 조건의 값도 보내고, 거기서는 소수가 맞는 값이다. 그래서 처리기를 바꾸지 않고, 사용자가 넣은 값을 저장하는 쪽이 보내기 전에
+ * 묻는다. 데이터 전송은 {@code DatabaseTransferConsumer.refuseFraction}이 묻는다. 자르는지는 데이터베이스의 목록이 아니라 열의 형식과 그 열의 처리기로 안다.
  *
  * 변경 이력:
  * - 2026-12-28 최초 작성: 정수 열에 넣은 2.7이 알림 없이 2로 저장되었다. 키의 확인(작업 966)을 {@link StoredRowKey}에서 옮겨 같이 씀 (작업 981,
  *   docs/chromite/swing-grid-editing.md "정수 열에 넣은 소수")
+ * - 2026-12-29 소수인지 보는 {@link #hasFraction}을 데이터 전송도 씀 (작업 1251, docs/chromite/swing-data-transfer.md "정수 열로 옮기는 소수")
  */
-final class WholeNumberColumns {
+public final class WholeNumberColumns {
 
     private WholeNumberColumns() {
     }
@@ -84,7 +85,10 @@ final class WholeNumberColumns {
         };
     }
 
-    private static boolean hasFraction(@NotNull Number number) {
+    /**
+     * @return also true for NaN
+     */
+    public static boolean hasFraction(@NotNull Number number) {
         if (number instanceof BigDecimal decimal) {
             return decimal.stripTrailingZeros().scale() > 0;
         }

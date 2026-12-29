@@ -218,6 +218,7 @@ public class DTMessages extends NLS {
     public static String database_transfer_consumer_columns_missing;
     public static String database_transfer_consumer_first_row_type;
     public static String database_transfer_consumer_number_not_held;
+    public static String database_transfer_consumer_whole_number;
     public static String database_transfer_producer_user_work_undone;
     public static String database_transfer_producer_other_place;
     public static String database_transfer_producer_choose_database;
