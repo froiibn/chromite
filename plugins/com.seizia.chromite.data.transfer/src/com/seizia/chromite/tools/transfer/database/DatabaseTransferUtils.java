@@ -36,6 +36,7 @@ import com.seizia.chromite.model.preferences.DBPPreferenceStore;
 import com.seizia.chromite.model.preferences.DBPPropertyDescriptor;
 import com.seizia.chromite.model.runtime.DBRProgressMonitor;
 import com.seizia.chromite.model.sql.SQLDialect;
+import com.seizia.chromite.model.sql.SQLQueryContainer;
 import com.seizia.chromite.model.sql.SQLUtils;
 import com.seizia.chromite.model.struct.*;
 import com.seizia.chromite.model.struct.rdb.DBSCatalog;
@@ -675,9 +676,12 @@ public class DatabaseTransferUtils {
             || source.getDataSource() != null && ORACLE_DIALECT_ID.equals(source.getDataSource().getSQLDialect().getDialectId());
     }
 
+    /**
+     * The comment of a source table or column. A query has none: its description is a text of the application.
+     */
     @Nullable
     private static String getSourceDescription(@Nullable Object source) {
-        return source instanceof DBPObjectWithDescription described ? described.getDescription() : null;
+        return source instanceof DBPObjectWithDescription described && !(source instanceof SQLQueryContainer) ? described.getDescription() : null;
     }
 
     private static void transferComment(

@@ -3358,6 +3358,7 @@ MariaDB `items`·`tags`, SQL Server `dbo.customers`에 지울 행 2개). 한국�
 - 이미 있는 테이블에 더하는 새 열은 NULL을 받는다. 있던 행에는 값이 없어 서버가 NOT NULL을 거절한다.
 - PostgreSQL의 `serial` 열에는 NULL을 쓰지 않는다(`PostgreTableColumnManager`). 형식이 스스로 NOT NULL이고, 함께 쓰면 서버가 거절한다. `serial` 열이 있는 테이블의 쿼리로 새 테이블을
   만들 때와, 테이블 디자이너에서 NOT NULL을 끈 `serial` 열을 더할 때다.
+- 쿼리로 만드는 새 테이블에는 주석을 달지 않는다. 26.5.1까지는 앱 안의 글 "SQL Query"가 주석이 되었다(작업 1234, `getSourceDescription`).
 - MySQL의 날짜 `0000-00-00`은 NOT NULL과 관계없이 옮겨지지 않는다. 글자 그대로 보내고 대상 서버가 거절한다(PostgreSQL 22008, strict 모드의 MySQL 1292).
 - 확인(시험 서버와 SQLite 파일): PostgreSQL, SQL Server, MySQL, MariaDB의 테이블(정수, `numeric(9,2)`, `varchar(20)`, 긴 글자, 이진, 소수 자리가 있는 시각, NULL을 받는 열)을 같은 제품과
   Oracle, SQL Server, PostgreSQL, SQLite의 새 테이블로. 빈 글자와 빈 이진 값을 Oracle로. PostgreSQL과 SQL Server의 쿼리, MySQL의 뷰, PostgreSQL의 `LEFT JOIN`.
