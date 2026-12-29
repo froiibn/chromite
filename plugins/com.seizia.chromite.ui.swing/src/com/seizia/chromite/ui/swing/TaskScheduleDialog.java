@@ -60,6 +60,7 @@ import java.util.List;
  * - 2026-12-25 연결에 로컬 클라이언트가 없으면 명령줄을 읽지 않고 경고만 보임. 전에는 명령줄 자리에 처리기의 영어 예외 글이 보였다
  *   (작업 714, docs/chromite/task-scheduling.md "사용법")
  * - 2026-12-26 대상이 없는 옛 동의 지문이면 확인을 다시 받음: 저장하면 새 지문이 되므로 대상을 보이지 않고 동의로 적지 않게 함(결함 725)
+ * - 2026-12-29 대화상자를 연 뒤 작업이 밖에서 바뀌었으면 확인을 다시 받음 (작업 1286, docs/chromite/settings-files.md)
  */
 final class TaskScheduleDialog extends JDialog {
 
@@ -244,7 +245,8 @@ final class TaskScheduleDialog extends JDialog {
             errorLabel.setText(ToolsMessages.schedule_error_time);
             return;
         }
-        if (timing.isEnabled() && !wasOn) {
+        // The task may have been changed outside while this dialog is open: its confirmations were not answered here
+        if (timing.isEnabled() && !(wasOn && TaskScheduler.isConsentCurrent(task))) {
             // What a hand run asks every time is answered once here
             List<String> confirmations = TaskScheduler.getConfirmations(task);
             if (!confirmations.isEmpty() && !SwingPlatformUI.confirmChange(this,

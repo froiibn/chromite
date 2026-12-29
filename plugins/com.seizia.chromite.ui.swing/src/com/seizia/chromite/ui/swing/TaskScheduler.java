@@ -69,6 +69,7 @@ import java.util.HexFormat;
 import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
+import java.util.concurrent.ConcurrentHashMap;
 
 /**
  * Scheduled runs of the saved tasks of the active project (app change #104): the task side of the one {@link RunScheduler}.
@@ -111,6 +112,8 @@ import java.util.Map;
  * - 2026-12-29 저장할 비밀번호가 없는 인증 방식의 연결을 거절하지 않음 (작업 1252, {@link UnattendedRuns#isPasswordMissing})
  * - 2026-12-29 가져오기와 복사의 대상을 처리기보다 먼저 연결함: 비밀번호가 저장되지 않은 대상의 실패가 "대상이 없음"으로만 나왔다. 일정을 켤 때도
  *   알림 (작업 1252, docs/chromite/task-scheduling.md "저장되지 않은 비밀번호")
+ * - 2026-12-29 동의 지문을 바꿔 적다가 저장하지 못하면 로그에만 남김: 사용자가 시킨 저장이 아니다. 옛 동의
+ *   지문은 대상이 없어 밖에서 대상만 바꿔도 맞으므로, 이번 실행에서 본 설정과 다르면 받지 않음 (작업 1286, docs/chromite/settings-files.md)
  */
 final class TaskScheduler implements DBTTaskListener {
 
@@ -225,6 +228,12 @@ final class TaskScheduler implements DBTTaskListener {
         }
     }
 
+    // Set while a consent is renewed, which nobody asked for
+    private static final ThreadLocal<Boolean> RENEWING = ThreadLocal.withInitial(() -> false);
+
+    // The settings (getConsentKey) of the tasks as first seen or last consented to in this run
+    private static final Map<String, String> SEEN_KEYS = new ConcurrentHashMap<>();
+
     private static TaskScheduler instance;
 
     @Nullable
@@ -317,12 +326,25 @@ final class TaskScheduler implements DBTTaskListener {
         Map<String, String> schedule = new LinkedHashMap<>(task.getSchedule());
         schedule.put(KEY_CONSENT, getConsentKey(task));
         task.setSchedule(schedule);
+        // The task event may renew the consent of another task
+        boolean renewing = RENEWING.get();
+        RENEWING.set(true);
         try {
             // Reloads through the task event; the consent is current then
             task.getProject().getTaskManager().updateTaskConfiguration(task);
         } catch (DBException e) {
-            log.debug("Can't save the consent of the scheduled task", e);
+            // Changed outside as well: the task has the schedule and the consent from there now
+            log.warn("Can't save the consent of the scheduled task", e);
+        } finally {
+            RENEWING.set(renewing);
         }
+    }
+
+    /**
+     * Whether the calling thread renews a consent: a failed save shows nothing then.
+     */
+    static boolean isRenewingConsent() {
+        return RENEWING.get();
     }
 
     @Nullable
@@ -473,8 +495,15 @@ final class TaskScheduler implements DBTTaskListener {
      * Whether the user answered the task's confirmations for its present settings when turning the schedule on.
      */
     static boolean isConsentValid(@NotNull DBTTask task) {
-        // A schedule turned on by an earlier version keeps running as long as its task is the same as then
-        return isConsentCurrent(task) || digest(getConsentMaterial(task)).equals(task.getSchedule().get(KEY_CONSENT));
+        String key = getConsentKey(task);
+        if (key.equals(task.getSchedule().get(KEY_CONSENT))) {
+            SEEN_KEYS.put(getStateKey(task), key);
+            return true;
+        }
+        // A schedule turned on by an earlier version keeps running as long as its task is the same as then. That consent does
+        // not name the target, so a task whose file brought another target during this run is not the same
+        String seen = SEEN_KEYS.putIfAbsent(getStateKey(task), key);
+        return (seen == null || seen.equals(key)) && digest(getConsentMaterial(task)).equals(task.getSchedule().get(KEY_CONSENT));
     }
 
     /**

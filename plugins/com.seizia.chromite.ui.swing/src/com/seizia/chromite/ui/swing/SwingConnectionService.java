@@ -62,6 +62,7 @@ import java.util.WeakHashMap;
  * - 2026-12-26 연결 중인 Job을 직접 기다리던 것을 {@code connect}에 맡김: 예약된 Job만 기다려, 다른 호출자의 스레드에서 도는 연결이면 바로
  *   포기했다. 함께 받은 실패는 한 번만 보임(결함 726, docs/chromite/connection-lifecycle.md "함께 온 연결 요청")
  * - 2026-12-29 {@link #isUserAction}: 예약 실행과 Agent의 호출이 연결을 저장하지 못했을 때 사용자에게 묻지 않게 함 (작업 1218)
+ * - 2026-12-29 예약의 동의 지문을 바꿔 적는 저장도 사용자의 동작으로 보지 않음 (작업 1286)
  */
 public class SwingConnectionService implements DBServiceConnections {
 
@@ -100,7 +101,7 @@ public class SwingConnectionService implements DBServiceConnections {
 
     @Override
     public boolean isUserAction() {
-        return UnattendedRuns.current() == null && !AIToolExecutor.isRunning();
+        return UnattendedRuns.current() == null && !AIToolExecutor.isRunning() && !TaskScheduler.isRenewingConsent();
     }
 
     /**
