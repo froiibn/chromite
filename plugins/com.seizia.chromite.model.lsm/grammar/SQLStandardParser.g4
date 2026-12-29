@@ -578,7 +578,7 @@ selectStatementSingleRow: SELECT (setQuantifier)? (topExpression)? selectList se
 selectIntoClause: INTO selectTargetList;
 selectTargetList: selectTargetItem (Comma selectTargetItem)* Comma*;
 selectTargetItem: parameterSpecification|tableName|anyUnexpected??;
-deleteStatement: DELETE FROM tableName? ((AS)? correlationName)? whereClause?;
+deleteStatement: DELETE (deleteTargets? FROM (deleteJoin|tableName? ((AS)? correlationName)?)|deleteTable) deleteSources? whereClause?;
 insertStatement: INSERT INTO (tableName insertColumnsAndSource?)?;
 insertColumnsAndSource: LeftParen (insertColumnList | Asterisk)? (RightParen (queryExpression | DEFAULT VALUES)?)?;
 insertColumnList: columnNameList;
@@ -794,3 +794,8 @@ THEN|GROUP|HAVING|UNION|EXCEPT|WITH|INTERSECT|ORDER|ON|USING|WHERE|INTO|FROM|
 EqualsOperator|NotEqualsOperator|LessThanOperator|GreaterThanOperator|LessThanOrEqualsOperator|GreaterThanOrEqualsOperator|Tilda|REGEXP|
 AND|OR|IS|IN|NOT|BETWEEN|LIKE|ILIKE|MATCH|OVERLAPS
 )|(identifier Period)|(LeftParen anyUnexpected* RightParen))+;
+// MySQL and T-SQL name the tables whose rows go before FROM.
+deleteTargets: qualifiedName tupleRefSuffix? (Comma qualifiedName tupleRefSuffix?)*;
+deleteSources: (USING|FROM) tableReference (Comma fromClauseTerm)*;
+deleteTable: tableName;
+deleteJoin: joinedTable;
