@@ -20,10 +20,15 @@ package com.seizia.chromite.ext.oracle.model;
 import org.jkiss.code.NotNull;
 import org.jkiss.code.Nullable;
 import org.jkiss.dbeaver.DBException;
+import com.seizia.chromite.DBDatabaseException;
 import com.seizia.chromite.ext.oracle.data.OracleFloatValueHandler;
 import com.seizia.chromite.ext.oracle.data.OracleTimestampConverter;
 import com.seizia.chromite.model.*;
 import com.seizia.chromite.model.exec.DBCException;
+import com.seizia.chromite.model.exec.DBCSession;
+import com.seizia.chromite.model.exec.jdbc.JDBCPreparedStatement;
+import com.seizia.chromite.model.exec.jdbc.JDBCResultSet;
+import com.seizia.chromite.model.exec.jdbc.JDBCSession;
 import com.seizia.chromite.model.impl.jdbc.JDBCUtils;
 import com.seizia.chromite.model.impl.jdbc.struct.JDBCColumnKeyType;
 import com.seizia.chromite.model.impl.jdbc.struct.JDBCTableColumn;
@@ -37,6 +42,7 @@ import org.jkiss.utils.CommonUtils;
 
 import java.math.BigDecimal;
 import java.sql.ResultSet;
+import java.sql.SQLException;
 import java.sql.Types;
 import java.util.ArrayList;
 import java.util.List;
@@ -99,14 +105,24 @@ import java.util.regex.Pattern;
  *   without a message (task 914, docs/chromite/swing-data-transfer.md "정밀도 없는 수").
  * - 2026-12-29 Chromite: 가상 열의 식을 스키마 비교가 {@link DBSAttributeGenerated}로 읽고 새 열에 정함 (작업 853,
  *   docs/chromite/schema-compare.md "같은 제품의 생성 열")
+ * - 2026-12-29 Chromite: {@link #readCounter}: 번호를 옮겨 넣은 뒤 identity의 카운터가 뒤처졌는지 데이터 전송이 앎 (작업 1275,
+ *   docs/chromite/swing-data-transfer.md "번호를 매기는 카운터")
  */
 public class OracleTableColumn extends JDBCTableColumn<OracleTableBase> implements
     DBSTableColumn, DBSTypedObjectEx, DBSTypedObjectExt3, DBPHiddenObject, DBPNamedObject2, DBSTypedObjectExt4<OracleDataType>, DBPObjectWithLazyDescription, DBSDescriptionEditable,
-    DBSAttributeGenerated, DBSAttributeValueGuard, DBSLimitedDecimal, JDBCColumnKeyType
+    DBSAttributeCounter, DBSAttributeGenerated, DBSAttributeValueGuard, DBSLimitedDecimal, JDBCColumnKeyType
 {
 
     // Length qualifier of VARCHAR2(n CHAR) and CHAR(n CHAR)
     public static final String CHAR_LENGTH_SEMANTICS = "CHAR";
+    private static final String COUNTER_QUERY =
+        "SELECT s.LAST_NUMBER, s.INCREMENT_BY FROM ALL_TAB_IDENTITY_COLS i " +
+        "JOIN ALL_SEQUENCES s ON s.SEQUENCE_OWNER = i.OWNER AND s.SEQUENCE_NAME = i.SEQUENCE_NAME " +
+        "WHERE i.OWNER = ? AND i.TABLE_NAME = ? AND i.COLUMN_NAME = ?";
+    private static final String LEADING_INDEX_QUERY =
+        "SELECT COUNT(*) FROM ALL_IND_COLUMNS c JOIN ALL_INDEXES i ON i.OWNER = c.INDEX_OWNER AND i.INDEX_NAME = c.INDEX_NAME " +
+        "WHERE c.TABLE_OWNER = ? AND c.TABLE_NAME = ? AND c.COLUMN_NAME = ? AND c.COLUMN_POSITION = 1 " +
+        "AND i.INDEX_TYPE = 'NORMAL' AND i.STATUS = 'VALID'";
     private static final String BYTE_LENGTH_SEMANTICS = "BYTE";
     // NUMBER goes from 1E-130 to below 1E126
     private static final int NUMBER_MAX_WHOLE_DIGITS = 126;
@@ -479,6 +495,57 @@ public class OracleTableColumn extends JDBCTableColumn<OracleTableBase> implemen
     @Override
     public boolean isGeneratedAlways() {
         return virtual || identity == OracleTableColumnIdentity.GENERATED_ALWAYS;
+    }
+
+    @Override
+    public boolean isCounted() {
+        return isPersisted() && identity != null && !isGeneratedAlways();
+    }
+
+    /**
+     * LAST_NUMBER is the first number after those the server keeps in its cache: once the counter was used, the next number can
+     * be earlier by the size of the cache. Only V$ views, which most logins can't read, have the next one.
+     */
+    @Nullable
+    @Override
+    public Counter readCounter(@NotNull DBCSession session) throws DBException {
+        try (JDBCPreparedStatement dbStat = ((JDBCSession) session).prepareStatement(COUNTER_QUERY)) {
+            dbStat.setString(1, getTable().getSchema().getName());
+            dbStat.setString(2, getTable().getName());
+            dbStat.setString(3, getName());
+            try (JDBCResultSet dbResult = dbStat.executeQuery()) {
+                if (!dbResult.next()) {
+                    return null;
+                }
+                // The options that the clause doesn't name stay as they are
+                String correction = "ALTER TABLE " + getQuotedTableName() + " MODIFY (" + DBUtils.getQuotedIdentifier(this) //$NON-NLS-1$ //$NON-NLS-2$
+                    + " " + identity.getDefinitionClause() + " (START WITH LIMIT VALUE))"; //$NON-NLS-1$ //$NON-NLS-2$
+                return new Counter(dbResult.getBigDecimal(1), dbResult.getBigDecimal(2).signum() < 0, correction);
+            }
+        } catch (SQLException e) {
+            throw new DBDatabaseException(e, getDataSource());
+        }
+    }
+
+    @Nullable
+    @Override
+    public BigDecimal readLastNumber(@NotNull DBCSession session, boolean smallest) throws DBException {
+        try {
+            Long indexes = JDBCUtils.queryLong(
+                (JDBCSession) session, LEADING_INDEX_QUERY, getTable().getSchema().getName(), getTable().getName(), getName());
+            if (indexes == null || indexes == 0) {
+                return null;
+            }
+            return JDBCUtils.queryObject((JDBCSession) session, "SELECT " + (smallest ? "MIN(" : "MAX(") //$NON-NLS-1$ //$NON-NLS-2$ //$NON-NLS-3$
+                + DBUtils.getQuotedIdentifier(this) + ") FROM " + getQuotedTableName()); //$NON-NLS-1$
+        } catch (SQLException e) {
+            throw new DBDatabaseException(e, getDataSource());
+        }
+    }
+
+    @NotNull
+    private String getQuotedTableName() {
+        return DBUtils.getQuotedIdentifier(getTable().getSchema()) + "." + DBUtils.getQuotedIdentifier(getTable()); //$NON-NLS-1$
     }
 
     @Nullable

@@ -46,6 +46,8 @@ import org.eclipse.osgi.util.NLS;
  *   (작업 915, docs/chromite/swing-data-transfer.md "고유 키를 어기는 행만 건너뛰기")
  * - 2026-12-27 INSERT 변형이 넣지 않은 행의 수(database_transfer_consumer_left_out, _partial) 추가
  *   (작업 919, docs/chromite/swing-data-transfer.md "INSERT 변형이 넣지 않은 행")
+ * - 2026-12-29 넣은 번호보다 뒤처진 카운터(database_transfer_consumer_counter_behind) 추가
+ *   (작업 1275, docs/chromite/swing-data-transfer.md "번호를 매기는 카운터")
  * - 2026-12-28 오류라 NULL로 쓴 칸의 수(stream_transfer_consumer_error_cells) 추가
  *   (작업 1026, docs/chromite/swing-saved-filters-virtual-columns.md "식의 결과")
  * - 2026-12-28 가져올 파일의 인코딩 오류(stream_import_*), 원본을 읽지 못한 작업, 오류 뒤 테이블에 남은 행의 문구 추가
@@ -189,6 +191,7 @@ public class DTMessages extends NLS {
     public static String database_transfer_consumer_duplicates_skipped;
     public static String database_transfer_consumer_left_out;
     public static String database_transfer_consumer_left_out_partial;
+    public static String database_transfer_consumer_counter_behind;
     public static String database_transfer_consumer_txn_before;
     public static String database_transfer_consumer_rolled_back_title;
     public static String database_transfer_consumer_rolled_back;

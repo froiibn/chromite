@@ -92,6 +92,7 @@ import java.util.stream.Collectors;
  *   (작업 1249, docs/chromite/swing-data-transfer.md "결과에 없는 원본 열")
  * - 2026-12-29 모든 열을 건너뛴 테이블이 하나라도 있으면 대상을 준비하기 전에 거절함({@link DatabaseTransferConsumer#checkMappedColumns})
  *   (작업 1269, docs/chromite/swing-data-transfer.md "모든 열을 건너뛴 테이블")
+ * - 2026-12-29 결과의 글에서 카운터를 옮기는 문장을 다른 글과 줄로 나눔 (작업 1275, docs/chromite/swing-data-transfer.md "번호를 매기는 카운터")
  */
 public class DTTaskHandlerTransfer implements DBTTaskHandler, DBTTaskInfoCollector, DBTTaskImportTransformer {
     private static final Log log = Log.getLog(DTTaskHandlerTransfer.class);
@@ -150,7 +151,9 @@ public class DTTaskHandlerTransfer implements DBTTaskHandler, DBTTaskInfoCollect
         }
         if (losses != null) {
             // First, as the ignored errors of a script task: the Database Tasks table cuts the end of the text
-            status.setResultMessage(status.getResultMessage() == null ? losses : losses + ", " + status.getResultMessage()); //$NON-NLS-1$
+            // A statement to copy ends it when a counter is behind
+            String separator = losses.endsWith(";") ? " \n" : ", "; //$NON-NLS-1$ //$NON-NLS-2$ //$NON-NLS-3$
+            status.setResultMessage(status.getResultMessage() == null ? losses : losses + separator + status.getResultMessage());
         }
         return status;
     }
