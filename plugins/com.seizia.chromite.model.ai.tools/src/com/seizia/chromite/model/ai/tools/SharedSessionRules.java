@@ -31,6 +31,7 @@ import com.seizia.chromite.model.exec.DBCTransactionManager;
 import com.seizia.chromite.model.qm.QMTransactionState;
 import com.seizia.chromite.model.qm.QMUtils;
 import com.seizia.chromite.model.runtime.DBRProgressMonitor;
+import com.seizia.chromite.model.sql.SQLImplicitCommit;
 
 import java.util.HashSet;
 import java.util.List;
@@ -57,6 +58,8 @@ import java.util.Set;
  * - 2026-12-28 서버가 달리 읽을 수 있는 글에 숨은 문장도 봄 (작업 1129, docs/chromite/ai-agent.md "숨은 문장")
  * - 2026-12-29 MariaDB 블록의 처리기({@code DECLARE … HANDLER FOR})가 실행하는 DDL과 SET도 봄 (작업 978, docs/chromite/ai-agent.md
  *   "공유 세션의 트랜잭션을 끝내는 글")
+ * - 2026-12-29 방언이 커밋한다고 답한 문장도 거절함({@link #findInText}). 낱말 목록과 방언의 답 가운데 하나라도 커밋이라고 하면 된다
+ *   (작업 1175, docs/chromite/ai-agent.md "암묵적 커밋 앞의 질문")
  */
 final class SharedSessionRules {
 
@@ -279,7 +282,12 @@ final class SharedSessionRules {
             }
             // In a block the words alone don't tell where the statement of a DECLARE … HANDLER FOR condition starts
             for (String statement : AgentSqlClassifier.withInnerStatements(dataSource, part)) {
-                result = stronger(result, findInStatement(context, family, AgentSqlClassifier.scanExecuted(dataSource, statement), savepoints));
+                List<Word> words = AgentSqlClassifier.scanExecuted(dataSource, statement);
+                Finding found = findInStatement(context, family, words, savepoints);
+                if (found == null && dataSource.getSQLDialect().getImplicitCommit(dataSource, statement) != SQLImplicitCommit.NONE) {
+                    found = new Finding(Kind.IMPLICIT_COMMIT, word(words, 0));
+                }
+                result = stronger(result, found);
             }
         }
         return result;

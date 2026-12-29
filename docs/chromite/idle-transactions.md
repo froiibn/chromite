@@ -145,10 +145,12 @@ DB가 알려 주지 않는 것에만 쓴다. 잠금·변경은 DB에 물을 수 
 | | 커밋함(그래서 셈을 멈춤) | 커밋하지 않거나 확실하지 않음(그대로 셈) |
 |---|---|---|
 | MySQL 8.4, MariaDB 11.8 | `START TRANSACTION`(`READ ONLY`, `WITH CONSISTENT SNAPSHOT` 포함), `BEGIN [WORK]`, `LOCK TABLES`, `CREATE`·`ALTER`·`DROP`·`RENAME`·`TRUNCATE`(`ALTER TABLE`, `DROP TABLE`은 임시 테이블에도), `ANALYZE TABLE` | `CREATE`·`DROP TEMPORARY TABLE`, `UNLOCK TABLES`, `ANALYZE SELECT`, `SAVEPOINT`, `XA`, 버전 주석 안의 문장(`/*!99999 … */`은 실행되지 않음). 커밋하지만 넣지 않음: `FLUSH TABLES`, `CHECK TABLE`, `SET autocommit = 1`(커밋 방식으로 따로 앎) |
-| Oracle 23ai | `CREATE`, `ALTER TABLE`·`INDEX`·`VIEW`·`SEQUENCE`·`PROCEDURE` 등, `DROP`, `TRUNCATE`, `RENAME`, `COMMENT`, `GRANT`, `REVOKE`, `ANALYZE`, `PURGE` | `ALTER SESSION`, `CREATE PRIVATE TEMPORARY TABLE`(`ON COMMIT PRESERVE DEFINITION`이면 커밋함), `LOCK TABLE`, `SET ROLE`, `EXPLAIN PLAN`, `SAVEPOINT`. 재지 않음: `ALTER SYSTEM` |
+| Oracle 23ai | `CREATE`, `ALTER TABLE`·`INDEX`·`VIEW`·`SEQUENCE`·`PROCEDURE` 등, `DROP`, `TRUNCATE`, `RENAME`, `COMMENT`, `GRANT`, `REVOKE`, `ANALYZE`, `PURGE`, `CREATE PRIVATE TEMPORARY TABLE … ON COMMIT PRESERVE DEFINITION` | `ALTER SESSION`, 그 밖의 `CREATE PRIVATE TEMPORARY TABLE`, `LOCK TABLE`, `SET ROLE`, `EXPLAIN PLAN`, `SAVEPOINT`. 재지 않음: `ALTER SYSTEM` |
 
 2026-12-29에 앱과 따로 한 세션에서 재었다: `INSERT` → 그 문장 → 롤백 → 행이 남았는지. MySQL 프로토콜만 쓰는 서버(TiDB, Doris, StarRocks, OceanBase: performance schema 엔진이 없음)와
 YashanDB는 재지 못해 늘 `NONE`이다.
+
+Chromite Agent의 질문은 이보다 넓은 낱말 목록도 쓴다. 두 목록을 합치지 않는 까닭은 [ai-agent.md](ai-agent.md) "암묵적 커밋 앞의 질문"에 있다.
 
 #### SQL Server
 
@@ -913,3 +915,4 @@ Swing은 처리기를 등록하지 않아 기본 처리기가 `System.out`에만
   `chromite/task-1165-implicit-commit-state`). 회귀 테스트는 실행하지 않았다. 영향받을 수 있는 기능: 트랜잭션 상태를 보는 모든 곳(상태 줄, 열린 트랜잭션 목록, 트랜잭션 로그,
   닫기·끊기·커밋 전 질문, 유휴 알림, 오류 복구)
 - 2026-12-29 PostgreSQL의 첫 질의 전에는 트랜잭션 상태를 서버에 묻지 않음(작업 1139, `chromite/task-1139-first-query`, [transactions.md](transactions.md) "첫 질의 전의 트랜잭션"). 회귀 테스트는 실행하지 않았다.
+- 2026-12-29 Oracle의 `CREATE PRIVATE TEMPORARY TABLE … ON COMMIT PRESERVE DEFINITION`도 앞의 문장을 커밋한 것으로 앎(작업 1175, `chromite/task-1175-implicit-commit`). 회귀 테스트는 실행하지 않았다.

@@ -143,6 +143,8 @@ import java.util.regex.Pattern;
  *   docs/chromite/idle-transactions.md "커밋하는 다른 문장").
  * - 2026-12-29 Chromite: DECFLOAT of H2 and DB2 is NUMBER, as DECIMAL(38,0) it lost its decimals (task 914,
  *   docs/chromite/swing-data-transfer.md "정밀도 없는 수").
+ * - 2026-12-29 Chromite: {@link #getImplicitCommit} knows CREATE PRIVATE TEMPORARY TABLE … ON COMMIT PRESERVE DEFINITION, which
+ *   commits too (task 1175, docs/chromite/idle-transactions.md "커밋하는 다른 문장").
  */
 public class OracleSQLDialect extends JDBCSQLDialect
     implements SQLDataTypeConverter, SQLDialectDDLExtension, SQLDialectSchemaController, JDBCTransactionProbe,
@@ -191,11 +193,13 @@ public class OracleSQLDialect extends JDBCSQLDialect
         }
     }
 
-    // Measured on 23.26. Left out because they keep the transaction, always or in one of their forms: ALTER SESSION, CREATE
-    // PRIVATE TEMPORARY TABLE (commits only with ON COMMIT PRESERVE DEFINITION), LOCK TABLE, SET ROLE, EXPLAIN PLAN. Left out
-    // because nothing was measured: ALTER of kinds that are not listed, ALTER SYSTEM, AUDIT. A block may run a DDL unseen.
+    // Measured on 23.26. Left out because they keep the transaction, always or in one of their forms: ALTER SESSION, LOCK TABLE,
+    // SET ROLE, EXPLAIN PLAN. Left out because nothing was measured: ALTER of kinds that are not listed, ALTER SYSTEM, AUDIT. A
+    // block may run a DDL unseen. CREATE PRIVATE TEMPORARY TABLE commits only with ON COMMIT PRESERVE DEFINITION: these words
+    // may stand in a string or a comment, so after one of those nothing is said.
     private static final Pattern COMMITTING_DDL = Pattern.compile(
-        "(?:\\s+|--[^\\n]*(?:\\n|$)|/\\*.*?\\*/)*+(?:CREATE\\s+(?!PRIVATE\\b)[A-Z]|DROP\\s|TRUNCATE\\s|RENAME\\s|COMMENT\\s+ON\\s|GRANT\\s|REVOKE\\s" //$NON-NLS-1$
+        "(?:\\s+|--[^\\n]*(?:\\n|$)|/\\*.*?\\*/)*+(?:CREATE\\s+(?!PRIVATE\\b)[A-Z]" //$NON-NLS-1$
+            + "|CREATE\\s+PRIVATE\\s+TEMPORARY\\s+TABLE\\s[^'\"/-]*\\bON\\s+COMMIT\\s+PRESERVE\\s+DEFINITION\\b|DROP\\s|TRUNCATE\\s|RENAME\\s|COMMENT\\s+ON\\s|GRANT\\s|REVOKE\\s" //$NON-NLS-1$
             + "|ANALYZE\\s|PURGE\\s" //$NON-NLS-1$
             + "|ALTER\\s+(?:TABLE|INDEX|(?:MATERIALIZED\\s+)?VIEW|SEQUENCE|TRIGGER|PROCEDURE|FUNCTION|PACKAGE|TYPE)\\s).*", //$NON-NLS-1$
         Pattern.CASE_INSENSITIVE | Pattern.DOTALL);
