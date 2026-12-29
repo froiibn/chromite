@@ -43,9 +43,16 @@ import java.sql.Date;
 import java.sql.Time;
 import java.sql.Timestamp;
 import java.time.LocalDate;
+import java.time.LocalDateTime;
 import java.time.LocalTime;
+import java.time.OffsetDateTime;
 import java.time.OffsetTime;
 import java.time.ZoneId;
+import java.time.ZoneOffset;
+import java.time.ZonedDateTime;
+import java.time.format.DateTimeFormatter;
+import java.time.format.DateTimeFormatterBuilder;
+import java.time.temporal.ChronoField;
 import java.util.Locale;
 
 /**
@@ -63,6 +70,8 @@ import java.util.Locale;
  *   내보내기를 실패하게 했다 (작업 1050, docs/chromite/swing-data-transfer.md "DbUnit 내보내기의 소수")
  * - 2026-12-29 Chromite: 시간대가 있는 시각을 시간대 없이 씀. DbUnit이 "10:20:30 +0900"을 읽지 못했다
  *   (작업 1086, docs/chromite/swing-data-transfer.md "DbUnit 내보내기의 시간대가 있는 시각")
+ * - 2026-12-29 Chromite: 날짜와 오프셋이 있는 시각을 화면의 형식이 아니라 DbUnit이 읽는 글로 모든 자리까지 씀. 밀리초에서 잘렸다
+ *   (작업 1314, 같은 문서 "DbUnit 내보내기의 오프셋이 있는 날짜와 시각")
  */
 public class DataExporterDbUnit extends StreamExporterAbstract {
 
@@ -70,6 +79,14 @@ public class DataExporterDbUnit extends StreamExporterAbstract {
     private static final String PROP_NULL_VALUE_STRING = "nullValueString";
     private static final String PROP_UPPER_CASE_COLUMN_NAMES = "upperCaseColumnNames";
     private static final String PROP_INCLUDE_NULL_VALUES = "includeNullValues";
+
+    // The only form of an offset that DbUnit reads: a space, the sign and four digits
+    private static final DateTimeFormatter ZONED_TIMESTAMP = new DateTimeFormatterBuilder()
+        .appendPattern("uuuu-MM-dd HH:mm:ss")
+        .appendFraction(ChronoField.NANO_OF_SECOND, 3, 9, true)
+        .appendLiteral(' ')
+        .appendOffset("+HHMM", "+0000")
+        .toFormatter(Locale.ROOT);
 
 
     private DBDAttributeBinding[] columns;
@@ -165,6 +182,12 @@ public class DataExporterDbUnit extends StreamExporterAbstract {
                 }
             } else if (isMissingTime(columnValue)) {
                 out.write(DateTimeDataFormatter.toText(columnValue));
+            } else if (columnValue instanceof LocalDateTime dateTime) {
+                out.write(Timestamp.valueOf(dateTime).toString());
+            } else if (columnValue instanceof OffsetDateTime dateTime) {
+                writeTextCell(toZonedText(column, dateTime));
+            } else if (columnValue instanceof ZonedDateTime dateTime) {
+                writeTextCell(toZonedText(column, dateTime.toOffsetDateTime()));
             } else if (columnValue instanceof DBDContent) {
                 // Content
                 // Inline textual content and handle binaries in some special way
@@ -208,6 +231,20 @@ public class DataExporterDbUnit extends StreamExporterAbstract {
         // The day for which java.sql.Time has its offset
         return String.format(
             Locale.ROOT, "%1$tH:%1$tM:%1$tS", time.atDate(LocalDate.EPOCH).atZoneSameInstant(ZoneId.systemDefault()));
+    }
+
+    /**
+     * The time with its own offset and all digits, whatever the display format is.
+     */
+    @NotNull
+    private String toZonedText(@NotNull DBDAttributeBinding column, @NotNull OffsetDateTime time) {
+        if (time.getYear() < 1 || time.getYear() > 9999) {
+            // DbUnit has no form for these years
+            return getFileDisplayString(column, time);
+        }
+        // An offset with seconds has no form either: the same instant with whole minutes
+        int minutes = time.getOffset().getTotalSeconds() / 60;
+        return ZONED_TIMESTAMP.format(time.withOffsetSameInstant(ZoneOffset.ofTotalSeconds(minutes * 60)));
     }
 
     private void writeTextCell(@Nullable String value) throws IOException {
