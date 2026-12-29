@@ -174,6 +174,7 @@ import java.util.Set;
  * - 2026-12-29 {@code exportData}가 파일의 확장자로 형식을 고르고, 준 형식과 다르면 거절함({@link #exportFormat}) (작업 1060, docs/chromite/ai-agent.md
  *   "내보내는 파일의 형식")
  * - 2026-12-29 copyTable·importCsv가 DECIMAL(10,0) 열에 넣는 소수를 거절함({@link AgentValues#checkWholeNumber}) (작업 1299)
+ * - 2026-12-29 H2의 배열을 드라이버 객체의 글({@code ar3: ARRAY [1, 2]}) 대신 JSON 배열로 옮기고 내보냄 (작업 1306)
  */
 public class TransferTools extends AgentTool
     implements AIToolAccessClassifier, AIToolOtherConnections, AIToolPreviewProvider, AIToolTransactionGuard,
@@ -557,6 +558,10 @@ public class TransferTools extends AgentTool
         }
         if (value instanceof Date || value instanceof TemporalAccessor) {
             return AgentJson.dateText(value);
+        }
+        if (AgentJson.isH2Array(value)) {
+            // The driver's text begins with the name of the object: ar3: ARRAY [1, 2]
+            return AgentJson.toJson(value, AgentJson.WHOLE_VALUE).json().toString();
         }
         return value.toString();
     }
