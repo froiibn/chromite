@@ -346,6 +346,8 @@ import java.util.regex.Pattern;
  *   (작업 1154, 같은 문서의 "SQL Server의 CHECK")
  * - 2026-12-29 MariaDB의 열에 붙은 CHECK는 열을 고치는 문장으로 만들고 바꾸고 지움({@link #setColumnCheck}): ALTER TABLE에 그것만 바꾸는 말이 없다
  *   (작업 1154, 같은 문서의 "MariaDB의 열에 붙은 CHECK")
+ * - 2026-12-29 로그인이 원본 테이블의 CHECK를 볼 수 없으면 새 테이블에 주석을 씀({@link #noteChecks}) (작업 1154, 같은 문서의
+ *   "SQL Server의 CHECK")
  */
 public final class SchemaScriptGenerator {
 
@@ -452,7 +454,7 @@ public final class SchemaScriptGenerator {
     private static final String CLAUSE_ON_UPDATE = " ON UPDATE "; //$NON-NLS-1$
     static final String CLAUSE_INVISIBLE = "INVISIBLE"; //$NON-NLS-1$
     private static final String CLAUSE_DEFAULT = "DEFAULT"; //$NON-NLS-1$
-    private static final String CLAUSE_CHECK = "CHECK"; //$NON-NLS-1$
+    static final String CLAUSE_CHECK = "CHECK"; //$NON-NLS-1$
     private static final String CLAUSE_NOCHECK = "NOCHECK"; //$NON-NLS-1$
     // Hidden property of the SQL Server driver's CHECK constraints
     private static final String PROP_SYSTEM_NAMED = "systemNamed"; //$NON-NLS-1$
@@ -1844,6 +1846,9 @@ public final class SchemaScriptGenerator {
     ) throws DBException {
         if (result.isSameDialect() && isSQLite()) {
             return;
+        }
+        if (sourceColumn == null && SchemaComparer.isChecksHidden(monitor, sourceTable)) {
+            notes.add(comment(NLS.bind(SchemaCompareMessages.script_checks_unread, name)));
         }
         List<String> checks = SchemaComparer.describeChecks(monitor, sourceTable, sourceColumn,
             checksScripted && (sourceColumn != null || SchemaComparer.getMemoryDurability(monitor, sourceTable) == null));
