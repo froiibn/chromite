@@ -115,6 +115,8 @@ import java.util.Set;
  * - 2026-12-29 앞부분만 보이는 항목은 읽기 전용: 잘린 글이 값으로 저장됐다 (작업 1209, docs/chromite/swing-data-transfer.md "잘린 글")
  * - 2026-12-29 배열 처리기가 없는 DB에서 NULL로 둔 배열 칸을 빈 배열로 엶. <code>{}</code>라는 글이 요소로 있었다
  *   (작업 1260, docs/chromite/array-text.md)
+ * - 2026-12-29 앞부분만 보이는 항목도 복사하면 값 전체임
+ *   (작업 1253, docs/chromite/swing-result-viewer.md "표 밖의 복사")
  */
 final class ResultSetValueDialogs {
 
@@ -835,7 +837,16 @@ final class ResultSetValueDialogs {
             this.entries = entries;
             this.displayOptions = displayOptions;
             table = new JTable(tableModel);
-            table.setTransferHandler(new ResultSetCopyFormats.TableCopyHandler());
+            table.setTransferHandler(new ResultSetCopyFormats.TableCopyHandler() {
+                @Nullable
+                @Override
+                protected Object getCellValue(@NotNull JTable entriesTable, int row, int column) {
+                    Object shown = super.getCellValue(entriesTable, row, column);
+                    // An item shown in part can't be edited: its value is the one that was read
+                    return column == entriesTable.getColumnCount() - 1 && shown instanceof String text
+                        ? DBValueFormatting.getWholeDisplayString(entries.get(row).value, text) : shown;
+                }
+            });
             table.setFillsViewportHeight(true);
             table.putClientProperty("terminateEditOnFocusLost", Boolean.TRUE); //$NON-NLS-1$
             table.setSelectionMode(ListSelectionModel.MULTIPLE_INTERVAL_SELECTION);

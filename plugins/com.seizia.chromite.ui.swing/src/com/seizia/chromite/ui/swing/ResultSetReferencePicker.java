@@ -100,6 +100,8 @@ import java.util.Objects;
  *   같은 문서 "참조 값 고르기")
  * - 2026-12-19 값과 설명이 결과 표처럼 한 줄로 보임({@link ResultSetDisplayOptions#toCellText}): 줄바꿈이 빠져 "a⏎b"가 "ab"로 보였다
  *   (결함 480, docs/chromite/swing-value-editors.md "참조 값 고르기")
+ * - 2026-12-29 복사한 이진 키가 화면의 앞부분이 아니라 값 전체임
+ *   (작업 1253, docs/chromite/swing-result-viewer.md "표 밖의 복사")
  */
 final class ResultSetReferencePicker extends JDialog {
 
@@ -181,7 +183,14 @@ final class ResultSetReferencePicker extends JDialog {
         });
 
         table.setSelectionMode(ListSelectionModel.SINGLE_SELECTION);
-        table.setTransferHandler(new ResultSetCopyFormats.TableCopyHandler());
+        table.setTransferHandler(new ResultSetCopyFormats.TableCopyHandler() {
+            @Nullable
+            @Override
+            protected Object getCellValue(@NotNull JTable pairsTable, int row, int col) {
+                Object shown = super.getCellValue(pairsTable, row, col);
+                return col == 0 ? ResultSetCopyFormats.getCopyText(binding, pairs.get(row).getValue(), String.valueOf(shown)) : shown;
+            }
+        });
         table.setFillsViewportHeight(true);
         // One line, as the grid shows a cell: the label would draw "a<LF>b" as "ab"
         ResultSetDisplayOptions displayOptions = ResultSetDisplayOptions.read(model.getExecutionContext());

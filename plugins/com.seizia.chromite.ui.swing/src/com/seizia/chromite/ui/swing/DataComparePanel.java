@@ -92,6 +92,8 @@ import java.util.stream.Collectors;
  * - 2026-12-27 스크립트 생성, 좁은 창에서 고르는 칸을 두 줄로 둠 (작업 833)
  * - 2026-12-27 스키마의 여러 테이블이나 모든 테이블을 한 번에 비교함 (작업 833)
  * - 2026-12-29 라벨마다 HTML을 끄던 줄을 지움: {@link ChromiteTextUI}가 앱 전체에서 끔 (작업 1157, docs/chromite/outside-text.md)
+ * - 2026-12-29 값 표가 결과 표처럼 복사됨: 화면에 없는 내부 표현({@code Text[text=…, size=0, …]})이 복사되었다
+ *   (작업 1253, docs/chromite/swing-result-viewer.md "표 밖의 복사")
  */
 final class DataComparePanel extends JPanel implements ToolDocument {
 
@@ -318,6 +320,14 @@ final class DataComparePanel extends JPanel implements ToolDocument {
         treeScroll.setBorder(BorderFactory.createEmptyBorder());
         treeScroll.setPreferredSize(new Dimension(UIScale.scale(600), UIScale.scale(260)));
 
+        valueTable.setTransferHandler(new ResultSetCopyFormats.TableCopyHandler() {
+            @Nullable
+            @Override
+            protected Object getCellValue(@NotNull JTable table, int row, int column) {
+                Object value = super.getCellValue(table, row, column);
+                return value instanceof SQLDataCompare.Text text ? getCopyText(text) : value;
+            }
+        });
         valueTable.setShowGrid(false);
         valueTable.setIntercellSpacing(new Dimension(0, 0));
         valueTable.setFillsViewportHeight(true);
@@ -859,6 +869,14 @@ final class DataComparePanel extends JPanel implements ToolDocument {
             return EMPTY_TEXT;
         }
         return (value.cutBefore() ? "\u2026" : "") + showSpaces(value.text(), !value.cutAfter()) + (value.cutAfter() ? "\u2026" : ""); //$NON-NLS-1$ //$NON-NLS-2$ //$NON-NLS-3$ //$NON-NLS-4$
+    }
+
+    // The value itself, without the signs that only the screen needs; those of a cut stay, as the rest is not kept
+    @NotNull
+    private static Object getCopyText(@NotNull SQLDataCompare.Text value) {
+        return value.isNull() ? ResultSetGrid.NULL_VALUE
+            : value.text() == null ? getText(value)
+            : (value.cutBefore() ? "\u2026" : "") + value.text() + (value.cutAfter() ? "\u2026" : ""); //$NON-NLS-1$ //$NON-NLS-2$ //$NON-NLS-3$ //$NON-NLS-4$
     }
 
     // In one line, and so that spaces at the end and control characters can be told from nothing

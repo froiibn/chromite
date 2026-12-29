@@ -25,7 +25,9 @@ import com.seizia.chromite.DBRuntimeException;
 import com.seizia.chromite.model.DBPDataSource;
 import com.seizia.chromite.model.DBPEvaluationContext;
 import com.seizia.chromite.model.DBUtils;
+import com.seizia.chromite.model.DBValueFormatting;
 import com.seizia.chromite.model.data.DBDAttributeBinding;
+import com.seizia.chromite.model.data.DBDContent;
 import com.seizia.chromite.model.data.DBDDisplayFormat;
 import com.seizia.chromite.model.exec.DBExecUtils;
 import com.seizia.chromite.model.sql.SQLConstants;
@@ -42,6 +44,7 @@ import java.awt.datatransfer.Transferable;
 import java.io.IOException;
 import java.io.StringWriter;
 import java.math.BigDecimal;
+import java.sql.Types;
 import java.util.Arrays;
 import java.util.HashSet;
 import java.util.LinkedHashSet;
@@ -101,6 +104,8 @@ import java.util.function.Supplier;
  * - 2026-12-29 큰 값을 읽지 못하면 오류를 보이고 클립보드를 그대로 둠 (작업 1020, 같은 문서 "읽지 못한 큰 값")
  * - 2026-12-29 SQL INSERT 형식이 따옴표로 시작하고 끝나는 열 이름을 다시 쌈. 다른 열에 썼다 (작업 869 PR 2,
  *   docs/chromite/model-fixes.md "따옴표로 싸인 것처럼 보이는 이름")
+ * - 2026-12-29 표 밖의 표도 이진 값을 결과 표처럼 전부 복사함({@link #getCopyText}): 화면의 앞부분만 복사되었다
+ *   (작업 1253, docs/chromite/swing-result-viewer.md "표 밖의 복사")
  */
 final class ResultSetCopyFormats {
 
@@ -319,9 +324,25 @@ final class ResultSetCopyFormats {
     }
 
     /**
+     * The text of a value for the copy of a table outside the grid, where the grid has no content of the cell: binary
+     * values whole, as the grid copies them.
+     *
+     * @param shown the text that the table shows
+     */
+    @NotNull
+    static String getCopyText(@NotNull DBSTypedObject type, @Nullable Object value, @NotNull String shown) {
+        // A bit string is shown whole, and as the text that a cell of its type reads
+        if (value instanceof DBDContent content && !DBUtils.isNullValue(content) && type.getTypeID() != Types.BIT) {
+            byte[] bytes = ResultSetCellContent.capture(content).getBytesInMemory();
+            return bytes == null ? shown : ResultSetExport.getBinaryText(bytes, bytes.length);
+        }
+        return DBValueFormatting.getWholeDisplayString(value, shown);
+    }
+
+    /**
      * Ctrl+C and Edit > Copy of a table that shows result values outside the grid (record view, aggregates, the items of
-     * a value dialog, the reference picker): its selected cells as the grid copies them ({@link #selection}), in place of
-     * Swing's table copy. As Swing's, it copies every row (column) when the table does not select rows (columns), and a
+     * a value dialog, the reference picker, the rows of a cursor, the values of a data comparison): its
+     * selected cells as the grid copies them ({@link #selection}), in place of Swing's table copy. As Swing's, it copies every row (column) when the table does not select rows (columns), and a
      * null cell is empty. A cell that shows an error is copied as NULL, as from the grid.
      */
     static class TableCopyHandler extends TransferHandler {

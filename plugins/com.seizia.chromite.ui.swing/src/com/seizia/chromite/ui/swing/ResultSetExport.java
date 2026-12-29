@@ -37,6 +37,7 @@ import com.seizia.chromite.tools.transfer.DTUtils;
 import com.seizia.chromite.tools.transfer.stream.ExportFile;
 import com.seizia.chromite.tools.transfer.stream.IStreamDataExporterSite;
 import com.seizia.chromite.utils.GeneralUtils;
+import org.jkiss.utils.CommonUtils;
 
 import javax.swing.*;
 import javax.swing.filechooser.FileNameExtensionFilter;
@@ -47,7 +48,6 @@ import java.io.IOException;
 import java.io.OutputStream;
 import java.io.OutputStreamWriter;
 import java.io.PrintWriter;
-import java.io.StringWriter;
 import java.io.Writer;
 import java.nio.charset.StandardCharsets;
 import java.nio.file.FileAlreadyExistsException;
@@ -587,10 +587,8 @@ final class ResultSetExport {
      * The text of binary values in the files, also for the copies of the grid.
      */
     @NotNull
-    static String getBinaryText(@NotNull byte[] bytes, int length) throws IOException {
-        StringWriter hex = new StringWriter(BINARY_PREFIX.length() + length * 2);
-        writeBinary(hex, bytes, length);
-        return hex.toString();
+    static String getBinaryText(@NotNull byte[] bytes, int length) {
+        return BINARY_PREFIX + CommonUtils.toHexString(bytes, 0, length);
     }
 
     /**
