@@ -144,7 +144,7 @@ upstream의 전체 구조는 [AGENTS.md](../../AGENTS.md)와 [AGENTS-Architectur
 | [mssql-storage.md](mssql-storage.md) | SQL Server 파일·파일 그룹 관리: 데이터베이스 아래 Storage(Filegroups·Files·Log Files) 노드, 파일 그룹 추가·이름·삭제·기본값·읽기 전용, 파일 추가·설정(크기·자동 증가·최대)·이름·삭제, 확인한 문법 |
 | [swing-auth-prompts.md](swing-auth-prompts.md) | 연결할 때의 질문: 기본 방식이 아닌 인증 방식(SQL Server Authentication, Oracle Username/password 등)의 자격 증명 질문, JSch SSH의 호스트 키·비밀번호·개인 키 암호·키보드 대화형(OTP) 질문(안전 쪽 실패) |
 | [variables.md](variables.md) | 설정에 쓰는 변수(`${host}` 등): 값을 넣는 한 함수와 부르는 곳, 기본값과 값 안의 변수, 자기를 가리키는 변수에서 멈춤 |
-| [shell-command-approval.md](shell-command-approval.md) | 저장된 설정의 셸 명령(연결 이벤트, 셸 명령 암호, 전송 뒤 명령) 실행 전 승인: Swing 대화상자(이번만 실행·항상 허용·취소), 연결별·정확한 명령별 기억, 승인 서비스가 없으면 실행 거부 |
+| [shell-command-approval.md](shell-command-approval.md) | 저장된 설정의 셸 명령(연결 이벤트, 셸 명령 암호, 전송 뒤 명령) 실행 전 승인: Swing 대화상자(이번만 실행·항상 허용·취소), 연결별·정확한 명령과 변수의 값별 기억, 승인 서비스가 없으면 실행 거부 |
 | [shardsphere.md](shardsphere.md) | ShardSphere 기능 플러그인: 별도 번들·feature가 Altibase 공급자에 얹음(드라이버·저장된 연결 그대로), Altibase 서버 확장 지점, 서버 카탈로그로 감지(GEMINI·샤딩 패키지·메타 노드), 기능을 뺀 제품, 메타 노드의 읽기 전용 샤딩 탐색기 |
 | [driver-copies.md](driver-copies.md) | 복사한 드라이버: 원본 기억(`copyOf`), 다시 시작한 뒤 원본의 설정, 전에 복사한 드라이버 알아보기 |
 | [drivers.md](drivers.md) | JDBC 드라이버 내장(SQL Server, Oracle, PostgreSQL, MariaDB, SQLite, ShardSphere만 내장하는 단일 배포판, MySQL 내장 취소), 오프라인 우선 조회와 오프라인 모드 |

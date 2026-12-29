@@ -24,6 +24,7 @@ import com.seizia.chromite.model.DBPObject;
 import com.seizia.chromite.model.access.DBAAuthCredentials;
 import com.seizia.chromite.model.access.DBAAuthModel;
 import com.seizia.chromite.model.impl.auth.AuthModelDatabaseNative;
+import com.seizia.chromite.model.impl.auth.AuthModelDatabaseShellCommandCredentials;
 import com.seizia.chromite.model.net.DBWHandlerConfiguration;
 import com.seizia.chromite.model.net.DBWNetworkProfile;
 import com.seizia.chromite.model.runtime.DBRShellCommand;
@@ -45,6 +46,8 @@ import java.util.function.Supplier;
  *   자동 롤백은 사용자가 이 연결에 켰을 때만 켜진다(기본 꺼짐) (docs/chromite/idle-transactions.md)
  * - 2026-12-26 {@link #getConnectionType()}은 회사 정책이 강제한 유형을 먼저 돌려준다. 저장하는 곳은 {@link #getOwnConnectionType()}
  *   (작업 738, docs/chromite/company-policy.md)
+ * - 2026-12-29 암호 명령은 {@link #resolveDynamicVariables}가 풀지 않음: 승인이 저장된 글과 풀린 인수를 함께 본다. 터널이 고른 포트
+ *   ({@link #getPickedTunnelPort}) (작업 1176, docs/chromite/shell-command-approval.md "변수")
  */
 public class DBPConnectionConfiguration implements DBPObject {
     public static final String ATTRIBUTE_TEST_CONNECTION_SOURCE = "test-connection-source";
@@ -146,6 +149,7 @@ public class DBPConnectionConfiguration implements DBPObject {
 
     private String authModelId;
     private Map<String, String> authProperties;
+    private transient int pickedTunnelPort;
 
     public DBPConnectionConfiguration() {
         this.connectionType = DBPConnectionType.DEFAULT_TYPE;
@@ -707,6 +711,18 @@ public class DBPConnectionConfiguration implements DBPObject {
         }
     }
 
+    /**
+     * The local port of the tunnel this configuration leads to, if the tunnel picked it; 0 if there is none or the port is a
+     * setting. A copy of the configuration does not have it.
+     */
+    public int getPickedTunnelPort() {
+        return pickedTunnelPort;
+    }
+
+    public void setPickedTunnelPort(int pickedTunnelPort) {
+        this.pickedTunnelPort = pickedTunnelPort;
+    }
+
     ///////////////////////////////////////////////////////////
     // Misc
 
@@ -758,7 +774,12 @@ public class DBPConnectionConfiguration implements DBPObject {
         url = GeneralUtils.replaceVariables(url, variableResolver);
 
         resolveDynamicVariablesInMap(this.properties, variableResolver);
+        // The command is resolved when it runs: its approval needs it as it is stored
+        String passwordCommand = getAuthProperty(AuthModelDatabaseShellCommandCredentials.PROP_COMMAND);
         resolveDynamicVariablesInMap(this.authProperties, variableResolver);
+        if (passwordCommand != null) {
+            setAuthProperty(AuthModelDatabaseShellCommandCredentials.PROP_COMMAND, passwordCommand);
+        }
         resolveDynamicVariablesInMap(this.providerProperties, variableResolver);
         if (handlers != null) {
             synchronized (this) {

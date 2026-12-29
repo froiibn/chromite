@@ -22,14 +22,32 @@ import org.jkiss.code.Nullable;
 import com.seizia.chromite.Log;
 import com.seizia.chromite.model.DBPDataSourceContainer;
 import com.seizia.chromite.model.DBPDataSourceOrigin;
+import com.seizia.chromite.model.net.DBWHandlerConfiguration;
 import com.seizia.chromite.model.net.DBWUtils;
 import com.seizia.chromite.runtime.DBWorkbench;
 import com.seizia.chromite.utils.RuntimeUtils;
 import com.seizia.chromite.utils.SystemVariablesResolver;
 import org.jkiss.utils.BeanUtils;
+import org.jkiss.utils.CommonUtils;
 
+import java.util.Collection;
+import java.util.HashSet;
+import java.util.List;
+import java.util.Map;
+import java.util.Set;
+
+/**
+ * The variables of a connection.
+ *
+ * 변경 이력:
+ * - 2026-12-29 비밀을 뜻하는 변수({@link #isSecretVariable}), 비밀 값({@link #getSecretValues}), 앱이 스스로 넣은 값({@link #getApprovedValue}):
+ *   셸 명령의 승인에 쓴다(작업 1176, docs/chromite/shell-command-approval.md "변수")
+ */
 public class DataSourceVariableResolver extends SystemVariablesResolver {
     private static final Log log = Log.getLog(DataSourceVariableResolver.class);
+
+    private static final String APPROVED_NAME = "\0%s\0";
+    private static final int MIN_AUTH_VALUE = 4;
 
     private final DBPDataSourceContainer dataSourceContainer;
     private final DBPConnectionConfiguration configuration;
@@ -50,6 +68,70 @@ public class DataSourceVariableResolver extends SystemVariablesResolver {
 
     protected DBPConnectionConfiguration getConfiguration() {
         return configuration;
+    }
+
+    /**
+     * Whether a variable stands for a secret: all of {@code auth.*}, and the names of passwords, tokens and keys.
+     */
+    public static boolean isSecretVariable(@NotNull String name) {
+        String property = name.startsWith(DBPConnectionConfiguration.VARIABLE_PREFIX_PROPERTIES)
+            ? name.substring(DBPConnectionConfiguration.VARIABLE_PREFIX_PROPERTIES.length()) : name;
+        return name.startsWith(DBPConnectionConfiguration.VARIABLE_PREFIX_AUTH) || DBPCompanyPolicyReader.isSecretName(property);
+    }
+
+    /**
+     * The date, the time and the local port that a tunnel picked, in the port and in the URL, are replaced by their names. The
+     * name stands between characters that no argument of a program can have, so no setting can pretend to be one.
+     */
+    @NotNull
+    @Override
+    public String getApprovedValue(@NotNull String name, @NotNull String value) {
+        switch (name) {
+            case DBPConnectionConfiguration.VARIABLE_DATE:
+            case DBPConnectionConfiguration.VARIABLE_TIME:
+                // A driver property with this name comes before the clock (see get)
+                boolean clock = dataSourceContainer != null && (configuration == null || configuration.getProperty(name) == null);
+                return clock ? APPROVED_NAME.formatted(name) : value;
+            case DBPConnectionConfiguration.VARIABLE_PORT:
+            case DBPConnectionConfiguration.VARIABLE_URL:
+                int tunnelPort = configuration == null ? 0 : configuration.getPickedTunnelPort();
+                return tunnelPort == 0 ? value : value.replaceAll(
+                    "(?<!\\d)" + tunnelPort + "(?!\\d)", APPROVED_NAME.formatted(DBPConnectionConfiguration.VARIABLE_PORT));
+            default:
+                return value;
+        }
+    }
+
+    @NotNull
+    @Override
+    public Collection<String> getSecretValues() {
+        if (configuration == null) {
+            return List.of();
+        }
+        Set<String> values = new HashSet<>();
+        values.add(configuration.getUserPassword());
+        addSecrets(values, configuration.getProperties());
+        addSecrets(values, configuration.getProviderProperties());
+        configuration.getAuthProperties().forEach((name, value) -> {
+            // Most of these are no secret by name (true, 1): only what can't be a part of many words is looked for
+            if (value != null && (value.length() >= MIN_AUTH_VALUE || isSecretVariable(name))) {
+                values.add(value);
+            }
+        });
+        for (DBWHandlerConfiguration handler : configuration.getHandlers()) {
+            values.add(handler.getPassword());
+            values.addAll(handler.getSecureProperties().values());
+        }
+        values.removeIf(CommonUtils::isEmpty);
+        return values;
+    }
+
+    private static void addSecrets(@NotNull Set<String> values, @NotNull Map<String, String> properties) {
+        properties.forEach((name, value) -> {
+            if (isSecretVariable(name)) {
+                values.add(value);
+            }
+        });
     }
 
     @Override

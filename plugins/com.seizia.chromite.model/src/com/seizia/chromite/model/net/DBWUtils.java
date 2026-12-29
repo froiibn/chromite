@@ -40,6 +40,8 @@ public class DBWUtils {
     public static final String LOCALHOST_NAME = "localhost";
     public static final String LOCAL_NAME = "local";
     public static final String SSH_TUNNEL = "ssh_tunnel";
+    // SSHConstants.PROP_LOCAL_PORT
+    private static final String PROP_LOCAL_PORT = "localPort";
 
     public static void updateConfigWithTunnelInfo(
         @NotNull DBWHandlerConfiguration configuration,
@@ -54,6 +56,7 @@ public class DBWUtils {
             connectionInfo.setHostName(LOOPBACK_HOST_NAME);
         }
         connectionInfo.setHostPort(Integer.toString(localPort));
+        connectionInfo.setPickedTunnelPort(configuration.getIntProperty(PROP_LOCAL_PORT) == 0 ? localPort : 0);
         if (configuration.getDriver() != null) {
             // Driver can be null in case of orphan tunnel config (e.g. in network profile)
             String newURL = configuration.getDriver().getConnectionURL(connectionInfo);

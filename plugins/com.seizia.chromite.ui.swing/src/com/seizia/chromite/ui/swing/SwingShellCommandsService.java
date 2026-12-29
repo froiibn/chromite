@@ -17,8 +17,9 @@
 package com.seizia.chromite.ui.swing;
 
 import com.seizia.chromite.Log;
+import com.seizia.chromite.model.ai.agent.AISecretMask;
 import com.seizia.chromite.model.preferences.ConfirmedShellCommandsStore;
-import com.seizia.chromite.model.runtime.DBRShellCommand;
+import com.seizia.chromite.model.runtime.DBRShellCommandLine;
 import com.seizia.chromite.runtime.ui.UIServiceShellCommands;
 import com.seizia.chromite.ui.swing.internal.CoreMessages;
 import com.seizia.chromite.ui.swing.internal.ShellCommandMessages;
@@ -31,6 +32,7 @@ import javax.swing.*;
 import java.awt.*;
 import java.lang.reflect.InvocationTargetException;
 import java.util.LinkedHashMap;
+import java.util.List;
 import java.util.Map;
 import java.util.concurrent.atomic.AtomicInteger;
 
@@ -42,9 +44,9 @@ import java.util.concurrent.atomic.AtomicInteger;
  * 이 일을 했는데 Swing 제품에는 그 번들이 없어서 명령이 승인 없이 실행됐다(docs/chromite/swt-parity/A-platform.md S4).
  * 그래서 같은 서비스를 {@code plugin.xml}의 {@code com.seizia.chromite.service} 확장으로 등록한다.
  * <ul>
- *     <li>대화상자: 정확한 명령(고정폭, 읽기 전용, 고칠 수 없음), 작업 폴더, 호출부가 준 문맥(프로젝트, 연결, 이벤트)을 보인다.
+ *     <li>대화상자: 정확한 명령(고정폭, 읽기 전용, 고칠 수 없음)과 변수를 푼 명령, 작업 폴더, 호출부가 준 문맥(프로젝트, 연결, 이벤트)을 보인다.
  *     Run Once / Always Allow / Cancel. 기본 단추는 Cancel이다(Enter나 창 닫기로 실행되지 않게).</li>
- *     <li>Always Allow: {@link ConfirmedShellCommandsStore}에 승인 범위(연결)·작업 폴더·명령으로 기억한다. 범위가 없으면
+ *     <li>Always Allow: {@link ConfirmedShellCommandsStore}에 승인 범위(연결)·작업 폴더·명령과 변수의 값으로 기억한다. 범위가 없으면
  *     (데이터 전송 단계) 이 단추를 보이지 않는다. SWT는 승인하면 항상 기억했고 연결을 가리지 않았다.</li>
  *     <li>Cancel: 예외를 던진다. 호출부는 명령을 실행하지 않고 그 작업(연결, 연결 끊기, 데이터 전송 단계)을 멈춘다.</li>
  *     <li>호출 스레드(대개 연결 Job)는 답할 때까지 기다린다. 이벤트 스레드에서 부르면 바로 묻는다.</li>
@@ -60,6 +62,8 @@ import java.util.concurrent.atomic.AtomicInteger;
  *   (셸 명령 승인과 {@link ExecutionApprovalDialog}, 앱 변경 #90, docs/chromite/swing-options.md "HTML 라벨 안내")
  * - 2026-12-27 질문의 주인이 진행 창이 되지 않게 함: 진행 창이 끝나면 답하기 전에 함께 닫혔다 (작업 843,
  *   docs/chromite/cancel-busy-connection.md "창이 일보다 먼저 닫힘")
+ * - 2026-12-29 변수가 있으면 풀린 명령도 보임(비밀은 가림), 숨은 문자를 드러냄, 값을 기억할 수 없으면 Always Allow를 보이지 않음
+ *   (작업 1176, docs/chromite/shell-command-approval.md "변수")
  */
 public class SwingShellCommandsService implements UIServiceShellCommands {
 
@@ -78,11 +82,11 @@ public class SwingShellCommandsService implements UIServiceShellCommands {
 
     @Override
     public void validateByUser(
-        @NotNull DBRShellCommand command,
+        @NotNull DBRShellCommandLine command,
         @Nullable String approvalScope,
         @NotNull Map<String, String> approvalContext
     ) throws DBException {
-        String commandText = UIServiceShellCommands.getCommandText(command);
+        String commandText = UIServiceShellCommands.getCommandText(command.getCommand());
         if (commandText.isEmpty()) {
             // Nothing that could run
             return;
@@ -91,11 +95,13 @@ public class SwingShellCommandsService implements UIServiceShellCommands {
         if (approvalScope != null && store.isApproved(approvalScope, command)) {
             return;
         }
-        if (UnattendedRuns.acceptTaskCommand(approvalScope, commandText)) {
+        String resolvedText = command.isResolved() ? toText(command.getShownArguments()) : null;
+        if (UnattendedRuns.acceptTaskCommand(approvalScope, resolvedText != null ? resolvedText : commandText)) {
             return;
         }
         UnattendedRuns.refuseQuestion(ShellCommandMessages.shell_cmd_title, commandText);
-        switch (ask(commandText, command.getWorkingDirectory(), approvalScope != null, approvalContext)) {
+        boolean canRemember = approvalScope != null && store.canRemember(command);
+        switch (ask(commandText, resolvedText, command.getCommand().getWorkingDirectory(), canRemember, approvalContext)) {
             case RUN_ONCE -> {
             }
             case ALWAYS -> store.approve(approvalScope, command);
@@ -107,6 +113,7 @@ public class SwingShellCommandsService implements UIServiceShellCommands {
     @NotNull
     private static Answer ask(
         @NotNull String commandText,
+        @Nullable String resolvedText,
         @Nullable String workingDirectory,
         boolean canRemember,
         @NotNull Map<String, String> approvalContext
@@ -118,7 +125,7 @@ public class SwingShellCommandsService implements UIServiceShellCommands {
         Runnable task = () -> choice.set(JOptionPane.showOptionDialog(
             // Parent: the focused window, so that the question appears over the dialog that started the connection
             ProgressDialog.getOwnerWindow(),
-            createMessage(commandText, workingDirectory, canRemember, approvalContext),
+            createMessage(commandText, resolvedText, workingDirectory, canRemember, approvalContext),
             ShellCommandMessages.shell_cmd_title,
             JOptionPane.DEFAULT_OPTION,
             JOptionPane.WARNING_MESSAGE,
@@ -148,6 +155,7 @@ public class SwingShellCommandsService implements UIServiceShellCommands {
     @NotNull
     private static JComponent createMessage(
         @NotNull String commandText,
+        @Nullable String resolvedText,
         @Nullable String workingDirectory,
         boolean canRemember,
         @NotNull Map<String, String> approvalContext
@@ -177,28 +185,61 @@ public class SwingShellCommandsService implements UIServiceShellCommands {
             gc.gridx = 1;
             gc.weightx = 1;
             gc.fill = GridBagConstraints.HORIZONTAL;
-            panel.add(createValue(row.getValue()), gc);
+            panel.add(createValue(HiddenCharacters.escape(row.getValue())), gc);
         }
 
+        addCommand(panel, gc, ShellCommandMessages.shell_cmd_command, HiddenCharacters.escape(commandText), false);
+        if (resolvedText != null) {
+            addCommand(panel, gc, ShellCommandMessages.shell_cmd_resolved, resolvedText, true);
+        }
+        boolean masked = resolvedText != null && resolvedText.contains(DBRShellCommandLine.MASK);
+
+        gc.weighty = 0;
+        gc.fill = GridBagConstraints.HORIZONTAL;
+        gc.insets = new Insets(0, 0, 2, 0);
+        if (masked) {
+            gc.gridy++;
+            panel.add(createNote(ShellCommandMessages.shell_cmd_masked_note), gc);
+        }
+        if (canRemember) {
+            gc.gridy++;
+            panel.add(createNote(ShellCommandMessages.shell_cmd_always_note), gc);
+        }
+        gc.gridy++;
+        panel.add(createNote(ShellCommandMessages.shell_cmd_cancel_note), gc);
+        return panel;
+    }
+
+    private static void addCommand(
+        @NotNull JPanel panel,
+        @NotNull GridBagConstraints gc,
+        @NotNull String label,
+        @NotNull String commandText,
+        boolean wrap
+    ) {
         gc.gridy++;
         gc.gridx = 0;
         gc.gridwidth = 2;
         gc.weightx = 1;
+        gc.weighty = 0;
+        gc.fill = GridBagConstraints.HORIZONTAL;
         gc.insets = new Insets(8, 0, 4, 0);
-        panel.add(new JLabel(ShellCommandMessages.shell_cmd_command + ":"), gc); //$NON-NLS-1$
+        panel.add(new JLabel(label + ":"), gc); //$NON-NLS-1$
 
         String[] lines = commandText.split("\\R", -1); //$NON-NLS-1$
         int width = 0;
         for (String line : lines) {
             width = Math.max(width, line.length());
         }
-        int commandRows = Math.min(lines.length, MAX_COMMAND_ROWS);
-        if (width > MAX_COMMAND_COLUMNS) {
+        // The resolved command is one line: wrapped, so that no value is out of sight at its end
+        int commandRows = Math.min(wrap ? width / MAX_COMMAND_COLUMNS + 1 : lines.length, MAX_COMMAND_ROWS);
+        if (!wrap && width > MAX_COMMAND_COLUMNS) {
             // Room for the horizontal scroll bar, so that it does not cover the last line (no wrapping: lines stay exact)
             commandRows++;
         }
         JTextArea commandArea = new JTextArea(commandText, commandRows, Math.min(Math.max(width, 20), MAX_COMMAND_COLUMNS));
         commandArea.setEditable(false);
+        commandArea.setLineWrap(wrap);
         commandArea.setFont(EditorFont.get());
         commandArea.setCaretPosition(0);
         gc.gridy++;
@@ -210,17 +251,30 @@ public class SwingShellCommandsService implements UIServiceShellCommands {
         // stay fully visible
         commandScroll.setMinimumSize(commandScroll.getPreferredSize());
         panel.add(commandScroll, gc);
+    }
 
-        gc.weighty = 0;
-        gc.fill = GridBagConstraints.HORIZONTAL;
-        gc.insets = new Insets(0, 0, 2, 0);
-        if (canRemember) {
-            gc.gridy++;
-            panel.add(createNote(ShellCommandMessages.shell_cmd_always_note), gc);
+    /**
+     * The arguments as one line in which each can be told from the next: one with a space or a quote in it, and an empty one,
+     * stands in quotes. Passwords in a URL are masked; the secrets of the settings are masked already. The program is shown
+     * as it is.
+     */
+    @NotNull
+    private static String toText(@NotNull List<String> arguments) {
+        StringBuilder text = new StringBuilder();
+        for (String argument : arguments) {
+            String shown = HiddenCharacters.escape(text.isEmpty() ? argument : AISecretMask.maskConnectionText(argument))
+                .replace("\r", "\\r").replace("\n", "\\n").replace("\t", "\\t"); //$NON-NLS-1$ //$NON-NLS-2$ //$NON-NLS-3$ //$NON-NLS-4$ //$NON-NLS-5$ //$NON-NLS-6$
+            if (!text.isEmpty()) {
+                text.append(' ');
+            }
+            if (shown.isEmpty() || shown.chars().anyMatch(c -> c == '"' || c == '\'' || Character.isSpaceChar(c))) {
+                // Backslashes before a quote are doubled, so that the closing quote is seen as one
+                text.append('"').append(shown.replaceAll("(\\\\*)\"", "$1$1\\\\\"").replaceAll("(\\\\+)$", "$1$1")).append('"'); //$NON-NLS-1$ //$NON-NLS-2$ //$NON-NLS-3$ //$NON-NLS-4$
+            } else {
+                text.append(shown);
+            }
         }
-        gc.gridy++;
-        panel.add(createNote(ShellCommandMessages.shell_cmd_cancel_note), gc);
-        return panel;
+        return text.toString();
     }
 
     /**

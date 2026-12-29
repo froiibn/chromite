@@ -496,7 +496,7 @@ final class DBPCompanyPolicyReader {
             host, port[0], database, url, texts.get(KEY_USER), texts.get(KEY_AUTH_MODEL), texts.get(KEY_TYPE), readOnly[0], texts.get(KEY_FOLDER));
     }
 
-    private static boolean isSecretName(@NotNull String name) {
+    static boolean isSecretName(@NotNull String name) {
         return SECRET_NAME.matcher(name.toLowerCase(Locale.ENGLISH).replaceAll("[^a-z0-9]", "")).matches(); //$NON-NLS-1$ //$NON-NLS-2$
     }
 

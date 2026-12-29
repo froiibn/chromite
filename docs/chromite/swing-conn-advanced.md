@@ -404,6 +404,7 @@ Options의 **Shell Commands** 탭. SWT `ConnectionPageShellCommands`와 같은 �
 
 - **승인(#99)은 그대로다**: 여기서 입력하거나 고친 명령도 실행할 때 승인 대화상자([shell-command-approval.md](shell-command-approval.md))를 거친다.
   SWT는 이 화면에서 새로 입력한 명령을 승인 기록에 바로 넣었지만 Chromite는 넣지 않는다. 승인은 실행 시점 한 곳에서만 받는다(Run Once / Always Allow / Cancel).
+  변수의 값은 명령을 인수로 나눈 뒤에 들어가고, 승인은 그 값에도 묶인다(같은 문서 "변수").
 - SWT의 "프로세스 패널 보이기"는 Swing에 프로세스 보기가 없어 칸이 없다(저장된 값은 그대로 둔다).
 - 바뀌지 않은 이벤트는 다시 쓰지 않아, 고치지 않은 연결을 Save해도 "바뀜"이 되지 않는다.
 

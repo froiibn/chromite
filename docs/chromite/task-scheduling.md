@@ -118,7 +118,7 @@ Chromite가 실행 중일 때 정해진 시각에 저절로 돌게 한다. 로�
     `promptAuthModelCredentials`, `promptUserPasswordChange`, `promptProperty`(3인수, 2인수는 이리 옴), `promptText`, `acceptLicense`는 거절(실패).
     `showError`(3개), `showMessageBox`, `showWarningMessageBox`, `openEntityEditor`(2개), `openConnectionEditor`, `executeShellProgram`, `showInSystemExplorer`는
     보이지 않고 로그에만 남김.
-  - `SwingShellCommandsService.validateByUser`: 기억한 "항상 허용"이 있으면 그대로, 예약 작업 자신의 명령(그 작업의 승인 범위, 또는 범위가 없는 데이터 전송 끝 명령)은
+  - `SwingShellCommandsService.validateByUser`: 기억한 "항상 허용"이 있으면 그대로(변수의 값이 바뀌었으면 없는 것과 같다), 예약 작업 자신의 명령(그 작업의 승인 범위, 또는 범위가 없는 데이터 전송 끝 명령)은
     일정을 켠 동의로 실행하고 로그에 남김, 그 밖의 명령(연결 이벤트)은 거절.
   - `SwingDriversService.downloadDriverFiles`: 거절(내려받지 않음, 인터넷에 닿지 않음).
   - `SwingConnectionInitService.confirmInitScripts`: 기억한 승인만, 없으면 거절.

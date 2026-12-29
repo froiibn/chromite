@@ -24,10 +24,14 @@ import com.seizia.chromite.model.DBPDataSource;
 import com.seizia.chromite.model.DBPDataSourceContainer;
 import com.seizia.chromite.model.connection.DBPConnectionConfiguration;
 import com.seizia.chromite.model.messages.ModelMessages;
+import com.seizia.chromite.model.preferences.ConfirmedShellCommandsStore;
 import com.seizia.chromite.model.runtime.DBRProcessDescriptor;
 import com.seizia.chromite.model.runtime.DBRProgressMonitor;
 import com.seizia.chromite.model.runtime.DBRShellCommand;
+import com.seizia.chromite.model.runtime.DBRShellCommandLine;
+import com.seizia.chromite.runtime.IVariableResolver;
 import com.seizia.chromite.runtime.ui.UIServiceShellCommands;
+import com.seizia.chromite.utils.GeneralUtils;
 import org.jkiss.utils.CommonUtils;
 
 import java.util.LinkedHashMap;
@@ -44,6 +48,8 @@ import java.util.Properties;
  * - 2026-11-07 명령 승인: 승인 서비스가 없으면 승인 없이 실행하던 것을 {@link UIServiceShellCommands#validate}로 바꿔
  *   실행하지 않게 함(fail closed), 승인을 연결 범위로 기억, 승인 대화상자 문구를 ModelMessages로 옮김
  *   (docs/chromite/shell-command-approval.md)
+ * - 2026-12-29 저장된 글과 풀린 인수를 함께 승인받음. 전에는 풀린 글이 승인 기록에 남았다: 그 항목을 지운다
+ *   (작업 1176, docs/chromite/shell-command-approval.md "변수")
  */
 public class AuthModelDatabaseShellCommand<CREDENTIALS extends AuthModelDatabaseShellCommandCredentials>
     extends AuthModelDatabaseNative<CREDENTIALS> {
@@ -122,8 +128,16 @@ public class AuthModelDatabaseShellCommand<CREDENTIALS extends AuthModelDatabase
         approvalContext.put(ModelMessages.model_shell_command_context_project, container.getProject().getName());
         approvalContext.put(ModelMessages.model_shell_command_context_connection, container.getName());
         approvalContext.put(ModelMessages.model_shell_command_context_event, ModelMessages.model_shell_command_event_password);
-        UIServiceShellCommands.validate(command, UIServiceShellCommands.getConnectionScope(container), approvalContext);
-        DBRProcessDescriptor processDescriptor = new DBRProcessDescriptor(command, container.getVariablesResolver(true));
+        IVariableResolver variables = container.getVariablesResolver(true);
+        String approvalScope = UIServiceShellCommands.getConnectionScope(container);
+        DBRShellCommandLine resolvedCommand = new DBRShellCommandLine(command, variables);
+        if (approvalScope != null && resolvedCommand.hasVariables()) {
+            DBRShellCommand writtenOut = new DBRShellCommand(GeneralUtils.replaceVariables(commandLine, variables));
+            writtenOut.setWorkingDirectory(command.getWorkingDirectory());
+            ConfirmedShellCommandsStore.getInstance().forgetWrittenOut(approvalScope, writtenOut);
+        }
+        UIServiceShellCommands.validate(resolvedCommand, approvalScope, approvalContext);
+        DBRProcessDescriptor processDescriptor = new DBRProcessDescriptor(resolvedCommand);
         try {
             processDescriptor.execute();
             int exitCode = processDescriptor.waitFor(credentials.getCommandTimeoutMs());

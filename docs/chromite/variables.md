@@ -10,7 +10,7 @@
 | 위치 | 역할 |
 |---|---|
 | model `utils/GeneralUtils.replaceVariables` | 글의 변수에 값을 넣는다 |
-| model `runtime/IVariableResolver` | 이름으로 값을 준다. 모르면 `null` |
+| model `runtime/IVariableResolver` | 이름으로 값을 준다. 모르면 `null`. 승인에 쓸 값(`getApprovedValue`)과 화면에 보이지 않을 값(`getSecretValues`)도 준다 |
 | model `model/connection/DataSourceVariableResolver` | 연결의 변수. 모르는 이름은 `SystemVariablesResolver`(앱, 시스템 속성, 환경 변수)가 답한다 |
 
 부르는 곳:
@@ -30,6 +30,8 @@
 - 값이 서로를 여러 번 부르면 돌지 않아도 글이 끝없이 커질 수 있다. 글의 변수 하나를 풀면서 그 값 안의 변수를 1000번 넘게 바꾸거나
   글이 100만 자 넘게 늘면 받은 글을 그대로 돌려주고 로그에 남긴다. 글의 다음 변수에서 다시 센다. 값을 모르는 변수는 세지 않는다.
   그래서 변수가 많은 긴 글은 전처럼 처리한다.
+
+- **셸 명령에서는 값이 인수를 만들지 않는다.** 명령줄을 나눈 뒤에 값을 넣는다. 승인은 값에 묶인다([shell-command-approval.md](shell-command-approval.md) "변수").
 
 ## 설계 결정과 이유
 
@@ -57,3 +59,4 @@
 ## 변경 이력
 
 - 2026-12-29 최초 작성: 자기를 가리키는 변수에서 멈춤(작업 1176, `chromite/task-1176-variable-loop`)
+- 2026-12-29 셸 명령의 값과 승인(작업 1176, `chromite/task-1176-approvals`)

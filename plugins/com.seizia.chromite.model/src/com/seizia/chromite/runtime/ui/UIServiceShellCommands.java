@@ -23,6 +23,7 @@ import org.jkiss.dbeaver.DBException;
 import com.seizia.chromite.model.DBPDataSourceContainer;
 import com.seizia.chromite.model.connection.DBPConnectionConfiguration;
 import com.seizia.chromite.model.runtime.DBRShellCommand;
+import com.seizia.chromite.model.runtime.DBRShellCommandLine;
 import com.seizia.chromite.model.task.DBTTask;
 import com.seizia.chromite.runtime.DBWorkbench;
 import org.jkiss.utils.CommonUtils;
@@ -49,6 +50,8 @@ import java.util.Map;
  *   (docs/chromite/shell-command-approval.md)
  * - 2026-11-08 {@link #getTaskScope}: 저장된 네이티브 도구 작업(백업, 복원, 스크립트 실행)의 명령줄 승인 범위
  *   (docs/chromite/shell-command-approval.md "저장된 네이티브 도구 작업")
+ * - 2026-12-29 승인이 변수의 값에도 묶이도록 풀린 명령({@link DBRShellCommandLine})을 받음
+ *   (작업 1176, docs/chromite/shell-command-approval.md "변수")
  */
 public interface UIServiceShellCommands {
 
@@ -60,23 +63,42 @@ public interface UIServiceShellCommands {
      * @param approvalContext label and value lines shown with the command: project, connection, triggering event
      */
     void validateByUser(
-        @NotNull DBRShellCommand command,
+        @NotNull DBRShellCommandLine command,
         @Nullable String approvalScope,
         @NotNull Map<String, String> approvalContext
     ) throws DBException;
 
     /**
-     * Asks the registered service. Without one nobody can approve the command, so it is refused (fail closed).
+     * For a command that is written out already: it has no variables.
      */
     static void validate(
         @NotNull DBRShellCommand command,
         @Nullable String approvalScope,
         @NotNull Map<String, String> approvalContext
     ) throws DBException {
+        validate(new DBRShellCommandLine(command), approvalScope, approvalContext);
+    }
+
+    /**
+     * Asks the registered service. Without one nobody can approve the command, so it is refused (fail closed). The same
+     * command line is to be run then: its variables are not resolved again.
+     * <p>
+     * A command whose program has a secret in it is refused before that, also when it was approved earlier: the question
+     * masks secrets, and nobody can approve a program that is not shown.
+     */
+    static void validate(
+        @NotNull DBRShellCommandLine command,
+        @Nullable String approvalScope,
+        @NotNull Map<String, String> approvalContext
+    ) throws DBException {
+        if (command.isProgramHidden()) {
+            throw new DBException("Shell command was not run because the name of its program comes from a password or another secret value. "
+                + "Write the program in the command itself: " + getCommandText(command.getCommand()));
+        }
         UIServiceShellCommands service = DBWorkbench.getService(UIServiceShellCommands.class);
         if (service == null) {
             throw new DBException("Shell command was not run because this application cannot ask for approval: "
-                + getCommandText(command));
+                + getCommandText(command.getCommand()));
         }
         service.validateByUser(command, approvalScope, approvalContext);
     }
@@ -119,7 +141,7 @@ public interface UIServiceShellCommands {
     }
 
     /**
-     * The command as it is stored and shown: the command line, or its parameters when the command was built from them.
+     * The command as it is stored, with its variables: the command line, or its parameters when the command was built from them.
      */
     @NotNull
     static String getCommandText(@NotNull DBRShellCommand command) {
