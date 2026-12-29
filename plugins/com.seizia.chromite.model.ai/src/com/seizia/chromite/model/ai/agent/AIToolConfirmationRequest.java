@@ -39,6 +39,7 @@ import java.util.Map;
  * @param typeConnectionName the user types the connection's name to let the call run
  * @param transactionRisk how the call can end the transaction that is open in the session it runs in, or null
  * @param rowChange  the one UPDATE or DELETE that the call runs, to show its rows and offer an undo script, or null
+ * @param otherRule  the other connection whose rule asks, or null
  *
  * 변경 이력:
  * - 2026-11-07 최초 작성 (docs/chromite/ai-agent.md "확인")
@@ -47,6 +48,8 @@ import java.util.Map;
  * - 2026-12-27 바뀔 행과 되돌리기 스크립트(rowChange) (작업 767, docs/chromite/undo-script.md "Chromite Agent")
  * - 2026-12-28 사용자의 트랜잭션이 취소될 수 있음(작업 1010, docs/chromite/ai-agent.md "공유 세션에서 실패한 문장")
  * - 2026-12-29 트랜잭션이 커밋될 수도 있음(transactionRisk) (작업 1208, docs/chromite/ai-agent.md "열린 트랜잭션을 커밋할 수 있는 호출")
+ * - 2026-12-29 둘째 연결의 규칙이 물음(otherRule) (작업 1231,
+ *   docs/chromite/ai-agent.md "둘째 연결의 규칙")
  */
 public record AIToolConfirmationRequest(
     @NotNull AIToolClient client,
@@ -61,6 +64,7 @@ public record AIToolConfirmationRequest(
     @NotNull List<AIPendingTransaction> pendingTransactions,
     boolean typeConnectionName,
     @Nullable AIToolTransactionRisk.Risk transactionRisk,
-    @Nullable AIToolRowChange rowChange
+    @Nullable AIToolRowChange rowChange,
+    @Nullable AIToolDecision.Other otherRule
 ) {
 }

@@ -145,6 +145,8 @@ import java.util.function.Consumer;
  *   docs/chromite/ai-agent.md "공유 세션에서 실패한 문장")
  * - 2026-12-29 부른 코드가 열린 트랜잭션을 커밋할 수 있는 호출은 허용 규칙이어도 묻고, 답할 화면이 없으면 먼저 끝내라고 말함 (작업 1208,
  *   docs/chromite/ai-agent.md "열린 트랜잭션을 커밋할 수 있는 호출")
+ * - 2026-12-29 호출이 읽는 다른 연결의 규칙도 봄 (작업 1231,
+ *   docs/chromite/ai-agent.md "둘째 연결의 규칙")
  */
 public final class AIToolExecutor {
 
@@ -318,9 +320,12 @@ public final class AIToolExecutor {
                     return finish(audit, access, connection, args, null, AIToolOutcome.READ_ONLY, start, hoursRefusal, null, resolution);
                 }
                 decision = AIToolPolicy.getInstance().resolve(connection, tool, access, writes);
-                if (DBPCompanyPolicy.getCurrent().getFile() != null && instance instanceof AIToolOtherConnections others) {
+                if (instance instanceof AIToolOtherConnections others) {
                     for (DBPDataSourceContainer other : others.getOtherConnections(context, args)) {
-                        decision = AIToolPolicy.limitByCompany(decision, other, tool.getId(), access);
+                        if (other != connection) {
+                            decision = AIToolPolicy.limitByCompany(
+                                AIToolPolicy.getInstance().limitByOther(decision, other, tool), other, tool.getId(), access);
+                        }
                     }
                 }
                 if (decision.permission() == AIToolPermission.BLOCKED) {
@@ -720,7 +725,8 @@ public final class AIToolExecutor {
             List.copyOf(pending),
             typeName,
             transactionRisk,
-            rowChange
+            rowChange,
+            decision.other()
         );
         AIToolConfirmationAnswer answer = handler.confirm(monitor, request);
         if (pending.isEmpty()) {

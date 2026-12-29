@@ -168,6 +168,7 @@ public class AiMessages extends NLS {
     public static String ai_confirm_rule_failed;
     public static String ai_reason_connection_rule;
     public static String ai_reason_global_rule;
+    public static String ai_reason_other_connection;
     public static String ai_reason_default;
     public static String ai_reason_default_edit;
     public static String ai_reason_transaction;

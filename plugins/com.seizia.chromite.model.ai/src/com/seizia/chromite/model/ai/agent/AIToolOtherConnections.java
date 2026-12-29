@@ -27,12 +27,14 @@ import java.util.Map;
  * Optional interface of a tool implementation: the connections a call works on besides the one of its {@code connection}
  * argument.
  *
- * 설계: 실행기는 {@code connection} 인수의 연결로만 판정한다. 회사 정책이 한 연결의 도구를 막아도 그 연결을 다른 인수로 대면(복사의 원본,
- * 비교의 상대, 라이브러리 쿼리에 적힌 대상) 지나가므로, 도구가 그 연결을 알려 실행기가 정책의 상한을 함께 보게 한다. 사용자의 규칙은
- * {@code connection}의 연결에만 있는 그대로다.
+ * 설계: 실행기는 {@code connection} 인수의 연결로 판정한다. 한 연결의 도구를 막아도 그 연결을 다른 인수로 대면(복사의 원본, 비교의 상대,
+ * 라이브러리 쿼리에 적힌 대상) 지나가므로, 도구가 그 연결을 알려 실행기가 그 연결의 규칙과 회사 정책의 상한을 함께 보게 한다. 이 연결은 읽기만
+ * 하므로 규칙은 읽기로 본다({@link AIToolPolicy#limitByOther}).
  *
  * 변경 이력:
  * - 2026-12-26 최초 작성 (작업 739, docs/chromite/company-policy.md "도구 권한의 상한")
+ * - 2026-12-29 사용자의 규칙도 봄: 막거나 묻게 한 연결을 다른 인수로 대면 묻지 않고 읽었다 (작업 1231,
+ *   docs/chromite/ai-agent.md "둘째 연결의 규칙")
  */
 public interface AIToolOtherConnections {
 
