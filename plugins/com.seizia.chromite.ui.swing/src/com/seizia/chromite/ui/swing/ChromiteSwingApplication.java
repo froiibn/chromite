@@ -149,6 +149,7 @@ import java.util.function.Predicate;
  * - 2026-12-29 경로에 빈칸 같은 글자가 있는 작업 공간을 그 폴더에 엶({@link WorkspaceSwitch#lock}, 작업 1222,
  *   docs/chromite/workspace-switch.md "작업 영역의 경로")
  * - 2026-12-29 폴더를 만들거나 쓸 수 없어서 못 연 작업 공간을 다른 Chromite가 쓴다고 하지 않고 그 이유를 말함 (작업 1226)
+ * - 2026-12-29 {@code -data}로 준 네트워크 폴더에 닿지 않으면 창 없이 멈춰 있던 시작이 그 이유를 말함 (작업 1233)
  */
 public class ChromiteSwingApplication extends DesktopApplicationImpl {
 
@@ -412,6 +413,7 @@ public class ChromiteSwingApplication extends DesktopApplicationImpl {
                     }
                 } else {
                     workspacePath = RuntimeUtils.getLocalPathFromURL(instanceLoc.getURL());
+                    WorkspaceSwitch.createFolder(workspacePath);
                     if (!instanceLoc.isLocked() && instanceLoc.lock()) {
                         return true;
                     }
