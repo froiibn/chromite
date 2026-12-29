@@ -88,6 +88,8 @@ import java.util.function.Supplier;
  *   docs/chromite/swing-data-transfer.md "읽지 않은 값")
  * - 2026-12-29 파일에 쓸 바이트({@link #getBytesInMemory}), 표에서 넣은 바이트({@link #ofBytes}), 처리기가 없는 바이트의 글({@link #ofWholeText}), 읽지 않은 LOB가 든 배열과 구조체({@link #UNREAD}).
  *   {@code isUnread}는 지움: 내보내기가 쓰면서 셈 (작업 1209, 같은 문서 "잘린 글")
+ * - 2026-12-29 읽지 않고 얻을 수 있는 글 전체를 집계에 줌({@link #getTextInMemory})
+ *   (작업 1287, docs/chromite/swing-grid-navigation.md "집계 패널")
  */
 final class ResultSetCellContent {
 
@@ -335,6 +337,24 @@ final class ResultSetCellContent {
             return result.truncated() ? null : result.text();
         }
         return !partial && isText() ? shown : null;
+    }
+
+    /**
+     * The whole text of a text content whose cell shows only part of it, when it is in memory; else null. Unlike
+     * {@link #readFullText} it reads no file either.
+     */
+    @Nullable
+    String getTextInMemory() {
+        Loaded result = loaded;
+        if (result != null) {
+            return result.truncated() ? null : result.text();
+        }
+        DBDContent content;
+        synchronized (this) {
+            content = liveContent;
+        }
+        return content instanceof JDBCContentLOB lob && lob.getLoadedContents() instanceof DBDContentCached cached
+            && cached.getCachedValue() instanceof String text ? text : null;
     }
 
     @NotNull

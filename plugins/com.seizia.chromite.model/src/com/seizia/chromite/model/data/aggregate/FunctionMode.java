@@ -22,6 +22,10 @@ import java.util.List;
 
 /**
  * Mode
+ *
+ * 변경 이력:
+ * - 2026-12-29 Chromite: 글로 집계하면 글을 수로 읽지 않음({@link FunctionMin}과 같은 규칙). "001"이 "1"이 되고 "1e5"와 "100000"이 같은 값이었다
+ *   (작업 1287, docs/chromite/swing-grid-navigation.md "집계 패널")
  */
 public class FunctionMode implements IAggregateFunction {
 
@@ -29,9 +33,11 @@ public class FunctionMode implements IAggregateFunction {
 
     @Override
     public boolean accumulate(Object value, boolean aggregateAsStrings) {
-        Number num = FunctionNumeric.getNumeric(value);
-        if (num != null) {
-            value = num;
+        if (!aggregateAsStrings) {
+            Number num = FunctionNumeric.getNumeric(value);
+            if (num != null) {
+                value = num;
+            }
         }
         if (value != null) {
             cache.add(value);
