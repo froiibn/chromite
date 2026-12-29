@@ -64,6 +64,9 @@ import java.util.stream.Stream;
 
 /**
  * Responsible for semantics model preparation based on the parsing result
+ * <p>
+ * 변경 이력:
+ * - 2026-12-29 Chromite: 앞 문장이 선언한 테이블 변수를 받아 한 문장만 분석함 (작업 1239, docs/chromite/swing-sql-completion.md "본문 안의 문장")
  */
 public class SQLQueryModelRecognizer {
 
@@ -97,6 +100,7 @@ public class SQLQueryModelRecognizer {
     private SQLQueryModel recognizeQuery(
         @NotNull String text,
         @NotNull SQLQueryVariablesSubset variables,
+        @NotNull List<SQLQueryLocalVariableInfo> relations,
         boolean forVariablesTracking
     ) {
         STMSource querySource = STMSource.fromString(text);
@@ -122,6 +126,9 @@ public class SQLQueryModelRecognizer {
         }
         SQLQueryConnectionContext connectionContext = this.prepareConnectionContext(tree, variables);
         SQLQueryRowsSourceContext rootRowsContext = new SQLQueryRowsSourceContext(connectionContext);
+        for (SQLQueryLocalVariableInfo relation : relations) {
+            rootRowsContext = rootRowsContext.withLocalVariables(rootRowsContext.getLocalVariables().withLocalVariable(relation));
+        }
         STMTreeNode queryBodyNode = tree.findFirstChildOfName(STMKnownRuleNames.sqlQueryBody);
         if (queryBodyNode == null && !hasVariableStatements) {
             return new SQLQueryModel(tree, null, Collections.emptySet(), Collections.emptyList(), variables);
@@ -1291,8 +1298,21 @@ public class SQLQueryModelRecognizer {
         @NotNull String queryText,
         @NotNull SQLQueryVariablesSubset variables
     ) {
+        return recognizeQuery(recognitionContext, queryText, variables, List.of());
+    }
+
+    /**
+     * @param relations the table variables the statements before this one declare
+     */
+    @Nullable
+    public static SQLQueryModel recognizeQuery(
+        @NotNull SQLQueryRecognitionContext recognitionContext,
+        @NotNull String queryText,
+        @NotNull SQLQueryVariablesSubset variables,
+        @NotNull List<SQLQueryLocalVariableInfo> relations
+    ) {
         SQLQueryModelRecognizer recognizer = new SQLQueryModelRecognizer(recognitionContext);
-        return recognizer.recognizeQuery(queryText, variables, false);
+        return recognizer.recognizeQuery(queryText, variables, relations, false);
     }
 
     @Nullable
@@ -1302,6 +1322,6 @@ public class SQLQueryModelRecognizer {
         @NotNull SQLQueryVariablesSubset variables
     ) {
         SQLQueryModelRecognizer recognizer = new SQLQueryModelRecognizer(recognitionContext);
-        return recognizer.recognizeQuery(queryText, variables, true);
+        return recognizer.recognizeQuery(queryText, variables, List.of(), true);
     }
 }

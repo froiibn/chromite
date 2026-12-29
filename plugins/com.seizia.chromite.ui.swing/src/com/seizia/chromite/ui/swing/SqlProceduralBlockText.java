@@ -102,6 +102,8 @@ import java.util.Set;
  * - 2026-12-29 {@link #findInnerStatement}: {@code IF … THEN}, {@code CASE} 문의 {@code THEN}, {@code ELSE}, {@code WHILE … DO} 뒤도 문장의 시작이다.
  *   {@link #withoutRelations}, {@link #addPieces}: 한 {@code DECLARE}에 테이블 변수나 커서 변수가 섞이면 문법이 어느 이름도 읽지 못하므로 이름마다
  *   나눠 준다. 문법을 고치면 모든 문장의 분석이 달라져 글에서 나눈다 (작업 1170, docs/chromite/swing-sql-completion.md "본문 안의 문장")
+ * - 2026-12-29 형식 앞의 {@code AS}도 같은 까닭으로 글에서 지움. {@link #findTableVariables}: 테이블 변수의 선언을 하나씩 줌
+ *   (작업 1239, docs/chromite/swing-sql-completion.md "본문 안의 문장")
  */
 final class SqlProceduralBlockText {
 
@@ -169,6 +171,7 @@ final class SqlProceduralBlockText {
     // What a T-SQL DECLARE makes besides variables of a data type
     private static final String WORD_TABLE = "TABLE";
     private static final String WORD_CURSOR = "CURSOR";
+    private static final String WORD_RETURNS = "RETURNS";
     private static final Set<String> AFTER_DECLARED_NAME = Set.of(",", ";", SQLConstants.KEYWORD_DECLARE);
     // The heading of a T-SQL module: CREATE, ALTER or CREATE OR ALTER, and what is defined
     private static final Set<String> WORDS_DEFINE = Set.of(WORD_CREATE, "OR", "ALTER");
@@ -438,39 +441,63 @@ final class SqlProceduralBlockText {
     }
 
     /**
-     * A name of a T-SQL DECLARE with several.
+     * A name of a T-SQL DECLARE.
      *
-     * @param typeStart where the TABLE or CURSOR that declares it stands, or -1 for a variable of another type
+     * @param typeStart where its type stands
+     * @param as        whether an AS stands before the type
+     * @param relation  whether the type is TABLE or CURSOR
      */
-    private record DeclaredName(@NotNull String name, int start, int end, int typeStart, boolean table) {
+    private record DeclaredName(@NotNull String name, int start, int end, int typeStart, boolean as, boolean relation, boolean table) {
     }
 
     /**
-     * The names of a DECLARE that the grammar can't read as it is written: a table variable is one of several names, or a cursor
-     * variable is among them. The grammar knows a table variable only alone in its DECLARE, and otherwise reads none of the names.
+     * The names of a DECLARE.
      *
      * @param start where the DECLARE stands
      * @param end   where the last name's declaration ends
      */
     private record DeclaredNames(int start, int end, @NotNull List<DeclaredName> names) {
+        /**
+         * Whether the grammar reads it as it is written. It knows no AS before a type, no cursor variable, and a table variable
+         * only alone in its DECLARE; the names from there on are not read.
+         */
+        boolean isReadAsWritten() {
+            return names.stream().noneMatch(name -> name.as() || name.relation() && !(name.table() && names.size() == 1));
+        }
     }
 
     /**
-     * The first such DECLARE between the offsets, or null
+     * The first DECLARE between the offsets that the grammar can't read as it is written, or null
      */
     @Nullable
     private static DeclaredNames findDeclaredNames(@NotNull SQLParserContext context, int from, int to) throws BadLocationException {
+        DeclaredNames declared = findDeclaredNames(context, from, to, SQLConstants.KEYWORD_DECLARE);
+        while (declared != null && declared.isReadAsWritten()) {
+            declared = findDeclaredNames(context, declared.end(), to, SQLConstants.KEYWORD_DECLARE);
+        }
+        return declared;
+    }
+
+    /**
+     * The first names between the offsets that are declared as T-SQL variables after the keyword, or null
+     */
+    @Nullable
+    private static DeclaredNames findDeclaredNames(
+        @NotNull SQLParserContext context,
+        int from,
+        int to,
+        @NotNull String keyword
+    ) throws BadLocationException {
         String text = context.getDocument().get();
         Tokens tokens = new Tokens(context.getDocument(), from, to);
         boolean more = tokens.next();
         while (more) {
-            if (!tokens.word.equals(SQLConstants.KEYWORD_DECLARE)) {
+            if (!tokens.word.equals(keyword)) {
                 more = tokens.next();
                 continue;
             }
             int start = tokens.start;
             List<DeclaredName> names = new ArrayList<>();
-            boolean relation = false;
             do {
                 more = tokens.next();
                 if (!more || tokens.word.charAt(0) != '@') {
@@ -480,14 +507,19 @@ final class SqlProceduralBlockText {
                 int end = tokens.end;
                 String name = text.substring(nameStart, end);
                 more = tokens.next();
-                if (more && tokens.word.equals(SQLConstants.KEYWORD_AS)) {
+                boolean as = more && tokens.word.equals(SQLConstants.KEYWORD_AS);
+                if (as) {
+                    end = tokens.end;
                     more = tokens.next();
                 }
                 boolean table = more && tokens.word.equals(WORD_TABLE);
-                int typeStart = table || more && tokens.word.equals(WORD_CURSOR) ? tokens.start : -1;
-                relation |= typeStart >= 0;
+                boolean relation = table || more && tokens.word.equals(WORD_CURSOR);
+                int typeStart = more ? tokens.start : end;
                 int brackets = 0;
-                while (more && (brackets > 0 || !AFTER_DECLARED_NAME.contains(tokens.word))) {
+                while (more && (brackets > 0
+                    || !AFTER_DECLARED_NAME.contains(tokens.word)
+                    && !(tokens.start > typeStart && SQLScriptParser.isStatementStart(context, tokens.word)))
+                ) {
                     if (tokens.word.equals("(")) {
                         brackets++;
                     } else if (tokens.word.equals(")")) {
@@ -495,14 +527,18 @@ final class SqlProceduralBlockText {
                     }
                     end = tokens.end;
                     more = tokens.next();
-                    if (typeStart >= 0 && brackets == 0 && !tokens.word.equals("(")) {
+                    if (relation && brackets == 0 && !tokens.word.equals("(")) {
                         // The next statement may follow without a ";"
                         break;
                     }
                 }
-                names.add(new DeclaredName(name, nameStart, end, typeStart, table));
+                if (brackets > 0) {
+                    // Still being written
+                    end = to;
+                }
+                names.add(new DeclaredName(name, nameStart, end, Math.min(typeStart, end), as, relation, table));
             } while (more && tokens.word.equals(","));
-            if (relation && (names.size() > 1 || !names.getFirst().table())) {
+            if (!names.isEmpty()) {
                 return new DeclaredNames(start, names.getLast().end(), names);
             }
         }
@@ -510,22 +546,25 @@ final class SqlProceduralBlockText {
     }
 
     /**
-     * A T-SQL DECLARE as the script variables read it: without the table variables, which are none, and without the type of a
-     * cursor variable. Every other character stays where it is. The statement itself where the grammar reads it as written, or
-     * where the caret is still in the DECLARE.
+     * A T-SQL DECLARE as the script variables read it: without the table variables, which are none, without the type of a
+     * cursor variable and without the AS before a type. Every other character stays where it is. A DECLARE of nothing but table
+     * variables goes as a whole where a statement follows it: the grammar reads none behind it. The statement itself where the
+     * caret is still in the first DECLARE.
      */
     @NotNull
     static SQLQuery withoutRelations(@NotNull SQLParserContext context, @NotNull SQLQuery statement, int caret) {
         int start = statement.getOffset();
         String text = statement.getOriginalText();
         char[] chars = text.toCharArray();
+        // Where a statement follows a DECLARE that has nothing but table variables
+        int from = 0;
         try {
             int end = start + text.length();
-            DeclaredNames declared = findDeclaredNames(context, start, end);
+            DeclaredNames declared = findDeclaredNames(context, start, end, SQLConstants.KEYWORD_DECLARE);
             if (declared == null || declared.end() >= caret) {
                 return statement;
             }
-            for (; declared != null && declared.end() < caret; declared = findDeclaredNames(context, declared.end(), end)) {
+            while (declared != null && declared.end() < caret) {
                 boolean named = false;
                 int previousEnd = -1;
                 for (DeclaredName name : declared.names()) {
@@ -535,18 +574,44 @@ final class SqlProceduralBlockText {
                         comma.next();
                         Arrays.fill(chars, comma.start - start, comma.end - start, ' ');
                     }
-                    if (name.typeStart() >= 0) {
-                        Arrays.fill(chars, (name.table() ? name.start() : name.typeStart()) - start, name.end() - start, ' ');
+                    int nameEnd = name.start() + name.name().length();
+                    if (name.relation()) {
+                        Arrays.fill(chars, (name.table() ? name.start() : nameEnd) - start, name.end() - start, ' ');
+                    } else if (name.as()) {
+                        Arrays.fill(chars, nameEnd - start, name.typeStart() - start, ' ');
                     }
                     named |= !name.table();
                     previousEnd = name.end();
                 }
+                if (!named) {
+                    int behind = declared.end() - start;
+                    if (behind < text.length() && text.charAt(behind) == ';') {
+                        behind++;
+                    }
+                    if (!text.substring(behind).isBlank()) {
+                        Arrays.fill(chars, declared.start() - start, behind, ' ');
+                        if (new String(chars, from, behind - from).isBlank()) {
+                            from = behind;
+                        }
+                    }
+                }
+                declared = findDeclaredNames(context, declared.end(), end, SQLConstants.KEYWORD_DECLARE);
             }
         } catch (BadLocationException e) {
             log.debug(e);
             return statement;
         }
-        return new SQLQuery(context.getDataSource(), new String(chars), statement, false);
+        while (from > 0 && start + from < caret && Character.isWhitespace(chars[from])) {
+            // The grammar reads nothing where the statement starts with a blank
+            from++;
+        }
+        if (from == 0) {
+            return new SQLQuery(context.getDataSource(), new String(chars), statement, false);
+        }
+        SQLQuery behind = new SQLQuery(
+            context.getDataSource(), new String(chars, from, chars.length - from), start + from, statement.getLength() - from);
+        behind.setEndsWithDelimiter(statement.isEndsWithDelimiter());
+        return behind;
     }
 
     /**
@@ -572,13 +637,47 @@ final class SqlProceduralBlockText {
         while (from < end && (declared = findDeclaredNames(context, from, end)) != null && declared.end() < caret) {
             addPiece(from, text.substring(from - offset, declared.start() - offset), pieces);
             for (DeclaredName name : declared.names()) {
-                int typeStart = name.typeStart() < 0 ? name.start() + name.name().length() : name.typeStart();
-                addPiece(name.start(), SQLConstants.KEYWORD_DECLARE + ' ' + name.name() + ' '
-                    + text.substring(typeStart - offset, name.end() - offset), pieces);
+                addPiece(name.start(), getDeclaration(name, text, offset), pieces);
             }
             from = declared.end();
         }
         addPiece(from, text.substring(from - offset), pieces);
+    }
+
+    /**
+     * A name of a DECLARE with a DECLARE of its own, as the grammar reads it
+     *
+     * @param offset where the text starts
+     */
+    @NotNull
+    private static String getDeclaration(@NotNull DeclaredName name, @NotNull String text, int offset) {
+        return SQLConstants.KEYWORD_DECLARE + ' ' + name.name() + ' ' + text.substring(name.typeStart() - offset, name.end() - offset);
+    }
+
+    /**
+     * The table variables a part of a script declares before the caret, each as a DECLARE of its own. With the heading of a
+     * function also the table it returns.
+     */
+    @NotNull
+    static List<String> findTableVariables(@NotNull SQLParserContext context, int from, int to, int caret) {
+        List<String> tables = new ArrayList<>();
+        String text = context.getDocument().get();
+        try {
+            for (String keyword : List.of(WORD_RETURNS, SQLConstants.KEYWORD_DECLARE)) {
+                DeclaredNames declared = findDeclaredNames(context, from, to, keyword);
+                while (declared != null && declared.end() < caret) {
+                    for (DeclaredName name : declared.names()) {
+                        if (name.table()) {
+                            tables.add(getDeclaration(name, text, 0));
+                        }
+                    }
+                    declared = findDeclaredNames(context, declared.end(), to, keyword);
+                }
+            }
+        } catch (BadLocationException e) {
+            log.debug(e);
+        }
+        return tables;
     }
 
     private static void addPiece(int offset, @NotNull String text, @NotNull List<Piece> pieces) {
