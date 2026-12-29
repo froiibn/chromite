@@ -27,6 +27,7 @@ import com.seizia.chromite.runtime.DBWorkbench;
 import com.seizia.chromite.ui.swing.internal.CoreMessages;
 import com.seizia.chromite.ui.swing.internal.PlanMessages;
 import com.seizia.chromite.utils.GeneralUtils;
+import com.seizia.chromite.utils.WholeFileWriter;
 import org.eclipse.osgi.util.NLS;
 import org.fife.ui.rsyntaxtextarea.RSyntaxTextArea;
 import org.fife.ui.rsyntaxtextarea.Style;
@@ -47,7 +48,6 @@ import java.io.File;
 import java.io.IOException;
 import java.io.InputStream;
 import java.io.StringWriter;
-import java.nio.charset.StandardCharsets;
 import java.nio.file.Files;
 import java.nio.file.Path;
 import java.util.ArrayList;
@@ -92,6 +92,7 @@ import java.util.Locale;
  * - 2026-12-21 결과 집합 글의 칸(열 너비)을 두 반쪽 문자(UTF-16 서로게이트 쌍) 사이에서 자르지 않음(결함 656, docs/chromite/swing-frontend.md "화면 글을 자르는 곳의 두 반쪽 문자")
  * - 2026-12-27 원문 보기는 초점을 받기 전에는 캐럿을 보이지 않음(작업 791, docs/chromite/ai-agent.md "초점 없는 편집 영역의 캐럿")
  * - 2026-12-29 한 줄로 온 긴 계획을 조각으로 보임 ({@link LongLineTokenMaker}, 작업 1232, docs/chromite/swing-sql-editor-ergonomics.md "아주 긴 줄")
+ * - 2026-12-29 저장이 실패해도 있던 파일이 남음({@link WholeFileWriter}) (작업 1267, docs/chromite/settings-files.md "내보낸 파일")
  */
 final class PlanRawView {
 
@@ -354,9 +355,9 @@ final class PlanRawView {
                 // In memory first: a plan the serializer can't write (a node it can't read) must not leave an empty or cut file
                 StringWriter writer = new StringWriter();
                 planSerializer.serialize(writer, source.plan());
-                Files.writeString(file, writer.toString(), StandardCharsets.UTF_8);
+                WholeFileWriter.writeText(file, writer.toString());
             } else {
-                Files.writeString(file, source.text(), StandardCharsets.UTF_8);
+                WholeFileWriter.writeText(file, source.text());
             }
         } catch (Throwable e) {
             // A planner's serializer may fail with a runtime error on a plan it did not make

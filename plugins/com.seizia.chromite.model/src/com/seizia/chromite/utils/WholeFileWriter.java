@@ -25,6 +25,8 @@ import java.io.FileNotFoundException;
 import java.io.FileOutputStream;
 import java.io.IOException;
 import java.io.RandomAccessFile;
+import java.nio.ByteBuffer;
+import java.nio.CharBuffer;
 import java.nio.charset.StandardCharsets;
 import java.nio.file.AccessDeniedException;
 import java.nio.file.AtomicMoveNotSupportedException;
@@ -47,7 +49,7 @@ import java.util.concurrent.ConcurrentHashMap;
 import java.util.concurrent.TimeUnit;
 
 /**
- * Writes a settings file so that an interrupted write leaves the old or the new file whole.
+ * Writes a settings file or an exported file so that an interrupted write leaves the old or the new file whole.
  *
  * 설계:
  * <ul>
@@ -61,7 +63,7 @@ import java.util.concurrent.TimeUnit;
  *     못한다. 그 밖의 오류로는 바로 쓰지 않는다.</li>
  *     <li>Windows에서는 다른 프로그램(백신, 백업)이 파일을 열고 있는 동안 바꿔 넣을 수 없어 잠깐 기다렸다가 다시 한다. 화면을 다루는
  *     스레드에서도 저장하므로 기다리는 시간은 파일마다가 아니라 모든 파일을 합해 {@link #MAX_WAIT}를 넘지 않는다.</li>
- *     <li>사용자의 파일은 늘 그 자리에 쓴다({@link #writeInPlace}). 새 파일로 바꾸면 하드 링크와 소유자가 달라지고, 다른 프로그램이 열고 있을 때
+ *     <li>사용자가 고치는 파일(쿼리)은 늘 그 자리에 쓴다({@link #writeInPlace}). 새 파일로 바꾸면 하드 링크와 소유자가 달라지고, 다른 프로그램이 열고 있을 때
  *     저장하지 못한다.</li>
  * </ul>
  * 자세한 내용은 docs/chromite/settings-files.md에 있다.
@@ -70,6 +72,7 @@ import java.util.concurrent.TimeUnit;
  * - 2026-12-29 최초 작성 (작업 1207)
  * - 2026-12-29 {@link #replace}: Equinox처럼 파일에 직접 쓰는 코드도 임시 파일에 쓰게 함 (작업 1207)
  * - 2026-12-29 {@link #writeInPlace}: 사용자의 파일도 디스크가 가득 찼을 때 옛 내용이 남게 씀 (작업 1213)
+ * - 2026-12-29 {@link #writeText}: 내보낸 파일도 이렇게 씀 (작업 1267)
  */
 public final class WholeFileWriter {
 
@@ -106,6 +109,17 @@ public final class WholeFileWriter {
 
     public static void writeString(@NotNull Path file, @NotNull String content) throws IOException {
         write(file, content.getBytes(StandardCharsets.UTF_8));
+    }
+
+    /**
+     * {@link #writeString} for a text of the user's. A text that UTF-8 can't hold (half of a surrogate pair) is an error as in
+     * {@link Files#writeString}, and does not get a question mark in its place.
+     */
+    public static void writeText(@NotNull Path file, @NotNull String text) throws IOException {
+        ByteBuffer encoded = StandardCharsets.UTF_8.newEncoder().encode(CharBuffer.wrap(text));
+        byte[] content = new byte[encoded.remaining()];
+        encoded.get(content);
+        write(file, content);
     }
 
     /**

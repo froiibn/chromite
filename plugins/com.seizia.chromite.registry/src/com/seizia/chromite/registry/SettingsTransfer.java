@@ -21,7 +21,6 @@ import com.google.gson.JsonElement;
 import com.google.gson.JsonObject;
 import com.google.gson.JsonParseException;
 import com.google.gson.JsonParser;
-import com.seizia.chromite.Log;
 import com.seizia.chromite.model.DBConfigurationController;
 import com.seizia.chromite.model.connection.DBPCompanyPolicy;
 import com.seizia.chromite.model.connection.DBPConnectionType;
@@ -31,6 +30,7 @@ import com.seizia.chromite.registry.driver.DriverDescriptorSerializerLegacy;
 import com.seizia.chromite.registry.driver.DriverLibraryBundle;
 import com.seizia.chromite.registry.driver.DriverLibraryMavenArtifact;
 import com.seizia.chromite.runtime.DBWorkbench;
+import com.seizia.chromite.utils.WholeFileWriter;
 import org.eclipse.core.runtime.Platform;
 import org.eclipse.core.runtime.preferences.DefaultScope;
 import org.eclipse.core.runtime.preferences.InstanceScope;
@@ -56,13 +56,11 @@ import java.io.ByteArrayInputStream;
 import java.io.ByteArrayOutputStream;
 import java.io.IOException;
 import java.io.InputStream;
-import java.io.OutputStream;
 import java.io.StringReader;
 import java.io.StringWriter;
 import java.nio.charset.StandardCharsets;
 import java.nio.file.Files;
 import java.nio.file.Path;
-import java.nio.file.StandardCopyOption;
 import java.time.Instant;
 import java.util.*;
 import java.util.function.BooleanSupplier;
@@ -103,10 +101,10 @@ import java.util.zip.ZipOutputStream;
  *   (작업 1177, docs/chromite/settings-transfer.md "직접 골라야 하는 항목")
  * - 2026-12-29 {@link ConfigFile#replace}: 읽지 못한 파일을 바꿀 때 그 파일을 하루 한 번의 백업으로 두지 않음
  *   (작업 1292, docs/chromite/settings-files.md "하루 한 번의 백업")
+ * - 2026-12-29 {@link Archive#write}: 있던 파일을 지운 뒤 이름을 바꾸던 것을 {@link WholeFileWriter}로 한 번에 바꿈
+ *   (작업 1267, docs/chromite/settings-files.md "내보낸 파일")
  */
 public final class SettingsTransfer {
-
-    private static final Log log = Log.getLog(SettingsTransfer.class);
 
     public static final String FILE_EXTENSION = "chromite-settings"; //$NON-NLS-1$
     private static final String FORMAT = "chromite-settings"; //$NON-NLS-1$
@@ -450,7 +448,7 @@ public final class SettingsTransfer {
         }
 
         /**
-         * Writes the file (a temporary file first, so a failed export leaves an older file as it was).
+         * Writes the file. A failed export leaves an older file as it was.
          */
         public void write(@NotNull Path file) throws DBException {
             JsonObject manifest = new JsonObject();
@@ -462,21 +460,16 @@ public final class SettingsTransfer {
                 sectionsJson.add(section.name());
             }
             manifest.add(MANIFEST_SECTIONS, sectionsJson);
-            Path temporary = file.resolveSibling(file.getFileName() + ".tmp"); //$NON-NLS-1$
+            ByteArrayOutputStream content = new ByteArrayOutputStream();
             try {
-                try (OutputStream out = Files.newOutputStream(temporary); ZipOutputStream zip = new ZipOutputStream(out, StandardCharsets.UTF_8)) {
+                try (ZipOutputStream zip = new ZipOutputStream(content, StandardCharsets.UTF_8)) {
                     putEntry(zip, ENTRY_MANIFEST, manifest.toString().getBytes(StandardCharsets.UTF_8));
                     for (Map.Entry<String, byte[]> entry : entries.entrySet()) {
                         putEntry(zip, entry.getKey(), entry.getValue());
                     }
                 }
-                Files.move(temporary, file, StandardCopyOption.REPLACE_EXISTING);
+                WholeFileWriter.write(file, content.toByteArray());
             } catch (IOException e) {
-                try {
-                    Files.deleteIfExists(temporary);
-                } catch (IOException ex) {
-                    log.debug("Can't delete " + temporary, ex);
-                }
                 throw new DBException("Cannot write " + file, e);
             }
         }

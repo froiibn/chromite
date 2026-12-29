@@ -49,9 +49,9 @@ import com.seizia.chromite.model.struct.DBSObjectContainer;
 import com.seizia.chromite.runtime.DBInterruptedException;
 import com.seizia.chromite.runtime.DBWorkbench;
 import com.seizia.chromite.utils.PrefUtils;
+import com.seizia.chromite.utils.WholeFileWriter;
 import org.jkiss.utils.CommonUtils;
 
-import javax.imageio.ImageIO;
 import javax.swing.*;
 import javax.swing.filechooser.FileNameExtensionFilter;
 import java.awt.*;
@@ -63,7 +63,6 @@ import java.awt.geom.Rectangle2D;
 import java.awt.image.BufferedImage;
 import java.io.File;
 import java.io.IOException;
-import java.nio.charset.StandardCharsets;
 import java.nio.file.Files;
 import java.nio.file.Path;
 import java.util.Collection;
@@ -120,6 +119,7 @@ import java.util.function.Consumer;
  *   전에는 이름을 바꿔도 상자와 탭이 새로 고침 전까지 옛 이름이었고, 새로 고침은 이름을 바꾼 상자를 새 테이블처럼 오른쪽에 놓았다
  *   (결함 595, docs/chromite/swing-erd.md "이름을 바꾸면")
  * - 2026-12-29 메뉴에 쿼리 디자이너: 고른 테이블로, 고른 것이 없으면 모든 테이블로 엶 (docs/chromite/query-designer.md)
+ * - 2026-12-29 내보내기가 실패해도 있던 파일이 남음({@link WholeFileWriter}) (작업 1267, docs/chromite/settings-files.md "내보낸 파일")
  */
 final class ErdDiagramPanel extends JPanel implements ToolDocument {
 
@@ -827,9 +827,7 @@ final class ErdDiagramPanel extends JPanel implements ToolDocument {
             } finally {
                 g.dispose();
             }
-            if (!ImageIO.write(image, "png", file.toFile())) { //$NON-NLS-1$
-                throw new IOException("No PNG writer");
-            }
+            ChartImages.writePng(image, file);
         } catch (IOException | RuntimeException e) {
             DBWorkbench.getPlatformUI().showError(ErdMessages.erd_title, ErdMessages.erd_export_failed, e);
         }
@@ -845,8 +843,8 @@ final class ErdDiagramPanel extends JPanel implements ToolDocument {
         ErdPainter.Svg svg = new ErdPainter.Svg();
         canvas.paintDiagram(svg, palette);
         try {
-            Files.writeString(file, svg.toDocument((int) Math.ceil(bounds.getWidth()), (int) Math.ceil(bounds.getHeight()), palette.canvas()),
-                StandardCharsets.UTF_8);
+            WholeFileWriter.writeText(file,
+                svg.toDocument((int) Math.ceil(bounds.getWidth()), (int) Math.ceil(bounds.getHeight()), palette.canvas()));
         } catch (IOException e) {
             DBWorkbench.getPlatformUI().showError(ErdMessages.erd_title, ErdMessages.erd_export_failed, e);
         }
@@ -872,7 +870,7 @@ final class ErdDiagramPanel extends JPanel implements ToolDocument {
             return;
         }
         try {
-            Files.writeString(file, ErdDiagramState.serialize(model, title, false), StandardCharsets.UTF_8);
+            WholeFileWriter.writeText(file, ErdDiagramState.serialize(model, title, false));
         } catch (IOException e) {
             DBWorkbench.getPlatformUI().showError(ErdMessages.erd_title, ErdMessages.erd_export_failed, e);
         }

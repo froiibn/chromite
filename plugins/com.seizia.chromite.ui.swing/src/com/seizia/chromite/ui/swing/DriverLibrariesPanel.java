@@ -37,6 +37,7 @@ import com.seizia.chromite.registry.driver.DriverUtils;
 import com.seizia.chromite.runtime.DBInterruptedException;
 import com.seizia.chromite.runtime.DBWorkbench;
 import com.seizia.chromite.utils.RuntimeUtils;
+import com.seizia.chromite.utils.WholeFileWriter;
 import org.jkiss.utils.CommonUtils;
 
 import javax.swing.*;
@@ -50,6 +51,7 @@ import java.awt.event.MouseAdapter;
 import java.awt.event.MouseEvent;
 import java.io.File;
 import java.io.IOException;
+import java.io.OutputStream;
 import java.nio.file.Files;
 import java.nio.file.Path;
 import java.nio.file.StandardCopyOption;
@@ -98,6 +100,7 @@ import java.util.stream.Stream;
  * - 2026-12-29 앱의 HTML 글을 {@link UiHtml#own}으로 표시: 표시하지 않은 글은 {@code <html>}로 시작해도 글자 그대로 보임 (작업 1157, docs/chromite/outside-text.md)
  * - 2026-12-29 네트워크 경로의 라이브러리는 화면을 그리려고 열어 보지 않고 "확인하지 않음"으로 보임
  *   (작업 1177, docs/chromite/settings-transfer.md "네트워크 경로")
+ * - 2026-12-29 라이브러리 파일을 내보내다가 실패해도 대상에 있던 파일이 남음 (작업 1267, docs/chromite/settings-files.md "내보낸 파일")
  */
 final class DriverLibrariesPanel extends JPanel {
 
@@ -497,7 +500,7 @@ final class DriverLibrariesPanel extends JPanel {
                     try {
                         // A file already in the target folder (a local library kept there) is left as it is
                         if (!destination.equals(file)) {
-                            Files.copy(file, destination, StandardCopyOption.REPLACE_EXISTING);
+                            copyFile(file, destination);
                         }
                         count++;
                     } catch (IOException e) {
@@ -514,6 +517,22 @@ final class DriverLibrariesPanel extends JPanel {
             // Canceled
         } catch (DBException e) {
             DBWorkbench.getPlatformUI().showError(DriverManagerMessages.driverlib_export_title, null, e);
+        }
+    }
+
+    /**
+     * Copies a file. A copy that fails leaves an existing file of that name as it was.
+     */
+    private static void copyFile(@NotNull Path file, @NotNull Path destination) throws IOException {
+        boolean replaced = WholeFileWriter.replace(destination, temporary -> {
+            // Not Files.copy between the two paths: it would make the temporary file anew, without the rights it has
+            try (OutputStream out = Files.newOutputStream(temporary)) {
+                Files.copy(file, out);
+            }
+            Files.setLastModifiedTime(temporary, Files.getLastModifiedTime(file));
+        });
+        if (!replaced) {
+            Files.copy(file, destination, StandardCopyOption.REPLACE_EXISTING);
         }
     }
 

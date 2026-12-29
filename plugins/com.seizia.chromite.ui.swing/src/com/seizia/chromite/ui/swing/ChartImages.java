@@ -18,6 +18,7 @@ package com.seizia.chromite.ui.swing;
 
 import com.seizia.chromite.ui.swing.internal.CoreMessages;
 import com.seizia.chromite.ui.swing.internal.EditorMessages;
+import com.seizia.chromite.utils.WholeFileWriter;
 import org.eclipse.osgi.util.NLS;
 import org.jkiss.code.NotNull;
 
@@ -30,6 +31,7 @@ import java.awt.datatransfer.DataFlavor;
 import java.awt.datatransfer.Transferable;
 import java.awt.datatransfer.UnsupportedFlavorException;
 import java.awt.image.BufferedImage;
+import java.io.ByteArrayOutputStream;
 import java.io.File;
 import java.io.IOException;
 import java.nio.file.Files;
@@ -47,6 +49,7 @@ import java.nio.file.Path;
  *
  * 변경 이력:
  * - 2026-12-15 최초 작성: 결과 차트의 PNG 저장을 옮겨 대시보드 차트와 같이 쓰고, 그림 복사를 더함 (앱 변경 364, docs/chromite/swing-dashboard.md)
+ * - 2026-12-29 저장이 실패해도 있던 그림이 남음, 다이어그램도 {@link #writePng}를 씀 (작업 1267, docs/chromite/settings-files.md "내보낸 파일")
  */
 final class ChartImages {
 
@@ -61,6 +64,17 @@ final class ChartImages {
     static double getScreenScale(@NotNull Component component) {
         GraphicsConfiguration configuration = component.getGraphicsConfiguration();
         return configuration != null ? Math.max(1, configuration.getDefaultTransform().getScaleX()) : 1;
+    }
+
+    /**
+     * Writes the image. A write that fails leaves an existing file as it was.
+     */
+    static void writePng(@NotNull BufferedImage image, @NotNull Path file) throws IOException {
+        ByteArrayOutputStream content = new ByteArrayOutputStream();
+        if (!ImageIO.write(image, "png", content)) { //$NON-NLS-1$
+            throw new IOException("No PNG writer");
+        }
+        WholeFileWriter.write(file, content.toByteArray());
     }
 
     /**
@@ -86,7 +100,7 @@ final class ChartImages {
         }
         lastDirectory = file.toAbsolutePath().getParent();
         try {
-            ImageIO.write(image, "png", file.toFile()); //$NON-NLS-1$
+            writePng(image, file);
         } catch (IOException e) {
             JOptionPane.showMessageDialog(parent, NLS.bind(EditorMessages.editor_export_error_writing, file.getFileName()) + "\n" + ErrorText.describe(e), //$NON-NLS-1$
                 title, JOptionPane.ERROR_MESSAGE);
