@@ -1929,6 +1929,22 @@ NULL 300행, 열 200개 300행, 열 1,020개 70행, 자동 생성 열 옮기기(
 - 남은 것
   - 확장이 있는 `hstore`, `geometry`, `geography`는 확인하지 못했다.
 
+### 글자 열에 넣는 배열과 복합 값
+
+- 증상: PostgreSQL의 배열과 복합 값을 `varchar`, `text`, `CLOB` 같은 글자 열로 옮기면 26.5.0까지는 앱이 만든 글이 저장되었다. `text[]`는 `{'007','a,b'}`, 복합 값은 `[5, b c, null]`이었다. 서버의 글이
+  아니어서 다시 배열로 읽으면 다른 값이 된다. SQLite에는 격자에 보이는 글이 저장되었다.
+- 원인: 글자 열의 값 처리기는 배열이나 복합 값의 형식을 모르고 `toString`의 글을 썼다.
+- 고침: 값이 나온 데이터 원본에 글을 묻는다(`JDBCDataSource.getServerText`, 부르는 곳은 `JDBCAbstractValueHandler.getTextForm`). 대상 열은 다른 DB의 것일 수 있으므로 대상이 아니라 원본이 답한다. PostgreSQL은
+  배열의 바인딩과 `COPY`가 쓰는 글(`PostgreArrayValueHandler.getServerText`)로 답한다.
+- 서버의 글과 맞추려고 두 가지를 바꿨다. 서버는 둘 다 전의 글도 읽는다.
+  - 복합 값의 필드에 빈칸이 있으면 묶는다: `(5,"b c",)`. 격자의 글도 이렇게 보인다.
+  - 배열과 복합 값 안의 참과 거짓을 `t`, `f`로 쓴다. SQL 생성과 내보내기의 글도 같다. 격자는 전과 같다.
+- 답하지 않는 데이터 원본(ClickHouse, H2, generic)의 배열은 전과 같은 글이다.
+- 확인: 배열과 복합 형식의 열 27개를 PostgreSQL, SQL Server, MySQL, MariaDB, Oracle, SQLite의 글자 열로 옮겨 서버의 `::text`와 맞췄다. 24개가 같고, 같지 않은 셋은 아래에 적었다. 긴 글자 열과 대량 로드도 같다. 같은 형식의 PostgreSQL 열로 한 행씩과 대량 로드로 복사한 값, SQL 생성의 글을 서버가 읽은 값은 27개 모두 원본과 같다.
+- 서버와 다른 채로 두는 글: 값은 같고 PostgreSQL이 다시 읽으면 같은 값이다.
+  - 실수의 글: `100000.0`과 `1.0E300`(서버는 `100000`, `1e+300`). 배열이 아닌 실수 열을 옮길 때의 글과 같다.
+  - `box[]`의 요소에 따옴표가 있다. 구분자가 `;`여서 서버는 쉼표를 묶지 않는다.
+
 ### varbit의 빈 비트열
 
 - 증상: `varbit`의 빈 비트열(`B''`)을 다른 테이블로 복사하면 알림 없이 NULL이 되었다. 대량 로드와 값을 글자로 쓰는 INSERT는 그대로 저장했다.
@@ -3140,3 +3156,5 @@ MariaDB `items`·`tags`, SQL Server `dbo.customers`에 지울 행 2개). 한국�
   회귀 테스트는 실행하지 않았다. 영향받을 수 있는 기능: 표 메뉴의 CSV·Excel 내보내기, Excel에서 열기, 쿼리 기록 내보내기, 데이터 내보내기 마법사의 결과 알림
 - 2026-12-29 Oracle `INTEGER`와 `NUMBER(*,s)` 열을 MySQL, MariaDB, SQL Server에서 `DOUBLE` 대신 38자리 소수 형식으로 만듦(작업 1206, `chromite/task-1206-oracle-integer`, 위 "Oracle의 INTEGER").
   회귀 테스트는 실행하지 않았다. 영향받을 수 있는 기능: Oracle에서 다른 DB로 가는 테이블 복사와 스키마 비교
+- 2026-12-29 PostgreSQL의 배열과 복합 값이 글자 열에 서버의 글로 저장됨. 앱이 만든 글이 저장되었다(작업 1199, `chromite/task-1199-array-text`), 위 "글자 열에 넣는 배열과 복합 값". 회귀 테스트는 실행하지 않았다.
+  영향받을 수 있는 기능: 데이터 옮기기와 붙여넣기의 글자 열, PostgreSQL 복합 값의 격자 글, 배열과 복합 값의 SQL 생성과 내보내기.

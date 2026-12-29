@@ -29,6 +29,7 @@ import com.seizia.chromite.model.DBPEvaluationContext;
 import com.seizia.chromite.model.DBUtils;
 import com.seizia.chromite.model.DBValueFormatting;
 import com.seizia.chromite.model.data.DBDAttributeBinding;
+import com.seizia.chromite.model.data.DBDComplexValue;
 import com.seizia.chromite.model.data.DBDContent;
 import com.seizia.chromite.model.data.DBDDataFormatter;
 import com.seizia.chromite.model.data.DBDDisplayFormat;
@@ -68,6 +69,8 @@ import java.util.regex.Pattern;
  * - 2026-12-28 Chromite: 형식 없는 열의 값을 저장된 종류의 리터럴로 씀({@link #getValueLiteral}). 열의 종류로 써서 숫자 7이 글자 {@code '7'}이,
  *   이진 값이 그 리터럴의 글자가 되었다 (작업 992, docs/chromite/sqlite-untyped-columns.md "값의 저장 종류")
  * - 2026-12-28 Chromite: 이진 값을 어느 열에나 이진 값으로 저장함. 글자 열에는 그리드에 보이는 글자가, 긴 값은 앞부분만 저장되었다 (작업 992, 같은 문서)
+ * - 2026-12-29 Chromite: 다른 DB의 배열과 복합 값을 그 DB의 글로 저장함 (작업 1199, docs/chromite/swing-data-transfer.md
+ *   "글자 열에 넣는 배열과 복합 값")
  */
 public class SQLiteValueHandler extends JDBCAbstractValueHandler implements DBDValueHandlerConfigurable {
 
@@ -145,6 +148,9 @@ public class SQLiteValueHandler extends JDBCAbstractValueHandler implements DBDV
             }
             // Any column takes a blob as it is. The driver would write the text the grid shows for it, cut after some bytes
             return content.isNull() ? null : ContentUtils.getContentBinaryValue(session.getProgressMonitor(), content);
+        }
+        if (object instanceof DBDComplexValue complex) {
+            return complex.isNull() ? null : getTextForm(complex, type);
         }
 
         return toStoredValue(session, type, object);

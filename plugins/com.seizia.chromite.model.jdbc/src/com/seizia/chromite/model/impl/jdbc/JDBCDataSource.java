@@ -31,6 +31,7 @@ import com.seizia.chromite.model.access.DBAAuthCredentials;
 import com.seizia.chromite.model.access.DBAAuthModel;
 import com.seizia.chromite.model.app.DBPProject;
 import com.seizia.chromite.model.connection.*;
+import com.seizia.chromite.model.data.DBDComplexValue;
 import com.seizia.chromite.model.exec.*;
 import com.seizia.chromite.model.exec.jdbc.JDBCDatabaseMetaData;
 import com.seizia.chromite.model.exec.jdbc.JDBCFactory;
@@ -96,6 +97,8 @@ import java.util.concurrent.atomic.AtomicBoolean;
  *   "앱의 읽기를 기다리는 문장")
  * - 2026-12-28 {@link #isMetadataReadWhole}: 앱의 목록을 조금씩 받지 않는 DB (작업 1089, docs/chromite/transactions.md)
  * - 2026-12-29 연결 오류와 디버그 로그에서 URL의 비밀번호를 가림 (작업 1200, docs/chromite/connection-lifecycle.md "URL의 비밀번호 가리기")
+ * - 2026-12-29 {@link #getServerText}: 배열과 복합 값의 글을 데이터 원본이 답함 (작업 1199, docs/chromite/swing-data-transfer.md
+ *   "글자 열에 넣는 배열과 복합 값")
  */
 public abstract class JDBCDataSource extends AbstractDataSource
     implements
@@ -633,6 +636,18 @@ public abstract class JDBCDataSource extends AbstractDataSource
     @NotNull
     public JDBCFactory getJdbcFactory() {
         return jdbcFactory;
+    }
+
+    /**
+     * The text this database itself gives an array or a composite of its own, as a cast to text does. It is what a text column
+     * gets, also one of another database.
+     *
+     * @return null if the driver doesn't know it
+     * @throws DBCException the value can't be read
+     */
+    @Nullable
+    public String getServerText(@NotNull DBDComplexValue value) throws DBCException {
+        return null;
     }
 
     @NotNull
