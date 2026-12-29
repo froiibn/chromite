@@ -82,6 +82,8 @@ import java.util.Map;
  *   docs/chromite/mssql-schema-ddl.md "시스템 버전 관리 테이블")
  * - 2026-12-29 Chromite: 이름을 바꿀 때 옛 이름을 서버의 이름으로 쌈. 따옴표로 싸인 것처럼 보이는 이름은 다른 객체를 가리켰다 (작업 869 PR 2,
  *   docs/chromite/model-fixes.md "따옴표로 싸인 것처럼 보이는 이름")
+ * - 2026-12-29 저장하지 않는 계산 열에 NOT NULL을 쓰지 않고(8183), 있는 계산 열을 바꾸는 문장은 서버가 거절하므로(4928) 만들지 않음 (작업 853,
+ *   docs/chromite/schema-compare.md "같은 제품의 생성 열")
  */
 public class SQLServerTableColumnManager extends SQLTableColumnManager<SQLServerTableColumn, SQLServerTableBase> implements DBEStructEditor<SQLServerTableColumn>, DBEObjectRenamer<SQLServerTableColumn> {
 
@@ -280,7 +282,8 @@ public class SQLServerTableColumnManager extends SQLTableColumnManager<SQLServer
     protected ColumnModifier[] getSupportedModifiers(SQLServerTableColumn column, Map<String, Object> options)
     {
         if (CommonUtils.isNotEmpty(column.getComputedDefinition())) {
-            return new ColumnModifier[]{ComputedModifier, NotNullModifier};
+            // The server takes NOT NULL only with PERSISTED, else the expression alone decides (8183)
+            return column.isComputedPersisted() ? new ColumnModifier[]{ComputedModifier, NotNullModifier} : new ColumnModifier[]{ComputedModifier};
         }
         return new ColumnModifier[] {DataTypeModifier, XmlSchemaModifier, CollateModifier, AttributesModifier, IdentityModifier,
             RowGuidColModifier, PeriodModifier, SQLServerDefaultModifier, NullNotNullModifier};
@@ -421,6 +424,10 @@ public class SQLServerTableColumnManager extends SQLTableColumnManager<SQLServer
         // is dropped before the column changes and created again after it, with the new or the kept default
         boolean recreateDefault = defaultChanged
             || totalProps > 0 && column.isPersisted() && column.getDefaultConstraintName() != null;
+        if ((totalProps > 0 || defaultChanged) && column.isPersisted() && CommonUtils.isNotEmpty(column.getComputedDefinition())) {
+            throw new DBException("SQL Server can't change the computed column " + column.getName()
+                + ". Drop it and add it again with the new definition.");
+        }
         if (recreateDefault) {
             // [Re]create default constraint. Classic MS-style pain in the ass
             addDropConstraintAction(actionList, column);

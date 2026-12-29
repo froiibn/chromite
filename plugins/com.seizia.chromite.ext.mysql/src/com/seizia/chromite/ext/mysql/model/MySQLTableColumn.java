@@ -96,12 +96,17 @@ import java.util.regex.Pattern;
  *   CREATE TABLE이 거절되었다 (작업 1179, docs/chromite/model-fixes.md "MySQL 8의 GEOMETRYCOLLECTION")
  * - 2026-12-29 INVISIBLE 열과 MySQL이 스스로 만든 키를 가려냄({@link #isInvisible}, {@link #isGeneratedInvisibleKey}) (작업 1246,
  *   docs/chromite/swing-data-transfer.md "INVISIBLE 열")
+ * - 2026-12-29 Chromite: 스키마 비교가 생성 열의 식과 종류를 {@link DBSAttributeGenerated}로 읽고 정함 (작업 853,
+ *   docs/chromite/schema-compare.md "같은 제품의 생성 열")
  */
 public class MySQLTableColumn
     extends JDBCTableColumn<MySQLTableBase>
     implements DBSTableColumn, DBPScriptObject, DBSTypedObjectExt3, DBPNamedObject2, DBPOrderedObject, GisAttribute, DBSDescriptionEditable,
     DBSAttributeGenerated, DBSAttributeCollation, DBSAttributeValueGuard
 {
+
+    // The kind of a generated column in EXTRA. Another one is STORED, PERSISTENT in old MariaDB
+    private static final String VIRTUAL = "VIRTUAL";
     private static final Log log = Log.getLog(MySQLTableColumn.class);
 
     // Two names of one character set: servers before MySQL 8.0.29 and MariaDB 10.6 give their collations with the old one
@@ -553,6 +558,26 @@ public class MySQLTableColumn
     public boolean isGeneratedAlways() {
         return extraInfo != null
             && extraInfo.toUpperCase(Locale.ENGLISH).replace(MySQLConstants.EXTRA_INFO_DEFAULT_GENERATED, "").contains("GENERATED");
+    }
+
+    /**
+     * Empty for a generated column whose expression is not known (old MariaDB, a text that can't be restored).
+     */
+    @Nullable
+    @Override
+    public String getGenerationExpression(@NotNull DBRProgressMonitor monitor) {
+        return isGeneratedAlways() ? CommonUtils.notEmpty(genExpression) : null;
+    }
+
+    @Override
+    public boolean isGenerationStored(@NotNull DBRProgressMonitor monitor) {
+        return isGeneratedAlways() && !extraInfo.toUpperCase(Locale.ENGLISH).contains(VIRTUAL);
+    }
+
+    @Override
+    public void setGeneration(@NotNull String expression, boolean stored) {
+        this.extraInfo = (stored ? "STORED" : VIRTUAL) + " GENERATED";
+        this.genExpression = expression;
     }
 
     @Property(viewable = true, editable = true, updatable = true, order = 72)

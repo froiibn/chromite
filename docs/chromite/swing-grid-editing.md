@@ -43,7 +43,7 @@ SWT 대조 4순위 B3 작업이고 대상 항목은 다음과 같다([swt-parity
 | `DBDResultSetDataUpdater`, `DBDDataStatementInfo` (model) | 변경(2026-12-19) | 연쇄 삭제 자리에서 계획을 문장으로 바꿈, 계획 오류를 저장 오류로, 미리 보기 계획을 저장에 다시 씀, 스크립트 주석 |
 | `ResultSetEditPersister`, `ResultSetGrid`, `ScriptPreviewDialog` | 변경(2026-12-19) | 미리 보기의 "자식 행도 삭제" 상자와 스크립트 다시 만들기, 자식 문장은 표의 행으로 세지 않음 |
 | `ResultSetGrid`, `SwingIdleTransactionService` | 변경(2026-12-07) | `KEPT` 뒤 롤백 / 유지 질문(`askAfterFailedSave`), 롤백은 쿼리 > 롤백의 공용 경로가 끝냈는지 알려 줌 ("실패한 저장의 롤백") |
-| `DBSAttributeGenerated` (model) | 새(2026-12-19) | 데이터베이스가 늘 값을 만드는 열(`isGeneratedAlways`). PostgreSQL·MySQL·MariaDB·SQL Server·Oracle 열이 구현 ("데이터베이스가 만드는 열") |
+| `DBSAttributeGenerated` (model) | 새(2026-12-19) | 데이터베이스가 늘 값을 만드는 열(`isGeneratedAlways`). PostgreSQL·MySQL·MariaDB·SQL Server·Oracle·SQLite 열이 구현 ("데이터베이스가 만드는 열") |
 | `DBExecUtils`, `DBDResultSetDataUpdater` (model) | 변경(2026-12-19) | 그런 열은 읽기 전용(`isAttributeReadOnly`), 새 행의 INSERT에서 뺌 ("데이터베이스가 만드는 열") |
 
 ## 설계 결정과 이유
@@ -1003,6 +1003,7 @@ Oracle 가상 열(ORA-54017)도 같았다.
   | MySQL·MariaDB | `EXTRA`가 `VIRTUAL GENERATED`·`STORED GENERATED` (`DEFAULT_GENERATED`는 식 기본값이라 아님) | `AUTO_INCREMENT` |
   | SQL Server | 계산 열, rowversion(`timestamp`), IDENTITY(`IDENTITY_INSERT`는 그리드가 쓰지 않고, UPDATE는 늘 거절) | 없음 |
   | Oracle | 가상 열(`ALL_TAB_COLS.VIRTUAL_COLUMN`, `XMLTYPE`과 중첩 테이블은 아님: 아래 작업 1055), `GENERATED ALWAYS AS IDENTITY` | `BY DEFAULT [ON NULL]` identity |
+  | SQLite | 생성 열(2026-12-29, 작업 853) | `INTEGER PRIMARY KEY` |
 
 **확인:** 아래 "확인 (2026-12-19, 결함 460)".
 
@@ -1793,3 +1794,4 @@ INSERT가 두 번 들어간다. 같은 글이 롤백이 실패했을 때, 그리
 - 2026-12-29 작업 1194(`chromite/task-1194-grid-null`): 새 행에 넣거나 복제한 NULL을 열의 기본값이 아니라 NULL로 저장함("새 행의 NULL"). `DBDResultSetDataUpdater`, `DBDDataStatementInfo`, `ResultSetEditModel`,
   `ResultSetEditPersister`, `ResultSetGrid`. 회귀 테스트는 실행하지 않았다. 영향받을 수 있는 기능: 새 행과 복제한 행의 저장과 미리 보기, 위·아래 행 값 복사, 불리언·ENUM 칸의 목록 편집기, 저장의 되돌리기 스크립트
 - 2026-12-29 작업 1223(`chromite/task-1223-copy-binary`): 이진 열에 붙여넣은 `0x…`를 바이트로 받음("붙여넣기"). 전에는 이진 열이 모든 붙여넣기를 건너뛰었다. 회귀 테스트는 실행하지 않았다. 영향받을 수 있는 기능: 붙여넣기와 특수 붙여넣기.
+- 2026-12-29 작업 853(`chromite/task-853-compare-generated`): SQLite의 생성 열을 읽기 전용으로 봄("데이터베이스가 만드는 열"). 회귀 테스트는 실행하지 않았다.

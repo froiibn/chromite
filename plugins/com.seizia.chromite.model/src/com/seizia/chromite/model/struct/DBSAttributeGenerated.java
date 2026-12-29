@@ -16,6 +16,11 @@
  */
 package com.seizia.chromite.model.struct;
 
+import org.jkiss.code.NotNull;
+import org.jkiss.code.Nullable;
+import org.jkiss.dbeaver.DBException;
+import com.seizia.chromite.model.runtime.DBRProgressMonitor;
+
 /**
  * An attribute whose value the database may always make itself.
  *
@@ -25,9 +30,14 @@ package com.seizia.chromite.model.struct;
  * refuses any value a statement gives, so the result set editor makes it read-only and leaves it out of the INSERT of a
  * new row ({@code DBExecUtils.isGeneratedAlways}). Drivers that know such columns implement this interface.
  *
+ * The expression of a generated column is part of the same interface, as each product has it under another name: Schema Compare
+ * reads and sets it without knowing the driver.
+ *
  * 변경 이력:
  * - 2026-12-19 최초 작성: 생성 열과 GENERATED ALWAYS identity를 결과 그리드에서 읽기 전용으로 (결함 460,
  *   docs/chromite/swing-grid-editing.md "데이터베이스가 만드는 열")
+ * - 2026-12-29 생성 열의 식과 종류를 읽고 새 열에 정함: 스키마 비교가 MySQL 말고는 보통 열로 만들었다 (작업 853,
+ *   docs/chromite/schema-compare.md "같은 제품의 생성 열")
  */
 public interface DBSAttributeGenerated {
 
@@ -36,5 +46,24 @@ public interface DBSAttributeGenerated {
      * identity GENERATED ALWAYS, a row version).
      */
     boolean isGeneratedAlways();
+
+    /**
+     * The expression that computes the value, as the database gives it. Null for a column whose value is made in another way (an
+     * identity, a row version) or given by a statement.
+     */
+    @Nullable
+    String getGenerationExpression(@NotNull DBRProgressMonitor monitor) throws DBException;
+
+    /**
+     * Whether the computed values are stored in the row (STORED, PERSISTED), else they are computed when the row is read.
+     */
+    boolean isGenerationStored(@NotNull DBRProgressMonitor monitor) throws DBException;
+
+    /**
+     * Makes a new column a generated one. Does nothing for a driver that writes a column made like another one from its stored
+     * text (SQLite).
+     */
+    default void setGeneration(@NotNull String expression, boolean stored) {
+    }
 
 }

@@ -21,7 +21,7 @@ Schema Compare는 생성 열을 새로 만들 때 보통 열로 만들었다. �
 | `MySQLTableColumn.loadInfo` | 생성 열이면 `GENERATION_EXPRESSION`을 읽음. 두 서버 모두 |
 | `MySQLGenerationExpression.restore` | MySQL이 바꿔 적은 식을 다시 실행할 수 있는 글로 되돌림 |
 | `MySQLTableColumnManager` | 선언을 씀. 열 바꾸기, 이름 바꾸기, 옮기기, 새 테이블, 복사한 테이블이 모두 이 선언을 씀 |
-| `SchemaScriptGenerator.defineColumn` | 같은 종류 DB 사이에서 새 열에 종류와 식을 옮김 |
+| `SchemaScriptGenerator.defineColumn` | 같은 종류 DB 사이에서 새 열에 종류와 식을 옮김([schema-compare.md](schema-compare.md) "같은 제품의 생성 열") |
 
 테이블의 DDL 보기는 서버의 `SHOW CREATE TABLE`이라 바뀌지 않는다. 데이터 옮기기가 만드는 새 테이블은 전처럼 보통 열을 만든다. 값을 그대로 넣기 때문이다.
 
@@ -89,7 +89,6 @@ NUL, 한글, JSON, 한글 열 이름, 따옴표가 든 열 이름, INVISIBLE, NO
 
 ## 남은 것
 
-- Schema Compare는 두 열의 식이나 종류가 다른 것을 차이로 알리지 않는다. SQL Server의 계산 열과 PostgreSQL의 생성 열은 새로 만들 때의 정의를 확인하지 않았다.
 - `GENERATION_EXPRESSION`이 없는 오래된 MariaDB는 전과 같다. 어느 버전부터 있는지는 MariaDB 문서에 없어 확인하지 못했다.
 - MySQL 5.7은 서버가 없어 시험하지 않았다.
 
@@ -97,3 +96,5 @@ NUL, 한글, JSON, 한글 열 이름, 따옴표가 든 열 이름, INVISIBLE, NO
 
 - 2026-12-27 처음 작성. 생성 열의 식을 두 서버에서 읽고 선언에 모두 씀. 옮기기를 허용하고 Schema Compare가 정의를 옮김
   (작업 845, `chromite/task-845-generated-column-change`). 회귀 테스트는 실행하지 않았다.
+- 2026-12-29 작업 853(`chromite/task-853-compare-generated`): Schema Compare가 식과 종류의 차이를 알리고, 식과 종류를 `DBSAttributeGenerated`로 읽음([schema-compare.md](schema-compare.md) "같은 제품의 생성 열").
+  회귀 테스트는 실행하지 않았다.

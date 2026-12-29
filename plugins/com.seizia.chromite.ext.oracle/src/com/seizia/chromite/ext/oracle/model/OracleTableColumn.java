@@ -97,6 +97,8 @@ import java.util.regex.Pattern;
  *   docs/chromite/swing-data-transfer.md "INVISIBLE 열").
  * - 2026-12-29 Chromite: tells how many digits NUMBER keeps of a number ({@link #getKeptScale}), as the server drops the others
  *   without a message (task 914, docs/chromite/swing-data-transfer.md "정밀도 없는 수").
+ * - 2026-12-29 Chromite: 가상 열의 식을 스키마 비교가 {@link DBSAttributeGenerated}로 읽고 새 열에 정함 (작업 853,
+ *   docs/chromite/schema-compare.md "같은 제품의 생성 열")
  */
 public class OracleTableColumn extends JDBCTableColumn<OracleTableBase> implements
     DBSTableColumn, DBSTypedObjectEx, DBSTypedObjectExt3, DBPHiddenObject, DBPNamedObject2, DBSTypedObjectExt4<OracleDataType>, DBPObjectWithLazyDescription, DBSDescriptionEditable,
@@ -471,15 +473,6 @@ public class OracleTableColumn extends JDBCTableColumn<OracleTableBase> implemen
     }
 
     /**
-     * The expression of a virtual column, null for another column. Schema Compare reads it by this name.
-     */
-    @Nullable
-    @Property(hidden = true)
-    public String getVirtualExpression() {
-        return virtual ? getDefaultValue() : null;
-    }
-
-    /**
      * A virtual column (Oracle computes it, ORA-54013 / ORA-54017 on a given value) or an identity GENERATED ALWAYS
      * (ORA-32795, ORA-32796). Identities BY DEFAULT take a given value.
      */
@@ -500,6 +493,34 @@ public class OracleTableColumn extends JDBCTableColumn<OracleTableBase> implemen
             return null;
         }
         return (wholeDigits % 2 == 0 ? NUMBER_MAX_DIGITS : NUMBER_MAX_DIGITS - 1) - wholeDigits;
+    }
+
+    /**
+     * Oracle has the expression of a virtual column as its default.
+     */
+    @Nullable
+    @Override
+    public String getGenerationExpression(@NotNull DBRProgressMonitor monitor) {
+        return getVirtualExpression();
+    }
+
+    @Override
+    public boolean isGenerationStored(@NotNull DBRProgressMonitor monitor) {
+        return false;
+    }
+
+    /**
+     * @param stored is ignored, Oracle has virtual columns only
+     */
+    @Override
+    public void setGeneration(@NotNull String expression, boolean stored) {
+        this.virtual = true;
+        setDefaultValue(expression);
+    }
+
+    @Nullable
+    public String getVirtualExpression() {
+        return virtual ? getDefaultValue() : null;
     }
 
     @Override
