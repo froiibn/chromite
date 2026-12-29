@@ -66,6 +66,7 @@ import com.seizia.chromite.model.struct.DBSEntity;
 import com.seizia.chromite.model.struct.DBSObject;
 import com.seizia.chromite.model.struct.rdb.DBSCatalog;
 import com.seizia.chromite.model.struct.rdb.DBSSchema;
+import com.seizia.chromite.registry.DataSourceRegistry;
 import com.seizia.chromite.runtime.DBWorkbench;
 import com.seizia.chromite.utils.GeneralUtils;
 import com.seizia.chromite.utils.PrefUtils;
@@ -466,6 +467,7 @@ import java.util.stream.Collectors;
  * - 2026-12-28 디스크 공간 알림이 공간 사용량 탭을 새로 읽어 엶({@link #showCurrentDiskUsage}) (작업 816, docs/chromite/server-alerts.md)
  * - 2026-12-29 File 메뉴에서 가져온 연결을 Registered Servers에 보임 (작업 1162, docs/chromite/connection-transfer.md)
  * - 2026-12-29 쿼리 디자이너 문서 탭({@link QueryDesignerPanel}) (docs/chromite/query-designer.md)
+ * - 2026-12-29 창을 연 뒤 읽을 수 없는 연결을 알림 (작업 1203, docs/chromite/connection-files.md)
  */
 final class MainFrame extends JFrame implements SqlEditorPanel.Host, ObjectExplorerPanel.QueryWindows, TableDesignerPanel.Host, QueryLibraryPanel.Host,
     QueryWindowRecovery.Host, DocumentTabMenu.Host, QueryWindowFrame.Host {
@@ -1213,6 +1215,11 @@ final class MainFrame extends JFrame implements SqlEditorPanel.Host, ObjectExplo
                     // The query windows of the last session, once the window is there to show them
                     recovery.start();
                     UndoScripts.scheduleCleanup();
+                    for (DBPDataSourceRegistry registry : listenedRegistries) {
+                        if (registry instanceof DataSourceRegistry<?> files) {
+                            files.showDamagedConnections();
+                        }
+                    }
                 });
             }
         });

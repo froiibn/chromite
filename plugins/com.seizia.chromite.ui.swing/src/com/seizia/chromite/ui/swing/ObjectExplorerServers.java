@@ -23,6 +23,7 @@ import com.seizia.chromite.model.navigator.DBNDataSource;
 import com.seizia.chromite.model.navigator.DBNNode;
 import com.seizia.chromite.model.navigator.DBNProjectDatabases;
 import com.seizia.chromite.model.preferences.DBPPreferenceStore;
+import com.seizia.chromite.registry.DataSourceRegistry;
 import com.seizia.chromite.utils.PrefUtils;
 import org.jkiss.utils.AlphanumericComparator;
 import org.jkiss.utils.CommonUtils;
@@ -52,6 +53,7 @@ import java.util.Set;
  *
  * 변경 이력:
  * - 2026-11-06 Registered Servers: 최초 작성 (docs/chromite/swing-registered-servers.md)
+ * - 2026-12-29 읽을 수 없는 연결의 ID는 목록에 남김: 파일을 고치면 다시 보인다 (작업 1203, docs/chromite/connection-files.md)
  */
 final class ObjectExplorerServers {
 
@@ -130,10 +132,10 @@ final class ObjectExplorerServers {
     }
 
     /**
-     * Saves the list; ids of connections deleted from the project are dropped.
+     * Saves the list; ids of connections deleted from the project are dropped, not those of connections that can't be read.
      */
     private void save() {
-        ids.removeIf(id -> registry.getDataSource(id) == null);
+        ids.removeIf(id -> registry.getDataSource(id) == null && !(registry instanceof DataSourceRegistry<?> files && files.isUnread(id)));
         DBPPreferenceStore preferences = ChromiteSwingActivator.getInstance().getPreferences();
         preferences.setValue(PREF_SERVERS, String.join(SEPARATOR, ids));
         PrefUtils.savePreferenceStore(preferences);

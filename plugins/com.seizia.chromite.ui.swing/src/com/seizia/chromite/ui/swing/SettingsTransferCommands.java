@@ -90,6 +90,7 @@ import java.util.List;
  * - 2026-11-12 저장된 작업 일정의 "이 컴퓨터에서 사용"({@code databaseTasks.schedule.active.})을 이 PC의 상태 키에 더함(앱 변경 #104,
  *   docs/chromite/task-scheduling.md)
  * - 2026-12-26 회사 정책이 끈 도구 창을 되돌릴지({@code .comesBack})도 이 PC의 상태 키 (작업 739, docs/chromite/company-policy.md)
+ * - 2026-12-29 읽을 수 없어 내보내지 못한 연결을 결과에 적고, 거부되는 연결 가져오기는 백업 전에 살핌 (작업 1203, docs/chromite/connection-files.md)
  */
 final class SettingsTransferCommands {
 
@@ -254,7 +255,7 @@ final class SettingsTransferCommands {
                 archive.write(file);
                 return result;
             });
-            showExportResult(frame, file, sections, counts);
+            showExportResult(frame, file, sections, counts, registry);
         } catch (DBException e) {
             DBWorkbench.getPlatformUI().showError(SettingsTransferMessages.settings_export_title, SettingsTransferMessages.settings_export_failed, e);
         } finally {
@@ -338,7 +339,13 @@ final class SettingsTransferCommands {
         return name.toString();
     }
 
-    private static void showExportResult(@NotNull Component parent, @NotNull Path file, @NotNull Set<Section> sections, @NotNull ExportCounts counts) {
+    private static void showExportResult(
+        @NotNull Component parent,
+        @NotNull Path file,
+        @NotNull Set<Section> sections,
+        @NotNull ExportCounts counts,
+        @Nullable DBPDataSourceRegistry registry
+    ) {
         StringBuilder message = new StringBuilder(NLS.bind(SettingsTransferMessages.settings_export_done, file));
         if (sections.contains(Section.PREFERENCES)) {
             message.append("\n").append(NLS.bind(SettingsTransferMessages.settings_export_count_preferences, counts.preferences, counts.configFiles)); //$NON-NLS-1$
@@ -356,6 +363,9 @@ final class SettingsTransferCommands {
             message.append("\n").append(NLS.bind(counts.encrypted //$NON-NLS-1$
                 ? SettingsTransferMessages.settings_export_count_connections_encrypted
                 : SettingsTransferMessages.settings_export_count_connections_plain, counts.connections));
+        }
+        if (registry != null) {
+            ConnectionTransferCommands.appendDamaged(message, registry);
         }
         if (counts.secrets > 0) {
             message.append("\n\n").append(NLS.bind(SettingsTransferMessages.settings_export_secrets_skipped, counts.secrets)); //$NON-NLS-1$
@@ -774,6 +784,13 @@ final class SettingsTransferCommands {
         }
         Map<String, ConnectionTransfer.ConflictAction> actions = ConnectionImportDialog.open(frame, fileName, importFile);
         if (actions == null) {
+            return;
+        }
+        try {
+            // Before the backup: an undo must not put back connections that this import did not replace
+            ConnectionTransfer.checkImport(registry, importFile, actions);
+        } catch (DBException e) {
+            DBWorkbench.getPlatformUI().showError(ConnectionTransferMessages.transfer_import_title, ConnectionTransferMessages.transfer_import_failed, e);
             return;
         }
         List<DBPDataSourceContainer> replaced = new ArrayList<>();

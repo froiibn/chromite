@@ -22,6 +22,7 @@ import org.eclipse.core.runtime.IStatus;
 import org.eclipse.core.runtime.NullProgressMonitor;
 import org.eclipse.core.runtime.Status;
 import org.eclipse.core.runtime.jobs.Job;
+import org.eclipse.osgi.util.NLS;
 import org.jkiss.code.NotNull;
 import org.jkiss.code.Nullable;
 import org.jkiss.dbeaver.DBException;
@@ -46,6 +47,7 @@ import com.seizia.chromite.model.secret.DBSSecretController;
 import com.seizia.chromite.model.struct.DBSObject;
 import com.seizia.chromite.model.struct.DBSObjectFilter;
 import com.seizia.chromite.model.virtual.DBVModel;
+import com.seizia.chromite.registry.internal.RegistryMessages;
 import com.seizia.chromite.runtime.DBWorkbench;
 import com.seizia.chromite.utils.DataSourceUtils;
 import com.seizia.chromite.utils.RuntimeUtils;
@@ -55,6 +57,7 @@ import java.io.IOException;
 import java.nio.file.Files;
 import java.nio.file.Path;
 import java.util.*;
+import java.util.concurrent.ConcurrentHashMap;
 import java.util.concurrent.atomic.AtomicReference;
 import java.util.function.Function;
 import java.util.function.Predicate;
@@ -69,12 +72,17 @@ import java.util.stream.Collectors;
  * - 2026-12-26 회사 정책의 연결({@link CompanyPolicyConnections})과 그 연결만 있는 그룹 (작업 740, docs/chromite/company-policy.md)
  * - 2026-12-29 여러 연결을 한꺼번에 바꿀 때 끝에 한 번 저장({@link #saveTogether}): 저장마다 모든 연결과 비밀번호를 다시 써서 서버 500개를
  *   가져오는 데 10초가 넘었다 (작업 1173, docs/chromite/connection-transfer.md)
+ * - 2026-12-29 읽지 못한 연결은 파일에 그대로 두고, 파일을 읽지 못했거나 그 파일이 밖에서 바뀌었으면 저장하지 않음: 다음 저장이 읽지 못한 연결과
+ *   그 비밀번호를 지웠다 (작업 1203, docs/chromite/connection-files.md)
  */
 public class DataSourceRegistry<T extends DataSourceDescriptor> implements DBPDataSourceRegistry,
     DataSourcePersistentRegistry, DBPDataSourceRegistryCache {
     private static final Log log = Log.getLog(DataSourceRegistry.class);
 
     private static final long DISCONNECT_ALL_TIMEOUT = 5000;
+    // Long enough for the one who saved to take the error
+    private static final long SAVE_ERROR_DELAY = 1000;
+    private static final int MAX_NAMES = 10;
 
     private final DBPProject project;
     private final DataSourceConfigurationManager configurationManager;
@@ -100,6 +108,15 @@ public class DataSourceRegistry<T extends DataSourceDescriptor> implements DBPDa
     private volatile ConfigSaver configSaver;
     private DBACredentialsProvider authCredentialsProvider;
     protected Throwable lastError;
+
+    // Why the connection files were not read: then the registry has less than they have and must not be saved
+    private volatile Throwable readError;
+    // By storage ID, like in DataSourceParseResults
+    private volatile Map<String, List<DamagedConnection>> damagedConnections = Map.of();
+    private final Map<String, String> damagedContents = new ConcurrentHashMap<>();
+    private final Set<String> shownDamagedIds = ConcurrentHashMap.newKeySet();
+    private volatile Throwable saveError;
+    private volatile boolean saveErrorShown;
 
     public DataSourceRegistry(@NotNull DBPProject project) {
         this(project, CompanyPolicyConnections.createManager(project), DBWorkbench.getPlatform().getPreferenceStore());
@@ -571,6 +588,9 @@ public class DataSourceRegistry<T extends DataSourceDescriptor> implements DBPDa
     // Data sources
 
     public void addDataSource(@NotNull DBPDataSourceContainer dataSource) throws DBException {
+        if (isDamagedConnection(dataSource.getId())) {
+            throw new DBException("The connection ID " + dataSource.getId() + " is used by a damaged connection of the project");
+        }
         final DataSourceDescriptor descriptor = (DataSourceDescriptor) dataSource;
         addDataSourceToList(descriptor);
         descriptor.persistSecretIfNeeded(true, true);
@@ -697,6 +717,7 @@ public class DataSourceRegistry<T extends DataSourceDescriptor> implements DBPDa
     public void refreshConfig() {
         if (!isSaving()) {
             this.loadDataSources(true);
+            showDamagedConnections();
         }
     }
 
@@ -724,6 +745,10 @@ public class DataSourceRegistry<T extends DataSourceDescriptor> implements DBPDa
     public Throwable getLastError() {
         Throwable error = this.lastError;
         this.lastError = null;
+        if (error != null && error == saveError) {
+            // Who asks for it shows it
+            saveErrorShown = true;
+        }
         return error;
     }
 
@@ -869,6 +894,9 @@ public class DataSourceRegistry<T extends DataSourceDescriptor> implements DBPDa
             if (loadDataSources(cfgStorage, manager, dataSourceIds, parseResults)) {
             } else {
                 if (lastError != null) {
+                    readError = lastError;
+                    saveErrorShown = false;
+                    lastError = new DBException(NLS.bind(RegistryMessages.connections_unread, cfgStorage.getStorageName()), lastError);
                     return null;
                 }
             }
@@ -936,6 +964,12 @@ public class DataSourceRegistry<T extends DataSourceDescriptor> implements DBPDa
             }
         }
 
+        readError = null;
+        saveErrorShown = false;
+        damagedConnections = Map.copyOf(parseResults.damagedConnections);
+        damagedContents.clear();
+        damagedContents.putAll(parseResults.damagedContents);
+
         updateProjectNature();
 
         return parseResults;
@@ -975,6 +1009,11 @@ public class DataSourceRegistry<T extends DataSourceDescriptor> implements DBPDa
             return;
         }
 
+        if (readError != null) {
+            showSaveError(new ConnectionsNotSavedException(RegistryMessages.connections_not_saved_unread, readError));
+            return;
+        }
+
         updateProjectNature();
         saveInProgress = true;
         // The error of one storage must not be lost when the next one is saved
@@ -1010,6 +1049,147 @@ public class DataSourceRegistry<T extends DataSourceDescriptor> implements DBPDa
             lastError = firstError;
         } finally {
             saveInProgress = false;
+        }
+        if (firstError == null) {
+            saveErrorShown = false;
+        } else {
+            showSaveError(firstError);
+        }
+    }
+
+    /**
+     * Nobody looks at the error of many saves (a rename, a folder, a filter, the ones in the background). It is shown once until
+     * a save works again, unless the one who saved takes it to show it.
+     */
+    private void showSaveError(@NotNull Throwable error) {
+        log.error("Connections of " + project.getName() + " were not saved", error);
+        saveError = error;
+        lastError = error;
+        new AbstractJob("Show that connections were not saved") {
+            {
+                setSystem(true);
+            }
+
+            @NotNull
+            @Override
+            protected IStatus run(@NotNull DBRProgressMonitor monitor) {
+                if (lastError == error) {
+                    lastError = null;
+                    if (!saveErrorShown) {
+                        saveErrorShown = true;
+                        DBWorkbench.getPlatformUI().showError(RegistryMessages.connections_title,
+                            error instanceof ConnectionsNotSavedException ? null : RegistryMessages.connections_not_saved, error);
+                    }
+                }
+                return Status.OK_STATUS;
+            }
+        }.schedule(SAVE_ERROR_DELAY);
+    }
+
+    ////////////////////////////////////////////////////
+    // Connections and files that can't be read
+
+    @NotNull
+    List<DamagedConnection> getDamagedConnections(@NotNull DBPDataSourceConfigurationStorage storage) {
+        return damagedConnections.getOrDefault(storage.getStorageId(), List.of());
+    }
+
+    private boolean isDamagedConnection(@NotNull String id) {
+        return damagedConnections.values().stream().flatMap(List::stream).anyMatch(connection -> connection.id().equals(id));
+    }
+
+    /**
+     * Whether a connection may be in a file though the registry does not have it.
+     */
+    public boolean isUnread(@NotNull String id) {
+        return readError != null || isDamagedConnection(id);
+    }
+
+    /**
+     * The names of the connections that can't be read; they are in no list.
+     */
+    @NotNull
+    public List<String> getDamagedConnectionNames() {
+        return damagedConnections.values().stream().flatMap(List::stream).map(DamagedConnection::name).toList();
+    }
+
+    /**
+     * Tells which connections can't be read: one message for all of them, and each connection once.
+     */
+    public void showDamagedConnections() {
+        Set<String> damagedIds = new HashSet<>();
+        List<String> names = new ArrayList<>();
+        List<String> files = new ArrayList<>();
+        for (DBPDataSourceConfigurationStorage storage : configurationManager.getConfigurationStorages()) {
+            for (DamagedConnection connection : getDamagedConnections(storage)) {
+                String id = storage.getStorageId() + "/" + connection.id(); //$NON-NLS-1$
+                damagedIds.add(id);
+                if (shownDamagedIds.add(id)) {
+                    names.add(connection.name());
+                    if (!files.contains(storage.getStorageName())) {
+                        files.add(storage.getStorageName());
+                    }
+                }
+            }
+        }
+        shownDamagedIds.retainAll(damagedIds);
+        if (!names.isEmpty()) {
+            DBWorkbench.getPlatformUI().showWarningMessageBox(RegistryMessages.connections_title,
+                NLS.bind(RegistryMessages.connections_damaged, joinNames(names), String.join(", ", files))); //$NON-NLS-1$
+        }
+    }
+
+    @NotNull
+    static String joinNames(@NotNull List<String> names) {
+        return names.stream().limit(MAX_NAMES).collect(Collectors.joining(", ")) //$NON-NLS-1$
+            + (names.size() > MAX_NAMES ? " (+" + (names.size() - MAX_NAMES) + ")" : ""); //$NON-NLS-1$ //$NON-NLS-2$ //$NON-NLS-3$
+    }
+
+    /**
+     * Checks that a change can be saved, for what must not be done by halves.
+     */
+    void checkCanSave() throws DBException {
+        if (readError != null) {
+            throw new ConnectionsNotSavedException(RegistryMessages.connections_not_saved_unread, readError);
+        }
+        for (DBPDataSourceConfigurationStorage storage : configurationManager.getConfigurationStorages()) {
+            if (!getDamagedConnections(storage).isEmpty()) {
+                checkUnchanged(storage);
+            }
+        }
+    }
+
+    /**
+     * A file with a damaged connection is likely to be repaired by hand: that must not be overwritten.
+     */
+    void checkUnchanged(@NotNull DBPDataSourceConfigurationStorage storage) throws DBException {
+        // The part of the user of the company's connections is merged with the policy when it is read
+        if (!CompanyPolicyConnections.isPolicyStorage(storage)
+            && !Objects.equals(damagedContents.get(storage.getStorageId()), readContent(storage))) {
+            throw new ConnectionsNotSavedException(
+                NLS.bind(RegistryMessages.connections_not_saved_changed, storage.getStorageName()), null);
+        }
+    }
+
+    void rememberContent(@NotNull DBPDataSourceConfigurationStorage storage) throws DBException {
+        damagedContents.put(storage.getStorageId(), CommonUtils.notEmpty(readContent(storage)));
+    }
+
+    @Nullable
+    private String readContent(@NotNull DBPDataSourceConfigurationStorage storage) throws DBException {
+        try {
+            return DataSourceSerializerModern.readConfigurationText(project, storage, configurationManager, null);
+        } catch (IOException e) {
+            throw new DBException("Can't read " + storage.getStorageName(), e);
+        }
+    }
+
+    /**
+     * The connections were not saved because the save would lose something that is in the file.
+     */
+    static class ConnectionsNotSavedException extends DBException {
+        ConnectionsNotSavedException(@NotNull String message, @Nullable Throwable cause) {
+            super(message, cause);
         }
     }
 

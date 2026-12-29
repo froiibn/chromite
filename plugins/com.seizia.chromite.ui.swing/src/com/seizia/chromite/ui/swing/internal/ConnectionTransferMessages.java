@@ -60,6 +60,7 @@ public class ConnectionTransferMessages extends NLS {
     public static String transfer_export_overwrite;
     public static String transfer_export_progress;
     public static String transfer_export_done;
+    public static String transfer_export_damaged;
     public static String transfer_export_failed;
 
     public static String transfer_import_title;

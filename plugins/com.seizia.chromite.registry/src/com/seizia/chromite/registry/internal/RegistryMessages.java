@@ -92,6 +92,14 @@ public class RegistryMessages extends NLS {
 
     public static String task_read_only_refused;
 
+    public static String connections_title;
+    public static String connections_damaged;
+    public static String connections_unread;
+    public static String connections_not_saved;
+    public static String connections_not_saved_unread;
+    public static String connections_not_saved_changed;
+    public static String connections_import_damaged;
+
     static {
         // initialize resource bundle
         NLS.initializeMessages(BUNDLE_NAME, RegistryMessages.class);

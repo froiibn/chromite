@@ -74,6 +74,7 @@ import java.util.zip.ZipOutputStream;
  * 변경 이력:
  * - 2026-11-08 최초 작성 (docs/chromite/settings-transfer.md)
  * - 2026-12-29 가져온 연결을 지우고 끝에 한 번 저장({@link DataSourceRegistry#saveTogether}) (작업 1173)
+ * - 2026-12-29 연결을 저장할 수 없으면 되돌리기를 시작하지 않음 (작업 1203, docs/chromite/connection-files.md)
  */
 public final class SettingsBackup {
 
@@ -585,6 +586,8 @@ public final class SettingsBackup {
         if (registry == null) {
             return;
         }
+        // The first step of the undo: nothing is undone then
+        ConnectionTransfer.getRegistry(registry).checkCanSave();
         boolean changed = false;
         JsonArray imported = record.getAsJsonArray(KEY_IMPORTED);
         if (imported != null) {

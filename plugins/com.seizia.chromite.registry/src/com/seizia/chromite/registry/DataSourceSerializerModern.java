@@ -19,8 +19,13 @@ package com.seizia.chromite.registry;
 
 import com.google.gson.Gson;
 import com.google.gson.GsonBuilder;
+import com.google.gson.JsonElement;
+import com.google.gson.JsonObject;
+import com.google.gson.JsonParser;
 import com.google.gson.Strictness;
 import com.google.gson.reflect.TypeToken;
+import com.google.gson.stream.JsonReader;
+import com.google.gson.stream.JsonToken;
 import com.google.gson.stream.JsonWriter;
 import org.eclipse.osgi.util.NLS;
 import org.jkiss.code.NotNull;
@@ -79,12 +84,14 @@ import java.util.stream.Collectors;
  * - 2026-12-27 오래 열린 트랜잭션 알림({@code alert-long-transactions}, {@code long-transactions-minutes})과 세션 한도 알림
  *   ({@code alert-session-limit}, {@code session-limit-percent})도 같은 방식 (작업 816)
  * - 2026-12-28 디스크 공간 알림({@code alert-disk-space}, {@code disk-space-percent})도 같은 방식 (작업 816)
+ * - 2026-12-29 읽을 수 없는 연결은 건너뛰어 다른 연결을 막지 않고({@link DamagedConnection}), 저장할 때 파일에 다시 넣음. 파일을 읽지 못하면
+ *   빈 목록으로 보지 않고 오류를 냄 (작업 1203, docs/chromite/connection-files.md)
  */
 public class DataSourceSerializerModern<T extends DataSourceDescriptor> implements DataSourceSerializer<T> {
 
-    private static final String ATTR_ORIGINAL_PROVIDER = "original-provider"; //$NON-NLS-1$
-    private static final String ATTR_ORIGINAL_DRIVER = "original-driver"; //$NON-NLS-1$
-    private static final String ATTR_DRIVER_SUBSTITUTION = "driver-substitution"; //$NON-NLS-1$
+    static final String ATTR_ORIGINAL_PROVIDER = "original-provider"; //$NON-NLS-1$
+    static final String ATTR_ORIGINAL_DRIVER = "original-driver"; //$NON-NLS-1$
+    static final String ATTR_DRIVER_SUBSTITUTION = "driver-substitution"; //$NON-NLS-1$
 
     public static final String TAG_ORIGIN = "origin"; //$NON-NLS-1$
     private static final String ATTR_ORIGIN_TYPE = "$type"; //$NON-NLS-1$
@@ -133,6 +140,13 @@ public class DataSourceSerializerModern<T extends DataSourceDescriptor> implemen
         @NotNull DBPDataSourceConfigurationStorage configurationStorage,
         @NotNull List<T> localDataSources
     ) throws DBException, IOException {
+        // An export has only what was chosen for it
+        List<DamagedConnection> damagedConnections = configurationManager == registry.getConfigurationManager()
+            ? registry.getDamagedConnections(configurationStorage) : List.of();
+        if (!damagedConnections.isEmpty()) {
+            registry.checkUnchanged(configurationStorage);
+        }
+
         DataSourceParser.ContextParameters contextParameters = new DataSourceParser.ContextParameters(
             registry.getProject(),
             configurationManager,
@@ -300,6 +314,9 @@ public class DataSourceSerializerModern<T extends DataSourceDescriptor> implemen
         }
 
         String jsonString = dsConfigBuffer.toString(StandardCharsets.UTF_8);
+        if (!damagedConnections.isEmpty()) {
+            jsonString = addDamagedConnections(jsonString, damagedConnections);
+        }
         saveConfigFile(
             configurationManager,
             configurationStorage.getStorageName(),
@@ -308,9 +325,30 @@ public class DataSourceSerializerModern<T extends DataSourceDescriptor> implemen
             registry.getProject().isEncryptedProject() && !configurationManager.isReadOnly()
         );
 
+        if (!damagedConnections.isEmpty()) {
+            registry.rememberContent(configurationStorage);
+        }
+
         if (!configurationManager.isSecure()) {
             saveSecureCredentialsFile(configurationManager, configurationStorage);
         }
+    }
+
+    @NotNull
+    private String addDamagedConnections(@NotNull String jsonString, @NotNull List<DamagedConnection> damagedConnections) throws IOException {
+        JsonObject configuration = JsonParser.parseString(jsonString).getAsJsonObject();
+        for (DamagedConnection connection : damagedConnections) {
+            connection.addTo(configuration);
+            if (connection.credentials() != null) {
+                secureProperties.putIfAbsent(connection.id(), connection.credentials());
+            }
+        }
+        StringWriter result = new StringWriter();
+        try (JsonWriter jsonWriter = CONFIG_GSON.newJsonWriter(result)) {
+            jsonWriter.setIndent(JSONUtils.DEFAULT_INDENT);
+            CONFIG_GSON.toJson(configuration, jsonWriter);
+        }
+        return result.toString();
     }
 
     private void saveAuthProfiles(
@@ -418,7 +456,6 @@ public class DataSourceSerializerModern<T extends DataSourceDescriptor> implemen
 
         // Read in this particular order to handle configuration reading errors first, but process in reverse order later
         Map<String, Map<String, Map<String, String>>> secureCredentialsMap = null;
-        Map<String, Object> configurationMap = null;
 
         // process projectConfiguration
         if (!DBWorkbench.getPlatform().getApplication().isHeadlessMode()
@@ -431,13 +468,7 @@ public class DataSourceSerializerModern<T extends DataSourceDescriptor> implemen
                     registry.getProject().getName()));
             throw new DBInterruptedException("Project secure credentials read canceled by user.");
         }
-        try {
-            configurationMap = readConfiguration(registry.getProject(), configurationStorage, configurationManager, dataSourceIds);
-        } catch (DBInterruptedException e) {
-            throw e;
-        } catch (DBException e) {
-            log.error(e);
-        }
+        String configurationText = readConfigurationText(registry.getProject(), configurationStorage, configurationManager, dataSourceIds);
         // process project credential
         if (!DBWorkbench.getPlatform().getApplication().isHeadlessMode()
             && DBWorkbench.getPlatform().getApplication().isCommunity() &&
@@ -471,6 +502,14 @@ public class DataSourceSerializerModern<T extends DataSourceDescriptor> implemen
         if (secureCredentialsMap != null) {
             secureProperties.putAll(secureCredentialsMap);
         }
+        if (configurationText != null && configurationText.isBlank() && !secureProperties.isEmpty()) {
+            // An interrupted write leaves an empty file. Without connections the next save would remove the saved passwords
+            throw new DBException(configurationStorage.getStorageName() + " is empty, but passwords are saved for its connections");
+        }
+        String uniqueText = configurationText == null || configurationText.isBlank() ? configurationText
+            : makeIdsUnique(configurationManager, configurationStorage, configurationText, parseResults);
+        Map<String, Object> configurationMap = uniqueText == null ? null
+            : JSONUtils.parseMap(CONFIG_GSON, new StringReader(uniqueText));
 
         DataSourceParser.ContextParameters contextParameters = new DataSourceParser.ContextParameters(
             registry.getProject(),
@@ -633,9 +672,17 @@ public class DataSourceSerializerModern<T extends DataSourceDescriptor> implemen
             }
 
             // Connections
+            Set<String> damagedIds = findDamagedConnections(configurationStorage, uniqueText, configurationMap, parseResults);
+            if (!damagedIds.isEmpty()) {
+                parseResults.damagedContents.put(configurationStorage.getStorageId(), configurationText);
+            }
             for (Map.Entry<String, Map<String, Object>> conMap : JSONUtils.getNestedObjects(configurationMap, "connections")) {
                 String id = conMap.getKey();
+                if (damagedIds.contains(id)) {
+                    continue;
+                }
                 Map<String, Object> conObject = conMap.getValue();
+                DamagedConnection.readNumbersAsText(conObject);
                 if (CompanyPolicyConnections.isReplaced(configurationManager, configurationStorage, id)) {
                     log.warn("Connection " + id + " of " + configurationStorage.getStorageName() + " is left out: the company policy gives one with this ID");
                     continue;
@@ -966,6 +1013,134 @@ public class DataSourceSerializerModern<T extends DataSourceDescriptor> implemen
 
     }
 
+    /**
+     * The connections that can't be read, found before anything is changed. They are kept, so that a save puts them back.
+     */
+    @NotNull
+    private Set<String> findDamagedConnections(
+        @NotNull DBPDataSourceConfigurationStorage storage,
+        @NotNull String configurationText,
+        @NotNull Map<String, Object> configurationMap,
+        @NotNull DataSourceParseResults parseResults
+    ) throws DBException {
+        Set<String> ids = new LinkedHashSet<>();
+        if (configurationMap.get("connections") instanceof Map<?, ?> connections) { //$NON-NLS-1$
+            for (Map.Entry<?, ?> connection : connections.entrySet()) {
+                if (DamagedConnection.isDamaged(connection.getValue())) {
+                    ids.add((String) connection.getKey());
+                }
+            }
+        } else if (configurationMap.get("connections") != null) { //$NON-NLS-1$
+            throw new DBException("The connections of " + storage.getStorageName() + " can't be read");
+        }
+        if (ids.isEmpty()) {
+            return ids;
+        }
+        JsonObject configuration = JsonParser.parseString(configurationText).getAsJsonObject();
+        List<DamagedConnection> damagedConnections = new ArrayList<>();
+        for (String id : ids) {
+            T dataSource = registry.getDataSource(id);
+            if (dataSource != null && storage.equals(dataSource.getStorage())) {
+                // Read again while it is in use: leaving it out would close it, keeping it would overwrite the file
+                throw new DBException("Connection " + id + " of " + storage.getStorageName() + " can't be read");
+            }
+            log.warn("Connection " + id + " of " + storage.getStorageName() + " can't be read; it is left out and kept in the file");
+            DamagedConnection damaged = DamagedConnection.create(id, configuration, secureProperties.get(id));
+            damagedConnections.add(damaged);
+            if (damaged.getFolder() != null) {
+                // Not removed as a folder that nothing is in
+                registry.findFolderByPath(damaged.getFolder(), true, parseResults);
+            }
+        }
+        parseResults.damagedConnections.put(storage.getStorageId(), damagedConnections);
+        return ids;
+    }
+
+    /**
+     * An edited file can have two connections with one ID, or the ID of a connection of another file of the project. Only one of
+     * them would be read and saved again. The other one gets an ID of its own and a copy of the saved login. The connections of
+     * the default file keep theirs.
+     */
+    @NotNull
+    private String makeIdsUnique(
+        @NotNull DataSourceConfigurationManager configurationManager,
+        @NotNull DBPDataSourceConfigurationStorage storage,
+        @NotNull String configurationText,
+        @NotNull DataSourceParseResults parseResults
+    ) throws IOException {
+        if (CompanyPolicyConnections.isPolicyStorage(storage)) {
+            return configurationText;
+        }
+        List<Map.Entry<String, JsonElement>> connections = readConnections(configurationText);
+        Set<String> otherIds = new HashSet<>();
+        if (!storage.isDefault()) {
+            for (Set<DBPDataSourceContainer> read : List.of(parseResults.addedDataSources, parseResults.updatedDataSources)) {
+                read.forEach(dataSource -> otherIds.add(dataSource.getId()));
+            }
+            try {
+                String defaultText = readConfigurationText(registry.getProject(), registry.getDefaultStorage(), configurationManager, null);
+                if (!CommonUtils.isEmptyTrimmed(defaultText)) {
+                    readConnections(defaultText).forEach(connection -> otherIds.add(connection.getKey()));
+                }
+            } catch (DBException | IOException | RuntimeException e) {
+                // Told when the default file itself is read
+                log.debug("Can't read the IDs of the default file", e);
+            }
+        }
+        Set<String> ids = connections.stream().map(Map.Entry::getKey).collect(Collectors.toCollection(HashSet::new));
+        JsonObject unique = new JsonObject();
+        boolean changed = false;
+        for (int i = 0; i < connections.size(); i++) {
+            String id = connections.get(i).getKey();
+            JsonElement connection = connections.get(i).getValue();
+            boolean repeated = connections.subList(i + 1, connections.size()).stream().anyMatch(other -> other.getKey().equals(id))
+                || otherIds.contains(id) && !CompanyPolicyConnections.isReplaced(configurationManager, storage, id)
+                && !DamagedConnection.isDamaged(CONFIG_GSON.fromJson(connection, Object.class));
+            String newId = id;
+            for (int number = 2; repeated && (ids.contains(newId) || otherIds.contains(newId)); number++) {
+                newId = id + "-" + number; //$NON-NLS-1$
+            }
+            if (repeated) {
+                log.warn("The ID " + id + " is used twice, in " + storage.getStorageName() + " too: one connection gets the ID " + newId);
+                ids.add(newId);
+                if (secureProperties.get(id) != null) {
+                    secureProperties.putIfAbsent(newId, new LinkedHashMap<>(secureProperties.get(id)));
+                }
+                changed = true;
+            }
+            unique.add(newId, connection);
+        }
+        if (!changed) {
+            return configurationText;
+        }
+        JsonObject configuration = JsonParser.parseString(configurationText).getAsJsonObject();
+        configuration.add("connections", unique); //$NON-NLS-1$
+        return CONFIG_GSON.toJson(configuration);
+    }
+
+    /**
+     * The connections by ID, as they are in the text: a JSON object would keep only the last one of an ID.
+     */
+    @NotNull
+    private static List<Map.Entry<String, JsonElement>> readConnections(@NotNull String configurationText) throws IOException {
+        List<Map.Entry<String, JsonElement>> connections = new ArrayList<>();
+        JsonReader reader = new JsonReader(new StringReader(configurationText));
+        reader.setStrictness(Strictness.LENIENT);
+        reader.beginObject();
+        while (reader.hasNext()) {
+            if (reader.nextName().equals("connections") && reader.peek() == JsonToken.BEGIN_OBJECT) { //$NON-NLS-1$
+                reader.beginObject();
+                while (reader.hasNext()) {
+                    connections.add(new AbstractMap.SimpleEntry<>(reader.nextName(), JsonParser.parseReader(reader)));
+                }
+                reader.endObject();
+            } else {
+                reader.skipValue();
+            }
+        }
+        return connections;
+    }
+
     public static boolean shouldCheckProviderMigration(
         @NotNull DBPDataSourceProviderDescriptor providerDescriptor,
         @NotNull DBPConnectionConfiguration configuration
@@ -1103,6 +1278,17 @@ public class DataSourceSerializerModern<T extends DataSourceDescriptor> implemen
         @NotNull DataSourceConfigurationManager configurationManager,
         @Nullable Collection<String> dataSourceIds
     ) throws DBException, IOException {
+        String text = readConfigurationText(project, configurationStorage, configurationManager, dataSourceIds);
+        return text == null ? null : JSONUtils.parseMap(CONFIG_GSON, new StringReader(text));
+    }
+
+    @Nullable
+    static String readConfigurationText(
+        @NotNull DBPProject project,
+        @NotNull DBPDataSourceConfigurationStorage configurationStorage,
+        @NotNull DataSourceConfigurationManager configurationManager,
+        @Nullable Collection<String> dataSourceIds
+    ) throws DBException, IOException {
         InputStream is;
         if (configurationStorage instanceof DataSourceMemoryStorage) {
             is = ((DataSourceMemoryStorage) configurationStorage).getInputStream();
@@ -1113,8 +1299,7 @@ public class DataSourceSerializerModern<T extends DataSourceDescriptor> implemen
             return null;
         }
         try (is) {
-            String data = loadConfigFile(project, is, project.isEncryptedProject());
-            return JSONUtils.parseMap(CONFIG_GSON, new StringReader(data));
+            return loadConfigFile(project, is, project.isEncryptedProject());
         } catch (DBInterruptedException e) {
             // happens only if user cancelled entering password
             // not a community level
