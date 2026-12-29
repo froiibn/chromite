@@ -34,6 +34,7 @@ import com.seizia.chromite.model.runtime.DBRProgressMonitor;
 import com.seizia.chromite.model.runtime.VoidProgressMonitor;
 import com.seizia.chromite.model.struct.DBSAttributeCollation;
 import com.seizia.chromite.model.struct.DBSAttributeValueGuard;
+import com.seizia.chromite.model.struct.DBSLimitedDecimal;
 import org.jkiss.utils.CommonUtils;
 
 import java.math.BigDecimal;
@@ -56,10 +57,15 @@ import java.util.regex.Pattern;
  * - 2026-12-28 형식 없는 열과 ANY로 선언한 열을 구별함({@link #isKeepingValues}) (작업 960, docs/chromite/sqlite-untyped-columns.md)
  * - 2026-12-28 선언한 형식, 생성 식, CHECK를 숨은 속성으로 알려 줌: 스키마 비교가 그 차이를 보인다 (작업 960,
  *   docs/chromite/schema-compare.md "SQLite에서 알리기만 하는 차이")
+ * - 2026-12-29 NUMERIC 열이 수의 몇 자리를 지키는지 알려 줌({@link #getKeptScale}) (작업 914, docs/chromite/swing-data-transfer.md "정밀도 없는 수")
  */
-public class SQLiteTableColumn extends GenericTableColumn implements DBPNamedObject2, DBSAttributeValueGuard, DBSAttributeCollation {
+public class SQLiteTableColumn extends GenericTableColumn implements DBPNamedObject2, DBSAttributeValueGuard, DBSAttributeCollation,
+    DBSLimitedDecimal {
 
     private static final Log log = Log.getLog(SQLiteTableColumn.class);
+
+    private static final BigDecimal MIN_INTEGER = BigDecimal.valueOf(Long.MIN_VALUE);
+    private static final BigDecimal MAX_INTEGER = BigDecimal.valueOf(Long.MAX_VALUE);
 
     /** The collation of a column that declares none */
     public static final String COLLATION_BINARY = "BINARY";
@@ -112,6 +118,27 @@ public class SQLiteTableColumn extends GenericTableColumn implements DBPNamedObj
                 throw DBValueFormatting.getOutOfRangeError(value, getName(), this);
             }
         }
+    }
+
+    /**
+     * For NUMERIC: an integer of 64 bits, any other number is a double.
+     */
+    @Nullable
+    @Override
+    public Integer getKeptScale(@NotNull BigDecimal number) {
+        if (number.scale() <= 0 && number.compareTo(MIN_INTEGER) >= 0 && number.compareTo(MAX_INTEGER) <= 0) {
+            return 0;
+        }
+        double stored = number.doubleValue();
+        if (Double.isInfinite(stored)) {
+            return null;
+        }
+        if (new BigDecimal(Double.toString(stored)).compareTo(number) == 0) {
+            // 0.1 too: every program shows the double as this number
+            return number.scale();
+        }
+        // The smallest doubles have fewer digits than the others
+        return Math.abs(stored) < Double.MIN_NORMAL ? null : (int) Math.floor(-Math.log10(Math.ulp(stored)));
     }
 
     /**

@@ -297,7 +297,7 @@ Copy Tables와 새 테이블로 가져오기는 대상 열 형식을 모델이 �
 
 - PostgreSQL `numeric`(정밀도 없음) → SQL Server `float`, MariaDB `DOUBLE PRECISION`(Oracle `NUMBER`와 같은 규칙). 두 DB에는 정밀도 없는 소수를 손실 없이 담는 형식이 없다
   (SQL Server `decimal`은 38자리, MariaDB `DECIMAL`은 65자리이고 소수 자리를 미리 정함). 고정 소수 자리(예: `numeric(38,10)`)는 더 작은 소수를 말없이 반올림하고 정수부가
-  자리를 넘으면 실패하며, 이전 `numeric(18,0)`은 소수를 모두 잃었다. (2026-12-29부터 고정 소수 자리를 쓴다. 아래 "정밀도 없는 수".) 배정밀도는 유효 숫자 15~17자리까지 보존하고 ±1e308 안의 값은 모두 들어간다.
+  자리를 넘으면 실패하며, 이전 `numeric(18,0)`은 소수를 모두 잃었다. (2026-12-29부터 고정 소수 자리를 쓰고, 담지 못하는 값은 거절한다. 아래 "정밀도 없는 수".) 배정밀도는 유효 숫자 15~17자리까지 보존하고 ±1e308 안의 값은 모두 들어간다.
   정확한 소수가 필요하면 열 탭에서 대상 형식을 `numeric(p,s)`로 바꾼다. PostgreSQL ↔ Oracle은 `numeric` ↔ `NUMBER`(38자리)로 둔다.
 - 문자 길이 단위는 `CHAR`(`VARCHAR2(n CHAR)`, `CHAR(n CHAR)`). `NVARCHAR2`/`NCHAR`는 쓰지 않는다: 데이터베이스 문자 집합(AL32UTF8, 23ai 기본)이 모든 문자를 담고,
   `NVARCHAR2`는 AL16UTF16에서 2000자까지이며 국가 문자 바인딩(`setNString`)과 `N'…'` 리터럴이 필요하다. 그래서 SQL Server `nchar(10)`도 이전 `NCHAR(10)` 대신 `CHAR(10 CHAR)`.
@@ -2755,6 +2755,16 @@ strict 모드의 서버에는 전과 똑같이 보낸다.
 
 - MySQL, MariaDB, SQL Server의 새 열은 26.5.1까지 `DOUBLE`과 `float`이었고 약 16자리만 말없이 남았다. 이제 방언이 형식을 말한다(`SQLDataTypeConverter.getUnlimitedDecimalType`). 값에 없는 소수도
   0으로 채워 보인다(12.34가 12.340000000000000000).
+- **담지 못하는 수는 거절한다.** 정수 부분의 자리가 하나라도 바뀌거나, 줄이고 남는 유효 숫자가 15자리보다 적으면 그 행을 거절하고 행 번호, 열, 형식, 값을 말한다. 실수가 지키는
+  만큼은 늘 지키는 셈이다. 1/3(소수 40자리)은 소수 18자리나 30자리로 들어간다. MySQL, MariaDB, SQL Server는 1E100과 1E-100을 거절한다.
+  - 규칙은 하나다(`DBStructUtils.isNumberHeld`). 자릿수가 정해진 형식은 그 자릿수로, Oracle `NUMBER`와 SQLite `NUMERIC`은 열이 답하는 자릿수(`DBSLimitedDecimal`)로 본다. Oracle은 정수 부분의
+    자릿수가 짝수면 40자리, 홀수면 39자리를 지킨다.
+  - `NaN`과 무한대도 같은 글로 거절한다. H2와 PostgreSQL만 받는다. 전에는 SQLite가 `NaN`을 NULL이나 글로 말없이 저장했다.
+  - 새 열이고 그 형식을 앱이 골랐을 때만 본다(`DatabaseMappingAttribute.isChosenDecimalType`). 사용자가 형식을 고르면 그 형식대로 줄인다. 이미 있는 테이블과, 원본의 형식을
+    그대로 쓰는 같은 제품 사이의 복사도 전과 같다. 1E100이 필요하면
+    매핑에서 `DOUBLE`(SQL Server는 `float`)을 고른다.
+  - 원본을 미리 훑지 않는다. 거절은 그 행에 이르러 나온다.
+- SQLite의 실수는 십진수로 바꿔 보낸다. SQL Server는 실수 0.1을 `decimal(38,18)`에 0.100000000000000006으로 저장한다.
 - 원본 열의 NOT NULL은 새 열에도 있다. 자릿수가 있는 다른 형식(`VARCHAR(20)`, `NUMERIC(12,2)`)은 전처럼 옮기지 않는다.
 - 스키마 비교는 전에 앱이 만든 열을 다르다고 보여 준다: H2의 `DOUBLE` 열은 `DECFLOAT | DOUBLE PRECISION`, MySQL과 MariaDB의 `DOUBLE`, SQL Server의 `float` 열도 새 형식과 나란히 나온다. 이미 만든 복사본의 값은 돌아오지 않는다.
 - 그대로 둔 것: Agent의 `copyTable`은 자기 표를 쓴다(작업 904). DB2와 Firebird는 서버가 없어 확인하지 못했다.
@@ -3370,3 +3380,4 @@ MySQL, MariaDB, Oracle은 사용자가 `INVISIBLE`로 선언한 열을 `SELECT *
 - 2026-12-29 작업 1246(`chromite/task-1246-invisible-columns`). 회귀 테스트는 실행하지 않았다. 영향받을 수 있는 기능: `INVISIBLE` 열이 있는 MySQL, MariaDB, Oracle 테이블과 뷰를 다른 테이블로 옮기기
 - 2026-12-29 정밀도 없는 수(Oracle `NUMBER`, PostgreSQL `numeric`, H2 `DECFLOAT`)의 새 열이 MySQL과 MariaDB에서 `DECIMAL(65,30)`, SQL Server에서 `decimal(38,18)`이 됨(작업 914,
   `chromite/task-914-decimal-limits`, 위 "정밀도 없는 수"). 회귀 테스트는 실행하지 않았다. 영향받을 수 있는 기능: 그 세 서버가 대상인 테이블 복사, CSV가 아닌 원본의 데이터 옮기기, 스키마 비교.
+- 2026-12-29 앱이 고른 형식이 담지 못하는 수를 거절함(작업 914, 같은 브랜치). 회귀 테스트는 실행하지 않았다. 영향받을 수 있는 기능: 새 테이블을 만드는 데이터 옮기기 가운데 정밀도 없는 수가 있는 것.

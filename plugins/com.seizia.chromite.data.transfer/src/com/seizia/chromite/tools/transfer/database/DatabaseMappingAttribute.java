@@ -51,6 +51,8 @@ import java.util.stream.Collectors;
  * - 2026-12-29 Chromite: 도메인 열을 바탕 형식의 열로 봄 (작업 903, docs/chromite/swing-data-transfer.md "도메인과 uuid")
  * - 2026-12-29 Chromite: 새 열의 형식이 첫 행의 값으로 정해졌는지 앎({@link #isFirstRowType}) (작업 1004, docs/chromite/sqlite-untyped-columns.md
  *   "쿼리 결과의 새 열")
+ * - 2026-12-29 Chromite: 정밀도 없는 수의 새 열의 형식을 앱이 골랐는지 앎({@link #isChosenDecimalType}) (작업 914, docs/chromite/swing-data-transfer.md
+ *   "정밀도 없는 수")
  */
 public class DatabaseMappingAttribute implements DatabaseMappingObject {
 
@@ -76,6 +78,7 @@ public class DatabaseMappingAttribute implements DatabaseMappingObject {
     private String targetCollation;
     private DatabaseMappingType mappingType;
     private boolean firstRowType;
+    private boolean chosenDecimalType;
     private DataTransferAttributeTransformerDescriptor transformer;
     private final Map<String, Object> transformerProperties = new LinkedHashMap<>();
 
@@ -437,7 +440,8 @@ public class DatabaseMappingAttribute implements DatabaseMappingObject {
     }
 
     /**
-     * Keeps for {@link #isFirstRowType} how the type of a new column was found, before its mapping becomes that of an existing one.
+     * Keeps for {@link #isFirstRowType} and {@link #isChosenDecimalType} how the type of a new column was found, before its
+     * mapping becomes that of an existing one.
      */
     void keepTypeOrigin() {
         firstRowType = mappingType == DatabaseMappingType.create
@@ -446,6 +450,16 @@ public class DatabaseMappingAttribute implements DatabaseMappingObject {
             && binding.getEntityAttribute() == null
             && binding.getDataSource() != null
             && CommonUtils.toBoolean(binding.getDataSource().getDataSourceFeature(DBPDataSource.FEATURE_RESULT_TYPES_BY_VALUE));
+        DBPDataSource targetDataSource = parent.getSettings().getTargetDataSource(this);
+        DBSEntityAttribute sourceColumn = getSourceTableColumn();
+        chosenDecimalType = mappingType == DatabaseMappingType.create
+            && CommonUtils.isEmpty(targetType)
+            && targetDataSource != null
+            && source instanceof DBSObject sourceObject
+            && sourceObject.getDataSource() != null
+            && sourceObject.getDataSource().getClass() != targetDataSource.getClass()
+            && DBStructUtils.isDecimalWithoutPrecision(
+                sourceColumn == null ? source : DBStructUtils.resolveDomain(sourceColumn, targetDataSource));
     }
 
     /**
@@ -453,6 +467,14 @@ public class DatabaseMappingAttribute implements DatabaseMappingObject {
      */
     boolean isFirstRowType() {
         return firstRowType;
+    }
+
+    /**
+     * Whether this transfer chose the type of the new column for numbers whose type fixes no number of decimals. Not between two
+     * databases of the same product, which have the type of the source. A type that the user chose rounds as the user wants.
+     */
+    boolean isChosenDecimalType() {
+        return chosenDecimalType;
     }
 
     public void setTargetCollation(@Nullable String targetCollation) {
