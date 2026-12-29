@@ -485,8 +485,8 @@ public class SQLServerTableColumn extends JDBCTableColumn<SQLServerTableBase> im
         if (type == null || CommonUtils.isEmpty(collationName) || !CODE_PAGE_TYPES.contains(type.getName())) {
             return this;
         }
-        return value -> getDataSource().getCodePage(collationName)
-            .checkValue(session.getProgressMonitor(), this, value);
+        String columnType = getFullTypeName();
+        return value -> getDataSource().checkCodePage(session.getProgressMonitor(), getName(), columnType, collationName, value);
     }
 
     public boolean isTimestamp() {

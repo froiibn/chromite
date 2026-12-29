@@ -1755,7 +1755,7 @@ aborted it at the error"라고 적어, 커밋할 수 있는 트랜잭션을 롤�
 - 서버가 이미 저장한 뒤에 알게 되므로 되돌린다. 자동 커밋이면 호출의 트랜잭션을 롤백한다. 열린 트랜잭션(수동 커밋의 에이전트, 공유 세션의 사용자)이면 호출 전에 둔 저장점까지만 롤백하고, 그동안 다른 창의 문장은 기다린다.
 - 되돌릴 수 없는 때는 `transactionNote`가 남은 행을 말한다: 트랜잭션이 없는 엔진, 문장마다 커밋하는 "단일 연결"의 자동 커밋. 뷰처럼 서버가 엔진을 알려 주지 않으면 그렇다고 말한다.
 - 오류 글에는 호출의 행 번호와 서버의 글(열 이름)이 있다. NULL의 경고에는 행 번호가 없어 문장의 행 범위를 쓴다.
-- 글의 길이는 어느 DB에서나 보내기 전에 본다(`AgentValues.checkTextLength`). 길이가 정해진 가변 길이 글자 열(`varchar`, `nvarchar`, `varchar2`)보다 길면 끝의 빈칸까지 세어 거절한다. SQL 표준은 넘치는 빈칸을 말없이 자르게 한다. 원본의 고정 길이 열(`CHAR(10)`)이 채운 빈칸은 잃는 값이 아니므로 전처럼
+- 글의 길이는 어느 DB에서나 보내기 전에 본다(`AgentValues.checkText`). 길이가 정해진 가변 길이 글자 열(`varchar`, `nvarchar`, `varchar2`)보다 길면 끝의 빈칸까지 세어 거절한다. SQL 표준은 넘치는 빈칸을 말없이 자르게 한다. 원본의 고정 길이 열(`CHAR(10)`)이 채운 빈칸은 잃는 값이 아니므로 전처럼
   서버에 맡긴다. PostgreSQL의 `name`(63바이트)과 `"char"`(1바이트)는 어떤 글이든 말없이 자르므로 함께 거절한다. SQLite는 길이를 지키지 않으므로 보지 않는다.
 
 **남은 것**
@@ -4456,6 +4456,14 @@ origin/command 빌드(전)와 이 변경의 빌드(후)를 각각 빈 작업 공
   - 있는 테이블에 복사할 때는 서버가 열의 자릿수로 반올림한다. 사용자가 고른 형식이다.
   - SQLite의 `DECIMAL(10,2)`처럼 자릿수를 지키지 않는 원본 열의 값이 새 열에 들어가지 않으면 거절한다.
 
+## SQL Server의 varchar 열 (작업 1059, 2026-12-29)
+
+- 증상(26.5.1까지): `insertRows`, `updateRows`, `importCsv`, `copyTable`이 SQL Server의 `varchar`, `char`, `text` 열에 그 코드 페이지에 없는 글자를 `?`로 저장하고 성공이라고 답했다.
+- 고침(`AgentValues.checkText`): 데이터 전송과 그리드가 쓰는 확인(`SQLServerDataSource.checkCodePage`, [swing-data-transfer.md](swing-data-transfer.md) "SQL Server varchar 열의 글자")을 부른다.
+  글의 길이처럼 첫 행을 쓰기 전에 모든 행을 보므로, 거절하면 저장된 행이 없다. 오류는 행, 열, 글자, 값을 말한다.
+- 열의 정렬 규칙은 `sys.dm_exec_describe_first_result_set`에 묻는다. 뷰, 동의어, 다른 DB의 테이블도 된다. SQL Server 2012보다 오래된 서버에는 없어 전처럼 저장한다.
+- `runSql`과 `runScript`는 모델이 쓴 문장을 그대로 보내므로 보지 않는다. 일반 드라이버로 연결한 SQL Server도 보지 않는다.
+
 ## 설계 결정과 이유
 
 - **확장점 하나, 레지스트리 하나**: 새 도구도 기존 `com.seizia.chromite.ai.function`에 등록해 채팅과 MCP가 같은 목록을 본다. 분류를 위해 `access`, `writes` 속성만 더했다.
@@ -5094,6 +5102,8 @@ SQL Server와 PostgreSQL의 문장은 스키마까지만 말한다. 26.5.1까지
 같은 말을 쓰는 다른 곳(권한 정책 화면의 읽기 전용 연결 설명, 읽기 전용 연결의 거절)은 그 판단이 맞는 호출에만 나와 그대로 두었다.
 
 ## 변경 이력
+- 2026-12-29 작업 1059(`chromite/task-904-agent-copy-types`): SQL Server의 `varchar` 열이 담지 못하는 글자를 쓰기 전에 거절함(위 "SQL Server의 varchar 열"). `ext.mssql`, `model.ai.tools`의 `AgentValues`. 회귀 테스트는 실행하지 않았다.
+  영향받을 수 있는 기능: SQL Server에 쓰는 `insertRows`, `updateRows`, `importCsv`, `copyTable`, 그리드와 데이터 전송의 같은 확인.
 - 2026-12-29 작업 904(`chromite/task-904-agent-copy-types`): `copyTable`의 `createTarget`이 소수를 정수로 반올림하던 것(위 "copyTable이 만드는 수와 시각의 열"). `model.ai.tools`의 `CopyTypes`, `TransferTools`, `ext.oracle`, `ext.sqlite`.
   회귀 테스트는 실행하지 않았다. 영향받을 수 있는 기능: `copyTable`의 `createTarget`(채팅과 MCP).
 - 2026-12-29 작업 979(`chromite/task-979-quoted-column-names`): 행 도구가 열 이름을 서버의 이름으로 씀(위 "이름이 따옴표째인 열"). `model.ai.tools`의 `AgentValues`, `DataTools`, `TransferTools`. 회귀 테스트는 실행하지 않았다.

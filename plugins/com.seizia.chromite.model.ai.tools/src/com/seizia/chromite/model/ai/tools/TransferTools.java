@@ -150,7 +150,7 @@ import java.util.Set;
  * - 2026-12-28 {@code copyTable}이 다른 테이블의 글을 이진 열에 그 글의 바이트로 넣음 (작업 1012, docs/chromite/ai-agent.md
  *   "복사하고 내보내는 값")
  * - 2026-12-28 {@code importCsv}와 {@code copyTable}이 서버가 말없이 바꿔 저장한 값을 거절함({@link #insertChecked},
- *   {@link AgentValues#checkTextLength}): strict가 아닌 MySQL·MariaDB에서 잘린 글과 999.99가 된 수를 성공이라고 답했다 (작업 1067,
+ *   {@link AgentValues#checkText}): strict가 아닌 MySQL·MariaDB에서 잘린 글과 999.99가 된 수를 성공이라고 답했다 (작업 1067,
  *   docs/chromite/ai-agent.md "서버가 바꿔 저장한 값")
  * - 2026-12-28 {@code copyTable}이 MySQL과 MariaDB의 기하를 SQL Server의 {@code geometry}·{@code geography} 열로 옮김 (작업 1108, docs/chromite/ai-agent.md
  *   "SQL Server의 기하 열")
@@ -629,7 +629,7 @@ public class TransferTools extends AgentTool
             List<?> row = rows.get(r);
             for (int i = 0; i < Math.min(targetColumns.size(), row.size()); i++) {
                 String column = targetColumns.get(i);
-                AgentValues.checkTextLength(row.get(i), column, columns.type(column), r + 1, paddedColumns.contains(i));
+                AgentValues.checkText(row.get(i), column, columns.type(column), r + 1, paddedColumns.contains(i));
             }
         }
         StringBuilder sql = new StringBuilder("INSERT INTO ").append(table.quoted(dataSource)).append(" (");

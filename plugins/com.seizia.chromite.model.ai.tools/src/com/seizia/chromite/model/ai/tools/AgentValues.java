@@ -24,6 +24,7 @@ import org.jkiss.code.Nullable;
 import org.jkiss.dbeaver.DBException;
 import com.seizia.chromite.Log;
 import com.seizia.chromite.ext.mssql.SQLServerConstants;
+import com.seizia.chromite.ext.mssql.model.SQLServerDataSource;
 import com.seizia.chromite.ext.mssql.model.data.SQLServerDateTimeOffsetHandler;
 import com.seizia.chromite.ext.mssql.model.data.SQLServerDateTimeValueHandler;
 import com.seizia.chromite.ext.mssql.model.data.SQLServerSpatialValueHandler;
@@ -42,7 +43,9 @@ import com.seizia.chromite.model.exec.DBCException;
 import com.seizia.chromite.model.gis.DBGeometry;
 import com.seizia.chromite.model.impl.data.InstantReader;
 import com.seizia.chromite.model.impl.data.formatters.DateTimeDataFormatter;
+import com.seizia.chromite.model.runtime.VoidProgressMonitor;
 import com.seizia.chromite.model.sql.SQLDialect;
+import com.seizia.chromite.model.struct.DBSAttributeValueGuard;
 import org.jkiss.utils.CommonUtils;
 import org.locationtech.jts.io.ParseException;
 import org.locationtech.jts.io.WKBReader;
@@ -149,7 +152,7 @@ import java.util.regex.Pattern;
  *   "9999년 뒤의 연도")
  * - 2026-12-28 {@code copyTable}이 다른 DB의 글을 이진 열에 그 글의 바이트로 넣음({@link #getTextBytes}): Oracle에서 '12'가 0x12가 되고
  *   PostgreSQL과 SQL Server는 거절했다. 수도 그 숫자 글의 바이트로 넣음 (작업 1012, docs/chromite/ai-agent.md "복사하고 내보내는 값")
- * - 2026-12-28 열보다 긴 글을 보내기 전에 거절함({@link #checkTextLength}): 서버는 끝의 빈칸을 말없이 자른다. PostgreSQL의 {@code name}과
+ * - 2026-12-28 열보다 긴 글을 보내기 전에 거절함({@link #checkText}): 서버는 끝의 빈칸을 말없이 자른다. PostgreSQL의 {@code name}과
  *   {@code "char"}는 어떤 글이든 자른다 (작업 1067, docs/chromite/ai-agent.md "서버가 바꿔 저장한 값")
  * - 2026-12-28 SQL Server의 {@code geometry}와 {@code geography} 열에 NULL과 바이트를 넣음. MySQL과 MariaDB의 기하는 글로 바꾸고 SRID가 바뀌면
  *   거절함({@link #getSpatialText}). {@code hierarchyid} 열의 빈 글은 루트({@code /})로 저장되지 않고 서버가 거절함 (작업 1108, docs/chromite/ai-agent.md
@@ -162,6 +165,8 @@ import java.util.regex.Pattern;
  *   {@code BINARY_DOUBLE}도 숫자 열로 봄 (작업 1115, docs/chromite/ai-agent.md "복사하고 내보내는 값")
  * - 2026-12-29 SQL이 다른 열로 읽을 이름의 열은 값과 키로 받지 않음({@link TableColumns#column}) (작업 979, docs/chromite/ai-agent.md
  *   "이름이 따옴표째인 열")
+ * - 2026-12-29 SQL Server의 varchar, char, text 열이 담지 못하는 글자를 쓰기 전에 거절함({@link #checkText}). {@code 가}가 {@code ?}로 저장되고 성공이라고 했다
+ *   (작업 1059, docs/chromite/ai-agent.md "SQL Server의 varchar 열")
  */
 final class AgentValues {
 
@@ -189,6 +194,7 @@ final class AgentValues {
     private static final int POSTGRESQL_NAME_BYTES = 63;
     private static final String POSTGRESQL_CHAR = "char";
     private static final String POSTGRESQL_UTF8 = "UTF8";
+    private static final Pattern SQLSERVER_CODE_PAGE_TYPE = Pattern.compile("(var)?char\\b|text\\b");
     // A byte of the type "char" as the server writes it
     private static final Pattern POSTGRESQL_CHAR_OCTAL = Pattern.compile("\\\\[0-7]{3}");
     private static final String SQLITE_MAIN = "main";
@@ -209,6 +215,7 @@ final class AgentValues {
      *                   its own for it, such as /1/ for a hierarchyid of SQL Server
      * @param spatial    geometry or geography for a column of these types of SQL Server, else null
      * @param limit      the longest text of the column, null for a column whose texts the server refuses itself or has no limit for
+     * @param characters refuses a text whose characters SQL Server would store as other ones, null for a column that holds all
      */
     record ColumnType(
         int jdbcType,
@@ -222,7 +229,8 @@ final class AgentValues {
         boolean sqlServer,
         boolean ownText,
         @Nullable String spatial,
-        @Nullable TextLimit limit
+        @Nullable TextLimit limit,
+        @Nullable DBSAttributeValueGuard characters
     ) {
         /**
          * Whether the database has only the years 1 to 9999. The drivers of those drop the era of a date BC, and MySQL without the
@@ -234,7 +242,7 @@ final class AgentValues {
 
         @NotNull
         ColumnType withShown(boolean shown) {
-            return sqliteType == null ? this : new ColumnType(jdbcType, precision, mysqlType, sqliteType, driverDate, shown, oracle, postgresql, sqlServer, ownText, spatial, limit);
+            return sqliteType == null ? this : new ColumnType(jdbcType, precision, mysqlType, sqliteType, driverDate, shown, oracle, postgresql, sqlServer, ownText, spatial, limit, characters);
         }
     }
 
@@ -287,7 +295,7 @@ final class AgentValues {
 
         @NotNull
         ColumnType type(@NotNull String column) {
-            return types.getOrDefault(column, new ColumnType(Types.VARCHAR, 0, null, null, false, false, false, false, false, false, null, null));
+            return types.getOrDefault(column, new ColumnType(Types.VARCHAR, 0, null, null, false, false, false, false, false, false, null, null, null));
         }
     }
 
@@ -319,6 +327,8 @@ final class AgentValues {
         boolean oracle = product.contains("oracle");
         boolean postgresql = isPostgreSQL(connection);
         boolean sqlServer = product.contains("microsoft sql server");
+        Map<String, DBSAttributeValueGuard> characters = sqlServer && dataSource instanceof SQLServerDataSource sqlServerDataSource
+            ? getCharacterGuards(connection, sqlServerDataSource, quotedTable) : Map.of();
         try (Statement statement = connection.createStatement();
              ResultSet rs = statement.executeQuery("SELECT * FROM " + quotedTable + " WHERE 1 = 0")) { //$NON-NLS-1$ //$NON-NLS-2$
             ResultSetMetaData meta = rs.getMetaData();
@@ -341,7 +351,8 @@ final class AgentValues {
                     sqlServer,
                     !BINARY_NAME.matcher(CommonUtils.notEmpty(meta.getColumnTypeName(i))).find(),
                     spatial,
-                    sqlite ? null : getTextLimit(connection, meta, i, postgresql)
+                    sqlite ? null : getTextLimit(connection, meta, i, postgresql),
+                    characters.get(meta.getColumnName(i))
                 ));
             }
         }
@@ -353,6 +364,37 @@ final class AgentValues {
             }
         }
         return new TableColumns(types, misread);
+    }
+
+    /**
+     * The checks of the columns that keep their texts in a code page. The server describes the query, so that views, synonyms and
+     * tables of other databases are covered.
+     */
+    @NotNull
+    private static Map<String, DBSAttributeValueGuard> getCharacterGuards(
+        @NotNull Connection connection,
+        @NotNull SQLServerDataSource dataSource,
+        @NotNull String quotedTable
+    ) {
+        Map<String, DBSAttributeValueGuard> guards = new HashMap<>();
+        try (PreparedStatement statement = connection.prepareStatement(
+            "SELECT name, system_type_name, collation_name FROM sys.dm_exec_describe_first_result_set(?, NULL, 0) WHERE collation_name IS NOT NULL")) {
+            statement.setString(1, "SELECT * FROM " + quotedTable);
+            try (ResultSet rs = statement.executeQuery()) {
+                while (rs.next()) {
+                    String column = rs.getString(1);
+                    String type = rs.getString(2);
+                    String collation = rs.getString(3);
+                    if (SQLSERVER_CODE_PAGE_TYPE.matcher(type).lookingAt()) {
+                        guards.put(column, value -> dataSource.checkCodePage(new VoidProgressMonitor(), column, type, collation, value));
+                    }
+                }
+            }
+        } catch (SQLException e) {
+            // SQL Server before 2012
+            log.debug("Can't read the collations of " + quotedTable, e);
+        }
+        return guards;
     }
 
     private static boolean isSpatial(@Nullable String typeName) {
@@ -403,14 +445,21 @@ final class AgentValues {
     }
 
     /**
-     * Refuses a text that the server would cut without an error, before the call writes anything.
+     * Refuses a text that the server would cut or change without an error, before the call writes anything.
      *
      * @param padded the value is of a column of a fixed length, whose spaces at the end are no part of the text
      */
-    static void checkTextLength(@Nullable Object value, @NotNull String column, @NotNull ColumnType type, int row, boolean padded)
+    static void checkText(@Nullable Object value, @NotNull String column, @NotNull ColumnType type, int row, boolean padded)
         throws AIToolArgumentException {
         TextLimit limit = type.limit();
-        String text = value instanceof String s ? s : value instanceof JsonPrimitive json && json.isString() ? json.getAsString() : null;
+        String text = value instanceof String s ? s : value instanceof JsonElement json && !json.isJsonNull() ? getText(json) : null;
+        if (text != null && type.characters() != null) {
+            try {
+                type.characters().checkWrittenValue(text);
+            } catch (DBCException e) {
+                throw new AIToolArgumentException("Row " + row + ": " + e.getMessage() + " No row was written.");
+            }
+        }
         if (limit == null || text == null || getLength(text, limit) <= limit.length()) {
             return;
         }

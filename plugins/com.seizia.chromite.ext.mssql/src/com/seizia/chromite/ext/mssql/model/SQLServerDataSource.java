@@ -130,8 +130,9 @@ import java.util.regex.Pattern;
  *   (작업 1038, docs/chromite/sqlserver-server-kind.md)
  * - 2026-12-29 다른 연결이 만든 데이터베이스의 테이블도 결과에서 편집되게 함: 없는 이름이면 목록을 다시 읽음 (작업 1183,
  *   docs/chromite/swing-grid-editing.md "다른 연결이 만든 테이블의 결과")
- * - 2026-12-29 정렬 규칙마다 담을 수 있는 글자를 기억함({@link #getCodePage}) (작업 1242, docs/chromite/swing-data-transfer.md "SQL Server
+ * - 2026-12-29 정렬 규칙마다 담을 수 있는 글자를 기억함({@link #checkCodePage}) (작업 1242, docs/chromite/swing-data-transfer.md "SQL Server
  *   varchar 열의 글자")
+ * - 2026-12-29 글자의 확인을 열 객체 없이도 부를 수 있게 함({@link #checkCodePage}) (작업 1059, docs/chromite/ai-agent.md "SQL Server의 varchar 열")
  */
 public class SQLServerDataSource
     extends JDBCDataSource
@@ -359,9 +360,19 @@ public class SQLServerDataSource
         return engineEdition == EDITION_AZURE_DATABASE || engineEdition == EDITION_FABRIC_DATABASE;
     }
 
-    @NotNull
-    SQLServerCodePage getCodePage(@NotNull String collation) {
-        return codePages.computeIfAbsent(collation, name -> new SQLServerCodePage(this, name));
+    /**
+     * Refuses a text with a character that a varchar, char or text column would store as another one.
+     *
+     * @param columnName for the message, as the type
+     */
+    public void checkCodePage(
+        @NotNull DBRProgressMonitor monitor,
+        @NotNull String columnName,
+        @NotNull String columnType,
+        @NotNull String collation,
+        @Nullable Object value
+    ) throws DBCException {
+        codePages.computeIfAbsent(collation, name -> new SQLServerCodePage(this, name)).checkValue(monitor, columnName, columnType, value);
     }
 
     public boolean isSynapseDatabase() {
