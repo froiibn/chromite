@@ -1554,6 +1554,8 @@ seq_no·rid가 있고 A·C의 nx NULL, `srcn`은 A·C의 seq_no·rid·nx NULL. `
 - CSV의 `BIT(n)` 열은 `101`, `b'101'`, `0b101`을 받는다. `5`처럼 비트가 아닌 글자는 거절하고 다른 삽입 오류와 같은 대화 상자를 보인다. 전에는 십진수 `5`가 5로 들어갔으므로, 십진수로 쓴 CSV는 비트로 바꿔야 한다.
 - 확인(서버에서 읽음): MySQL과 MariaDB 안에서와 서로 사이, PostgreSQL `bit(64)`·`bit(8)`로, SQL Server `varchar`로, PostgreSQL `bit(64)`에서 `BIT(64)`로, `BIGINT UNSIGNED`(최댓값 포함)에서 `BIT(64)`로, 내보낸 CSV를 다시 가져오기.
 - PostgreSQL `bit(n)`에서 만드는 새 열의 형식은 아래 "원본에만 있는 형식"에 있다.
+- 파일은 표에 보이는 비트를 쓴다: MySQL·MariaDB `b'101'`, PostgreSQL `101`. 표 메뉴의 CSV와 Excel, 내보내기 마법사가 같다. 표 메뉴의 Excel은 `b'b'101''`이라고 썼다(작업 1225).
+  표가 넘긴 글을 `DataExporterXLSX`가 열의 처리기에 한 번 더 넣었기 때문이다. 표가 준 글은 이제 그대로 쓴다(`ResultSetExport.GridXlsxExporter`).
 
 ### 비트 열을 숫자 열로 (작업 933)
 
@@ -3599,3 +3601,5 @@ MySQL, MariaDB, Oracle은 사용자가 `INVISIBLE`로 선언한 열을 `SELECT *
   테이블 복사, 가져오기, 저장된 데이터 전송 작업.
 - 2026-12-29 SQL Server `sql_variant`로 옮긴 값이 모두 `nvarchar`가 되던 것(작업 1259, `chromite/task-1259-sql-variant`, 위 "sql_variant의 값"). 26.5.1까지 있던 결함이다. 회귀 테스트는 실행하지 않았다.
   영향받을 수 있는 기능: `sql_variant` 열로 옮기기와 가져오기, 그 열의 표 편집, SQL 만들기와 SQL 내보내기. `DBDValueBinder`를 쓰는 기하 열의 INSERT.
+- 2026-12-29 표 메뉴의 Excel이 MySQL·MariaDB의 여러 비트 열을 `b'b'101''`로 쓰던 것(작업 1225, `chromite/task-1225-bit-files`, 위 "비트 열"). 회귀 테스트는 실행하지 않았다.
+  영향받을 수 있는 기능: 결과 표와 쿼리 기록의 Excel 내보내기, 내보내기 마법사의 Excel.
