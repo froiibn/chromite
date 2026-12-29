@@ -29,6 +29,7 @@ import com.seizia.chromite.model.DBUtils;
 import com.seizia.chromite.model.edit.DBECommandContext;
 import com.seizia.chromite.model.edit.DBEPersistAction;
 import com.seizia.chromite.model.exec.DBCExecutionContext;
+import com.seizia.chromite.model.impl.edit.DBECommandAbstract;
 import com.seizia.chromite.model.impl.edit.SQLDatabasePersistAction;
 import com.seizia.chromite.model.impl.edit.SQLDatabasePersistActionComment;
 import com.seizia.chromite.model.impl.sql.edit.struct.SQLIndexManager;
@@ -62,12 +63,16 @@ import java.util.stream.Stream;
  *   a column the column list did not have failed with an internal error (defect 516, docs/chromite/table-ddl-read-errors.md).
  * - 2026-12-20 Chromite: with comments asked for ({@code OPTION_INCLUDE_COMMENTS}) the server's definition of an index is
  *   followed by the statement of its description (defect 580, docs/chromite/mssql-schema-ddl.md "설명").
+ * - 2026-12-29 Chromite: the indexes of a memory-optimized table are in its {@code CREATE TABLE} ({@link #getNestedDeclaration}):
+ *   the server doesn't make the table without one (task 1270, docs/chromite/mssql-schema-ddl.md "메모리 최적화 테이블").
  */
 public class SQLServerIndexManager extends SQLIndexManager<SQLServerTableIndex, SQLServerTableBase> {
 
     // The comment of an index that can't be written has the generic index manager's form (SQLIndexManager,
     // SQLTableManager.PART_INDEX), whose constants are not visible to this bundle
     private static final String PART_INDEX = "Index"; //$NON-NLS-1$
+    // What can't be read, in the error that stops the declaration of a table
+    private static final String INDEX_DEFINITION = "definition"; //$NON-NLS-1$
     private static final String COLUMNS_NOT_READ = "no columns to write (columns not read yet; refresh the table)"; //$NON-NLS-1$
 
     @Nullable
@@ -95,6 +100,26 @@ public class SQLServerIndexManager extends SQLIndexManager<SQLServerTableIndex, 
             DBSIndexType.UNKNOWN,
             null,
             false);
+    }
+
+    @Nullable
+    @Override
+    protected StringBuilder getNestedDeclaration(
+        @NotNull DBRProgressMonitor monitor,
+        @NotNull SQLServerTableBase owner,
+        @NotNull DBECommandAbstract<SQLServerTableIndex> command,
+        @NotNull Map<String, Object> options
+    ) {
+        SQLServerTableIndex index = command.getObject();
+        if (!index.isPersisted() || !(owner instanceof SQLServerTable table) || table.getMemoryDurability() == null) {
+            return super.getNestedDeclaration(monitor, owner, command, options);
+        }
+        try {
+            return new StringBuilder(index.getTableElement(monitor, options));
+        } catch (DBException e) {
+            // Without the index the table can't be made, or is another one
+            throw ColumnsReadException.carry(INDEX_DEFINITION, index, e);
+        }
     }
 
     @Override

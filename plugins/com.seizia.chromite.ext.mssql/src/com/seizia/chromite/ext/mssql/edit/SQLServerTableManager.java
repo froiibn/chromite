@@ -83,6 +83,8 @@ import java.util.Map;
  *   docs/chromite/mssql-schema-ddl.md "인덱스와 키의 옵션").
  * - 2026-12-29 Chromite: 서버의 이름은 따옴표로 싸인 것처럼 보여도 다시 쌈. 다른 객체를 가리켰다 (작업 869 PR 2,
  *   docs/chromite/model-fixes.md "따옴표로 싸인 것처럼 보이는 이름")
+ * - 2026-12-29 Chromite: a memory-optimized table is written as one, with its indexes inside. It was written as a table on disk
+ *   without a word, a {@code SCHEMA_ONLY} one too (task 1270, docs/chromite/mssql-schema-ddl.md "메모리 최적화 테이블").
  */
 public class SQLServerTableManager extends SQLServerBaseTableManager<SQLServerTableBase> {
 
@@ -141,6 +143,10 @@ public class SQLServerTableManager extends SQLServerBaseTableManager<SQLServerTa
         }
         appendDataSpace(monitor, sqlServerTable, ddl, options);
         List<String> tableOptions = getHeapOptions(monitor, sqlServerTable, options);
+        if (table.isPersisted() && sqlServerTable.getMemoryDurability() != null) {
+            tableOptions.add("MEMORY_OPTIMIZED = ON"); //$NON-NLS-1$
+            tableOptions.add("DURABILITY = " + sqlServerTable.getMemoryDurability()); //$NON-NLS-1$
+        }
         // A new table made like a saved one gets its versioning later: that needs the primary key
         if (table.isPersisted()) {
             addSystemVersioning(sqlServerTable, tableOptions);
@@ -210,6 +216,23 @@ public class SQLServerTableManager extends SQLServerBaseTableManager<SQLServerTa
             table.getSystemVersioning();
         } catch (DBException e) {
             actions.add(new SQLDatabasePersistActionComment(table.getDataSource(), NLS.bind(SQLServerMessages.table_history_unread, table.getName())));
+        }
+    }
+
+    /**
+     * Says that the DDL of a memory-optimized table lacks the number of buckets of a hash index, without which it doesn't run. (The
+     * server takes no description for these indexes.)
+     */
+    private static void addUnreadBucketCountComments(
+        @NotNull DBRProgressMonitor monitor,
+        @NotNull List<DBEPersistAction> actions,
+        @NotNull SQLServerTable table
+    ) throws DBException {
+        for (SQLServerTableIndex index : CommonUtils.safeCollection(table.getIndexes(monitor))) {
+            if (index.isBucketCountUnread(monitor)) {
+                actions.add(new SQLDatabasePersistActionComment(
+                    table.getDataSource(), NLS.bind(SQLServerMessages.index_bucket_count_unread, index.getName())));
+            }
         }
     }
 
@@ -370,6 +393,9 @@ public class SQLServerTableManager extends SQLServerBaseTableManager<SQLServerTa
         SQLServerTableBase tableBase = command.getObject();
         if (tableBase.isPersisted() && tableBase instanceof SQLServerTable table) {
             addHistoryTableComment(actionList, table);
+            if (table.getMemoryDurability() != null) {
+                addUnreadBucketCountComments(monitor, actionList, table);
+            }
         }
         for (SQLServerTableColumn column : CommonUtils.safeCollection(tableBase.getAttributes(monitor))) {
             SQLServerTableColumnManager.addLeftOutComments(monitor, actionList, column);

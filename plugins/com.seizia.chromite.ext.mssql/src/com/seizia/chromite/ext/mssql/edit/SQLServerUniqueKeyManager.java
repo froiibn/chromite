@@ -75,6 +75,7 @@ import java.util.Map;
  *   디자이너가 열을 바꾸며 다시 만든 키가 서버의 기본으로 만들어졌다 (결함 609, docs/chromite/mssql-schema-ddl.md "키의 클러스터형")
  * - 2026-12-29 Chromite: 키의 옵션을 {@code WITH}로 씀. {@code IGNORE_DUP_KEY}를 잃은 키는 원본이 받는 중복된 행에서 넣기를 멈췄다
  *   (작업 1064, docs/chromite/mssql-schema-ddl.md "인덱스와 키의 옵션")
+ * - 2026-12-29 Chromite: 메모리 최적화 테이블의 해시 키를 {@code NONCLUSTERED HASH}로 씀 (작업 1270, docs/chromite/mssql-schema-ddl.md "메모리 최적화 테이블")
  */
 public class SQLServerUniqueKeyManager extends SQLConstraintManager<SQLServerTableUniqueKey, SQLServerTableBase> {
 
@@ -151,6 +152,10 @@ public class SQLServerUniqueKeyManager extends SQLConstraintManager<SQLServerTab
             return clause;
         }
         DBSIndexType indexType = index.getIndexType();
+        if (DBSIndexType.HASHED.equals(indexType)) {
+            // A key of a memory-optimized table
+            return clause + " NONCLUSTERED HASH"; //$NON-NLS-1$
+        }
         if (constraint.getConstraintType() == DBSEntityConstraintType.PRIMARY_KEY
             && SQLServerConstants.INDEX_TYPE_NON_CLUSTERED.equals(indexType)) {
             return clause + " NONCLUSTERED"; //$NON-NLS-1$

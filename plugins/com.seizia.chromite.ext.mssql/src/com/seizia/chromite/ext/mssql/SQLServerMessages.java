@@ -66,6 +66,7 @@ public class SQLServerMessages extends NLS {
     public static String column_xml_schema_missing;
     public static String column_xml_schema_unread;
     public static String table_history_unread;
+    public static String index_bucket_count_unread;
 
     // Chromite: a definition the server does not give (docs/chromite/schema-compare.md "읽을 수 없는 정의")
     public static String source_unavailable;
