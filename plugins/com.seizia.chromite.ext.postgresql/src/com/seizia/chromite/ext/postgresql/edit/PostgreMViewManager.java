@@ -50,6 +50,8 @@ import java.util.Map;
  *   a word (defect 643, docs/chromite/model-fixes.md "일반 모델 구체화된 뷰의 Modify").
  * - 2026-12-29 Chromite: a tablespace that isn't found is a comment in the DDL; the clause was missing without a word (task 1083,
  *   docs/chromite/table-ddl-read-errors.md).
+ * - 2026-12-30 Chromite: SET TABLESPACE quotes the name where it needs it, as the DDL does (task 1334,
+ *   docs/chromite/quoted-names.md)
  */
 public class PostgreMViewManager extends PostgreViewManager {
 
@@ -120,7 +122,7 @@ public class PostgreMViewManager extends PostgreViewManager {
         }
         if (command.hasProperty("tablespace")) {
             final String alterPrefix = "ALTER " + mView.getTableTypeName() + " " + command.getObject().getFullyQualifiedName(DBPEvaluationContext.DDL) + " ";
-            actionList.add(new SQLDatabasePersistAction(alterPrefix + "SET TABLESPACE " + mView.getTablespace(monitor).getName()));
+            actionList.add(new SQLDatabasePersistAction(alterPrefix + "SET TABLESPACE " + DBUtils.getQuotedIdentifier(mView.getTablespace(monitor))));
         }
     }
 

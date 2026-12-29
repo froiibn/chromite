@@ -62,6 +62,8 @@ import java.util.Map;
  * - 2026-12-29 Chromite: 이름을 바꿀 때 옛 이름을 서버의 이름으로 쌈. 따옴표로 싸인 것처럼 보이는 이름은 다른 객체를 가리켰다 (작업 869 PR 2,
  *   docs/chromite/model-fixes.md "따옴표로 싸인 것처럼 보이는 이름")
  * - 2026-12-29 생성 열의 형식을 바꾸는 문장에 USING을 쓰지 않음: 서버가 거절한다 (작업 853, docs/chromite/schema-compare.md "같은 제품의 생성 열")
+ * - 2026-12-30 Chromite: 정렬 규칙의 이름에 든 따옴표를 두 번 씀 (작업 1334,
+ *   docs/chromite/quoted-names.md)
  */
 public class PostgreTableColumnManager extends SQLTableColumnManager<PostgreTableColumn, PostgreTableBase>
         implements DBEObjectRenamer<PostgreTableColumn>, DBPScriptObjectExt2 {
@@ -155,7 +157,7 @@ public class PostgreTableColumnManager extends SQLTableColumnManager<PostgreTabl
                 && (typeCollation == null || collation.getObjectId() != typeCollation.getObjectId())
                 && (chosen && typeCollation != null || !PostgreConstants.COLLATION_DEFAULT.equals(collation.getName()))) {
                 return " COLLATE " + (collation.isInCatalogSchema() ? "" : DBUtils.getQuotedIdentifier(collation.getSchema()) + ".") +
-                    "\"" + collation.getName() + "\"";
+                    PostgreUtils.getAlwaysQuotedName(collation.getName());
             }
         } catch (DBException e) {
             log.debug(e);

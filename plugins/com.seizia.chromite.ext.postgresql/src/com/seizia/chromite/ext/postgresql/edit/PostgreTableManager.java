@@ -50,6 +50,8 @@ import java.util.Map;
  * - 2026-12-29 상위 테이블, 테이블스페이스, 외부 서버를 읽지 못하면 문장 대신 오류 (작업 1083, docs/chromite/table-ddl-read-errors.md)
  * - 2026-12-29 Chromite: 이름을 바꿀 때 옛 이름을 서버의 이름으로 쌈. 따옴표로 싸인 것처럼 보이는 이름은 다른 객체를 가리켰다 (작업 869 PR 2,
  *   docs/chromite/model-fixes.md "따옴표로 싸인 것처럼 보이는 이름")
+ * - 2026-12-30 Chromite: SET TABLESPACE의 이름을 필요하면 따옴표로 쌈 (작업 1334,
+ *   docs/chromite/quoted-names.md)
  */
 public class PostgreTableManager extends PostgreTableManagerBase implements DBEObjectRenamer<PostgreTableBase> {
 
@@ -191,7 +193,7 @@ public class PostgreTableManager extends PostgreTableManagerBase implements DBEO
             ));
         }
         if (command.hasProperty("tablespace")) {//$NON-NLS-1$
-            actionList.add(new SQLDatabasePersistAction(alterPrefix + "SET TABLESPACE " + table.getTablespace(monitor).getName()));//$NON-NLS-1$
+            actionList.add(new SQLDatabasePersistAction(alterPrefix + "SET TABLESPACE " + DBUtils.getQuotedIdentifier(table.getTablespace(monitor))));//$NON-NLS-1$
         }
     }
 

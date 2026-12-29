@@ -83,6 +83,7 @@ public class GreenplumFunctionTest extends ChromiteUnitTest {
 //        Mockito.when(mockDatabase.getDefaultContext(Mockito.any(), Mockito.anyBoolean())).thenReturn(mockContext);
 
         Mockito.when(mockResults.getString("proname")).thenReturn("sampleFunction");
+        Mockito.when(mockResults.getString("lanname")).thenReturn("plpgsql");
         postgreLanguage = new PostgreLanguage(mockDatabase, mockResults);
     }
 

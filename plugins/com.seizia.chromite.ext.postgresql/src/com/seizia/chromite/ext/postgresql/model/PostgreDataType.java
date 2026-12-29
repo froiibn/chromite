@@ -101,6 +101,8 @@ import java.util.*;
  *   docs/chromite/swing-data-transfer.md "기본값이 있는 열의 NULL").
  * - 2026-12-30 Chromite: the commented DROP has the comment sign before each line of the name (task 1324,
  *   docs/chromite/script-comments.md)
+ * - 2026-12-30 Chromite: the constraint names of a domain are quoted where they need it (task 1334,
+ *   docs/chromite/quoted-names.md)
  */
 public class PostgreDataType extends JDBCDataType<PostgreSchema> 
     implements PostgreClass, DBSDataTypeSerial, PostgreScriptObject, DBPQualifiedObject, DBPImageProvider, DBSBindableDataType, DBPNamedObject2,
@@ -651,7 +653,7 @@ public class PostgreDataType extends JDBCDataType<PostgreSchema>
             try {
                 this.constraintsText = JDBCUtils.queryStrings(
                     session, 
-                    "SELECT concat(c.conname, ' ', pg_catalog.pg_get_constraintdef(oid, true))\r\n"
+                    "SELECT concat(pg_catalog.quote_ident(c.conname), ' ', pg_catalog.pg_get_constraintdef(oid, true))\r\n"
                     + "FROM pg_catalog.pg_constraint c\r\n"
                     + "WHERE contypid = " + getObjectId());
             } catch (SQLException e) {

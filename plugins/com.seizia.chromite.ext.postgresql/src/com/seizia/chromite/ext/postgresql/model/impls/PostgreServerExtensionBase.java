@@ -50,6 +50,8 @@ import java.util.Map;
  * - 2026-12-29 Chromite: {@link #getTableModifiers}가 읽기 오류를 올림. 로그에만 남아 INHERITS, TABLESPACE, SERVER가 없는 문장이 나왔다.
  *   찾지 못한 상위 테이블도 오류이고, 찾지 못한 테이블스페이스는 주석이다
  *   (작업 1083, docs/chromite/table-ddl-read-errors.md)
+ * - 2026-12-30 Chromite: {@link #getTableModifiers}: 테이블스페이스의 이름을 필요하면 따옴표로 쌈 (작업 1334,
+ *   docs/chromite/quoted-names.md)
  */
 public abstract class PostgreServerExtensionBase implements PostgreServerExtension {
 
@@ -345,7 +347,7 @@ public abstract class PostgreServerExtensionBase implements PostgreServerExtensi
                 PostgreTablespace tablespace = table.getTablespace(monitor);
                 if (tablespace != null) {
                     if (!alter) {
-                        ddl.append(delimiter).append("TABLESPACE ").append(tablespace.getName());
+                        ddl.append(delimiter).append("TABLESPACE ").append(DBUtils.getQuotedIdentifier(tablespace));
                     }
                     hasOtherSpecs = true;
                 } else if (!alter) {

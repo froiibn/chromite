@@ -21,6 +21,7 @@ import org.jkiss.code.NotNull;
 import org.jkiss.code.Nullable;
 import org.jkiss.dbeaver.DBException;
 import com.seizia.chromite.Log;
+import com.seizia.chromite.model.DBUtils;
 import com.seizia.chromite.model.data.DBDInsertReplaceMethod;
 import com.seizia.chromite.model.runtime.DBRProgressMonitor;
 import com.seizia.chromite.model.sql.SQLConstants;
@@ -38,6 +39,8 @@ import java.util.Optional;
  * - 2026-12-27 Chromite: 행을 오류 없이 빼는 변형임을 알림 (작업 919, docs/chromite/swing-data-transfer.md "INSERT 변형이 넣지 않은 행")
  * - 2026-12-30 Chromite: 이름에 {@code *}{@code /}가 있으면 힌트를 쓰지 않음. 힌트가 이름 안에서 끝났다 (작업 1324,
  *   docs/chromite/script-comments.md)
+ * - 2026-12-30 Chromite: 힌트의 이름을 필요하면 따옴표로 쌈. 서버가 힌트를 버려 중복 키에서 오류가 났다 (작업 1334,
+ *   docs/chromite/quoted-names.md)
  */
 public class OracleInsertReplaceMethodIgnore implements DBDInsertReplaceMethod {
     private static final Log log = Log.getLog(OracleInsertReplaceMethodIgnore.class);
@@ -57,7 +60,8 @@ public class OracleInsertReplaceMethodIgnore implements DBDInsertReplaceMethod {
                             // The hint would end inside the name, and the rest of the name would be SQL of the statement
                             return "INSERT INTO";
                         }
-                        return "INSERT /*+ IGNORE_ROW_ON_DUPKEY_INDEX(" + table.getName() + ", " + constraint.getName() + ") */ INTO";
+                        return "INSERT /*+ IGNORE_ROW_ON_DUPKEY_INDEX(" + DBUtils.getQuotedIdentifier(table) + ", " +
+                            DBUtils.getQuotedIdentifier(constraint) + ") */ INTO";
                     }
                 }
             } catch (DBException e) {

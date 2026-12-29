@@ -137,6 +137,8 @@ import java.util.stream.Collectors;
  *   docs/chromite/model-fixes.md "따옴표로 싸인 것처럼 보이는 이름")
  * - 2026-12-30 Chromite: the commented DROP has the comment sign before each line of the name (task 1324,
  *   docs/chromite/script-comments.md)
+ * - 2026-12-30 Chromite: the language and the configuration parameters of the declaration are quoted where they need it (task 1334,
+ *   docs/chromite/quoted-names.md)
  */
 public class PostgreProcedure extends AbstractProcedure<PostgreDataSource, PostgreSchema>
     implements PostgreObject, PostgreScriptObject, PostgrePrivilegeOwner, DBPUniqueObject,
@@ -153,6 +155,8 @@ public class PostgreProcedure extends AbstractProcedure<PostgreDataSource, Postg
     private static final Set<String> LIST_CONFIGURATION_PARAMETERS = Set.of(
         "local_preload_libraries", "search_path", "session_preload_libraries", "shared_preload_libraries", "temp_tablespaces",
         "unix_socket_directories");
+    private static final String LANGUAGE_SQL = "sql";
+    private static final Pattern CONFIGURATION_NAME = Pattern.compile("[A-Za-z_][A-Za-z0-9_$]*(\\.[A-Za-z_][A-Za-z0-9_$]*)*");
     private static final Pattern CONFIGURATION_NUMBER = Pattern.compile("-?[0-9]+(\\.[0-9]+)?");
 
     protected static final String CAT_FLAGS = "Flags";
@@ -867,7 +871,7 @@ public class PostgreProcedure extends AbstractProcedure<PostgreDataSource, Postg
             decl.append(lineSeparator);
         }
         if (language != null) {
-            decl.append("\tLANGUAGE ").append(language).append(lineSeparator);
+            decl.append("\tLANGUAGE ").append(getLanguageNameInSQL(language)).append(lineSeparator);
         }
         if (isSecurityDefiner()) {
             decl.append("\tSECURITY DEFINER").append(lineSeparator);
@@ -958,8 +962,27 @@ public class PostgreProcedure extends AbstractProcedure<PostgreDataSource, Postg
             if (valueInSQL == null) {
                 valueInSQL = SQLUtils.quoteString(this, paramValue);
             }
-            decl.append("\tSET ").append(paramName).append(" = ").append(valueInSQL).append(lineSeparator);
+            decl.append("\tSET ").append(getConfigurationNameInSQL(paramName)).append(" = ").append(valueInSQL).append(lineSeparator);
         }
+    }
+
+    /**
+     * The name of a language as SQL. The dialect lists "sql" as a keyword and would quote it; the server takes it as a name.
+     */
+    @NotNull
+    private String getLanguageNameInSQL(@NotNull PostgreLanguage language) {
+        return LANGUAGE_SQL.equals(language.getName())
+            ? LANGUAGE_SQL
+            : getDataSource().getSQLDialect().getQuotedObjectName(language.getName());
+    }
+
+    /**
+     * The name of a configuration parameter as SQL. The dot of an extension's parameter is part of the name, not a schema's
+     * separator, so a name that needs quotes is one identifier. Servers before PostgreSQL 14 take any text with a dot.
+     */
+    @NotNull
+    private String getConfigurationNameInSQL(@NotNull String name) {
+        return CONFIGURATION_NAME.matcher(name).matches() ? name : PostgreUtils.getAlwaysQuotedName(name);
     }
 
     /**

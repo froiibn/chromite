@@ -22,7 +22,9 @@ import org.jkiss.code.Nullable;
 import org.jkiss.dbeaver.DBException;
 import com.seizia.chromite.Log;
 import com.seizia.chromite.ext.postgresql.PostgreConstants;
+import com.seizia.chromite.ext.postgresql.PostgreUtils;
 import com.seizia.chromite.model.DBPSystemInfoObject;
+import com.seizia.chromite.model.DBUtils;
 import com.seizia.chromite.model.impl.jdbc.JDBCUtils;
 import com.seizia.chromite.model.meta.IPropertyValueListProvider;
 import com.seizia.chromite.model.meta.Property;
@@ -43,6 +45,8 @@ import java.util.Map;
  * 변경 이력:
  * - 2026-12-30 Chromite: the commented DROP has the comment sign before each line of the name (task 1324,
  *   docs/chromite/script-comments.md)
+ * - 2026-12-30 Chromite: the names in the definition are quoted and the version is a string, as the server takes it (task 1334,
+ *   docs/chromite/quoted-names.md)
  */
 public class PostgreExtension implements PostgreObject, PostgreScriptObject, DBPSystemInfoObject {
 
@@ -172,13 +176,14 @@ public class PostgreExtension implements PostgreObject, PostgreScriptObject, DBP
     @NotNull
     @Override
     public String getObjectDefinitionText(@NotNull DBRProgressMonitor monitor, @NotNull Map<String, Object> options) throws DBException {
+        String quotedName = DBUtils.getQuotedIdentifier(this);
         String lineBreak = System.getProperty(StandardConstants.ENV_LINE_SEPARATOR);
         return
             SQLUtils.toCommentLines(getDataSource(), "Extension: " + getName()) + lineBreak + lineBreak +
-            SQLUtils.toCommentLines(getDataSource(), "DROP EXTENSION " + getName() + ";") + lineBreak + lineBreak +
-            "CREATE EXTENSION " + getName() + lineBreak + "\t" +
-            "SCHEMA \"" + getSchema() + "\"" + lineBreak + "\t" +
-            "VERSION " + version;
+            SQLUtils.toCommentLines(getDataSource(), "DROP EXTENSION " + quotedName + ";") + lineBreak + lineBreak +
+            "CREATE EXTENSION " + quotedName + lineBreak + "\t" +
+            "SCHEMA " + PostgreUtils.getAlwaysQuotedName(getSchema()) +
+            (version == null ? "" : lineBreak + "\t" + "VERSION " + SQLUtils.quoteString(this, version));
     }
 
     @Override

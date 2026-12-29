@@ -105,6 +105,8 @@ import java.util.regex.Pattern;
  *   changing an array or composite was refused (task 1187, docs/chromite/postgresql-unlisted-types.md).
  * - 2026-12-29 extractPermissionsFromACL: 권한을 준 역할도 받은 역할처럼 ACL 글의 따옴표를 벗김 (작업 869 PR 2,
  *   docs/chromite/model-fixes.md "따옴표로 싸인 것처럼 보이는 이름")
+ * - 2026-12-30 Chromite: {@link #getAlwaysQuotedName}: a quote in the name is doubled (task 1334,
+ *   docs/chromite/quoted-names.md)
  */
 public class PostgreUtils {
 
@@ -892,6 +894,15 @@ public class PostgreUtils {
             aclValues[i] = aclValue;
         }
         return extractPermissionsFromACL(owner, aclValues, isDefault);
+    }
+
+    /**
+     * A name on the server in double quotes, also when it needs none: for the clauses that always had them, so that their text
+     * stays the same. Other clauses quote with {@link DBUtils#getQuotedIdentifier}.
+     */
+    @NotNull
+    public static String getAlwaysQuotedName(@NotNull String name) {
+        return "\"" + name.replace("\"", "\"\"") + "\"";
     }
 
     /**
