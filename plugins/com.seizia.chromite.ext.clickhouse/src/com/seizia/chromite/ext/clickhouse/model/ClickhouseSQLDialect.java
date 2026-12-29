@@ -32,6 +32,10 @@ import org.jkiss.utils.CommonUtils;
 
 import java.util.Arrays;
 
+/**
+ * 변경 이력:
+ * - 2026-12-29 Chromite: {@link #isAliasBeforeColumn} (작업 1047, docs/chromite/swing-grid-editing.md "결과 열이 어느 테이블의 열인지")
+ */
 public class ClickhouseSQLDialect extends GenericSQLDialect {
 
     private static final String[] CLICKHOUSE_FUNCTIONS = {
@@ -302,6 +306,14 @@ public class ClickhouseSQLDialect extends GenericSQLDialect {
 
     @Override
     public boolean isEscapeBackslash() {
+        return true;
+    }
+
+    /**
+     * Unless the setting prefer_column_name_to_alias is on, which each query can change.
+     */
+    @Override
+    public boolean isAliasBeforeColumn() {
         return true;
     }
 

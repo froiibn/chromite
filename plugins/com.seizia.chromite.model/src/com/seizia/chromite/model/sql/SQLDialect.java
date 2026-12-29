@@ -91,6 +91,8 @@ import java.util.List;
  *   것처럼 보이는 이름")
  * - 2026-12-29 Chromite: {@link #getTypeNameWithDigits}를 추가. 자릿수가 이름 안에 있는 형식의 이름을 방언이 만든다. 기본은 null이라 다른
  *   데이터베이스는 그대로다 (작업 1150, docs/chromite/swing-data-transfer.md "Oracle 쿼리 결과의 형식")
+ * - 2026-12-29 Chromite: {@link #isAliasBeforeColumn}과 {@link #isQuotedNameText}를 추가. 선택 목록에 쓴 이름을 테이블의 열이 아닌 것으로 읽는
+ *   서버를 방언이 알린다. 기본은 끔이라 다른 데이터베이스는 그대로다 (작업 1047, docs/chromite/swing-grid-editing.md "결과 열이 어느 테이블의 열인지")
  */
 public interface SQLDialect {
 
@@ -820,6 +822,23 @@ public interface SQLDialect {
      * 5074) or the dialect does not know.
      */
     default boolean isTableChangeUnderViewAllowed() {
+        return false;
+    }
+
+    /**
+     * Whether a name in the select list is an alias of the list before it is a column of the table: the second column of
+     * {@code SELECT u AS id, id AS k FROM t} is {@code u}.
+     */
+    default boolean isAliasBeforeColumn() {
+        return false;
+    }
+
+    /**
+     * Whether the server can read a name in these quotes as text instead ({@code SELECT "id" FROM t}).
+     *
+     * @param quotedName the name with its quotes
+     */
+    default boolean isQuotedNameText(@NotNull String quotedName) {
         return false;
     }
 

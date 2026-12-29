@@ -53,6 +53,8 @@ import java.util.Set;
  *
  * 변경 이력:
  * - 2026-12-28 최초 작성 (작업 1021, docs/chromite/swing-grid-editing.md "결과 열이 어느 테이블의 열인지")
+ * - 2026-12-29 식의 별칭도 봄. 별칭을 열보다 먼저 읽는 서버의 이름과, 따옴표를 글로 읽을 수 있는 서버의 이름은 열의 증명이 아님: MySQL에서
+ *   {@code SELECT "code" AS code}의 글을 키로 써서 다른 행을 고쳤다 (작업 1047, 같은 문서)
  */
 public final class SQLResultColumnOrigins {
 
@@ -122,6 +124,8 @@ public final class SQLResultColumnOrigins {
     private final List<Source> sources;
     // null for an expression
     private final List<Item> items;
+    // The alias of each item as written, null without one
+    private final List<String> aliases;
     private final boolean grouped;
     private final boolean hasCommonColumns;
 
@@ -129,12 +133,14 @@ public final class SQLResultColumnOrigins {
         @NotNull DBPDataSource dataSource,
         @NotNull List<Source> sources,
         @NotNull List<Item> items,
+        @NotNull List<String> aliases,
         boolean grouped,
         boolean hasCommonColumns
     ) {
         this.dataSource = dataSource;
         this.sources = sources;
         this.items = items;
+        this.aliases = aliases;
         this.grouped = grouped;
         this.hasCommonColumns = hasCommonColumns;
     }
@@ -170,7 +176,7 @@ public final class SQLResultColumnOrigins {
                 sources.add(readSource(dataSource, join.getRightItem(), withItems));
                 hasCommonColumns |= join.isNatural() || !CommonUtils.isEmpty(join.getUsingColumns());
             }
-            return new SQLResultColumnOrigins(dataSource, sources, readItems(plain), grouped, hasCommonColumns);
+            return new SQLResultColumnOrigins(dataSource, sources, readItems(plain), readAliases(plain), grouped, hasCommonColumns);
         }
         return null;
     }
@@ -266,6 +272,15 @@ public final class SQLResultColumnOrigins {
     }
 
     @NotNull
+    private static List<String> readAliases(@NotNull PlainSelect select) {
+        List<String> aliases = new ArrayList<>();
+        for (SelectItem<?> item : select.getSelectItems()) {
+            aliases.add(item.getAlias() == null ? null : item.getAlias().getName());
+        }
+        return aliases;
+    }
+
+    @NotNull
     private static List<String> getNameParts(@Nullable Table table) {
         return table == null ? List.of() : table.getNameParts();
     }
@@ -301,20 +316,37 @@ public final class SQLResultColumnOrigins {
             // A field of a structured column, or a name that the text doesn't explain
             return null;
         }
+        SQLDialect dialect = dataSource.getSQLDialect();
         if (item.column == null) {
-            return new Origin(source, null, false, hasCommonColumns);
+            // Whether the names that * stands for are read as aliases too is not known
+            return dialect.isAliasBeforeColumn() && isOtherAlias(item, name) ? null : new Origin(source, null, false, hasCommonColumns);
         }
         String shown = getPlainName(item.alias != null ? item.alias : item.column);
         if (!shown.equalsIgnoreCase(label) && !shown.equalsIgnoreCase(name)) {
             // The result has other columns than the select list
             return null;
         }
+        boolean isAlias = isOtherAlias(item, item.column);
+        if (isAlias && item.qualifier.isEmpty() && dialect.isAliasBeforeColumn()) {
+            return null;
+        }
         // Without an alias the server gives the column's own name, in the case it has
         String column = item.alias == null && item.column.equalsIgnoreCase(name) ? name : getServerName(item.column);
-        boolean isAlias = items.stream().anyMatch(
-            other -> other != item && other != null && other.alias != null && isSameName(other.alias, item.column, true));
-        return new Origin(
-            source, column, item.qualifier.isEmpty() && VALUE_WORDS.contains(item.column.toUpperCase(Locale.ENGLISH)), hasCommonColumns || isAlias);
+        boolean isValueWord = item.qualifier.isEmpty()
+            && (VALUE_WORDS.contains(item.column.toUpperCase(Locale.ENGLISH)) || dialect.isQuotedNameText(item.column));
+        return new Origin(source, column, isValueWord, hasCommonColumns || isAlias);
+    }
+
+    /**
+     * Whether an item of the select list other than the given one has the name as its alias.
+     */
+    private boolean isOtherAlias(@NotNull Item item, @NotNull String name) {
+        for (int i = 0; i < aliases.size(); i++) {
+            if (aliases.get(i) != null && items.get(i) != item && isSameName(aliases.get(i), name, true)) {
+                return true;
+            }
+        }
+        return false;
     }
 
     @Nullable

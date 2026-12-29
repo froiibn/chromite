@@ -573,6 +573,21 @@ SQLite는 INSERT가 `ON CONFLICT IGNORE`로 무시되어도 그 전에 넣은 �
 **테이블 이름 없는 열을 서버의 거절에 기대지 않는 이유:** 같은 이름이 테이블과 하위 쿼리에 함께 있으면 SQLite, PostgreSQL, MySQL, MariaDB, SQL Server, Oracle은 `JOIN`, `LEFT JOIN`, 쉼표, CTE, 뷰,
 (있는 곳은) `LATERAL`에서 모두 거절한다. 재지 않은 DB가 말없이 한쪽을 고를 수 있어, 거절됐으리라 여기지 않고 하위 쿼리의 열 이름을 읽어 확인한다.
 
+**열의 이름이지만 열이 아닌 것 (2026-12-29, 작업 1047):** 쓴 이름이 테이블의 열과 같아도 서버가 다르게 읽는 두 경우가 있다. 방언이 알리고, 그런 열은 잇지 않는다.
+
+- **MySQL·MariaDB의 큰따옴표(`SQLDialect.isQuotedNameText`):** `ANSI_QUOTES`가 없는 세션에서 `"code"`는 글이다. 그 이름이 열이면 드라이버가 테이블 이름을 주므로, 주지 않으면 잇지 않는다.
+  역따옴표로 쓴 이름은 전과 같다.
+
+  | 쿼리(`s`의 키는 `code`, 글자 열) | 한 일 | 26.5.0까지 |
+  |---|---|---|
+  | `SELECT "code" AS code, v FROM s` | `one` 행의 `v` 편집 | `WHERE code='code'`: 키가 `code`인 다른 행이 바뀜 |
+  | `SELECT code, "v" AS v FROM s` | `v`로 보이는 글을 편집 | 보이지 않는 열 `v`에 씀 |
+
+  이제 앞의 결과는 읽기 전용이고(키가 결과에 없음), 뒤의 결과는 `v`만 편집되지 않는다. 숫자 열은 글과 형식이 달라 전에도 이어지지 않았다.
+- **ClickHouse의 별칭(`SQLDialect.isAliasBeforeColumn`):** ClickHouse는 선택 목록의 별칭을 같은 이름의 열보다 먼저 읽는다(ClickHouse 문서의 `prefer_column_name_to_alias`). `SELECT u AS id, id AS k FROM t`의 `k`는
+  `id`가 아니라 `u`다. 테이블 이름 없이 쓴 이름이 다른 항목의 별칭이면 잇지 않는다. 식의 별칭(`u+1 AS id`)과, 별칭과 이름이 같은 `*`의 열도 같다. `prefer_column_name_to_alias`를 켠 쿼리에서도 잇지 않는다. 서버가 없어 실제 ClickHouse에서는 확인하지 못했다.
+- **한계:** SQL Server의 `SET QUOTED_IDENTIFIER OFF` 세션에서도 `"code"`는 글이지만 열로 잇는다. 드라이버가 테이블 이름을 주지 않아 글로는 가릴 수 없고, 기본(켜짐)에서는 큰따옴표가 열의 이름이라 막지 않았다.
+
 ### 다른 연결이 만든 테이블의 결과 (2026-12-28, 작업 1011)
 
 **증상:** 앱이 테이블 목록을 읽은 뒤에 다른 연결(다른 프로그램이나 사용자)이 만든 테이블을 쿼리하면 결과가 읽기 전용이었다. 다시 실행해도 같고,
@@ -1751,3 +1766,5 @@ INSERT가 두 번 들어간다. 같은 글이 롤백이 실패했을 때, 그리
 - 2026-12-29 작업 1183(`chromite/task-1183-new-databases`): 목록을 읽은 뒤에 다른 연결이 만든 데이터베이스(MariaDB, MySQL, SQL Server)와 스키마(SQL Server)의 테이블도 결과에서 편집되게 함
   ("새 데이터베이스와 스키마"). `JDBCObjectCache`, `SQLServerDataSource`, `SQLServerDatabase`, `MySQLDataSource`. SQL Server와 MariaDB에서 확인했고 MySQL에서는 실행하지 않았다. 회귀 테스트는 실행하지 않았다.
   영향받을 수 있는 기능: 쿼리 결과의 편집, 결과에서 하는 SQL 내보내기, 데이터베이스와 스키마 목록
+- 2026-12-29 작업 1047(`chromite/task-1047-result-column-names`): MySQL·MariaDB에서 큰따옴표로 쓴 글과 ClickHouse에서 별칭이 가리는 이름을 테이블의 열로 잇지 않음(위 "결과 열이 어느 테이블의 열인지"의 "열의 이름이지만 열이 아닌 것").
+  회귀 테스트는 실행하지 않았다. 영향받을 수 있는 기능: 쿼리 결과의 편집과 행 삭제, 결과에서 만드는 SQL, 쿼리의 데이터 전송
