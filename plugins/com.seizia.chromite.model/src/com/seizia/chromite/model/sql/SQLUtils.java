@@ -21,10 +21,12 @@ import org.eclipse.core.runtime.Platform;
 import org.jkiss.code.NotNull;
 import org.jkiss.code.Nullable;
 import org.jkiss.dbeaver.DBException;
+import com.seizia.chromite.DBRuntimeException;
 import com.seizia.chromite.Log;
 import com.seizia.chromite.model.*;
 import com.seizia.chromite.model.data.*;
 import com.seizia.chromite.model.edit.DBEPersistAction;
+import com.seizia.chromite.model.exec.DBCException;
 import com.seizia.chromite.model.impl.sql.BasicSQLDialect;
 import com.seizia.chromite.model.runtime.DBRFinder;
 import com.seizia.chromite.model.runtime.DBRProgressMonitor;
@@ -83,6 +85,8 @@ import java.util.regex.Pattern;
  * - 2026-12-29 Chromite: 외래 키 없이 이름으로 짝지은 복합 키의 조인 조건({@link #generateTableJoin})을 AND로 이음. 전에는 붙여 써서 문장이
  *   실행되지 않았다. 양쪽이 모두 테이블의 키 전체인 열 하나는 이름으로 짝짓지 않음. 저마다 {@code id}를 가진 두 테이블이 {@code id = id}로 이어져
  *   실행은 되지만 틀린 행을 보였다 (작업 1171, docs/chromite/swing-explorer-object-actions.md "조인 생성")
+ * - 2026-12-29 Chromite: {@link #convertStreamToSQL}이 읽지 못한 큰 값을 NULL로 쓰지 않고 오류를 냄 (작업 1020,
+ *   docs/chromite/swing-data-transfer.md "읽지 못한 큰 값")
  */
 public final class SQLUtils {
 
@@ -1191,9 +1195,8 @@ public final class SQLUtils {
                 }
                 return dataSource.getSQLDialect().getNativeBinaryFormatter().toString(binValue, 0, binValue.length);
             }
-        } catch (Throwable e) {
-            log.warn(e);
-            return SQLConstants.NULL_VALUE;
+        } catch (DBCException | RuntimeException | OutOfMemoryError e) {
+            throw new DBRuntimeException("Can't read the contents of a large value", e);
         }
     }
 

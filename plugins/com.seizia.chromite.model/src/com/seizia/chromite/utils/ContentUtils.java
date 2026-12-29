@@ -45,6 +45,11 @@ import java.util.stream.Stream;
 
 /**
  * Content manipulation utilities
+ *
+ * 변경 이력:
+ * - 2026-12-29 Chromite: {@link #getContentStringValue}와 {@link #getContentBinaryValue}가 읽지 못한 값에 오류를 냄. 전에는 화면의 글
+ *   ({@code [CLOB]})이나 null을 주어, 복사한 행에 그 값이 저장되고 성공으로 끝났다 (작업 1020,
+ *   docs/chromite/swing-data-transfer.md "읽지 못한 큰 값")
  */
 public class ContentUtils {
 
@@ -52,6 +57,8 @@ public class ContentUtils {
     private static final String LOB_DIR = ".lob"; //$NON-NLS-1$
 
     private static final Log log = Log.getLog(ContentUtils.class);
+
+    private static final String UNREAD_CONTENTS = "Can't read the contents of a large value";
 
     public static Path getLobFolder(@NotNull DBRProgressMonitor monitor, @NotNull DBPPlatform application) throws IOException {
         return application.getTempFolder(monitor, LOB_DIR);
@@ -259,6 +266,11 @@ public class ContentUtils {
         return MimeTypes.TEXT_JSON.equalsIgnoreCase(content.getContentType());
     }
 
+    /**
+     * The text of a value, null for NULL.
+     *
+     * @throws DBCException the contents can't be read
+     */
     @Nullable
     public static String getContentStringValue(@NotNull DBRProgressMonitor monitor, @NotNull DBDContent object) throws DBCException {
         if (object.isNull()) {
@@ -278,20 +290,29 @@ public class ContentUtils {
                     try {
                         StringWriter buf = new StringWriter();
                         ContentUtils.copyStreams(contentReader, object.getContentLength(), buf, monitor);
+                        checkReadToEnd(monitor);
                         return buf.toString();
                     } finally {
                         IOUtils.close(contentReader);
                     }
                 }
-            } catch (IOException e) {
-                log.debug("Can't extract string from content", e);
+            } catch (IOException | OutOfMemoryError e) {
+                throw new DBCException(UNREAD_CONTENTS, e);
             }
         }
-        return object.toString();
+        throw new DBCException(UNREAD_CONTENTS);
     }
 
+    /**
+     * The bytes of a value, null for NULL.
+     *
+     * @throws DBCException the contents can't be read
+     */
     @Nullable
     public static byte[] getContentBinaryValue(@NotNull DBRProgressMonitor monitor, @NotNull DBDContent object) throws DBCException {
+        if (object.isNull()) {
+            return null;
+        }
         DBDContentStorage data = object.getContents(monitor);
         if (data != null) {
             if (data instanceof DBDContentCached) {
@@ -306,16 +327,26 @@ public class ContentUtils {
                     try {
                         ByteArrayOutputStream buf = new ByteArrayOutputStream();
                         ContentUtils.copyStreams(contentStream, object.getContentLength(), buf, monitor);
+                        checkReadToEnd(monitor);
                         return buf.toByteArray();
                     } finally {
                         IOUtils.close(contentStream);
                     }
                 }
-            } catch (IOException e) {
-                log.debug("Can't extract string from content", e);
+            } catch (IOException | OutOfMemoryError e) {
+                throw new DBCException(UNREAD_CONTENTS, e);
             }
         }
-        return null;
+        throw new DBCException(UNREAD_CONTENTS);
+    }
+
+    /**
+     * A canceled copy ends early without an error, with the first part of the value.
+     */
+    private static void checkReadToEnd(@NotNull DBRProgressMonitor monitor) throws DBCException {
+        if (monitor.isCanceled()) {
+            throw new DBCException(UNREAD_CONTENTS + ": canceled");
+        }
     }
 
     public static void deleteTempFile(@NotNull Path tempFile) {

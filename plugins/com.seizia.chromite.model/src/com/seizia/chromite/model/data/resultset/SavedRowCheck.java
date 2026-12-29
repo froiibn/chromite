@@ -72,6 +72,8 @@ import java.util.StringJoiner;
  *   고치면 저장되었는데 저장되지 않았다고 했다 (작업 961, 같은 문서 같은 절)
  * - 2026-12-28 지우기 전에 키의 행이 있는지 대신 수를 알림({@link #countFoundRows}), 고친 뒤의 키를 저장 엔진도 씀
  *   ({@link #getKeyAfterUpdate}) (작업 1032, 같은 문서 "여러 행을 바꾼 저장")
+ * - 2026-12-29 비교할 큰 값을 읽지 못하면 결과를 모름. 전에는 읽지 못한 두 값이 같아 저장된 것으로 보았다
+ *   (작업 1020, docs/chromite/swing-data-transfer.md "읽지 못한 큰 값")
  */
 final class SavedRowCheck {
 
@@ -81,8 +83,9 @@ final class SavedRowCheck {
      * @param rows     rows with the key, at most two are read
      * @param asSent   the row has the values that were sent
      * @param asLoaded the row has the values that the result set had loaded
+     * @param unread   a large value couldn't be read, so asSent and asLoaded may be false for the same values
      */
-    private record Found(int rows, boolean asSent, boolean asLoaded) {
+    private record Found(int rows, boolean asSent, boolean asLoaded, boolean unread) {
     }
 
     private final DBCSession session;
@@ -120,7 +123,7 @@ final class SavedRowCheck {
         if (row.rows == 1) {
             // Found by the key of the WHERE: without a count the statement changed it, if not to what was sent then to what the
             // server made of it (rounded, padded, set by a trigger)
-            return row.asSent ? Result.SAVED : row.asLoaded ? notSaved() : undecided(changedRows != 0);
+            return row.asSent ? Result.SAVED : row.unread ? Result.UNKNOWN : row.asLoaded ? notSaved() : undecided(changedRows != 0);
         }
         List<DBDAttributeValue> newKey = getKeyAfterUpdate(statement);
         if (newKey.equals(key)) {
@@ -169,7 +172,7 @@ final class SavedRowCheck {
         if (row.rows == 0) {
             return changedRows != 0 ? Result.UNKNOWN : notSaved();
         }
-        return row.asSent ? Result.SAVED : undecided(changedRows != 0);
+        return row.asSent ? Result.SAVED : row.unread ? Result.UNKNOWN : undecided(changedRows != 0);
     }
 
     /**
@@ -243,7 +246,7 @@ final class SavedRowCheck {
             return null;
         }
         // A canceled read ends without an error and without the row
-        return monitor.isCanceled() ? null : new Found(receiver.rows, receiver.asSent, receiver.asLoaded);
+        return monitor.isCanceled() ? null : new Found(receiver.rows, receiver.asSent, receiver.asLoaded, receiver.unread);
     }
 
     /**
@@ -319,6 +322,7 @@ final class SavedRowCheck {
         private int rows;
         private boolean asSent;
         private boolean asLoaded;
+        private boolean unread;
 
         RowReceiver(
             @NotNull List<DBDAttributeValue> sent,
@@ -352,7 +356,7 @@ final class SavedRowCheck {
         public void close() {
         }
 
-        private static boolean hasValues(
+        private boolean hasValues(
             @NotNull DBCSession session,
             @NotNull DBCResultSet resultSet,
             @NotNull List<DBDAttributeValue> values
@@ -379,7 +383,7 @@ final class SavedRowCheck {
             return true;
         }
 
-        private static boolean isSame(@NotNull DBRProgressMonitor monitor, @Nullable Object value1, @Nullable Object value2) {
+        private boolean isSame(@NotNull DBRProgressMonitor monitor, @Nullable Object value1, @Nullable Object value2) {
             if (DBUtils.isNullValue(value1) || DBUtils.isNullValue(value2)) {
                 return DBUtils.isNullValue(value1) && DBUtils.isNullValue(value2);
             }
@@ -397,7 +401,11 @@ final class SavedRowCheck {
                     return new BigDecimal(value1.toString()).compareTo(new BigDecimal(value2.toString())) == 0;
                 }
                 return DBUtils.compareDataValues(value1, value2) == 0;
-            } catch (DBCException | RuntimeException e) {
+            } catch (DBCException e) {
+                log.debug("Can't read the saved value", e);
+                unread = true;
+                return false;
+            } catch (RuntimeException e) {
                 log.debug("Can't compare the saved value", e);
                 return false;
             }
