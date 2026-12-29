@@ -113,6 +113,8 @@ import java.util.TreeMap;
  * - 2026-12-29 확인 요청의 값을 실제로 읽는 JSON으로 한 줄에 보이고, 테이블 이름에 줄 바꿈이 있으면 거절함 (작업 1124, docs/chromite/ai-agent.md "확인 요청의 줄")
  * - 2026-12-29 확인 요청의 테이블을 문장이 쓸 이름으로, DB와 함께 보임({@link AgentNames#describeTarget})
  *   (작업 1216, docs/chromite/ai-agent.md "호출의 DB와 드라이버")
+ * - 2026-12-29 {@code compareQueryResults}의 {@code connectionB}에도 그 연결의 규칙을 적용 (작업 1231,
+ *   docs/chromite/ai-agent.md "둘째 연결의 규칙")
  */
 public class DataTools extends AgentTool implements AIToolOtherConnections, AIToolPreviewProvider {
 

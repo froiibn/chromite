@@ -1322,7 +1322,7 @@ PostgreSQL 17(읽기 전용 SELECT만, 개체 없음), 사설 작업 공간에 �
 
 **회사 정책의 상한(2026-12-26, 작업 739).** 위에서 정한 것이 회사 정책의 상한([company-policy.md](company-policy.md) "도구 권한의 상한")보다 느슨하면 상한이 이긴다. 마지막에 겹치므로 어느 규칙도 상한을 풀지 못한다. 이유는
 "company policy"로 시작한다. 연결 인수 밖에서 다른 연결을 쓰는 도구(`AIToolOtherConnections`: `copyTable`, `compareQueryResults`, `runLibraryQuery`)는 그 연결의 상한도 본다.
-정책 파일이 없으면 이 단계는 아무것도 하지 않는다.
+정책 파일이 없으면 이 단계는 아무것도 하지 않는다. 이 도구들은 그 연결의 사용자 규칙도 본다(아래 "둘째 연결의 규칙").
 
 **보이는 권한(2026-12-26, 작업 762).** 호출마다 분류하는 도구는 호출의 분류에 따라 권한이 다르다. Options의 "실제 권한" 열과 `getAgentToolPolicy`는 도구가 가질 수 있는 분류
 (정적 분류부터 `AIToolAccessClassifier.highestAccess`까지)를 하나씩 `AIToolPolicy.resolve`와 읽기 전용 검사로 판정하고, 정적 분류와 다른 것을 함께 보인다. 위험한 호출이 무엇이 될지 가정하지 않는다.
@@ -4127,7 +4127,8 @@ PROCEDURE`: NOEXEC, 만들어지지 않음). 읽기 판정(`classify`의 토큰 
 - **답할 화면이 없으면 거절하고**, 열린 트랜잭션을 먼저 커밋하거나 롤백하라고 말한다.
 - **성공한 호출이 에이전트의 트랜잭션을 끝냈으면** 결과의 `transactionNote`가 그렇다고 말한다.
 - `runSql`, `runScript`, `runLibraryQuery`가 쓴다. 예약 실행은 이 도구들을 거치지 않는다.
-- **PostgreSQL은 묻지 않는다**: 트랜잭션 안에서 부른 프로시저와 `DO` 블록의 `COMMIT`을 서버가 거절한다(`invalid transaction termination`).
+- **PostgreSQL은 묻지 않는다**: 트랜잭션 안에서 부른 프로시저와 `DO` 블록의 `COMMIT`을 서버가 거절한다(`invalid transaction termination`). 이 예외는 PostgreSQL 계열 전체에 걸린다. 다른 서버(Redshift, EDB, Greenplum 등)도
+  루틴 안의 커밋을 거절하는지는 확인하지 못했다.
 
 ### 확인한 결과
 
@@ -5011,9 +5012,33 @@ MySQL 드라이버로 연결한 MySQL과 MariaDB가 그렇다. MariaDB 드라이
   일반 드라이버에 MySQL 프로토콜의 드라이버 파일(Connector/J)을 넣은 연결은 다루지 않는다: 모델이 드라이버의 답을 쓰므로(`GenericExecutionContext`), 공유 세션에서 사용자가 `USE`를 한 뒤에는
   세션이 있는 DB를 잘못 알 수 있다.
 
+## 둘째 연결의 규칙 (작업 1231, 2026-12-29)
+
+연결 인수 밖에서 연결을 하나 더 쓰는 도구가 넷 있다: `copyTable`(원본), `compareQueryResults`(`connectionB`), `connection` 없이 부른 `runLibraryQuery`(쿼리에 적힌 대상)와 `runMonitoringChecks`(쿼리마다 적힌 대상).
+26.5.1까지 실행기는 그 연결의 규칙을 보지 않아, 막거나 묻게 한 연결을 이 인수로 대면 묻지 않고 읽었다. 회사 정책의 상한만 보았다.
+
+- **두 판정 가운데 엄한 쪽이 이긴다**(`AIToolPolicy.limitByOther`). 둘째 연결은 이 도구에 정한 규칙으로, 없으면 읽기로 판정한다. 네 도구 모두 그 연결에서는 읽기만 하기 때문이다. 그래서 원본 연결에서 `copyTable`을 막으면 그 연결에서
+  복사해 가는 것도 막힌다. 순서는 위 "설정과 판정 순서"와 같다(전역 규칙도 든다).
+- **이유가 연결과 규칙을 말한다**: `connection rule for @READ on connection 'src'`. 두 연결이 다 물으면 질문은 하나고 둘 다 적는다.
+- **둘째 연결이 물으면 "이 연결에서 항상 허용"을 보이지 않는다.** 그 칸은 `connection`의 연결에 규칙을 만들어, 다음 호출도 그대로 묻는다.
+- 두 인수가 같은 연결이면 한 번만 판정한다.
+- **`runMonitoringChecks`는 그 연결의 쿼리만 건너뛴다**(`SKIPPED`와 이유). 실행하면서 연결을 하나씩 찾으므로 앞에서 물을 수 없다. `connection`을 주면 그 연결의 규칙으로 판정한다. 모든 연결의 규칙은 호출 자체의 판정에 이미 들어 있어
+  건너뛰는 까닭이 되지 않는다(`AIToolPolicy.getReadRefusal`).
+- 서버에 더 보내는 것은 없다.
+
+**확인한 결과**(MariaDB, MCP와 앱 안의 채팅에서 같음). `connection`은 `dst`, 둘째 연결은 `src`다.
+
+| `src`의 규칙 | `copyTable`, `compareQueryResults`, `runLibraryQuery` | `runMonitoringChecks` |
+|---|---|---|
+| 없음 | 묻지 않고 실행(전과 같음) | 모두 실행 |
+| `@READ`나 그 도구를 확인 | `src`를 적은 질문 하나, "항상 허용" 없음. 답할 화면이 없으면 거절 | `src`의 쿼리만 건너뜀 |
+| `@READ`나 그 도구를 막음 | 거절 | `src`의 쿼리만 건너뜀 |
+| `@READ`는 막고 그 도구는 허용 | 실행 | 모두 실행 |
+
 ## 변경 이력
 - 2026-12-29 작업 1257(`chromite/task-1257-agent-arrays`): PostgreSQL 배열의 요소를 열의 값처럼 읽고, 배열의 배열과 Oracle 객체를 JSON 배열로 씀(위 "배열과 객체"). `model.ai.tools`의 `AgentJson`. 회귀 테스트는 실행하지 않았다.
   영향받을 수 있는 기능: 배열이나 객체 열이 있는 읽기 도구의 결과, `exportData`의 JSON.
+- 2026-12-29 작업 1231(`chromite/task-1231-second-connection-rules`): 호출이 읽는 둘째 연결의 규칙도 봄(위 "둘째 연결의 규칙"). 회귀 테스트는 실행하지 않았다.
 - 2026-12-29 작업 1208(`chromite/task-1208-unseen-commit`): 부른 코드가 열린 트랜잭션을 커밋할 수 있는 호출은 질문이 그렇다고 말하고, 허용 규칙이어도 물음(위 "열린 트랜잭션을 커밋할 수 있는 호출"). 회귀 테스트는 실행하지 않았다.
 - 2026-12-29 작업 1216(`chromite/task-1216-agent-database`): MySQL 드라이버에서 도구가 호출이 정한 DB가 아니라 드라이버가 기억하던 DB의 테이블을 쓰고 지우던 것을 고침(위 "호출의 DB와 드라이버"). 회귀 테스트는 실행하지 않았다.
   영향받을 수 있는 기능: 이름을 받는 에이전트 도구 모두, `setCurrentDatabase`, `getCurrentDatabase`, 단일 연결 연결의 에이전트 호출.

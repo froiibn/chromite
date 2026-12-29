@@ -29,6 +29,7 @@ import com.seizia.chromite.model.ai.agent.AIToolClient;
 import com.seizia.chromite.model.ai.agent.AIToolConfirmationAnswer;
 import com.seizia.chromite.model.ai.agent.AIToolConfirmationHandler;
 import com.seizia.chromite.model.ai.agent.AIToolConfirmationRequest;
+import com.seizia.chromite.model.ai.agent.AIToolDecision;
 import com.seizia.chromite.model.ai.agent.AIToolPermission;
 import com.seizia.chromite.model.ai.agent.AIToolPreviewProvider;
 import com.seizia.chromite.model.ai.agent.AIToolPolicy;
@@ -114,6 +115,8 @@ import java.util.function.Supplier;
  *   (작업 1148, docs/chromite/ai-agent.md "숨은 문자")
  * - 2026-12-29 부른 코드가 열린 트랜잭션을 커밋할 수 있다는 줄 (작업 1208,
  *   docs/chromite/ai-agent.md "열린 트랜잭션을 커밋할 수 있는 호출")
+ * - 2026-12-29 둘째 연결의 규칙이 물으면 그 연결을 적고 "항상 허용"을 보이지 않음 (작업 1231,
+ *   docs/chromite/ai-agent.md "둘째 연결의 규칙")
  */
 final class AiConfirmationDialog extends JDialog implements AffectedRowsDialog {
 
@@ -359,6 +362,8 @@ final class AiConfirmationDialog extends JDialog implements AffectedRowsDialog {
         if (!transaction && request.access() == AIToolAccess.WRITE && request.connection() != null && !request.typeConnectionName()
             // Allowed already: only the open transaction asks, which it does every time
             && !AIToolTransactionRisk.Risk.isReason(request.reason())
+            // The box sets a rule for the call's own connection, and the other one's would go on asking
+            && request.otherRule() == null
             && AIToolPolicy.getCompanyLimit(request.connection(), request.toolId(), request.access()) == null) {
             alwaysAllowBox = new JCheckBox(NLS.bind(AiMessages.ai_confirm_always_allow, request.toolName(),
                 HiddenCharacters.escape(request.connection().getName())));
@@ -430,9 +435,16 @@ final class AiConfirmationDialog extends JDialog implements AffectedRowsDialog {
             request.client() == AIToolClient.MCP ? AiMessages.ai_confirm_client_mcp : AiMessages.ai_confirm_client_chat));
         AIToolTransactionRisk.Risk risk = request.transactionRisk();
         boolean onlyRiskAsks = risk != null && AIToolTransactionRisk.Risk.isReason(request.reason());
-        JLabel reason = new JLabel(onlyRiskAsks ? describeRisk(risk) : describeReason(request.reason(), request.previewKind()));
+        AIToolDecision.Other other = request.otherRule();
+        String otherReason = other == null ? null
+            : NLS.bind(AiMessages.ai_reason_other_connection, HiddenCharacters.escape(other.connection().getName()));
+        JLabel reason = new JLabel(onlyRiskAsks ? describeRisk(risk)
+            : other != null && other.only() ? otherReason : describeReason(request.reason(), request.previewKind()));
         reason.putClientProperty(FlatClientProperties.STYLE, "foreground: $Chromite.secondaryForeground"); //$NON-NLS-1$
         row = addFact(facts, row, AiMessages.ai_confirm_reason, reason);
+        if (other != null && !other.only()) {
+            row = addFact(facts, row, "", new JLabel(otherReason)); //$NON-NLS-1$
+        }
         if (risk != null && !onlyRiskAsks) {
             addFact(facts, row, "", new JLabel(describeRisk(risk))); //$NON-NLS-1$
         }

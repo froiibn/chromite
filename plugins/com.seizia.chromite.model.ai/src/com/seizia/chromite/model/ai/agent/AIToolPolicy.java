@@ -74,6 +74,8 @@ import java.util.function.Predicate;
  *   물음({@link #isConnectionNameRequired}) (작업 721, docs/chromite/ai-agent.md "운영 연결")
  * - 2026-12-26 회사 정책의 상한을 판정의 마지막에 겹침({@link #getCompanyLimit}). 사용자의 규칙 파일은 그대로다
  *   (작업 739, docs/chromite/company-policy.md "도구 권한의 상한")
+ * - 2026-12-29 {@link #limitByOther}, {@link #getReadRefusal}: 호출이 읽는 다른 연결의 규칙 (작업 1231,
+ *   docs/chromite/ai-agent.md "둘째 연결의 규칙")
  */
 public final class AIToolPolicy {
 
@@ -280,6 +282,43 @@ public final class AIToolPolicy {
         AIToolPermission limit = getCompanyLimit(container, toolId, access);
         return limit == null || limit.ordinal() < decision.permission().ordinal() ? decision
             : new AIToolDecision(limit, "company policy" + (container == null ? "" : " on connection '" + container.getName() + "'"));
+    }
+
+    /**
+     * The decision, or the one of the rules of another connection that the call reads, when that is as strict or stricter:
+     * a call that a rule keeps off a connection stays off it whichever argument names it. The other connection is judged by
+     * its rule for this tool, otherwise as a read. When both ask, the reason names both.
+     */
+    @NotNull
+    AIToolDecision limitByOther(
+        @NotNull AIToolDecision decision,
+        @NotNull DBPDataSourceContainer other,
+        @NotNull AIFunctionDescriptor tool
+    ) {
+        AIToolDecision rule = resolveRead(other, tool);
+        if (rule.permission() == AIToolPermission.AUTO || rule.permission().ordinal() < decision.permission().ordinal()) {
+            return decision;
+        }
+        String reason = rule.reason() + " on connection '" + other.getName() + "'";
+        boolean only = rule.permission() != decision.permission();
+        return new AIToolDecision(rule.permission(), only ? reason : decision.reason() + "; " + reason,
+            new AIToolDecision.Other(other, only));
+    }
+
+    /**
+     * Why a call that was judged without this connection must not read it, or null when it may: for a tool that finds its
+     * connections only while it runs. A rule for all connections has judged the call already.
+     */
+    @Nullable
+    public String getReadRefusal(@NotNull DBPDataSourceContainer container, @NotNull AIFunctionDescriptor tool) {
+        AIToolDecision rule = resolveRead(container, tool);
+        return rule.permission() == AIToolPermission.AUTO || rule.equals(resolveRead(null, tool)) ? null
+            : (rule.permission() == AIToolPermission.BLOCKED ? "blocked by the tool policy: " : "the tool policy asks first: ") + rule.reason();
+    }
+
+    @NotNull
+    private synchronized AIToolDecision resolveRead(@Nullable DBPDataSourceContainer container, @NotNull AIFunctionDescriptor tool) {
+        return resolve(load(), container == null ? null : container.getId(), false, tool.getId(), tool.getAccess(), AIToolAccess.READ);
     }
 
     /**

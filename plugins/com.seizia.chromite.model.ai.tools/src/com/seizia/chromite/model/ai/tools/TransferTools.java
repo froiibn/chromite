@@ -161,6 +161,8 @@ import java.util.Set;
  * - 2026-12-29 {@code exportData}, {@code importCsv}, {@code copyTable}의 확인 요청이 테이블을 문장이 쓸 이름으로, DB와 함께 보임({@link AgentNames#describeTable})
  *   (작업 1216, docs/chromite/ai-agent.md "호출의 DB와 드라이버")
  * - 2026-12-29 암묵적 커밋 앞의 질문이 호출이 쓰는 세션의 트랜잭션만 끝냄 (작업 1175, docs/chromite/ai-agent.md "암묵적 커밋 앞의 질문")
+ * - 2026-12-29 {@code copyTable}의 원본 연결에도 그 연결의 규칙을 적용 (작업 1231,
+ *   docs/chromite/ai-agent.md "둘째 연결의 규칙")
  */
 public class TransferTools extends AgentTool
     implements AIToolAccessClassifier, AIToolOtherConnections, AIToolPreviewProvider, AIToolTransactionGuard,

@@ -120,6 +120,8 @@ import java.util.regex.Pattern;
  * - 2026-12-29 읽지 못한 파일을 목록과 점검에 까닭과 함께 보임 (작업 1079, docs/chromite/script-file-charset.md)
  * - 2026-12-29 라이브러리 쿼리가 부른 코드의 커밋도 물음 (작업 1208,
  *   docs/chromite/ai-agent.md "열린 트랜잭션을 커밋할 수 있는 호출")
+ * - 2026-12-29 {@code runMonitoringChecks}가 규칙이 막거나 묻는 연결의 쿼리를 건너뜀 (작업 1231,
+ *   docs/chromite/ai-agent.md "둘째 연결의 규칙")
  */
 public class LibraryTools extends AgentTool
     implements AIToolAccessClassifier, AIToolOtherConnections, AIToolPreviewProvider, AIToolTransactionGuard {
@@ -289,6 +291,13 @@ public class LibraryTools extends AgentTool
             // The policy judged this call without the query's connection, and the user was not asked about it
             json.addProperty("status", "SKIPPED");
             json.addProperty("reason", "the company policy limits this tool on the connection; pass 'connection' to run its checks");
+            return json;
+        }
+        String refusal = monitoringOnly && context.getConnection() == null
+            ? AIToolPolicy.getInstance().getReadRefusal(container, context.getTool()) : null;
+        if (refusal != null) {
+            json.addProperty("status", "SKIPPED");
+            json.addProperty("reason", refusal + "; pass 'connection' to run its checks");
             return json;
         }
         DBPDataSource dataSource = AgentSql.connect(context.getMonitor(), container);
