@@ -22,6 +22,7 @@ import org.jkiss.code.Nullable;
 import org.jkiss.dbeaver.DBException;
 import com.seizia.chromite.model.DBConfigurationController;
 import com.seizia.chromite.utils.ContentUtils;
+import com.seizia.chromite.utils.WholeFileWriter;
 
 import java.io.IOException;
 import java.nio.charset.StandardCharsets;
@@ -30,6 +31,9 @@ import java.nio.file.Path;
 
 /**
  * Local configuration controller. Keeps files on hard drive.
+ *
+ * 변경 이력:
+ * - 2026-12-29 쓰다가 끊겨도 옛 파일이나 새 파일이 온전하게 {@link WholeFileWriter}로 씀 (작업 1207, docs/chromite/settings-files.md)
  */
 public class LocalConfigurationController implements DBConfigurationController {
 
@@ -51,6 +55,8 @@ public class LocalConfigurationController implements DBConfigurationController {
         if (!localPath.normalize().startsWith(configFolder)) {
             throw new DBException("Invalid configuration path");
         }
+
+        WholeFileWriter.deleteLeftover(localPath);
 
         if (!Files.exists(localPath)) {
             // Try to get it from legacy location
@@ -82,7 +88,7 @@ public class LocalConfigurationController implements DBConfigurationController {
             if (Files.exists(localPath)) {
                 ContentUtils.makeFileBackup(localPath);
             }
-            Files.writeString(localPath, data, StandardCharsets.UTF_8);
+            WholeFileWriter.writeString(localPath, data);
         } catch (IOException e) {
             throw new DBException("Error writing configuration file '" + filePath + "'", e);
         }

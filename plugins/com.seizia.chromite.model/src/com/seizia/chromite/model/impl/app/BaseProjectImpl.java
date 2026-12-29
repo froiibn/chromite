@@ -44,11 +44,12 @@ import com.seizia.chromite.model.secret.DBSValueEncryptor;
 import com.seizia.chromite.runtime.DBWorkbench;
 import com.seizia.chromite.utils.ContentUtils;
 import com.seizia.chromite.utils.RuntimeUtils;
+import com.seizia.chromite.utils.WholeFileWriter;
 import org.jkiss.utils.CommonUtils;
 
 import java.io.IOException;
 import java.io.Reader;
-import java.io.Writer;
+import java.io.StringWriter;
 import java.nio.charset.StandardCharsets;
 import java.nio.file.Files;
 import java.nio.file.Path;
@@ -66,6 +67,7 @@ import javax.crypto.spec.SecretKeySpec;
  * - 2026-11-07 예전 {@code credentials-config*.json}을 읽는 고정 키 암호기({@link #getLegacyCredentialsEncryptor()})를 더함. 데스크톱
  *   연결 비밀번호는 OS 보안 저장소로 옮겼다(docs/chromite/credential-storage.md). {@link #getValueEncryptor()}는 그대로다(암호화
  *   프로젝트 설정, 네이티브 도구 작업 설정이 쓴다)
+ * - 2026-12-29 프로젝트의 설정 파일들을 쓰다가 끊겨도 옛 파일이나 새 파일이 온전하게 {@link WholeFileWriter}로 씀 (작업 1207, docs/chromite/settings-files.md)
  */
 public abstract class BaseProjectImpl implements DBPProject, DBSSecretSubject {
 
@@ -348,6 +350,8 @@ public abstract class BaseProjectImpl implements DBPProject, DBSSecretSubject {
 
         synchronized (propertiesSync) {
             Path settingsFile = getMetadataPath().resolve(SETTINGS_STORAGE_FILE);
+            WholeFileWriter.deleteLeftover(settingsFile);
+            WholeFileWriter.deleteLeftover(getAbsolutePath().resolve(PROJECT_FILE));
 
             if (fileExistsAndNonEmpty(settingsFile)) {
                 // Parse metadata
@@ -377,7 +381,7 @@ public abstract class BaseProjectImpl implements DBPProject, DBSSecretSubject {
                 Files.createDirectories(configFolder);
             }
 
-            Files.writeString(settingsFile, settingsString);
+            WholeFileWriter.writeString(settingsFile, settingsString);
         } catch (Exception e) {
             log.error("Error writing project '" + getName() + "' setting to "  + settingsFile.toAbsolutePath(), e);
         }
@@ -519,13 +523,13 @@ public abstract class BaseProjectImpl implements DBPProject, DBSSecretSubject {
                 if (start != -1 && end != -1) {
                     String newContent = content.substring(0, start + 6) + name + content.substring(end);
                     if (!content.equals(newContent)) {
-                        Files.writeString(projectFile, newContent);
+                        WholeFileWriter.writeString(projectFile, newContent);
                     }
                     return;
                 }
             }
         }
-        Files.writeString(projectFile, EMPTY_PROJECT_TEMPLATE.replace("${project-name}", name));
+        WholeFileWriter.writeString(projectFile, EMPTY_PROJECT_TEMPLATE.replace("${project-name}", name));
     }
 
     public static boolean isHiddenProjectName(@NotNull String name) {
@@ -609,6 +613,7 @@ public abstract class BaseProjectImpl implements DBPProject, DBSSecretSubject {
             }
 
             Path mdFile = getMetadataPath().resolve(METADATA_STORAGE_FILE);
+            WholeFileWriter.deleteLeftover(mdFile);
             if (fileExistsAndNonEmpty(mdFile)) {
                 // Parse metadata
                 Map<String, Map<String, String>> mdCache = new TreeMap<>();
@@ -702,9 +707,8 @@ public abstract class BaseProjectImpl implements DBPProject, DBSSecretSubject {
                     // Nothing to save and metadata file doesn't exist
                     return Status.OK_STATUS;
                 }
-                try (Writer mdWriter = Files.newBufferedWriter(mdFile, StandardCharsets.UTF_8);
-                     JsonWriter jsonWriter = METADATA_GSON.newJsonWriter(mdWriter)
-                ) {
+                StringWriter mdWriter = new StringWriter();
+                try (JsonWriter jsonWriter = METADATA_GSON.newJsonWriter(mdWriter)) {
                     jsonWriter.beginObject();
 
                     jsonWriter.name("resources");
@@ -723,6 +727,7 @@ public abstract class BaseProjectImpl implements DBPProject, DBSSecretSubject {
 
                     jsonWriter.endObject();
                     jsonWriter.flush();
+                    WholeFileWriter.writeString(mdFile, mdWriter.toString());
                 } catch (IOException e) {
                     log.error("Error flushing project metadata", e);
                 }

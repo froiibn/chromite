@@ -24,6 +24,7 @@ import com.seizia.chromite.model.DBPDataSourceConfigurationStorage;
 import com.seizia.chromite.model.app.DBPProject;
 import com.seizia.chromite.model.app.DBPDataSourceRegistry;
 import com.seizia.chromite.utils.ContentUtils;
+import com.seizia.chromite.utils.WholeFileWriter;
 import org.jkiss.dbeaver.DBException;
 
 import java.io.IOException;
@@ -44,6 +45,7 @@ import java.util.stream.Stream;
  *   찾는 이름이 어떤 빌드도 쓰지 않는 이름이 됐다(docs/chromite/internal-rename.md "사용자 데이터 이전")
  * - 2026-12-26 자격 증명의 읽기와 쓰기를 직렬화기에서 옮겨 옴: 회사 정책의 연결({@link CompanyPolicyConnections})이 달리 한다
  *   (작업 740, docs/chromite/company-policy.md "회사가 주는 연결")
+ * - 2026-12-29 쓰다가 끊겨도 옛 파일이나 새 파일이 온전하게 {@link WholeFileWriter}로 씀 (작업 1207, docs/chromite/settings-files.md)
  */
 public class DataSourceConfigurationManagerNIO implements DataSourceConfigurationManager {
 
@@ -102,6 +104,7 @@ public class DataSourceConfigurationManagerNIO implements DataSourceConfiguratio
     @Override
     public InputStream readConfiguration(@NotNull String name, Collection<String> dataSourceIds) throws IOException {
         Path path = getConfigurationPath(false).resolve(name);
+        WholeFileWriter.deleteLeftover(path);
         if (Files.notExists(path)) {
             return null;
         }
@@ -122,7 +125,7 @@ public class DataSourceConfigurationManagerNIO implements DataSourceConfiguratio
                 }
             }
         } else {
-            Files.write(configFile, data);
+            WholeFileWriter.write(configFile, data);
         }
     }
 

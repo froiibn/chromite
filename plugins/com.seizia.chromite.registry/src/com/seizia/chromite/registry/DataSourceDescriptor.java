@@ -117,6 +117,7 @@ import java.util.concurrent.TimeUnit;
  *   고쳐 규칙에서 빠져나가지 못하게 (작업 738, docs/chromite/company-policy.md)
  * - 2026-12-29 연결 이벤트 명령의 변수를 승인받기 전에 한 번만 풀고, 승인된 그 인수를 실행함
  *   (작업 1176, docs/chromite/shell-command-approval.md "변수")
+ * - 2026-12-29 {@link #persistConfiguration}: 저장 오류의 제목과 글을 번역되는 글로 바꿈 (작업 1207, docs/chromite/settings-files.md)
  */
 public class DataSourceDescriptor
     implements
@@ -996,13 +997,15 @@ public class DataSourceDescriptor
         try {
             registry.updateDataSource(this, forcePersistSecrets);
         } catch (DBException e) {
-            DBWorkbench.getPlatformUI().showError("Datasource update error", "Error updating datasource", e);
+            DBWorkbench.getPlatformUI().showError(RegistryMessages.connections_title, RegistryMessages.connections_not_saved, e);
             return false;
         }
 
         Throwable lastError = registry.getLastError();
         if (lastError != null) {
-            DBWorkbench.getPlatformUI().showError("Save error", "Error saving datasource configuration", lastError);
+            DBWorkbench.getPlatformUI().showError(RegistryMessages.connections_title,
+                lastError instanceof DataSourceRegistry.ConnectionsNotSavedException ? null : RegistryMessages.connections_not_saved,
+                lastError);
             return false;
         }
 

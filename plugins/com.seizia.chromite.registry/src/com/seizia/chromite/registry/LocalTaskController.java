@@ -27,6 +27,7 @@ import com.seizia.chromite.model.data.json.JSONUtils;
 import com.seizia.chromite.model.task.DBTTaskController;
 import com.seizia.chromite.runtime.DBWorkbench;
 import com.seizia.chromite.utils.ContentUtils;
+import com.seizia.chromite.utils.WholeFileWriter;
 
 import java.io.IOException;
 import java.io.StringReader;
@@ -35,6 +36,12 @@ import java.nio.file.Files;
 import java.nio.file.Path;
 import java.util.Map;
 
+/**
+ * Keeps the task files of the projects in their metadata folders.
+ *
+ * 변경 이력:
+ * - 2026-12-29 쓰다가 끊겨도 옛 파일이나 새 파일이 온전하게 {@link WholeFileWriter}로 씀 (작업 1207, docs/chromite/settings-files.md)
+ */
 public class LocalTaskController implements DBTTaskController {
     private static final Gson gson = new GsonBuilder()
         .setStrictness(Strictness.LENIENT)
@@ -48,6 +55,7 @@ public class LocalTaskController implements DBTTaskController {
     @Override
     public String loadTaskConfigurationFile(@NotNull String projectId, @NotNull String filePath) throws DBException {
         Path localPath = getMetadataFolder(projectId, false).resolve(filePath);
+        WholeFileWriter.deleteLeftover(localPath);
         if (Files.notExists(localPath)) {
             return null;
         }
@@ -94,7 +102,7 @@ public class LocalTaskController implements DBTTaskController {
             throw new DBException("Error saving task configuration file '" + filePath + "'");
         }
         try {
-            Files.writeString(localPath, data, StandardCharsets.UTF_8);
+            WholeFileWriter.writeString(localPath, data);
         } catch (IOException e) {
             throw new DBException("Error writing task configuration file '" + filePath + "'", e);
         }

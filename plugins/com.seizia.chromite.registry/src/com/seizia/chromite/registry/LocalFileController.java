@@ -21,11 +21,18 @@ import org.jkiss.code.NotNull;
 import org.jkiss.dbeaver.DBException;
 import com.seizia.chromite.model.DBFileController;
 import com.seizia.chromite.model.exec.DBCFeatureNotSupportedException;
+import com.seizia.chromite.utils.WholeFileWriter;
 
 import java.io.IOException;
 import java.nio.file.Files;
 import java.nio.file.Path;
 
+/**
+ * Keeps files in the metadata folder of the workspace.
+ *
+ * 변경 이력:
+ * - 2026-12-29 쓰다가 끊겨도 옛 파일이나 새 파일이 온전하게 {@link WholeFileWriter}로 씀 (작업 1207, docs/chromite/settings-files.md)
+ */
 public class LocalFileController implements DBFileController {
 
     protected final Path dataFolder;
@@ -47,7 +54,7 @@ public class LocalFileController implements DBFileController {
             if (!Files.exists(targetPath.getParent())) {
                 Files.createDirectories(targetPath.getParent());
             }
-            Files.write(targetPath, fileData);
+            WholeFileWriter.write(targetPath, fileData);
         } catch (IOException e) {
             throw new DBException("Error writing file '" + targetPath.toAbsolutePath() + "' data: " + e.getMessage(), e);
         }
@@ -70,6 +77,7 @@ public class LocalFileController implements DBFileController {
 
     @NotNull
     protected byte[] getBytes(Path targetPath) throws DBException {
+        WholeFileWriter.deleteLeftover(targetPath);
         try {
             return Files.readAllBytes(targetPath);
         } catch (IOException e) {

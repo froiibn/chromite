@@ -35,11 +35,12 @@ import com.seizia.chromite.model.impl.auth.SessionContextImpl;
 import com.seizia.chromite.model.runtime.DBRProgressMonitor;
 import com.seizia.chromite.model.runtime.VoidProgressMonitor;
 import com.seizia.chromite.model.virtual.DBVModel;
+import com.seizia.chromite.utils.WholeFileWriter;
 import org.jkiss.utils.CommonUtils;
 import org.jkiss.utils.SecurityUtils;
 
+import java.io.ByteArrayOutputStream;
 import java.io.InputStream;
-import java.io.OutputStream;
 import java.nio.file.Files;
 import java.nio.file.Path;
 import java.util.Properties;
@@ -53,6 +54,7 @@ import java.util.Properties;
  * - 2026-12-19 작업 공간 정보 파일의 첫 줄 주석을 "Chromite workspace version"으로 바꿈. Properties.load가 주석을 건너뛰므로
  *   읽기에는 영향이 없다 (docs/chromite/branding.md)
  * - 2026-12-19 DataDam만 부르던 장비 식별값 getLocalHostId()를 지움(작업 507, docs/chromite/datadam-removal.md)
+ * - 2026-12-29 작업 공간 정보 파일을 쓰다가 끊겨도 옛 파일이나 새 파일이 온전하게 {@link WholeFileWriter}로 씀 (작업 1207, docs/chromite/settings-files.md)
  */
 public abstract class BaseWorkspaceImpl implements DBPWorkspace {
 
@@ -105,6 +107,7 @@ public abstract class BaseWorkspaceImpl implements DBPWorkspace {
         Properties props = new Properties();
 
         Path versionFile = metadataFolder.resolve(DBConstants.WORKSPACE_PROPS_FILE);
+        WholeFileWriter.deleteLeftover(versionFile);
         if (Files.exists(versionFile)) {
             try (InputStream is = Files.newInputStream(versionFile)) {
                 props.load(is);
@@ -118,8 +121,10 @@ public abstract class BaseWorkspaceImpl implements DBPWorkspace {
     public static void writeWorkspaceInfo(Path metadataFolder, Properties props) {
         Path versionFile = metadataFolder.resolve(DBConstants.WORKSPACE_PROPS_FILE);
 
-        try (OutputStream os = Files.newOutputStream(versionFile)) {
+        try {
+            ByteArrayOutputStream os = new ByteArrayOutputStream();
             props.store(os, "Chromite workspace version");
+            WholeFileWriter.write(versionFile, os.toByteArray());
         } catch (Exception e) {
             log.error(e);
         }

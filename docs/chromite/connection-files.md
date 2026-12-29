@@ -66,6 +66,7 @@
 
 - `registry`: `DamagedConnection`(모양 확인, 파일의 내용 보관), `DataSourceSerializerModern`(찾기, 다시 넣기), `DataSourceRegistry`(거부와 알림),
   `ConnectionTransfer`(가져오기), `CompanyPolicyConnections`, `SettingsBackup`
+- `model`: `WholeFileWriter`(쓰다가 끊겨도 온전한 파일, [settings-files.md](settings-files.md))
 - `ui.swing`: `MainFrame`(시작 알림), `ConnectionTransferCommands`·`SettingsTransferCommands`(내보내기 결과), `ObjectExplorerServers`
 
 ## upstream 대비 변경점
