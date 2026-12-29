@@ -27,12 +27,13 @@ import com.seizia.chromite.model.data.DBDValueHandler;
 import com.seizia.chromite.model.edit.DBEPersistAction;
 import com.seizia.chromite.model.exec.*;
 import com.seizia.chromite.model.struct.DBSAttributeBase;
-import com.seizia.chromite.model.struct.DBSAttributeValueGuard;
 import com.seizia.chromite.model.struct.DBSDataManipulator;
+import com.seizia.chromite.model.struct.DBSEntityAttribute;
 import com.seizia.chromite.model.struct.rdb.DBSTable;
 import org.jkiss.utils.CommonUtils;
 
 import java.util.ArrayList;
+import java.util.Arrays;
 import java.util.Collections;
 import java.util.List;
 import java.util.Map;
@@ -55,6 +56,8 @@ import java.util.Map;
  * - 2026-12-28 Chromite: 답을 끝까지 읽는 문장({@link DBCStatement#isEveryAnswerRead})은 일괄 처리로 보내지 않고 바로 실행함. SQL Server 드라이버의
  *   일괄 처리는 트리거의 결과 뒤에 온 오류를 알리지 않아, 트리거가 거절한 행이 없는데도 성공으로 끝났고 행 수도 트리거의 것이었다 (작업 959,
  *   docs/chromite/swing-data-transfer.md "트리거가 결과를 내는 테이블")
+ * - 2026-12-29 Chromite: NOT NULL 열과 데이터베이스가 값을 만드는 열의 NULL은 한 행 INSERT처럼 열을 뺌. 빼는 열이 달라지면 새 문장을 시작함. 전에는 NULL을 보내
+ *   기본값이 있는데도 서버가 거절했다 (작업 1228, docs/chromite/swing-data-transfer.md "여러 행 INSERT와 NULL")
  */
 public class ExecuteBatchWithMultipleInsert extends ExecuteInsertBatchImpl {
 
@@ -74,33 +77,29 @@ public class ExecuteBatchWithMultipleInsert extends ExecuteInsertBatchImpl {
         this.table = table;
     }
 
-    @NotNull
+    /**
+     * The rows of a statement have the same columns, so a NULL is sent unless the column surely refuses it or the database
+     * makes the value: each column more that may be left out makes the statements shorter.
+     */
     @Override
-    protected DBSAttributeValueGuard.NullUse getNullUse(int attributeIndex) {
-        return DBSAttributeValueGuard.NullUse.INSERTED;
+    boolean isNullWritten(@NotNull DBSAttributeBase attribute, boolean writeNulls) {
+        DBSAttributeBase column = getColumn(attribute);
+        return column == null || !isMadeByDatabase(column)
+            && !(column instanceof DBSEntityAttribute entityAttribute && entityAttribute.isNullabilityKnown() && entityAttribute.isRequired());
     }
 
     @Override
     protected void bindStatement(@NotNull DBDValueHandler[] handlers, @NotNull DBCStatement statement, Object[] attributeValues) throws DBCException {
         int paramIndex = 0;
-        int handlersLength = handlers.length;
-        int attributeCount = 0;
-        for (Object attribute : attributeValues) {
-            if (DBUtils.isPseudoAttribute(attributes[attributeCount])) {
-                continue;
-            }
-            handlers[attributeCount].bindValueObject(statement.getSession(), statement, attributes[attributeCount], paramIndex++, attribute);
-            attributeCount++;
-            if (attributeCount == handlersLength) {
-                attributeCount = 0;
-            }
+        for (int from = 0; from < attributeValues.length; from += attributes.length) {
+            paramIndex = bindRow(handlers, statement, Arrays.copyOfRange(attributeValues, from, from + attributes.length), paramIndex);
         }
     }
 
     @NotNull
     @Override
     protected DBCStatement prepareStatement(@NotNull DBCSession session, DBDValueHandler[] handlers, Object[] attributeValues, Map<String, Object> options) throws DBCException {
-        StringBuilder queryForStatement = prepareQueryForStatement(session, handlers, attributeValues, attributes, table, true, options);
+        StringBuilder queryForStatement = prepareQueryForStatement(session, handlers, attributeValues, attributes, table, options);
         // Execute
         DBCStatement dbStat = session.prepareStatement(DBCStatementType.QUERY, queryForStatement.toString(), false, false, keysReceiver != null);
         dbStat.setStatementSource(source);
@@ -146,7 +145,7 @@ public class ExecuteBatchWithMultipleInsert extends ExecuteInsertBatchImpl {
                 Collections.addAll(multiRowInsertBatchValuesList, values.get(i));
                 // The size is counted from the statement's first row, not from the row index: a statement never holds more
                 // rows than the size, which bounds its parameter count (servers limit it, e.g. SQL Server to 2100)
-                if (i + 1 - applied == multiRowInsertBatchSize || i == rowsCount - 1) {
+                if (i + 1 - applied == multiRowInsertBatchSize || i == rowsCount - 1 || !isSameInsert(values.get(i), values.get(i + 1))) {
                     Object[] allMultiInsertValues = multiRowInsertBatchValuesList.toArray(new Object[0]);
                     failFrom = applied;
                     failTo = i + 1;
@@ -163,6 +162,22 @@ public class ExecuteBatchWithMultipleInsert extends ExecuteInsertBatchImpl {
             finishExecution(completed, statistics, applied, failFrom, failTo);
         }
         return statistics;
+    }
+
+    /**
+     * Whether one statement can insert both rows: it has one list of columns, and a NOT NULL column gets its default only by
+     * not being in it. A row without any value has a form of its own (DEFAULT VALUES).
+     */
+    private boolean isSameInsert(@NotNull Object[] row, @NotNull Object[] nextRow) {
+        boolean empty = true;
+        for (int i = 0; i < attributes.length; i++) {
+            boolean leftOut = isLeftOut(i, row[i]);
+            if (leftOut != isLeftOut(i, nextRow[i])) {
+                return false;
+            }
+            empty &= leftOut;
+        }
+        return !empty;
     }
 
     private void bindAndFlushStatement(DBDValueHandler[] handlers, DBCStatistics statistics, DBCStatement batchStatement, Object[] allMultiInsertValues, boolean skipBindValues) throws DBCException {

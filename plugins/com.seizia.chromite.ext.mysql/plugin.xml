@@ -324,6 +324,8 @@
             <type standard="BIT"/>
             <type name="JSON"/>
             <type name="UUID"/>
+            <type name="INET4"/>
+            <type name="INET6"/>
             <!-- Spatial -->
             <type name="GEOMETRY"/>
             <type name="POINT"/>

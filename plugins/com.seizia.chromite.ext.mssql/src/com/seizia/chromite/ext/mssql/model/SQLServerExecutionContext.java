@@ -68,6 +68,7 @@ import java.sql.Statement;
  *   (작업 1126, docs/chromite/transactions.md "자기 트랜잭션을 기다리는 읽기")
  * - 2026-12-29 Chromite: {@link #refreshDefaults}: 세션이 답하지 못하면 현재 DB를 드라이버에 물음. NOEXEC, FMTONLY에서 전의 DB가 남고
  *   SHOWPLAN에서는 계획의 글이 DB 이름이 되었다 (작업 1238, docs/chromite/swing-sql-editor-session-ui.md "읽지 못한 현재 DB")
+ * - 2026-12-29 Chromite: {@link #getIdentityInsert} (작업 1228, docs/chromite/swing-data-transfer.md "여러 행 INSERT와 NULL")
  */
 public class SQLServerExecutionContext extends JDBCExecutionContext implements DBCExecutionContextDefaults<SQLServerDatabase, SQLServerSchema> {
     private static final Log log = Log.getLog(SQLServerExecutionContext.class);
@@ -86,6 +87,16 @@ public class SQLServerExecutionContext extends JDBCExecutionContext implements D
     // Its LOCK_TIMEOUT before the first change
     @Nullable
     private volatile Integer usualLockTimeout;
+    @Nullable
+    private volatile IdentityInsert identityInsert;
+
+    /**
+     * The table whose identity takes values in this session while rows are loaded. The server allows one table at a time.
+     *
+     * @param on whether SET IDENTITY_INSERT is ON now: it is OFF for the rows without a value
+     */
+    record IdentityInsert(@NotNull SQLServerTableBase table, boolean on) {
+    }
 
     SQLServerExecutionContext(@NotNull JDBCRemoteInstance instance, String purpose) {
         super(instance, purpose);
@@ -95,6 +106,15 @@ public class SQLServerExecutionContext extends JDBCExecutionContext implements D
     @Override
     public SQLServerDataSource getDataSource() {
         return (SQLServerDataSource) super.getDataSource();
+    }
+
+    @Nullable
+    IdentityInsert getIdentityInsert() {
+        return identityInsert;
+    }
+
+    void setIdentityInsert(@Nullable IdentityInsert identityInsert) {
+        this.identityInsert = identityInsert;
     }
 
     /**

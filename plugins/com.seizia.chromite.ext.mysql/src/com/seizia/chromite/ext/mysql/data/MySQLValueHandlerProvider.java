@@ -26,12 +26,17 @@ import com.seizia.chromite.model.data.DBDFormatSettings;
 import com.seizia.chromite.model.data.DBDValueHandler;
 import com.seizia.chromite.model.data.DBDValueHandlerProvider;
 import com.seizia.chromite.model.impl.jdbc.data.handlers.JDBCObjectValueHandler;
+import com.seizia.chromite.model.impl.jdbc.data.handlers.JDBCStringValueHandler;
 import com.seizia.chromite.model.struct.DBSTypedObject;
 
 import java.util.Locale;
 
 /**
  * MySQL data types provider
+ *
+ * 변경 이력:
+ * - 2026-12-29 Chromite: MariaDB의 INET4·INET6을 글로 묶음. 값도 NULL도 묶지 못해 저장과 복사가 실패했다 (작업 1228,
+ *   docs/chromite/swing-data-transfer.md "여러 행 INSERT와 NULL")
  */
 public class MySQLValueHandlerProvider implements DBDValueHandlerProvider {
 
@@ -69,6 +74,9 @@ public class MySQLValueHandlerProvider implements DBDValueHandlerProvider {
                 return JDBCObjectValueHandler.INSTANCE;
             case MySQLConstants.TYPE_UUID:
                 return MySQLUUIDValueHandlerProvider.INSTANCE;
+            case MySQLConstants.TYPE_INET4:
+            case MySQLConstants.TYPE_INET6:
+                return JDBCStringValueHandler.INSTANCE;
         }
 
         return null;

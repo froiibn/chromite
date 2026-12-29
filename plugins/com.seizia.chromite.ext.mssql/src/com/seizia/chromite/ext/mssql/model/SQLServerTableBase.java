@@ -51,6 +51,7 @@ import org.jkiss.utils.Pair;
 import java.sql.ResultSet;
 import java.sql.SQLException;
 import java.util.*;
+import java.util.function.IntPredicate;
 
 /**
  * MySQLTable base
@@ -63,6 +64,8 @@ import java.util.*;
  *   (작업 757, docs/chromite/column-key-icons.md)
  * - 2026-12-28 Chromite: {@link #insertData}: 트리거가 있는 테이블과 뷰에는 답을 모두 읽는 요청으로 넣음. 드라이버의 일괄 처리는 트리거의 결과 뒤에 온 오류를
  *   알리지 않아, 거절된 행이 없는데도 성공으로 끝났다 (작업 959, docs/chromite/swing-data-transfer.md "트리거가 결과를 내는 테이블")
+ * - 2026-12-29 Chromite: 옮기는 행의 identity가 NULL이면 그 행을 넣는 동안 IDENTITY_INSERT를 끔({@link #switchIdentityInsert}). 서버가 거절해 작업 전체가
+ *   실패했다 (작업 1228, docs/chromite/swing-data-transfer.md "여러 행 INSERT와 NULL")
  */
 public abstract class SQLServerTableBase extends JDBCTable<SQLServerDataSource, SQLServerSchema>
     implements SQLServerObject, SQLServerExtendedPropertyOwner, DBPNamedObject2, DBPRefreshableObject, DBSObjectWithScript, DBPScriptObjectExt2, DBPSystemObject, DBSDataManipulatorExt, DBSDescriptionEditable,
@@ -288,8 +291,15 @@ public abstract class SQLServerTableBase extends JDBCTable<SQLServerDataSource, 
         @NotNull Map<String, Object> options
     ) throws DBCException {
         ExecuteBatch batch = super.insertData(session, attributes, keysReceiver, source, options);
-        if (batch instanceof ExecuteBatchWithMultipleInsert
-            || keysReceiver != null
+        if (batch instanceof ExecuteBatchWithMultipleInsert) {
+            return new ExecuteBatchWithMultipleInsert(attributes, keysReceiver, true, session, source, this) {
+                @Override
+                protected void beforeInsert(@NotNull DBCSession session, @NotNull Object[] firstRow) throws DBCException {
+                    switchIdentityInsert(session, attributes, i -> isLeftOut(i, firstRow[i]));
+                }
+            };
+        }
+        if (keysReceiver != null
             || !SQLServerUtils.isDriverSqlServer(getDataSource().getContainer().getDriver())
         ) {
             return batch;
@@ -303,6 +313,11 @@ public abstract class SQLServerTableBase extends JDBCTable<SQLServerDataSource, 
                     triggered = mayRunTriggers((JDBCSession) session);
                 }
                 return triggered;
+            }
+
+            @Override
+            protected void beforeInsert(@NotNull DBCSession session, @NotNull Object[] firstRow) throws DBCException {
+                switchIdentityInsert(session, attributes, i -> isLeftOut(i, firstRow[i]));
             }
         };
     }
@@ -335,13 +350,43 @@ public abstract class SQLServerTableBase extends JDBCTable<SQLServerDataSource, 
     public void beforeDataChange(@NotNull DBCSession session, @NotNull DBSManipulationType type, @NotNull DBSAttributeBase[] attributes, @NotNull DBCExecutionSource source) throws DBCException {
         if (hasIdentityInsert(type, attributes)) {
             enableIdentityInsert(session, true);
+            if (session.getExecutionContext() instanceof SQLServerExecutionContext context) {
+                context.setIdentityInsert(new SQLServerExecutionContext.IdentityInsert(this, true));
+            }
         }
     }
 
     @Override
     public void afterDataChange(@NotNull DBCSession session, @NotNull DBSManipulationType type, @NotNull DBSAttributeBase[] attributes, @NotNull DBCExecutionSource source) throws DBCException {
         if (hasIdentityInsert(type, attributes)) {
+            if (session.getExecutionContext() instanceof SQLServerExecutionContext context) {
+                context.setIdentityInsert(null);
+            }
             enableIdentityInsert(session, false);
+        }
+    }
+
+    /**
+     * While rows are loaded with their identity values, turns IDENTITY_INSERT off for the rows without one: with it the
+     * server refuses an INSERT that leaves the identity to it.
+     *
+     * @param leftOut whether the next INSERT is without the attribute of this index
+     */
+    private void switchIdentityInsert(@NotNull DBCSession session, @NotNull DBSAttributeBase[] attributes, @NotNull IntPredicate leftOut)
+        throws DBCException {
+        if (!(session.getExecutionContext() instanceof SQLServerExecutionContext context)
+            || !(context.getIdentityInsert() instanceof SQLServerExecutionContext.IdentityInsert(var table, var on)) || table != this
+        ) {
+            return;
+        }
+        for (int i = 0; i < attributes.length; i++) {
+            if (isIdentity(attributes[i])) {
+                if (on == leftOut.test(i)) {
+                    enableIdentityInsert(session, !on);
+                    context.setIdentityInsert(new SQLServerExecutionContext.IdentityInsert(this, !on));
+                }
+                return;
+            }
         }
     }
 
@@ -358,14 +403,16 @@ public abstract class SQLServerTableBase extends JDBCTable<SQLServerDataSource, 
     private boolean hasIdentityInsert(@NotNull DBSManipulationType type, @NotNull DBSAttributeBase[] attributes) {
         if (type == DBSManipulationType.INSERT) {
             for (DBSAttributeBase attr : attributes) {
-                if (attr instanceof SQLServerTableColumn && ((SQLServerTableColumn) attr).isIdentity()) {
-                    return true;
-                } else if (attr.isAutoGenerated()) {
+                if (isIdentity(attr)) {
                     return true;
                 }
             }
         }
         return false;
+    }
+
+    private static boolean isIdentity(@NotNull DBSAttributeBase attribute) {
+        return attribute instanceof SQLServerTableColumn column && column.isIdentity() || attribute.isAutoGenerated();
     }
 
     @Nullable

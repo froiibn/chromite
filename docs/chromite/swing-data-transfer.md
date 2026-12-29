@@ -1221,7 +1221,8 @@ B(모든 값), C(새 행). `tgt2`는 ALWAYS identity와 생성 열.
   그대로). 어느 행도 NULL을 보내지 않는 문장은 전과 같은 글이다.
 - **바뀌지 않는 것:** INSERT 열 목록과 값, 충돌이 없을 때 넣는 행, NULL을 보내지 않는 문장, 한 행씩 넣기. 확장 플러그인(`MySQLInsertReplaceMethodUpdate`,
   `PostgreInsertReplaceMethod`)은 고치지 않았다.
-- **남은 것(전과 같음):** 여러 행 INSERT는 원본 NULL을 모든 열에 그대로 쓴다. 한 행씩은 NULL을 받지 않거나 데이터베이스가 값을 만드는 열만 뺀다("기본값이 있는 열의 NULL"). 그래서 여러
+- **그 뒤(2026-12-29, 작업 1228):** 문장 하나에는 빼는 열이 같은 행만 들어가고, 여러 행도 그런 열을 뺀다. 그래서 값이 있는 행(B)은 전처럼 번호를 바꾼다. 아래 "여러 행 INSERT와 NULL".
+- **그때 남긴 것(작업 1228에서 고침):** 여러 행 INSERT는 원본 NULL을 모든 열에 그대로 썼다. 한 행씩은 NULL을 받지 않거나 데이터베이스가 값을 만드는 열만 뺀다("기본값이 있는 열의 NULL"). 그래서 여러
   행에서 PostgreSQL serial·identity에 NULL을 보내면 23502(NOT NULL)로, ALWAYS identity·생성 열에 값을 보내면 PostgreSQL 428C9·MySQL 3105로 문장 전체가 실패한다.
   NULL 대신 `DEFAULT`를 쓰면 충돌이 없을 때 넣는 행이 바뀌므로 이 결함에서 고치지 않았다.
 
@@ -2483,14 +2484,14 @@ strict 모드의 서버에는 전과 똑같이 보낸다.
   - JDBC 드라이버가 `columnNullableUnknown`으로 답한 열(드라이버로만 여는 DB), Manticore Search의 모든 열.
   - PostgreSQL에서 `NOT NULL` 도메인이거나 그런 도메인 위의 도메인인 열, 형식을 읽지 못한 열. 열 자신은 `NOT NULL`이 아니므로 `isRequired`와 DDL, 스키마 비교, 테이블 디자이너는 그대로다.
 - `NOT NULL`을 `CHECK` 제약이나 도메인의 `CHECK (VALUE IS NOT NULL)`로만 둔 열은 가려낼 수 없다. 전에는 기본값이 들어갔고 지금은 서버가 거절해 작업이 멈춘다.
-- 드라이버가 모르는 형식의 열(MariaDB `INET6`, Oracle `VECTOR`)은 NULL도 묶을 수 없다. 전처럼 빼므로 기본값이 없으면 NULL이 된다. 값은 전부터 묶지 못해 작업이 멈춘다. 값을 매개 변수 없이 글로 쓰는 선택을 켜면 `NULL`을 쓴다.
+- 드라이버가 모르는 형식의 열(Oracle `VECTOR`. MariaDB `INET4`·`INET6`은 작업 1228에서 고침)은 NULL도 묶을 수 없다. 전처럼 빼므로 기본값이 없으면 NULL이 된다. 값은 전부터 묶지 못해 작업이 멈춘다. 값을 매개 변수 없이 글로 쓰는 선택을 켜면 `NULL`을 쓴다.
 - **문장 수:** 뺀 열이 달라질 때만 문장을 새로 준비한다. NULL인 자리가 행마다 다른 6행은 INSERT가 여섯 문장에서 하나가 되었다. 네트워크 너머의 서버로 이런 1,000행을
   넣으면 PostgreSQL은 47초에서 3초로, SQL Server는 14초에서 2초로 줄었다. NULL이 없거나 늘 같은 자리에 있으면 전과 같다.
 - NULL의 형식: 값 처리기가 열의 형식으로 보낸다. NULL이 먼저 오는 행과 값이 먼저 오는 행을 섞어 확인했다. PostgreSQL 45가지(`varbit`, enum, 배열, 복합 형식, `json`, `xml`, 범위), MariaDB 32가지, MySQL 31가지,
   SQL Server 36가지(`varbinary(max)`, `image`, `xml`, `sql_variant`, `hierarchyid`, `geometry`), Oracle 35가지(LOB, `LONG`, `XMLTYPE`, `SDO_GEOMETRY`, 사용자 형식). H2와 SQLite는 글자와 수만 확인했다. Oracle의 네 형식은
   [model-fixes.md](model-fixes.md) "Oracle이 받지 않던 NULL"(작업 1202)이 먼저 있어야 한다.
 - Oracle은 "여러 행 INSERT 문 사용"과 대량 로드를 켜도 한 행씩 넣는다.
-- "여러 행 INSERT 문 사용"은 전처럼 모든 열에 NULL을 쓴다. `NOT NULL` 열에 기본값이 있어도 서버가 거절한다.
+- "여러 행 INSERT 문 사용"은 모든 열에 NULL을 썼다. 작업 1228부터는 아래 "여러 행 INSERT와 NULL".
 - 실행하지 못한 것: Manticore Search, StarRocks, ShardSphere(Altibase 계열), Hive.
 
 ## SQL Server에서 반올림되던 소수 (2026-12-29, 작업 1255)
@@ -2520,6 +2521,27 @@ strict 모드의 서버에는 전과 똑같이 보낸다.
   - 키로 찾기(`IN (?, ?)`): 서버가 값마다 따로 비교한다. 자리 수가 다른 값을 섞어도 맞는 행만 찾았다.
   - 다른 서버: PostgreSQL, MariaDB, H2는 값을 하나씩 대상 열의 형식으로 바꾼다. 같은 비교에서 네 방법이 모두 원본과 같았다. Oracle과 대량 로드는 여러 행 문장을 쓰지 않는다(대량 로드는 PostgreSQL `COPY`뿐).
 - 실행하지 못한 것: Azure, Fabric, Babelfish, jTDS 드라이버, 여러 행 INSERT를 쓰는 DB2, BigQuery, Snowflake, Vertica, Exasol.
+
+## 여러 행 INSERT와 NULL (2026-12-29, 작업 1228)
+
+증상(26.5.1까지): NULL이 있는 행을 옮기면 작업이 실패했다. 소수가 반올림되던 것은 위의 작업 1255다.
+
+| 경우 | 전 | 지금 |
+|---|---|---|
+| "여러 행 INSERT 문 사용", `NOT NULL`이고 기본값이 있는 열의 NULL | 서버가 거절 | 한 행씩 넣을 때처럼 기본값 |
+| 같은 선택, 데이터베이스가 값을 만드는 열의 NULL | PostgreSQL과 SQL Server가 거절. MariaDB는 번호를 만듦 | 만든 값 |
+| 같은 선택, SQL Server `time` 열에 NULL과 소수 초가 있는 시각이 함께 있음 | 서버가 거절(241) | 저장된 값 그대로 |
+| SQL Server identity 열의 값도 옮기는데 어떤 행은 NULL(모든 방법) | 서버가 거절(545, 515, 339) | 그 행만 만든 값 |
+| MariaDB `INET4`·`INET6` 열의 값(값을 글로 쓰는 선택이 꺼져 있을 때 모든 방법) | "binding not supported" | 저장됨 |
+
+- **열을 빼는 규칙:** 여러 행 문장도 열을 뺀다(`ExecuteBatchWithMultipleInsert.isNullWritten`). `DEFAULT`라고 쓰는 길은 고르지 않았다. SQL Server는 identity 열의 `DEFAULT`를 받지 않고 SQLite에는 그 말이 없다.
+- 문장 하나에는 열 목록이 하나다. 그래서 빼는 열이 달라지는 행에서 새 문장을 시작한다. NULL이 `NOT NULL` 열에 번갈아 나오면 문장마다 행이 적어진다. 그런 행은 전에는 실패했다.
+- 여러 행에서는 **확실히** 받지 않는 열만 뺀다. NULL을 받는지 모르는 열(뷰 등)에는 전처럼 NULL을 보낸다. 한 행씩은 반대로 확실히 받는 열에만 보낸다. 두 방법이 모르는 열에서 다른 것은 전과 같다.
+- 중복 키일 때 갱신: 규칙이 한 행씩과 같아졌다. NULL인 행은 AUTO_INCREMENT 번호를 지키고, 값이 있는 행은 그 값으로 바꾼다. 전에는 같은 문장에 NULL인 행이 있으면 값이 있는 행도 번호를 바꾸지 않았다.
+- **SQL Server `time`:** 드라이버는 NULL인 `time`을 `datetime`으로 알린다. 값은 정밀도 때문에 글로 보낸다([exact-times.md](exact-times.md)). 한 문장의 같은 열에 둘이 있으면 서버가 글을 `datetime`으로 바꾸려다 실패한다. NULL도 글 형식으로 보낸다. Microsoft 드라이버에서만 그렇게 하고 jTDS와 Sybase 드라이버는 전과 같다.
+- **SQL Server identity:** 값을 옮기는 동안 `IDENTITY_INSERT`가 켜져 있고, 켜져 있으면 서버는 identity가 빠진 INSERT를 거절한다(`DEFAULT`와 NULL도 거절). 그 행을 넣기 전에 끄고 값이 있는 행 앞에서 다시 켠다
+  (`SQLServerTableBase.switchIdentityInsert`). 지금 켜 둔 테이블은 실행 컨텍스트가 안다. 그리드와 Agent의 INSERT는 켜지 않으므로 그대로다. 두 종류가 번갈아 나오면 행마다 두 문장을 더 보낸다.
+- **MariaDB `INET4`·`INET6`:** 글로 묶는다. 값 처리기는 플러그인의 형식 목록(`plugin.xml`)으로 찾으므로 거기에도 있어야 한다.
 
 ## 읽지 못한 큰 값 (2026-12-29, 작업 1020)
 
@@ -3476,3 +3498,5 @@ MySQL, MariaDB, Oracle은 사용자가 `INVISIBLE`로 선언한 열을 `SELECT *
   실행하지 않았다. 영향받을 수 있는 기능: SQL Server가 대상인 데이터 옮기기와 CSV 가져오기, SQL Server 결과 표의 저장.
 - 2026-12-29 작업 1255(`chromite/task-1255-multi-row-decimals`): SQL Server로 옮길 때 여러 행 INSERT가 `decimal`·`numeric`의 소수를 반올림하던 것("SQL Server에서 반올림되던 소수"). 회귀 테스트는 실행하지 않았다.
   영향받을 수 있는 기능: SQL Server의 `decimal`·`numeric` 열이 있는 데이터 전송, 가져오기, 그리드 저장과 필터, 소수 자리가 28개를 넘는 그런 열의 SQL 내보내기
+- 2026-12-29 작업 1228(`chromite/task-1228-multi-row-null`): 여러 행 INSERT도 `NOT NULL` 열과 데이터베이스가 값을 만드는 열의 NULL은 열을 뺌, SQL Server의 NULL인 `time`과 identity, MariaDB `INET4`·`INET6`("여러 행 INSERT와 NULL").
+  회귀 테스트는 실행하지 않았다. 영향받을 수 있는 기능: 테이블 복사·가져오기의 여러 행 INSERT(중복 키일 때 갱신 포함), SQL Server로 옮기기, 그리드에서 SQL Server `time`을 NULL로 저장, MariaDB의 두 형식 열 편집
