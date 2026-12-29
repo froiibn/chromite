@@ -338,6 +338,8 @@ import java.util.regex.Pattern;
  *   docs/chromite/schema-compare.md "다른 종류의 DB의 인덱스 이름")
  * - 2026-12-29 SQL Server의 메모리 최적화 테이블을 원본의 CREATE TABLE로 만듦({@link #createInMemory}). 말없이 디스크에 놓는 보통 테이블이 되었다
  *   (작업 1270, docs/chromite/schema-compare.md "메모리 최적화 테이블")
+ * - 2026-12-29 메모리 최적화 테이블의 키가 원본의 설명 없이 만들어진다고 주석을 쓰고, 주석의 인덱스 이름에 테이블을 넣음({@link #getNoteName})
+ *   (작업 1289, 같은 절)
  */
 public final class SchemaScriptGenerator {
 
@@ -831,7 +833,7 @@ public final class SchemaScriptGenerator {
         if (partUnread || item.isHeldInMemory()) {
             DBSObject object = item.getTarget() != null ? item.getTarget() : requireSource(item);
             columns.add(comment(NLS.bind(partUnread ? SchemaCompareMessages.script_object_held : SchemaCompareMessages.script_object_held_in_memory,
-                item.getKind() == SchemaCompareItem.Kind.COLUMN || item.getKind() == SchemaCompareItem.Kind.INDEX
+                item.getKind() == SchemaCompareItem.Kind.COLUMN
                 ? getNoteName(object.getParentObject()) + "." + object.getName() : getNoteName(object)))); //$NON-NLS-1$
             return;
         }
@@ -1482,14 +1484,18 @@ public final class SchemaScriptGenerator {
     }
 
     /**
-     * An object's name for a comment. In the script of a target that takes keys in CREATE TABLE only, a table's column or
+     * An object's name for a comment, an index's always with its table. In the script of a target that takes keys in CREATE TABLE only, a table's column or
      * key is named with its table, which the full name of its driver may leave out, and a key known by the index the
      * database made for it by its columns: many comments there say what is left to do by hand.
      */
     @NotNull
     private String getNoteName(@NotNull DBSObject object) throws DBException {
-        if (!keysInCreateTable || !(object.getParentObject() instanceof DBSEntity table)) {
+        if (!(object.getParentObject() instanceof DBSEntity table)) {
             return getFullName(object);
+        }
+        if (!keysInCreateTable) {
+            // Some drivers leave the table out, and two tables of a schema can each have an index of that name
+            return object instanceof DBSTableIndex ? getNoteName(table) + "." + object.getName() : getFullName(object); //$NON-NLS-1$
         }
         if (object instanceof DBSTableIndex index && SchemaComparer.isKeyIndex(index)) {
             return table.getName() + " " + CLAUSE_UNIQUE + " (" + String.join(", ", SchemaComparer.getColumnNames(monitor, index)) + ")"; //$NON-NLS-1$ //$NON-NLS-2$ //$NON-NLS-3$ //$NON-NLS-4$
@@ -1679,6 +1685,14 @@ public final class SchemaScriptGenerator {
                 // What follows are the CHECK constraints, which the script leaves to the user for every table (noteChecks)
                 createTables.add(new SQLDatabasePersistAction("Create table", names.remap(action.getScript()))); //$NON-NLS-1$
                 created = true;
+                // The server takes no description for such a table, its columns and indexes, but does for its keys
+                DBSEntityConstraint primaryKey = SchemaComparer.getPrimaryKey(monitor, sourceTable);
+                if (primaryKey != null) {
+                    noteDescription(primaryKey, action);
+                }
+                for (DBSEntityConstraint key : SchemaComparer.getUniqueKeys(monitor, sourceTable)) {
+                    noteDescription(key, action);
+                }
             }
         }
         noteOptionsLeftOut(sourceTable, ddlTarget, createTables);
