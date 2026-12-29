@@ -64,6 +64,7 @@ import java.util.regex.Pattern;
  * - 2026-12-29 {@code TIME}의 배열은 글로 보냄: 드라이버가 밀리초 뒤를 잘랐다 (작업 1244)
  * - 2026-12-29 JSON 요소를 열과 같은 처리기로 읽음({@link H2JSONValueHandler}). ROW 요소를 드라이버 객체의 이름 대신 그 값으로 읽음 (작업 909,
  *   docs/chromite/swing-data-transfer.md "H2의 JSON과 ROW")
+ * - 2026-12-29 기하 요소를 열과 같은 처리기로 씀({@link H2GeometryValueHandler}) (작업 1315)
  */
 public class H2ArrayValueHandler extends JDBCArrayValueHandler {
 
@@ -113,7 +114,7 @@ public class H2ArrayValueHandler extends JDBCArrayValueHandler {
                     elements[i] = collection.getItem(i);
                 }
                 return new JDBCCollection(
-                    session.getProgressMonitor(), collection.getComponentType(), H2ElementValueHandler.INSTANCE, elements);
+                    session.getProgressMonitor(), collection.getComponentType(), H2GeometryValueHandler.INSTANCE, elements);
             }
         }
         return value;
@@ -152,7 +153,7 @@ public class H2ArrayValueHandler extends JDBCArrayValueHandler {
             elementType = dataSource.getLocalDataType(dataSource.getDefaultDataTypeName(DBPDataKind.STRING));
         }
         DBDValueHandler elementHandler = TYPE_GEOMETRY.equals(elementType.getTypeName())
-            ? H2ElementValueHandler.INSTANCE : DBUtils.findValueHandler(session, elementType);
+            ? H2GeometryValueHandler.INSTANCE : DBUtils.findValueHandler(session, elementType);
         Object[] elements = new Object[texts.size()];
         for (int i = 0; i < elements.length; i++) {
             switch (texts.get(i)) {
