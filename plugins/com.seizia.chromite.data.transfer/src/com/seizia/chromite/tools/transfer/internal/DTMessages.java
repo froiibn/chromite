@@ -72,6 +72,7 @@ import org.eclipse.osgi.util.NLS;
  * - 2026-12-29 두 열이 대상의 한 열로 가는 옮기기의 거절 문구(database_transfer_consumer_same_column) 추가
  *   (작업 979, docs/chromite/generic-keys.md "이름이 따옴표째인 열")
  * - 2026-12-30 글자 열에 넣지 않는 형식의 오류(database_transfer_consumer_type_not_text) 추가 (작업 1328)
+ * - 2026-12-30 DbUnit이 읽지 못하는 해의 오류(data_exporter_dbunit_no_year) 추가 (작업 1337)
  */
 public class DTMessages extends NLS {
     static final String BUNDLE_NAME = "com.seizia.chromite.tools.transfer.internal.DTMessages"; //$NON-NLS-1$
@@ -232,6 +233,7 @@ public class DTMessages extends NLS {
     public static String database_transfer_producer_choose_database;
     public static String database_transfer_producer_choose_schema;
 
+    public static String data_exporter_dbunit_no_year;
     public static String data_exporter_xlsx_cells_cut_title;
     public static String data_exporter_xlsx_cells_cut;
     public static String data_exporter_xlsx_cells_cut_data;

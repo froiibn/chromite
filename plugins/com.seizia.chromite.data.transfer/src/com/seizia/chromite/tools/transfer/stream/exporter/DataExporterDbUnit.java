@@ -17,6 +17,7 @@
  */
 package com.seizia.chromite.tools.transfer.stream.exporter;
 
+import org.eclipse.osgi.util.NLS;
 import org.jkiss.code.NotNull;
 import org.jkiss.code.Nullable;
 import org.jkiss.dbeaver.DBException;
@@ -26,11 +27,13 @@ import com.seizia.chromite.model.data.DBDAttributeBinding;
 import com.seizia.chromite.model.data.DBDContent;
 import com.seizia.chromite.model.data.DBDContentStorage;
 import com.seizia.chromite.model.data.DBDOffsetEndOfDayValue;
+import com.seizia.chromite.model.exec.DBCException;
 import com.seizia.chromite.model.exec.DBCResultSet;
 import com.seizia.chromite.model.exec.DBCSession;
 import com.seizia.chromite.model.impl.data.formatters.DateTimeDataFormatter;
 import com.seizia.chromite.model.runtime.DBRProgressMonitor;
 import com.seizia.chromite.tools.transfer.DTUtils;
+import com.seizia.chromite.tools.transfer.internal.DTMessages;
 import com.seizia.chromite.tools.transfer.stream.IStreamDataExporterSite;
 import com.seizia.chromite.utils.ContentUtils;
 import org.jkiss.utils.Base64;
@@ -72,6 +75,8 @@ import java.util.Locale;
  *   (작업 1086, docs/chromite/swing-data-transfer.md "DbUnit 내보내기의 시간대가 있는 시각")
  * - 2026-12-29 Chromite: 날짜와 오프셋이 있는 시각을 화면의 형식이 아니라 DbUnit이 읽는 글로 모든 자리까지 씀. 밀리초에서 잘렸다
  *   (작업 1314, 같은 문서 "DbUnit 내보내기의 오프셋이 있는 날짜와 시각")
+ * - 2026-12-30 Chromite: 기원전과 9999년 뒤의 날짜를 거절함. 기원전 44년이 서기 44년이 되었다
+ *   (작업 1337, 같은 문서 "DbUnit 내보내기가 거절하는 날짜")
  */
 public class DataExporterDbUnit extends StreamExporterAbstract {
 
@@ -94,6 +99,7 @@ public class DataExporterDbUnit extends StreamExporterAbstract {
     private boolean upperCaseTableName;
     private boolean upperCaseColumnNames;
     private boolean includeNullValues;
+    private long rowNumber;
 
     @Override
     public void init(IStreamDataExporterSite site) throws DBException
@@ -102,6 +108,7 @@ public class DataExporterDbUnit extends StreamExporterAbstract {
         upperCaseTableName = CommonUtils.getBoolean(site.getProperties().get(PROP_UPPER_CASE_TABLE_NAME), true);
         upperCaseColumnNames = CommonUtils.getBoolean(site.getProperties().get(PROP_UPPER_CASE_COLUMN_NAMES), true);
         includeNullValues = CommonUtils.getBoolean(site.getProperties().get(PROP_INCLUDE_NULL_VALUES), true);
+        rowNumber = 0;
     }
 
     @Override
@@ -135,6 +142,7 @@ public class DataExporterDbUnit extends StreamExporterAbstract {
     @Override
     public void exportRow(DBCSession session, DBCResultSet resultSet, Object[] row) throws DBException, IOException
     {
+        rowNumber++;
         PrintWriter out = getWriter();
         out.write("    <" + tableName);
         for (int i = 0; i < row.length; i++) {
@@ -142,6 +150,7 @@ public class DataExporterDbUnit extends StreamExporterAbstract {
                 continue;
             }
             DBDAttributeBinding column = columns[i];
+            checkYear(column, row[i]);
             String columnName = escapeXmlElementName(column.getName());
             if (columnName != null && upperCaseColumnNames) {
                 columnName = columnName.toUpperCase();
@@ -185,9 +194,9 @@ public class DataExporterDbUnit extends StreamExporterAbstract {
             } else if (columnValue instanceof LocalDateTime dateTime) {
                 out.write(Timestamp.valueOf(dateTime).toString());
             } else if (columnValue instanceof OffsetDateTime dateTime) {
-                writeTextCell(toZonedText(column, dateTime));
+                writeTextCell(toZonedText(dateTime));
             } else if (columnValue instanceof ZonedDateTime dateTime) {
-                writeTextCell(toZonedText(column, dateTime.toOffsetDateTime()));
+                writeTextCell(toZonedText(dateTime.toOffsetDateTime()));
             } else if (columnValue instanceof DBDContent) {
                 // Content
                 // Inline textual content and handle binaries in some special way
@@ -223,6 +232,16 @@ public class DataExporterDbUnit extends StreamExporterAbstract {
     }
 
     /**
+     * DbUnit reads dates with valueOf of java.sql, which has no form for a year BC or one of five digits: 44 BC would be read
+     * as AD 44.
+     */
+    private void checkYear(@NotNull DBDAttributeBinding column, @Nullable Object value) throws DBCException {
+        if (!(value instanceof Time) && (DateTimeDataFormatter.isBC(value) || DateTimeDataFormatter.isAfterYear9999(value))) {
+            throw new DBCException(NLS.bind(DTMessages.data_exporter_dbunit_no_year, rowNumber, column.getName()));
+        }
+    }
+
+    /**
      * The time in the zone of this computer, as DbUnit's own export has it: DbUnit reads and writes a TIME as java.sql.Time,
      * which has no zone, and the driver takes that of the computer. Timestamps are written the same way.
      */
@@ -237,12 +256,8 @@ public class DataExporterDbUnit extends StreamExporterAbstract {
      * The time with its own offset and all digits, whatever the display format is.
      */
     @NotNull
-    private String toZonedText(@NotNull DBDAttributeBinding column, @NotNull OffsetDateTime time) {
-        if (time.getYear() < 1 || time.getYear() > 9999) {
-            // DbUnit has no form for these years
-            return getFileDisplayString(column, time);
-        }
-        // An offset with seconds has no form either: the same instant with whole minutes
+    private static String toZonedText(@NotNull OffsetDateTime time) {
+        // DbUnit has no form for an offset with seconds: the same instant with whole minutes
         int minutes = time.getOffset().getTotalSeconds() / 60;
         return ZONED_TIMESTAMP.format(time.withOffsetSameInstant(ZoneOffset.ofTotalSeconds(minutes * 60)));
     }
