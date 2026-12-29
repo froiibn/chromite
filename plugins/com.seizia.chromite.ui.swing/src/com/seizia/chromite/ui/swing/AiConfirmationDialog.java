@@ -117,6 +117,8 @@ import java.util.function.Supplier;
  *   docs/chromite/ai-agent.md "열린 트랜잭션을 커밋할 수 있는 호출")
  * - 2026-12-29 둘째 연결의 규칙이 물으면 그 연결을 적고 "항상 허용"을 보이지 않음 (작업 1231,
  *   docs/chromite/ai-agent.md "둘째 연결의 규칙")
+ * - 2026-12-29 읽거나 파일만 쓰는 도구의 제목이 데이터베이스를 바꾼다고 하지 않음 (작업 1265,
+ *   docs/chromite/ai-agent.md "질문의 제목")
  */
 final class AiConfirmationDialog extends JDialog implements AffectedRowsDialog {
 
@@ -409,6 +411,9 @@ final class AiConfirmationDialog extends JDialog implements AffectedRowsDialog {
         }
         if (request.access() == AIToolAccess.DANGEROUS) {
             return mcp ? AiMessages.ai_confirm_headline_dangerous_mcp : AiMessages.ai_confirm_headline_dangerous;
+        }
+        if (!request.changesDatabase()) {
+            return mcp ? AiMessages.ai_confirm_headline_read_mcp : AiMessages.ai_confirm_headline_read;
         }
         return mcp ? AiMessages.ai_confirm_headline_mcp : AiMessages.ai_confirm_headline;
     }
