@@ -45,7 +45,7 @@
 | XLSX | 하루의 비율인 수. 밀리초까지 |
 | CSV, XML | 아래 "CSV와 XML" |
 | JSON, 소스 코드 | 아래 "JSON과 소스 코드" |
-| DbUnit | 시·분·초까지. DbUnit은 `TIME`을 `Time.valueOf`로 읽고, 이 함수는 소수 초가 있는 글을 거절한다. 소수 초를 쓰면 DbUnit이 그 값에서 오류를 낸다 |
+| DbUnit | 날짜가 있는 시각은 모든 자리([swing-data-transfer.md](swing-data-transfer.md) "DbUnit 내보내기의 오프셋이 있는 날짜와 시각"). `time`은 시·분·초까지. DbUnit은 `TIME`을 `Time.valueOf`로 읽고, 이 함수는 소수 초가 있는 글을 거절한다. 소수 초를 쓰면 DbUnit이 그 값에서 오류를 낸다 |
 
 ## JSON과 소스 코드 (작업 1009)
 

@@ -2360,6 +2360,18 @@ PostgreSQL `timetz`를 `10:20:30 +0900`으로 썼다. DbUnit은 `TIME` 열의 �
 - 시간대가 없는 `time`의 `24:00:00`은 그대로 쓴다. DbUnit은 `00:00:00`으로 읽는다. `Time.valueOf`가 그렇게 답하고, `00:00:00`으로 써도 결과가 같다.
 - `timetz[]`는 배열의 글이라 그대로다.
 
+## DbUnit 내보내기의 오프셋이 있는 날짜와 시각 (2026-12-29, 작업 1314)
+
+26.5.1까지 SQL Server `datetimeoffset`과 Oracle `TIMESTAMP WITH TIME ZONE`은 화면의 글이라 밀리초에서 잘렸다. 화면의 형식을 바꾸면 DbUnit이 읽지 못하는 글이 되기도 했다.
+지금은 화면의 형식과 관계없이 `2026-03-04 10:20:30.1234567 +0530`처럼 값의 오프셋과 모든 자리를 쓴다(`DataExporterDbUnit.toZonedText`).
+
+- 밀리초까지인 값은 기본 형식에서 전과 같은 글이다.
+- DbUnit이 읽는 오프셋은 빈칸, 부호, 숫자 넷이다. 초가 있는 오프셋은 같은 순간을 분까지의 오프셋으로 쓴다.
+- 1년 전과 9999년 뒤는 DbUnit의 형식에 없어 CSV와 같은 글을 쓴다.
+- 드라이버가 `LocalDateTime`으로 주는 시각도 모든 자리를 쓴다.
+- 다른 형식: CSV, XML, JSON, 소스 코드, Excel은 이미 모든 자리를 쓴다. HTML, Markdown, TXT는 화면의 글로 둔다([exact-times.md](exact-times.md)).
+- **DbUnit 쪽의 한계:** DbUnit은 오프셋을 순간으로 계산한 뒤 시간대가 없는 `java.sql.Timestamp`로 넣는다. DbUnit 2.7.3보다 낮은 버전은 이 컴퓨터의 시간대에 일광 절약 시간이 있으면 한 시간 다르게 읽을 수 있다.
+
 ## MySQL·MariaDB가 바꿔 저장하는 값 (2026-12-28, 작업 1081)
 
 strict 모드가 아니거나 `INSERT IGNORE`이면 서버는 열에 들어가지 않는 값을 다른 값으로 저장하고 경고만 준다. 데이터 전송, CSV 가져오기, 그리드의
@@ -3749,3 +3761,4 @@ MySQL, MariaDB, Oracle은 사용자가 `INVISIBLE`로 선언한 열을 `SELECT *
   영향받을 수 있는 기능: 파일 가져오기(마법사와 작업)의 시작과 결과 글.
 - 2026-12-29 저장한 작업을 마법사로 열면 원본에서 사라진 열의 이름을 매핑 화면에 적음(작업 1304, `chromite/task-1304-gone-columns-line`, 위 "원본에서 사라진 열"). 회귀 테스트는 실행하지 않았다.
   영향받을 수 있는 기능: 테이블 복사와 파일 가져오기 마법사의 매핑 화면.
+- 2026-12-29 작업 1314(`chromite/task-1314-dbunit-zoned-times`): DbUnit 내보내기가 오프셋이 있는 날짜와 시각의 모든 자리를 씀(위 "DbUnit 내보내기의 오프셋이 있는 날짜와 시각"). 회귀 테스트는 실행하지 않았다. 영향받을 수 있는 기능: DbUnit 내보내기.
