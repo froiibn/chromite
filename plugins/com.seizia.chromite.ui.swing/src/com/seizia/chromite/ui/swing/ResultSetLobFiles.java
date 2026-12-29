@@ -28,15 +28,19 @@ import com.seizia.chromite.model.data.DBDContentStorage;
 import com.seizia.chromite.model.preferences.DBPPreferenceStore;
 import com.seizia.chromite.model.runtime.DBRProgressMonitor;
 import com.seizia.chromite.model.sql.SQLFileText;
+import com.seizia.chromite.tools.transfer.stream.ExportFile;
 import com.seizia.chromite.utils.ContentUtils;
 import com.seizia.chromite.utils.PrefUtils;
+import com.seizia.chromite.utils.WholeFileWriter;
 import org.jkiss.utils.CommonUtils;
 
 import javax.swing.*;
 import java.awt.*;
+import java.io.BufferedWriter;
 import java.io.IOException;
 import java.io.InputStream;
 import java.io.OutputStream;
+import java.io.OutputStreamWriter;
 import java.io.Reader;
 import java.io.Writer;
 import java.nio.ByteBuffer;
@@ -70,6 +74,7 @@ import java.util.Locale;
  * - 2026-12-28 UTF-8이 아닌 글 파일을 대체 문자로 읽지 않고 .sql 파일과 같은 규칙으로 읽거나 거절함
  *   (작업 1061, docs/chromite/swing-grid-editing.md "글 파일의 문자 집합")
  * - 2026-12-29 파일을 읽은 결과가 {@link SQLFileText} (작업 1079, docs/chromite/script-file-charset.md)
+ * - 2026-12-29 값을 저장하다가 실패해도 있던 파일이 남음({@link ExportFile}): DB에서 읽기 전에 파일을 비웠다 (작업 1267, docs/chromite/settings-files.md "내보낸 파일")
  */
 final class ResultSetLobFiles {
 
@@ -218,15 +223,22 @@ final class ResultSetLobFiles {
         DBDContentStorage storage = content.getContents(monitor);
         try {
             if (storage == null) {
-                Files.write(file, new byte[0]);
-            } else if (text) {
-                try (Reader in = storage.getContentReader(); Writer out = Files.newBufferedWriter(file, StandardCharsets.UTF_8)) {
-                    in.transferTo(out);
+                WholeFileWriter.write(file, new byte[0]);
+                return;
+            }
+            // Not WholeFileWriter: the value may be too large for the memory, and reading it from the database can fail halfway
+            try (ExportFile export = ExportFile.open(file, false)) {
+                if (text) {
+                    try (Reader in = storage.getContentReader();
+                         Writer out = new BufferedWriter(new OutputStreamWriter(export.openStream(false), StandardCharsets.UTF_8.newEncoder()))) {
+                        in.transferTo(out);
+                    }
+                } else {
+                    try (InputStream in = storage.getContentStream(); OutputStream out = export.openStream(false)) {
+                        in.transferTo(out);
+                    }
                 }
-            } else {
-                try (InputStream in = storage.getContentStream(); OutputStream out = Files.newOutputStream(file)) {
-                    in.transferTo(out);
-                }
+                export.commit();
             }
         } catch (IOException e) {
             throw new DBException(NLS.bind(GridEditMessages.gridedit_lob_cant_save, file), e);
@@ -239,9 +251,9 @@ final class ResultSetLobFiles {
     static void writeLoaded(@Nullable String text, @Nullable byte[] bytes, @NotNull Path file) throws DBException {
         try {
             if (text != null) {
-                Files.writeString(file, text, StandardCharsets.UTF_8);
+                WholeFileWriter.writeText(file, text);
             } else {
-                Files.write(file, bytes != null ? bytes : new byte[0]);
+                WholeFileWriter.write(file, bytes != null ? bytes : new byte[0]);
             }
         } catch (IOException e) {
             throw new DBException(NLS.bind(GridEditMessages.gridedit_lob_cant_save, file), e);

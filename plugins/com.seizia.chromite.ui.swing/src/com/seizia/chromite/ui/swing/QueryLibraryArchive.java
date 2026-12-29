@@ -17,6 +17,7 @@
 package com.seizia.chromite.ui.swing;
 
 import com.seizia.chromite.ui.swing.internal.ToolsMessages;
+import com.seizia.chromite.utils.WholeFileWriter;
 import org.eclipse.osgi.util.NLS;
 import org.jkiss.code.NotNull;
 import org.jkiss.code.Nullable;
@@ -24,13 +25,11 @@ import org.jkiss.code.Nullable;
 import java.io.ByteArrayOutputStream;
 import java.io.IOException;
 import java.io.InputStream;
-import java.io.OutputStream;
 import java.nio.charset.StandardCharsets;
 import java.nio.file.DirectoryStream;
 import java.nio.file.Files;
 import java.nio.file.InvalidPathException;
 import java.nio.file.Path;
-import java.nio.file.StandardCopyOption;
 import java.time.OffsetDateTime;
 import java.util.ArrayList;
 import java.util.Comparator;
@@ -63,6 +62,8 @@ import java.util.zip.ZipOutputStream;
  * - 2026-11-07 Query Library ④ 공유: 최초 작성 (docs/chromite/swing-query-library.md "공유")
  * - 2026-11-08 사본으로 가져올 때 고친 시각({@code @updated})을 쓰지 않음 (docs/chromite/swing-query-library.md "저장 형식")
  * - 2026-11-08 설정 내보내기·가져오기가 같은 쿼리 모으기({@link #collect})와 쓰기({@link #write})를 씀 (docs/chromite/settings-transfer.md)
+ * - 2026-12-29 묶음 파일과 덮어쓰는 쿼리 파일을 쓰다가 실패해도 있던 파일이 남음({@link WholeFileWriter})
+ *   (작업 1267, docs/chromite/settings-files.md "내보낸 파일")
  */
 final class QueryLibraryArchive {
 
@@ -115,8 +116,8 @@ final class QueryLibraryArchive {
             return 0;
         }
         files.sort(Comparator.comparing(Path::toString));
-        Path temporary = archive.resolveSibling(archive.getFileName() + ".tmp"); //$NON-NLS-1$
-        try (OutputStream out = Files.newOutputStream(temporary); ZipOutputStream zip = new ZipOutputStream(out, StandardCharsets.UTF_8)) {
+        ByteArrayOutputStream content = new ByteArrayOutputStream();
+        try (ZipOutputStream zip = new ZipOutputStream(content, StandardCharsets.UTF_8)) {
             for (Path file : files) {
                 StringBuilder name = new StringBuilder();
                 for (Path part : folder.relativize(file)) {
@@ -126,12 +127,9 @@ final class QueryLibraryArchive {
                 zip.write(Files.readAllBytes(file));
                 zip.closeEntry();
             }
-        } catch (IOException e) {
-            Files.deleteIfExists(temporary);
-            throw e;
         }
         // A failed export leaves an old archive as it was
-        Files.move(temporary, archive, StandardCopyOption.REPLACE_EXISTING);
+        WholeFileWriter.write(archive, content.toByteArray());
         return files.size();
     }
 
@@ -272,7 +270,7 @@ final class QueryLibraryArchive {
                     if (library.isReadOnly(entry.existing())) {
                         throw new IOException(NLS.bind(ToolsMessages.library_error_read_only_root, entry.existing()));
                     }
-                    Files.write(entry.existing(), entry.bytes());
+                    WholeFileWriter.writeInPlace(entry.existing(), entry.bytes());
                     overwritten++;
                 } else {
                     Path target = resolve(base, entry.path());

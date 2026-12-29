@@ -48,6 +48,7 @@ import com.seizia.chromite.tools.transfer.DTConstants;
 import com.seizia.chromite.ui.swing.internal.ConnectionTransferMessages;
 import com.seizia.chromite.ui.swing.internal.CoreMessages;
 import com.seizia.chromite.ui.swing.internal.SettingsTransferMessages;
+import com.seizia.chromite.utils.WholeFileWriter;
 import org.eclipse.osgi.util.NLS;
 import org.jkiss.code.NotNull;
 import org.jkiss.code.Nullable;
@@ -99,6 +100,7 @@ import java.util.List;
  * - 2026-12-29 파일이 밖에서 바뀌어 저장하지 않은 오류는 레지스트리가 물으므로 보이지 않음
  *   (작업 1218, docs/chromite/connection-files.md "밖에서 바뀐 파일")
  * - 2026-12-29 파일마다 읽지 못했는지를 함께 넘김 (작업 1292, docs/chromite/settings-files.md "하루 한 번의 백업")
+ * - 2026-12-29 가져온 스크립트가 있던 파일을 덮어쓰다가 디스크가 가득 차도 옛 글이 남음 (작업 1267, docs/chromite/settings-files.md "내보낸 파일")
  */
 final class SettingsTransferCommands {
 
@@ -721,7 +723,7 @@ final class SettingsTransferCommands {
         for (ScriptWrite write : preview.scriptWrites) {
             try {
                 Files.createDirectories(write.file().getParent());
-                Files.write(write.file(), write.target().bytes());
+                WholeFileWriter.writeInPlace(write.file(), write.target().bytes());
                 backup.recordWrittenFile(write.file(), write.target().bytes());
                 count++;
             } catch (IOException e) {
