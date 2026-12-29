@@ -91,9 +91,7 @@ import java.util.function.Predicate;
  *     <li>명령줄 미리 보기: 처리기의 {@code getCommandLine}(보호 메서드)을 미리 보기용 하위 클래스로 불러 실제로 실행할 명령을
  *     보여 준다. 암호는 명령줄에 없다(PGPASSWORD·MYSQL_PWD 환경 변수로 넘김).</li>
  *     <li>도구 출력(명령줄, 진행 로그, 오류)은 처리기의 로그 스트림으로 받아 메시지 페이지에 줄 단위로 보인다.</li>
- *     <li>PostgreSQL 복원에서 pg_restore가 종료 코드 1(오류 있음, 로그인 실패 같은 치명적인 오류도 같음)로 끝나면 실패로 보인다.
- *     모델 처리기는 이를 경고 알림만 띄우고 성공으로 끝낸다.</li>
- *     <li>화면과 상관없는 부분(클라이언트 목록, 작업 형식, 명령줄, 처리기 실행, pg_restore 종료 코드 1)은 모델의
+ *     <li>화면과 상관없는 부분(클라이언트 목록, 작업 형식, 명령줄, 처리기 실행)은 모델의
  *     {@link NativeBackupRestore}에 있다. Chromite Agent 백업·복원 도구가 같은 실행 경로를 쓴다.</li>
  *     <li>스크립트 실행은 복원처럼 입력 파일을 읽는 세 번째 방식이다. 도구가 따로 접속하는 새 세션이라 쿼리 창의 세션·트랜잭션과
  *     상관없다는 것을 General 페이지와 실행 확인에 적는다. 실행 확인(Cancel이 기본 단추)이 명령줄과 표준 입력으로 보내는 것
@@ -129,6 +127,7 @@ import java.util.function.Predicate;
  *   겹치는 파일 이름 거절. 앱 변경 363, docs/chromite/swing-backup-restore.md "고급 백업·복원")
  * - 2026-12-25 주석에서 내려받는 클라이언트를 뺌: 그런 클라이언트의 정의가 없어졌다(작업 714, docs/chromite/swing-backup-restore.md "로컬 클라이언트")
  * - 2026-12-26 쓰기 전에 연결 이름을 입력하게 하는 연결 유형이면 복원도 실행 전에 물음 (작업 721, docs/chromite/production-protection.md)
+ * - 2026-12-29 종료 코드 1의 문구를 지움: 작업 처리기의 오류를 그대로 보인다 (작업 1297, docs/chromite/swing-backup-restore.md "종료 코드 1")
  */
 final class NativeBackupRestoreDialog extends DatabaseTaskDialog {
 
@@ -1512,12 +1511,8 @@ final class NativeBackupRestoreDialog extends DatabaseTaskDialog {
         @NotNull String title,
         @NotNull AbstractNativeToolSettings<?> settings
     ) throws Exception {
-        boolean restoreErrors;
         try (PrintStream logStream = new PrintStream(new MessagesStream(), true, StandardCharsets.UTF_8)) {
-            restoreErrors = NativeBackupRestore.execute(monitor, settings, title, logStream);
-        }
-        if (restoreErrors) {
-            throw new DBException(BackupRestoreMessages.native_error_pg_restore_errors);
+            NativeBackupRestore.execute(monitor, settings, title, logStream);
         }
     }
 

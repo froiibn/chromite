@@ -31,6 +31,8 @@ import org.eclipse.osgi.util.NLS;
  *   docs/chromite/postgresql-schema-ddl.md).
  * - 2026-12-20 Chromite: {@link #schema_ddl_object_policies}, the heading of a table's policies in the schema DDL (defect 526,
  *   docs/chromite/postgresql-schema-ddl.md).
+ * - 2026-12-29 Chromite: {@link #restore_errors_reported}, {@link #restore_errors_clean}, the error of a restore that ended with exit
+ *   code 1 (task 1297, docs/chromite/swing-backup-restore.md).
  */
 public class PostgreSQLMessages extends NLS {
     static final String BUNDLE_NAME = "com.seizia.chromite.ext.postgresql.internal.PostgreSQLMessages"; //$NON-NLS-1$
@@ -51,6 +53,8 @@ public class PostgreSQLMessages extends NLS {
     public static String schema_ddl_object_triggers;
     public static String schema_ddl_object_rules;
     public static String schema_ddl_object_policies;
+    public static String restore_errors_reported;
+    public static String restore_errors_clean;
 
     static {
         // initialize resource bundle
