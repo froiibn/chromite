@@ -44,9 +44,11 @@ import java.util.Properties;
  * 변경 이력:
  * - 2026-12-29 {@code shownUrl}과 URL을 적지 않는 {@link #toString}
  *   (작업 1192, docs/chromite/connection-lifecycle.md "초기화 SQL과 SQLite 확장 승인")
+ * - 2026-12-29 {@code shownUrl}은 물을 것이 있을 때만 만듦: 가리다 난 오류가 물을 것 없는 연결을 실패시키지 않음
+ *   (작업 1200, 같은 문서 "URL의 비밀번호 가리기")
  *
  * @param url      with the values of the variables, also the secret ones: not to be shown or logged
- * @param shownUrl the same with the secrets masked that variables brought into it; its password parameters are as they are
+ * @param shownUrl the same without its secrets, empty if there is nothing to allow
  */
 public record SQLiteExtensionSettings(
     @NotNull String connectionKey,
@@ -155,8 +157,8 @@ public record SQLiteExtensionSettings(
             digest(libraries),
             digest(queries)
         ));
-        return new SQLiteExtensionSettings(key, fingerprint, container.getName(), connectionUrl, resolver.maskUrl(connectionUrl),
-            libraries, queries, enabled, container.isTemporary(), temporaryKey);
+        return new SQLiteExtensionSettings(key, fingerprint, container.getName(), connectionUrl,
+            enabled ? resolver.maskUrl(connectionUrl) : "", libraries, queries, enabled, container.isTemporary(), temporaryKey);
     }
 
     /**

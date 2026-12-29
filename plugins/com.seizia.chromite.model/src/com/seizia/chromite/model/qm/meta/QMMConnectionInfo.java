@@ -21,6 +21,7 @@ import org.jkiss.code.NotNull;
 import org.jkiss.code.Nullable;
 import com.seizia.chromite.model.DBPDataSource;
 import com.seizia.chromite.model.DBUtils;
+import com.seizia.chromite.model.connection.ConnectionUrlMask;
 import com.seizia.chromite.model.connection.DBPConnectionConfiguration;
 import com.seizia.chromite.model.exec.*;
 import com.seizia.chromite.model.messages.ModelMessages;
@@ -45,6 +46,7 @@ import org.jkiss.utils.CommonUtils;
  *   docs/chromite/transactions.md "답이 오지 않은 커밋")
  * - 2026-12-29 {@link #endExecution}: 오류 없이 끝난 문장이 앞의 트랜잭션을 커밋했는지 방언에 물어 그 실행에 둠 (작업 1165,
  *   docs/chromite/idle-transactions.md "커밋하는 다른 문장")
+ * - 2026-12-29 닫히지 않은 문장의 경고에서 URL의 비밀번호를 가림 (작업 1200, docs/chromite/connection-lifecycle.md "URL의 비밀번호 가리기")
  */
 public class QMMConnectionInfo extends QMMObject implements QMMDataSourceInfo {
 
@@ -145,7 +147,8 @@ public class QMMConnectionInfo extends QMMObject implements QMMDataSourceInfo {
         }
         for (QMMStatementInfo stat = statementStack; stat != null; stat = stat.getPrevious()) {
             if (!stat.isClosed()) {
-                log.warn("Statement " + stat.getObjectId() + " (" + stat + ") is not closed (" + stat.getConnection().connectionUrl + ")");
+                log.warn("Statement " + stat.getObjectId() + " (" + stat + ") is not closed (" +
+                    ConnectionUrlMask.mask(CommonUtils.notEmpty(stat.getConnection().connectionUrl)) + ")");
                 stat.close();
             }
         }

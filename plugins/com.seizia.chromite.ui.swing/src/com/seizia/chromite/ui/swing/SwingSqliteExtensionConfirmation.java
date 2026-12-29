@@ -48,13 +48,13 @@ import java.util.Map;
  * - 2026-11-08 최초 작성 (docs/chromite/connection-lifecycle.md "초기화 SQL과 SQLite 확장 승인")
  * - 2026-11-12 예약 실행({@link UnattendedRuns})에서는 묻지 않고 실행이 실패한다(앱 변경 #104, docs/chromite/task-scheduling.md "무인 실행")
  * - 2026-12-29 보안 저장소를 쓸 수 없으면 기억한다는 안내를 뺌(작업 1185, docs/chromite/connection-lifecycle.md "초기화 SQL과 SQLite 확장 승인")
- * - 2026-12-29 보이는 URL과 예약 실행의 기록에서 비밀번호를 가림({@link ApprovalUrl}) (작업 1192, 같은 절)
+ * - 2026-12-29 보이는 URL과 예약 실행의 기록에서 비밀번호를 가림 (작업 1192, 같은 절)
  */
 public class SwingSqliteExtensionConfirmation implements SQLiteExtensionConfirmation {
 
     @Override
     public boolean confirmExtensionLoading(@NotNull SQLiteExtensionSettings settings, boolean connecting) {
-        String shownUrl = ApprovalUrl.mask(settings.shownUrl());
+        String shownUrl = settings.shownUrl();
         UnattendedRuns.refuseQuestion(settings.connectionName(), shownUrl);
         Map<String, String> context = new LinkedHashMap<>();
         context.put(LifecycleMessages.approval_connection, settings.connectionName());

@@ -48,12 +48,16 @@ import java.util.Set;
  *   셸 명령의 승인에 쓴다(작업 1176, docs/chromite/shell-command-approval.md "변수")
  * - 2026-12-29 {@link #maskUrl}: 초기화 SQL과 SQLite 확장의 승인이 보이는 URL
  *   (작업 1192, docs/chromite/connection-lifecycle.md "초기화 SQL과 SQLite 확장 승인")
+ * - 2026-12-29 {@link #maskUrl}이 {@link ConnectionUrlMask}로 URL에 적힌 비밀번호도 가림: 로그와 오류에도 쓴다
+ *   (작업 1200, 같은 문서 "URL의 비밀번호 가리기")
+ * - 2026-12-29 {@link #maskUrlForLog}: 로그와 오류의 URL을 가리다 난 오류가 연결을 실패시키지 않음 (작업 1200, 같은 문서 같은 절)
  */
 public class DataSourceVariableResolver extends SystemVariablesResolver {
     private static final Log log = Log.getLog(DataSourceVariableResolver.class);
 
     private static final String APPROVED_NAME = "\0%s\0";
     private static final int MIN_AUTH_VALUE = 4;
+    private static final String HIDDEN_URL = "[URL not shown]";
     // Stands for a secret until all of them are replaced; no URL has it
     private static final String SECRET_MARK = "\0";
 
@@ -135,13 +139,16 @@ public class DataSourceVariableResolver extends SystemVariablesResolver {
     }
 
     /**
-     * The URL of this connection with the secrets masked that variables brought into it. Without a variable nothing is looked
-     * for: a text of the URL that only equals a password is no secret, and masking it would tell the password.
+     * The URL of this connection without its secrets: those written in it ({@link ConnectionUrlMask}) and those that variables
+     * brought into it. A text of the URL that only equals a password is no secret, and masking it would tell the password.
+     *
+     * An error goes to the caller: an approval that can't show what it approves must refuse. For a log see
+     * {@link #maskUrlForLog}.
      */
     @NotNull
     public String maskUrl(@NotNull String url) {
         if (dataSourceContainer == null) {
-            return url;
+            return ConnectionUrlMask.mask(url);
         }
         // The stored settings: those of an open connection have the values in the place of the variables
         DBPConnectionConfiguration stored = dataSourceContainer.getConnectionConfiguration();
@@ -172,7 +179,22 @@ public class DataSourceVariableResolver extends SystemVariablesResolver {
         for (String secret : DBRShellCommandLine.getSecrets(hidden, this)) {
             marked = marked.replace(secret, SECRET_MARK);
         }
-        return marked.replace(SECRET_MARK, DBRShellCommandLine.MASK);
+        return ConnectionUrlMask.mask(marked.replace(SECRET_MARK, DBRShellCommandLine.MASK));
+    }
+
+    /**
+     * {@link #maskUrl} for a log or the text of an error. It never fails: a line of the log must not decide whether a connection
+     * succeeds. Without a masked URL it gives a fixed text.
+     */
+    @NotNull
+    public String maskUrlForLog(@NotNull String url) {
+        try {
+            return maskUrl(url);
+        } catch (RuntimeException e) {
+            // The class only: the message may have a part of the URL
+            log.debug("Can't mask a connection URL: " + e.getClass().getName());
+            return HIDDEN_URL;
+        }
     }
 
     private static void addSecrets(@NotNull Set<String> values, @NotNull Map<String, String> properties) {

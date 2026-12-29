@@ -95,6 +95,7 @@ import java.util.concurrent.atomic.AtomicBoolean;
  * - 2026-12-28 {@link #isRefusedDuringRead}: 열린 결과 옆에서 거절될 수 있는 문장인지 데이터 원본이 답함 (작업 999, docs/chromite/transactions.md
  *   "앱의 읽기를 기다리는 문장")
  * - 2026-12-28 {@link #isMetadataReadWhole}: 앱의 목록을 조금씩 받지 않는 DB (작업 1089, docs/chromite/transactions.md)
+ * - 2026-12-29 연결 오류와 디버그 로그에서 URL의 비밀번호를 가림 (작업 1200, docs/chromite/connection-lifecycle.md "URL의 비밀번호 가리기")
  */
 public abstract class JDBCDataSource extends AbstractDataSource
     implements
@@ -269,7 +270,8 @@ public abstract class JDBCDataSource extends AbstractDataSource
                     !CommonUtils.equalObjects(port, connectionInfo.getHostPort()) ||
                     !CommonUtils.equalObjects(database, connectionInfo.getDatabaseName())) {
                     url = getConnectionURL(connectionInfo);
-                    log.debug("Configuration info was changed after auth initialization. Connection URL was updated to: " + url);
+                    log.debug("Configuration info was changed after auth initialization. Connection URL was updated to: "
+                        + maskUrl(connectionInfo, url));
                 }
             } catch (DBException e) {
                 throw new DBCException("Authentication error: " + e.getMessage(), e);
@@ -294,7 +296,8 @@ public abstract class JDBCDataSource extends AbstractDataSource
                             isInvalidURL = true;
                         }
                     } catch (Throwable e) {
-                        log.debug("Error in " + driverInstance.getClass().getName() + ".acceptsURL() - " + url, e);
+                        log.debug("Error in " + driverInstance.getClass().getName() + ".acceptsURL() - "
+                            + maskUrl(connectionInfo, url), e);
                     }
                     initializeDriverContext(driverInstance);
                 }
@@ -338,7 +341,7 @@ public abstract class JDBCDataSource extends AbstractDataSource
             }
             if (connectTask.getConnection() == null) {
                 if (isInvalidURL) {
-                    throw new DBCException("Invalid JDBC URL: " + url);
+                    throw new DBCException("Invalid JDBC URL: " + maskUrl(connectionInfo, url));
                 } else {
                     throw new DBCException("Null connection returned");
                 }
@@ -522,6 +525,11 @@ public abstract class JDBCDataSource extends AbstractDataSource
         fillConnectionProperties(connectionInfo, connectProps);
 
         return connectProps;
+    }
+
+    @Nullable
+    private String maskUrl(@NotNull DBPConnectionConfiguration connectionInfo, @Nullable String url) {
+        return url == null ? null : new DataSourceVariableResolver(container, connectionInfo).maskUrlForLog(url);
     }
 
     @Nullable
