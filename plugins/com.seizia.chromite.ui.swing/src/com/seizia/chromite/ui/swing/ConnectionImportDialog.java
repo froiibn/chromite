@@ -61,7 +61,7 @@ import java.util.Set;
 import java.util.function.Function;
 
 /**
- * 연결 가져오기 미리 보기: 가져올 연결과 들어갈 자리를 고르고, 연결(이름, 호스트, 드라이버, 그룹, 비밀번호 유무)과 기존 연결과의 충돌을
+ * 연결 가져오기 미리 보기: 가져올 연결과 들어갈 자리를 고르고, 연결(이름, 호스트, 드라이버, 그룹, 사용자, 비밀번호 유무)과 기존 연결과의 충돌을
  * 보고 충돌마다 할 일을 고른다.
  *
  * 설계:
@@ -81,6 +81,9 @@ import java.util.function.Function;
  *     <li>이 PC에 없는 드라이버는 드라이버 열에 "설치 안 됨"으로 표시하고 표 아래에 알린다.</li>
  *     <li>연결할 때나 끊을 때 이 PC에서 명령을 실행하거나 DB에서 SQL을 실행하는 연결은 이름 앞에 경고 아이콘을 두고, 도구 설명에 그 글을 보인다.
  *     알리기만 한다: 명령은 실행하기 전에 따로 승인을 묻고, 초기화 SQL은 연결 속성에서 고친다. 설정 가져오기에서도 같다.</li>
+ *     <li>계정 지정({@link ConnectionImportAccount})은 체크가 아니라 선택한 줄의 서버에 쓴다. 가져올 서버를 바꾸지 않고 묶음마다 다른 계정을 줄 수 있다. 사용자
+ *     칸은 파일의 이름과 새 이름을 함께 보인다.</li>
+ *     <li>키, 인증서, 데이터베이스 파일을 쓰는 서버가 있으면 그 파일이 이 PC에 있는지 보인다({@link ConnectionImportFiles}).</li>
  *     <li>다른 도구에서 가져온 연결 중 DB 종류를 알아보지 못한 것은 드라이버 열에 원본 종류와 "Generic JDBC"를 보이고 표 아래에
  *     드라이버 관리자에서 설정해야 한다고 알린다.</li>
  * </ul>
@@ -96,6 +99,7 @@ import java.util.function.Function;
  * - 2026-12-29 가져올 연결과 그룹을 체크로 고름, 검색, 가져올 위치, 파일의 그룹 쓰는 방법 (작업 1162, docs/chromite/connection-transfer.md
  *   "고르기와 자리")
  * - 2026-12-29 연결이 실행하는 명령과 초기화 SQL의 표시 (작업 1174, 같은 문서 "연결할 때 실행하는 것")
+ * - 2026-12-29 사용자 칸과 계정 지정, 이 PC의 파일 칸 (작업 1163, 같은 문서 "계정", "이 PC의 파일")
  */
 final class ConnectionImportDialog extends JDialog {
 
@@ -104,9 +108,11 @@ final class ConnectionImportDialog extends JDialog {
     private static final int COLUMN_HOST = 2;
     private static final int COLUMN_DRIVER = 3;
     private static final int COLUMN_GROUP = 4;
-    private static final int COLUMN_PASSWORD = 5;
-    private static final int COLUMN_CONFLICT = 6;
-    private static final int COLUMN_ACTION = 7;
+    private static final int COLUMN_USER = 5;
+    private static final int COLUMN_PASSWORD = 6;
+    private static final int COLUMN_FILES = 7;
+    private static final int COLUMN_CONFLICT = 8;
+    private static final int COLUMN_ACTION = 9;
 
     private static final ConflictAction[] ALL_ACTIONS = {ConflictAction.SKIP, ConflictAction.REPLACE, ConflictAction.COPY};
     private static final ConflictAction[] KEPT_ACTIONS = {ConflictAction.SKIP, ConflictAction.COPY};
@@ -222,6 +228,9 @@ final class ConnectionImportDialog extends JDialog {
             if (row >= 0 && column >= 0 && getValueAt(row, column) instanceof Row item && item.runs()) {
                 return getRunText(item.entry);
             }
+            if (row >= 0 && column >= 0 && getValueAt(row, column) instanceof ConnectionImportFiles.Mark mark) {
+                return CommonUtils.nullIfEmpty(mark.tip());
+            }
             if (row >= 0 && column >= 0 && prepareRenderer(getCellRenderer(row, column), row, column) instanceof JLabel label) {
                 String text = String.valueOf(getValueAt(row, column));
                 if (!text.equals(label.getText()) || label.getPreferredSize().width > getCellRect(row, column, false).width) {
@@ -241,7 +250,9 @@ final class ConnectionImportDialog extends JDialog {
     private final JComboBox<FolderMode> foldersCombo = createCombo(FolderMode.values(), ConnectionImportDialog::getFolderModeText);
     private final JComboBox<ConflictAction> allCombo = createCombo(ALL_ACTIONS, ConnectionImportDialog::getActionText);
     private final JButton applyButton = new JButton(ConnectionTransferMessages.transfer_import_apply);
+    private final JButton accountButton = new JButton(ConnectionTransferMessages.transfer_import_account);
     private final JButton importButton = new JButton(ConnectionTransferMessages.transfer_import_button);
+    private final ConnectionImportFiles files;
     private boolean accepted;
 
     private ConnectionImportDialog(
@@ -256,6 +267,8 @@ final class ConnectionImportDialog extends JDialog {
         this.registry = registry;
         addRows();
         shownRows.addAll(rows);
+        List<String> filePaths = importFile.getEntries().stream().flatMap(entry -> entry.getFiles().stream()).toList();
+        files = new ConnectionImportFiles(filePaths, this::updateRows);
         boolean anyMissingDriver = false;
         boolean anyUnrecognizedType = false;
         for (ImportEntry entry : importFile.getEntries()) {
@@ -270,15 +283,18 @@ final class ConnectionImportDialog extends JDialog {
             : ConnectionTransferMessages.transfer_import_without_passwords));
 
         setUpTable();
+        if (filePaths.isEmpty()) {
+            table.removeColumn(table.getColumn(ConnectionTransferMessages.transfer_import_column_files));
+        }
         JScrollPane scrollPane = new JScrollPane(table);
-        scrollPane.setPreferredSize(new Dimension(UIScale.scale(900), UIScale.scale(300)));
+        scrollPane.setPreferredSize(new Dimension(UIScale.scale(1100), UIScale.scale(300)));
         JPanel north = new JPanel(new BorderLayout(0, 10));
         north.add(header, BorderLayout.NORTH);
         JComponent list = scrollPane;
         if (registry != null) {
             north.add(createPlacePanel(folder == null ? TOP_LEVEL : folder.getFolderPath()), BorderLayout.CENTER);
             list = createChoicePanel(scrollPane);
-            scrollPane.setPreferredSize(new Dimension(UIScale.scale(1210), UIScale.scale(400)));
+            scrollPane.setPreferredSize(new Dimension(UIScale.scale(1290), UIScale.scale(400)));
         }
         update();
 
@@ -363,6 +379,7 @@ final class ConnectionImportDialog extends JDialog {
         Window owner = parent instanceof Window window ? window : SwingUtilities.getWindowAncestor(parent);
         ConnectionImportDialog dialog = new ConnectionImportDialog(owner, fileName, importFile, registry, folder);
         dialog.setVisible(true);
+        dialog.files.cancel();
         return dialog.accepted ? dialog.actions : null;
     }
 
@@ -417,7 +434,10 @@ final class ConnectionImportDialog extends JDialog {
         table.getColumnModel().getColumn(COLUMN_HOST).setPreferredWidth(UIScale.scale(160));
         table.getColumnModel().getColumn(COLUMN_DRIVER).setPreferredWidth(UIScale.scale(120));
         table.getColumnModel().getColumn(COLUMN_GROUP).setPreferredWidth(UIScale.scale(110));
-        table.getColumnModel().getColumn(COLUMN_PASSWORD).setPreferredWidth(UIScale.scale(70));
+        table.getColumnModel().getColumn(COLUMN_USER).setPreferredWidth(UIScale.scale(110));
+        table.getColumnModel().getColumn(COLUMN_PASSWORD).setPreferredWidth(UIScale.scale(80));
+        table.getColumnModel().getColumn(COLUMN_FILES).setPreferredWidth(UIScale.scale(90));
+        table.getColumnModel().getColumn(COLUMN_FILES).setCellRenderer(new FilesRenderer());
         table.getColumnModel().getColumn(COLUMN_CONFLICT).setPreferredWidth(UIScale.scale(170));
         table.getColumnModel().getColumn(COLUMN_ACTION).setPreferredWidth(UIScale.scale(130));
         table.getColumnModel().getColumn(COLUMN_ACTION).setCellEditor(new ActionEditor());
@@ -430,7 +450,7 @@ final class ConnectionImportDialog extends JDialog {
         table.getColumnModel().getColumn(COLUMN_CHECK).setCellRenderer(new CheckRenderer());
         table.getColumnModel().getColumn(COLUMN_NAME).setCellRenderer(new NameRenderer());
         // Room for 30 characters of a host, whose end often makes the difference
-        int[] widths = {32, 270, 225, 105, 260, 80, 125, 115};
+        int[] widths = {32, 240, 225, 105, 190, 160, 80, 90, 125, 115};
         for (int column = COLUMN_NAME; column < widths.length; column++) {
             TableColumn tableColumn = table.getColumnModel().getColumn(column);
             // Never narrower than its header
@@ -526,9 +546,13 @@ final class ConnectionImportDialog extends JDialog {
         JButton selectNoneButton = new JButton(ConnectionTransferMessages.transfer_export_select_none);
         selectAllButton.addActionListener(e -> setAllChecked(true));
         selectNoneButton.addActionListener(e -> setAllChecked(false));
+        accountButton.addActionListener(e -> setAccount());
+        accountButton.setEnabled(false);
+        table.getSelectionModel().addListSelectionListener(e -> accountButton.setEnabled(!getSelectedEntries().isEmpty()));
         JPanel selectPanel = new JPanel(new FlowLayout(FlowLayout.LEFT, 6, 0));
         selectPanel.add(selectAllButton);
         selectPanel.add(selectNoneButton);
+        selectPanel.add(accountButton);
         selectPanel.add(Box.createHorizontalStrut(6));
         selectPanel.add(countLabel);
 
@@ -585,6 +609,10 @@ final class ConnectionImportDialog extends JDialog {
         }
         allCombo.setEnabled(!actions.isEmpty());
         applyButton.setEnabled(!actions.isEmpty());
+        updateRows();
+    }
+
+    private void updateRows() {
         if (!shownRows.isEmpty()) {
             // Not "all data changed", which would clear the selection
             entriesModel.fireTableRowsUpdated(0, shownRows.size() - 1);
@@ -697,6 +725,31 @@ final class ConnectionImportDialog extends JDialog {
     }
 
     /**
+     * The selected servers, and those shown below the selected groups.
+     */
+    @NotNull
+    private List<ImportEntry> getSelectedEntries() {
+        SequencedSet<ImportEntry> entries = new LinkedHashSet<>();
+        for (int index : table.getSelectedRows()) {
+            // The selection of the rows before a search is told before the new one
+            Row selected = index < shownRows.size() ? shownRows.get(index) : null;
+            for (Row row : shownRows) {
+                if (selected != null && row.entry != null && (row == selected || row.isIn(selected))) {
+                    entries.add(row.entry);
+                }
+            }
+        }
+        return new ArrayList<>(entries);
+    }
+
+    private void setAccount() {
+        stopEditing();
+        if (ConnectionImportAccount.ask(this, importFile, getSelectedEntries())) {
+            updateRows();
+        }
+    }
+
+    /**
      * Checks (or unchecks) what is shown.
      */
     private void setAllChecked(boolean checked) {
@@ -804,6 +857,20 @@ final class ConnectionImportDialog extends JDialog {
         };
     }
 
+    /**
+     * The user name, with the one it replaces before it.
+     */
+    @NotNull
+    private static String getUserText(@NotNull ImportEntry entry) {
+        String fileName = CommonUtils.notEmpty(entry.getUserName());
+        String accountName = entry.getAccountUserName();
+        if (accountName == null || accountName.equals(fileName)) {
+            return fileName;
+        }
+        String text = accountName.isEmpty() ? ConnectionTransferMessages.transfer_import_account_asked : accountName;
+        return fileName.isEmpty() ? text : fileName + " → " + text; //$NON-NLS-1$
+    }
+
     private static boolean canReplace(@NotNull ImportEntry entry) {
         return !entry.isExistingConnected() && !entry.isExistingOfPolicy();
     }
@@ -832,7 +899,7 @@ final class ConnectionImportDialog extends JDialog {
 
         @Override
         public int getColumnCount() {
-            return 8;
+            return 10;
         }
 
         @Override
@@ -843,7 +910,9 @@ final class ConnectionImportDialog extends JDialog {
                 case COLUMN_HOST -> ConnectionTransferMessages.transfer_import_column_host;
                 case COLUMN_DRIVER -> ConnectionTransferMessages.transfer_import_column_driver;
                 case COLUMN_GROUP -> ConnectionTransferMessages.transfer_import_column_group;
+                case COLUMN_USER -> ConnectionTransferMessages.transfer_import_column_user;
                 case COLUMN_PASSWORD -> ConnectionTransferMessages.transfer_import_column_passwords;
+                case COLUMN_FILES -> ConnectionTransferMessages.transfer_import_column_files;
                 case COLUMN_CONFLICT -> ConnectionTransferMessages.transfer_import_column_conflict;
                 default -> ConnectionTransferMessages.transfer_import_column_action;
             };
@@ -882,6 +951,8 @@ final class ConnectionImportDialog extends JDialog {
                     ? NLS.bind(ConnectionTransferMessages.transfer_import_driver_missing, entry.getDriverName())
                     : entry.getDriverName();
                 case COLUMN_GROUP -> getPathText(CommonUtils.notEmpty(entry.getFolderPath()));
+                case COLUMN_USER -> getUserText(entry);
+                case COLUMN_FILES -> files.getMark(entry.getFiles());
                 case COLUMN_PASSWORD -> entry.hasPassword() ? ConnectionTransferMessages.transfer_import_yes : ConnectionTransferMessages.transfer_import_no;
                 case COLUMN_CONFLICT -> getConflictText(entry);
                 default -> getActionText(actions.get(entry.getId()));
@@ -962,6 +1033,19 @@ final class ConnectionImportDialog extends JDialog {
         public Component getTableCellRendererComponent(JTable table, Object value, boolean isSelected, boolean hasFocus, int row, int column) {
             super.getTableCellRendererComponent(table, value, isSelected, hasFocus, row, column);
             setIcon(value instanceof Row item && item.runs() ? NodeIcons.getIcon(DBIcon.STATUS_WARNING) : null);
+            return this;
+        }
+    }
+
+    /**
+     * Missing files with a warning icon.
+     */
+    private static final class FilesRenderer extends DefaultTableCellRenderer {
+        @Override
+        public Component getTableCellRendererComponent(JTable table, Object value, boolean isSelected, boolean hasFocus, int row, int column) {
+            super.getTableCellRendererComponent(table, value, isSelected, hasFocus, row, column);
+            setIcon(value instanceof ConnectionImportFiles.Mark mark && mark.state() == ConnectionImportFiles.Presence.MISSING
+                ? NodeIcons.getIcon(DBIcon.STATUS_WARNING) : null);
             return this;
         }
     }

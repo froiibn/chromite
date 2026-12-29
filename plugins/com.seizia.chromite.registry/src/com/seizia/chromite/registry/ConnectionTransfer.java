@@ -25,21 +25,26 @@ import org.jkiss.code.NotNull;
 import org.jkiss.code.Nullable;
 import org.jkiss.dbeaver.DBException;
 import com.seizia.chromite.Log;
+import com.seizia.chromite.model.DBConstants;
 import com.seizia.chromite.model.DBPDataSourceConfigurationStorage;
 import com.seizia.chromite.model.DBPDataSourceContainer;
 import com.seizia.chromite.model.DBPDataSourceFolder;
 import com.seizia.chromite.model.app.DBPDataSourceRegistry;
+import com.seizia.chromite.model.connection.DBPAuthModelDescriptor;
 import com.seizia.chromite.model.connection.DBPCompanyPolicy;
 import com.seizia.chromite.model.connection.DBPConnectionConfiguration;
 import com.seizia.chromite.model.connection.DBPConnectionEventType;
 import com.seizia.chromite.model.connection.DBPConnectionType;
 import com.seizia.chromite.model.connection.DBPDriver;
+import com.seizia.chromite.model.connection.DBPDriverConfigurationType;
 import com.seizia.chromite.model.data.json.JSONUtils;
 import com.seizia.chromite.model.impl.auth.AuthModelDatabaseShellCommand;
 import com.seizia.chromite.model.impl.auth.AuthModelDatabaseShellCommandCredentials;
+import com.seizia.chromite.model.impl.net.SSLHandlerTrustStoreImpl;
 import com.seizia.chromite.model.messages.ModelMessages;
 import com.seizia.chromite.model.net.DBWHandlerConfiguration;
 import com.seizia.chromite.model.net.DBWNetworkProfile;
+import com.seizia.chromite.model.net.DBWUtils;
 import com.seizia.chromite.model.runtime.DBRProgressMonitor;
 import com.seizia.chromite.model.secret.DBSSecretController;
 import com.seizia.chromite.registry.driver.DriverDescriptor;
@@ -53,6 +58,7 @@ import java.nio.file.Path;
 import java.time.Instant;
 import java.util.*;
 import java.util.function.Predicate;
+import java.util.regex.Pattern;
 
 /**
  * Exports connections (with their credentials when asked) to a passphrase-encrypted file and imports them back.
@@ -77,6 +83,8 @@ import java.util.function.Predicate;
  *     <li>고른 것과 들어갈 자리({@link Placement})는 가져오기 파일의 상태로 두고 고를 때마다 다시 정한다. 파일의 JSON은 가져올 때 만드는 사본만
  *     고친다. 그래서 미리 보기에서 자리를 몇 번이든 바꿀 수 있고, 미리 보기와 가져오기가 같은 계산을 쓴다. 자리를 정하지 않은 파일(설정 가져오기,
  *     되돌리기)은 모든 연결을 파일의 그룹 그대로 가져온다.</li>
+ *     <li>미리 보기에서 정한 계정({@link ImportFile#setAccount})은 파일의 사용자 이름과 비밀번호를 함께 갈아 끼운다. 하나만 바꾸면 새 사용자 이름이 남의
+ *     비밀번호로 로그인을 시도한다. 가져올 때 만드는 연결에만 쓰고, 파일의 JSON에는 쓰지 않는다.</li>
  * </ul>
  *
  * 변경 이력:
@@ -97,6 +105,8 @@ import java.util.function.Predicate;
  *   규칙으로 읽는다 (작업 1174, docs/chromite/connection-transfer.md "연결할 때 실행하는 것")
  * - 2026-12-29 가져오기는 고른 연결을 모두 가져오거나 하나도 가져오지 않음: 등록하기 전에 모두 살피고, 거부하면 드라이버와 연결 유형도 남기지 않음.
  *   손상된 연결의 ID는 가져온 연결에 주지 않음 (작업 1203, docs/chromite/connection-files.md)
+ * - 2026-12-29 가져올 연결의 계정({@link ImportFile#setAccount}), 파일의 사용자 이름과 인증 방식, 연결이 쓰는 이 PC의 파일
+ *   ({@link ImportEntry#getFiles}) (작업 1163, docs/chromite/connection-transfer.md "계정", "이 PC의 파일")
  */
 public final class ConnectionTransfer {
 
@@ -120,6 +130,22 @@ public final class ConnectionTransfer {
      * definitions (drivers travel by ID only; their library paths are local).
      */
     private static final List<String> CFG_DROPPED_SECTIONS = List.of("auth-profiles", "saved-filters", "drivers"); //$NON-NLS-1$ //$NON-NLS-2$ //$NON-NLS-3$
+
+    // Properties that name a file: the driver's own, the Oracle network folder (OracleConstants) and the wallet, the SSL handlers'
+    // (the last three are PostgreConstants). Those bundles depend on this one, so they cannot be referenced here
+    private static final List<String> FILE_PROPERTIES = List.of(
+        "sslrootcert", "sslcert", "sslkey", "trustStore"); //$NON-NLS-1$ //$NON-NLS-2$ //$NON-NLS-3$ //$NON-NLS-4$
+    private static final List<String> FILE_PROVIDER_PROPERTIES = List.of(DBConstants.INTERNAL_PROP_PREFIX + "tns-path@"); //$NON-NLS-1$
+    private static final List<String> FILE_AUTH_PROPERTIES = List.of("oracle.wallet.dir"); //$NON-NLS-1$
+    private static final List<String> FILE_SSL_PROPERTIES = List.of(
+        SSLHandlerTrustStoreImpl.PROP_SSL_CA_CERT, SSLHandlerTrustStoreImpl.PROP_SSL_CLIENT_CERT,
+        SSLHandlerTrustStoreImpl.PROP_SSL_CLIENT_KEY, SSLHandlerTrustStoreImpl.PROP_SSL_KEYSTORE,
+        "rootCert", "clientCert", "clientKey"); //$NON-NLS-1$ //$NON-NLS-2$ //$NON-NLS-3$
+    // An SQLite, H2 or HSQLDB database that is no file here: ":memory:", "mem:x", "tcp://host/x"; "C:\x" is a file
+    private static final Pattern NO_FILE_DATABASE = Pattern.compile("(?i):.*|[a-z]{2,}:.*"); //$NON-NLS-1$
+    // user:password@host, ?user=x, jdbc:oracle:thin:user/password@host
+    private static final Pattern URL_LOGIN = Pattern.compile(
+        "(?i)//[^/?;]*@|[?&;,]\\s*(user|user ?name|uid|password|pwd)\\s*=|^jdbc:oracle:\\w+:[^@]+@"); //$NON-NLS-1$
 
     /**
      * What to do with an imported connection that matches an existing one.
@@ -182,6 +208,21 @@ public final class ConnectionTransfer {
     }
 
     /**
+     * Not a record: its text must not show the account.
+     */
+    private static final class Account {
+        @NotNull
+        private final String userName;
+        @NotNull
+        private final char[] password;
+
+        private Account(@NotNull String userName, @NotNull char[] password) {
+            this.userName = userName;
+            this.password = password;
+        }
+    }
+
+    /**
      * One connection of an import file, for the preview.
      */
     public static final class ImportEntry {
@@ -198,7 +239,16 @@ public final class ConnectionTransfer {
         private final DBPDriver driver;
         @Nullable
         private final String sourceFolderPath;
-        private final boolean hasPassword;
+        @Nullable
+        private final String userName;
+        private final boolean hasOwnPassword;
+        private final boolean hasHandlerPassword;
+        @NotNull
+        private final DBPAuthModelDescriptor authModel;
+        private final boolean loginInUrl;
+        private final boolean tunnel;
+        @NotNull
+        private final List<String> files;
         @Nullable
         private final String unrecognizedType;
         @NotNull
@@ -206,6 +256,11 @@ public final class ConnectionTransfer {
         @NotNull
         private final List<String> initQueries;
         private boolean chosen = true;
+        /**
+         * Null: the account of the file.
+         */
+        @Nullable
+        private Account account;
         @Nullable
         private String folderPath;
         @NotNull
@@ -218,29 +273,33 @@ public final class ConnectionTransfer {
         private ImportEntry(
             @NotNull String id,
             @NotNull String name,
-            @NotNull String address,
             @NotNull String driverName,
-            boolean driverMissing,
             @Nullable DBPDriver driver,
             @Nullable String folderPath,
-            boolean hasPassword,
             @Nullable String unrecognizedType,
-            @NotNull Map<String, String> commands,
-            @NotNull List<String> initQueries
+            @NotNull JsonObject cfgJson,
+            @NotNull List<JsonObject> handlersJson,
+            boolean tunnel
         ) {
             this.id = id;
             this.name = name;
-            this.address = address;
+            this.address = ConnectionTransfer.getAddress(cfgJson);
             this.driverName = driverName;
-            this.driverMissing = driverMissing;
+            this.driverMissing = driver == null;
             this.driver = driver;
             this.sourceFolderPath = folderPath;
             this.folderPath = folderPath;
             this.targetName = name;
-            this.hasPassword = hasPassword;
+            this.userName = ConnectionTransfer.getUserName(cfgJson);
+            this.hasOwnPassword = hasCredentialPassword(cfgJson);
+            this.hasHandlerPassword = ConnectionTransfer.hasHandlerPassword(cfgJson);
+            this.authModel = ConnectionTransfer.getAuthModel(cfgJson, driver);
+            this.loginInUrl = ConnectionTransfer.isLoginInUrl(cfgJson);
+            this.tunnel = tunnel;
+            this.files = ConnectionTransfer.getFiles(cfgJson, handlersJson, driver);
             this.unrecognizedType = unrecognizedType;
-            this.commands = commands;
-            this.initQueries = initQueries;
+            this.commands = ConnectionTransfer.getCommands(cfgJson);
+            this.initQueries = ConnectionTransfer.getInitQueries(cfgJson);
         }
 
         @NotNull
@@ -307,10 +366,56 @@ public final class ConnectionTransfer {
         }
 
         /**
-         * The file carries a saved password for this connection or one of its network handlers.
+         * A password is saved for the imported connection (the one of the account set for it, else the one of the file) or for
+         * one of its network handlers.
          */
         public boolean hasPassword() {
-            return hasPassword;
+            return hasHandlerPassword || (account == null ? hasOwnPassword : account.password.length > 0);
+        }
+
+        /**
+         * The user name in the file, which an account set for the connection replaces.
+         */
+        @Nullable
+        public String getUserName() {
+            return userName;
+        }
+
+        /**
+         * The user name of the account set for the connection ({@link ImportFile#setAccount}), empty when it is asked when
+         * connecting; null while the account of the file stays.
+         */
+        @Nullable
+        public String getAccountUserName() {
+            return account == null ? null : account.userName;
+        }
+
+        @NotNull
+        public DBPAuthModelDescriptor getAuthModel() {
+            return authModel;
+        }
+
+        /**
+         * The URL names a user or password. Drivers take these instead of the connection's account.
+         */
+        public boolean isLoginInUrl() {
+            return loginInUrl;
+        }
+
+        /**
+         * The connection goes through an SSH tunnel, which has an account of its own.
+         */
+        public boolean hasTunnel() {
+            return tunnel;
+        }
+
+        /**
+         * Files and folders of this computer that the connection uses (keys, certificates, a database file), as they are in
+         * the file. They were not looked at: a path may lead to another computer.
+         */
+        @NotNull
+        public List<String> getFiles() {
+            return files;
         }
 
         /**
@@ -387,6 +492,11 @@ public final class ConnectionTransfer {
         @NotNull
         private final DataSourceRegistry<?> target;
         /**
+         * Every account that was set, also one that another one has replaced: their passwords are cleared together.
+         */
+        @NotNull
+        private final List<Account> accounts = new ArrayList<>();
+        /**
          * Null: everything goes where the file has it.
          */
         @Nullable
@@ -426,6 +536,27 @@ public final class ConnectionTransfer {
         @NotNull
         public List<ImportEntry> getEntries() {
             return entries;
+        }
+
+        /**
+         * Sets the account that connections get in place of the user name and password of the file, and of an account set
+         * before. What is empty is asked when connecting.
+         *
+         * @param password kept until {@link #clearAccounts}
+         */
+        public void setAccount(@NotNull Collection<ImportEntry> connections, @NotNull String userName, @NotNull char[] password) {
+            Account account = new Account(userName, password);
+            accounts.add(account);
+            connections.forEach(entry -> entry.account = account);
+        }
+
+        /**
+         * Clears the passwords of the accounts. After it the file can't be imported with them any more.
+         */
+        public void clearAccounts() {
+            accounts.forEach(account -> Arrays.fill(account.password, '\0'));
+            accounts.clear();
+            entries.forEach(entry -> entry.account = null);
         }
 
         /**
@@ -855,7 +986,7 @@ public final class ConnectionTransfer {
         for (String id : connectionsJson.keySet()) {
             // One that is no object is shown too: importing it tells that it is damaged
             JsonObject connectionJson = Objects.requireNonNullElseGet(getObject(connectionsJson, id), JsonObject::new);
-            JsonObject cfgJson = getObject(connectionJson, CFG_CONFIGURATION);
+            JsonObject cfgJson = Objects.requireNonNullElseGet(getObject(connectionJson, CFG_CONFIGURATION), JsonObject::new);
             String providerId = CommonUtils.notEmpty(getString(connectionJson, RegistryConstants.ATTR_PROVIDER));
             String driverId = CommonUtils.notEmpty(getString(connectionJson, RegistryConstants.ATTR_DRIVER));
             DataSourceProviderDescriptor provider = providerId.isEmpty() ? null : providers.getDataSourceProvider(providerId);
@@ -865,18 +996,17 @@ public final class ConnectionTransfer {
                 driver = pending;
             }
             boolean driverMissing = driver == null || driver.isTemporary();
+            Map<String, JsonObject> handlersJson = getEnabledHandlers(configuration, cfgJson);
             ImportEntry entry = new ImportEntry(
                 id,
                 connectionJson.isEmpty() ? DamagedConnection.toLine(id) : CommonUtils.notEmpty(getString(connectionJson, RegistryConstants.ATTR_NAME)),
-                cfgJson == null ? "" : getAddress(cfgJson),
                 driverMissing ? driverId : driver.getName(),
-                driverMissing,
                 driverMissing ? null : driver,
                 CommonUtils.nullIfEmpty(getString(connectionJson, RegistryConstants.ATTR_FOLDER)),
-                cfgJson != null && hasPassword(cfgJson),
                 unrecognizedTypes.get(id),
-                cfgJson == null ? Map.of() : getCommands(cfgJson),
-                cfgJson == null ? List.of() : getInitQueries(cfgJson));
+                cfgJson,
+                List.copyOf(handlersJson.values()),
+                handlersJson.containsKey(DBWUtils.SSH_TUNNEL));
             entries.add(entry);
         }
         ImportFile importFile = new ImportFile(secrets, configuration, entries, pendingDrivers, target);
@@ -1196,6 +1326,13 @@ public final class ConnectionTransfer {
                 // Cross-registry copy: the default storage and the folder of the target registry
                 DataSourceDescriptor copy = new DataSourceDescriptor(source, registry, true);
                 createMissingUrl(copy);
+                if (entry != null && entry.account != null) {
+                    // Both together: the password of the file must not be tried with the new user name
+                    boolean savePassword = entry.account.password.length > 0;
+                    copy.getConnectionConfiguration().setUserName(entry.account.userName);
+                    copy.getConnectionConfiguration().setUserPassword(savePassword ? new String(entry.account.password) : null);
+                    copy.setSavePassword(savePassword);
+                }
                 if (action == ConflictAction.REPLACE && entry != null && entry.existing != null
                     && !result.replacedIds.contains(entry.existing.getId())) {
                     // Keep the existing ID so that scripts bound to the connection still find it
@@ -1413,10 +1550,7 @@ public final class ConnectionTransfer {
         return CommonUtils.isEmpty(port) ? host : host + ":" + port; //$NON-NLS-1$
     }
 
-    private static boolean hasPassword(@NotNull JsonObject cfgJson) {
-        if (hasCredentialPassword(cfgJson)) {
-            return true;
-        }
+    private static boolean hasHandlerPassword(@NotNull JsonObject cfgJson) {
         JsonObject handlersJson = getObject(cfgJson, RegistryConstants.TAG_HANDLERS);
         if (handlersJson != null) {
             for (String key : handlersJson.keySet()) {
@@ -1432,6 +1566,111 @@ public final class ConnectionTransfer {
     private static boolean hasCredentialPassword(@NotNull JsonObject target) {
         JsonObject credentialsJson = getObject(target, CFG_CREDENTIALS);
         return credentialsJson != null && !CommonUtils.isEmpty(getString(credentialsJson, RegistryConstants.ATTR_PASSWORD));
+    }
+
+    /**
+     * Read as {@link DataSourceSerializerModern} reads it.
+     */
+    @Nullable
+    private static String getUserName(@NotNull JsonObject cfgJson) {
+        String userName = getString(cfgJson, RegistryConstants.ATTR_USER);
+        JsonObject credentialsJson = getObject(cfgJson, CFG_CREDENTIALS);
+        return CommonUtils.nullIfEmpty(CommonUtils.isEmpty(userName) && credentialsJson != null
+            ? getString(credentialsJson, RegistryConstants.ATTR_USER) : userName);
+    }
+
+    /**
+     * The auth model the connection will use, also for settings of a time before there were auth models.
+     */
+    @NotNull
+    private static DBPAuthModelDescriptor getAuthModel(@NotNull JsonObject cfgJson, @Nullable DBPDriver driver) {
+        DBPConnectionConfiguration configuration = new DBPConnectionConfiguration();
+        String authModelId = getString(cfgJson, RegistryConstants.ATTR_AUTH_MODEL);
+        if (authModelId != null) {
+            configuration.setAuthModelId(authModelId);
+        }
+        configuration.setProperties(JSONUtils.deserializeStringMap(toMap(cfgJson), RegistryConstants.TAG_PROPERTIES));
+        configuration.setProviderProperties(JSONUtils.deserializeStringMap(toMap(cfgJson), RegistryConstants.TAG_PROVIDER_PROPERTIES));
+        return driver == null ? configuration.getAuthModelDescriptor()
+            : driver.getDataSourceProvider().detectConnectionAuthModel(driver, configuration);
+    }
+
+    private static boolean isLoginInUrl(@NotNull JsonObject cfgJson) {
+        String url = getString(cfgJson, RegistryConstants.ATTR_URL);
+        // Else the URL is made again from the host and port
+        return url != null && DBPDriverConfigurationType.URL.name().equals(getString(cfgJson, RegistryConstants.ATTR_CONFIGURATION_TYPE))
+            && URL_LOGIN.matcher(url).find();
+    }
+
+    /**
+     * The network handlers that the connection uses: its own ones and those of its network profile in the file, by their ID.
+     */
+    @NotNull
+    private static Map<String, JsonObject> getEnabledHandlers(@NotNull JsonObject configuration, @NotNull JsonObject cfgJson) {
+        Map<String, JsonObject> handlers = new LinkedHashMap<>();
+        String profileName = getString(cfgJson, CFG_CONFIG_PROFILE);
+        JsonObject profilesJson = getObject(configuration, CFG_NETWORK_PROFILES);
+        JsonObject profileJson = profileName == null || profilesJson == null
+            || !CommonUtils.isEmpty(getString(cfgJson, CFG_CONFIG_PROFILE_SOURCE)) ? null : getObject(profilesJson, profileName);
+        for (JsonObject ownerJson : profileJson == null ? List.of(cfgJson) : List.of(cfgJson, profileJson)) {
+            JsonObject handlersJson = getObject(ownerJson, RegistryConstants.TAG_HANDLERS);
+            if (handlersJson == null) {
+                continue;
+            }
+            for (String id : handlersJson.keySet()) {
+                JsonObject handlerJson = getObject(handlersJson, id);
+                if (handlerJson != null && JSONUtils.getBoolean(toMap(handlerJson), RegistryConstants.ATTR_ENABLED)) {
+                    handlers.put(id, handlerJson);
+                }
+            }
+        }
+        return handlers;
+    }
+
+    @NotNull
+    private static List<String> getFiles(
+        @NotNull JsonObject cfgJson,
+        @NotNull List<JsonObject> handlersJson,
+        @Nullable DBPDriver driver
+    ) {
+        Set<String> files = new LinkedHashSet<>();
+        String database = getString(cfgJson, RegistryConstants.ATTR_DATABASE);
+        String sampleUrl = driver == null || !driver.isEmbedded() ? null : driver.getSampleURL();
+        if (!CommonUtils.isEmpty(database) && !NO_FILE_DATABASE.matcher(database).matches() && sampleUrl != null
+            && (sampleUrl.contains("{" + DBConstants.PROP_FILE + "}") || sampleUrl.contains("{" + DBConstants.PROP_FOLDER + "}"))) {
+            // Without the settings after it: H2 ";MODE=x", SQLite "?mode=ro"
+            files.add(database.split("[;?]", 2)[0]); //$NON-NLS-1$
+        }
+        addFiles(files, getObject(cfgJson, RegistryConstants.TAG_PROPERTIES), FILE_PROPERTIES);
+        addFiles(files, getObject(cfgJson, RegistryConstants.TAG_PROVIDER_PROPERTIES), FILE_PROVIDER_PROPERTIES);
+        addFiles(files, getObject(cfgJson, RegistryConstants.TAG_AUTH_PROPERTIES), FILE_AUTH_PROPERTIES);
+        addFiles(files, getObject(cfgJson, CFG_CREDENTIALS), FILE_AUTH_PROPERTIES);
+        for (JsonObject handlerJson : handlersJson) {
+            JsonObject propertiesJson = getObject(handlerJson, RegistryConstants.TAG_PROPERTIES);
+            if (propertiesJson == null) {
+                continue;
+            }
+            addFiles(files, propertiesJson, FILE_SSL_PROPERTIES);
+            // The key of the tunnel and of each jump server, unless it logs in in another way now
+            for (String name : propertiesJson.keySet()) {
+                if (name.equals(ForeignConnectionImport.SSH_PROP_KEY_PATH) || name.endsWith("." + ForeignConnectionImport.SSH_PROP_KEY_PATH)) { //$NON-NLS-1$
+                    String prefix = name.substring(0, name.length() - ForeignConnectionImport.SSH_PROP_KEY_PATH.length());
+                    if (ForeignConnectionImport.SSH_AUTH_PUBLIC_KEY.equals(getString(propertiesJson, prefix + ForeignConnectionImport.SSH_PROP_AUTH_TYPE))) {
+                        addFiles(files, propertiesJson, List.of(name));
+                    }
+                }
+            }
+        }
+        return List.copyOf(files);
+    }
+
+    private static void addFiles(@NotNull Set<String> files, @Nullable JsonObject propertiesJson, @NotNull List<String> names) {
+        for (String name : names) {
+            String file = propertiesJson == null ? null : getString(propertiesJson, name);
+            if (!CommonUtils.isEmptyTrimmed(file)) {
+                files.add(file);
+            }
+        }
     }
 
     /**
