@@ -123,12 +123,19 @@ public class SQLiteTableColumn extends GenericTableColumn implements DBPNamedObj
         }
     }
 
-    /**
-     * For NUMERIC: an integer of 64 bits, any other number is a double.
-     */
     @Nullable
     @Override
     public Integer getKeptScale(@NotNull BigDecimal number) {
+        return getNumericScale(number);
+    }
+
+    /**
+     * For NUMERIC: an integer of 64 bits, any other number is a double.
+     *
+     * @return {@link #getKeptScale} of a NUMERIC column, also for one that is yet to be created
+     */
+    @Nullable
+    public static Integer getNumericScale(@NotNull BigDecimal number) {
         if (number.scale() <= 0 && number.compareTo(MIN_INTEGER) >= 0 && number.compareTo(MAX_INTEGER) <= 0) {
             return 0;
         }

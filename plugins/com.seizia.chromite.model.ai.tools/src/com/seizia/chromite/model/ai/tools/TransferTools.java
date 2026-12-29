@@ -29,6 +29,8 @@ import org.jkiss.dbeaver.DBException;
 import com.seizia.chromite.ext.mssql.SQLServerUtils;
 import com.seizia.chromite.ext.mysql.MySQLConstants;
 import com.seizia.chromite.ext.mysql.MySQLUtils;
+import com.seizia.chromite.ext.oracle.model.OracleConstants;
+import com.seizia.chromite.ext.oracle.model.OracleTableColumn;
 import com.seizia.chromite.ext.postgresql.PostgreConstants;
 import com.seizia.chromite.ext.sqlite.model.SQLiteDataSource;
 import com.seizia.chromite.model.DBPDataSource;
@@ -49,6 +51,8 @@ import com.seizia.chromite.model.ai.agent.AIToolTransactionGuard;
 import com.seizia.chromite.model.ai.agent.AIToolWrites;
 import com.seizia.chromite.model.ai.agent.AIToolWritesClassifier;
 import com.seizia.chromite.model.exec.DBExecUtils;
+import com.seizia.chromite.model.impl.SimpleTypedObject;
+import com.seizia.chromite.model.struct.DBStructUtils;
 import com.seizia.chromite.tools.transfer.stream.ExportFile;
 import org.jkiss.utils.CommonUtils;
 
@@ -76,6 +80,7 @@ import java.time.temporal.TemporalAccessor;
 import java.util.ArrayList;
 import java.util.Date;
 import java.util.HashSet;
+import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Locale;
 import java.util.Map;
@@ -164,6 +169,8 @@ import java.util.Set;
  *   docs/chromite/ai-agent.md "둘째 연결의 규칙")
  * - 2026-12-29 열 이름을 서버의 이름으로 씀. 이름이 따옴표째 {@code "v"}인 열의 값이 열 {@code v}로 갔다 (작업 979, docs/chromite/ai-agent.md
  *   "이름이 따옴표째인 열")
+ * - 2026-12-29 {@code copyTable}이 만드는 수의 열을 데이터 전송의 대응으로 고르고({@link CopyTypes}), 담지 못하는 수를 테이블을 만들기 전에 거절함. 1234.56이
+ *   MySQL, MariaDB, SQL Server에서 1235가 되었다. 잘리는 시각은 결과가 말한다 (작업 904, docs/chromite/ai-agent.md "copyTable이 만드는 수와 시각의 열")
  */
 public class TransferTools extends AgentTool
     implements AIToolAccessClassifier, AIToolOtherConnections, AIToolPreviewProvider, AIToolTransactionGuard,
@@ -179,6 +186,9 @@ public class TransferTools extends AgentTool
     private static final int RESULT_MAX_COLUMN_NAME = 100;
     private static final String ZERO_FRACTION = ".0";
     private static final String MYSQL_BIGINT_UNSIGNED = "BIGINT UNSIGNED";
+    // The driver's names in the metadata of a query
+    private static final String ORACLE_INTERVAL_DAY_SECOND = "INTERVALDS";
+    private static final String ORACLE_INTERVAL_YEAR_MONTH = "INTERVALYM";
 
     @NotNull
     @Override
@@ -776,6 +786,10 @@ public class TransferTools extends AgentTool
         int maxRows = maxRows(args);
         List<String> columnNames = new ArrayList<>();
         List<String> createColumns = new ArrayList<>();
+        // The types of the new columns that another product has to hold: of decimals and of times
+        Map<Integer, String> decimalTypes = new LinkedHashMap<>();
+        Map<Integer, String> timeTypes = new LinkedHashMap<>();
+        boolean sameProduct = sourceFamily == targetFamily && (sourceFamily != DbFamily.OTHER || sourceDs.getClass() == targetDs.getClass());
         List<List<Object>> rows = new ArrayList<>();
         // The columns whose texts the source fills up with spaces
         Set<Integer> paddedColumns = new HashSet<>();
@@ -810,8 +824,13 @@ public class TransferTools extends AgentTool
                         if (AgentValues.isBitString(meta, i, sourceFamily)) {
                             bitColumns.add(i - 1);
                         }
-                        createColumns.add(targetDs.getSQLDialect().getQuotedObjectName(meta.getColumnName(i)) + " " +
-                            (declaredType != null ? declaredType : targetType(meta, i, sourceFamily, targetFamily)) +
+                        String createType = declaredType != null ? declaredType : targetType(meta, i, sourceDs, sourceFamily, targetDs, targetFamily, sameProduct);
+                        if (!sameProduct && (type == Types.DECIMAL || type == Types.NUMERIC)) {
+                            decimalTypes.put(i - 1, createType);
+                        } else if (!sameProduct && !(targetDs instanceof SQLiteDataSource)) {
+                            timeTypes.put(i - 1, createType);
+                        }
+                        createColumns.add(targetDs.getSQLDialect().getQuotedObjectName(meta.getColumnName(i)) + " " + createType +
                             (meta.isNullable(i) == ResultSetMetaData.columnNoNulls ? " NOT NULL" : ""));
                     }
                     while (rs.next()) {
@@ -836,6 +855,23 @@ public class TransferTools extends AgentTool
             }
             return null;
         });
+        List<String> changes = new ArrayList<>();
+        if (createTarget) {
+            for (Map.Entry<Integer, String> e : decimalTypes.entrySet()) {
+                String change = CopyTypes.fitNumbers(
+                    rows, e.getKey(), columnNames.get(e.getKey()), e.getValue(), targetDs, targetFamily == DbFamily.ORACLE);
+                if (change != null) {
+                    changes.add(change);
+                }
+            }
+            for (Map.Entry<Integer, String> e : timeTypes.entrySet()) {
+                String change = CopyTypes.findCutTimes(
+                    rows, e.getKey(), columnNames.get(e.getKey()), e.getValue(), targetFamily == DbFamily.SQLSERVER);
+                if (change != null) {
+                    changes.add(change);
+                }
+            }
+        }
         // Only where the server commits the CREATE TABLE at once: the table it created, or may have created without answering
         String[] createdTable = new String[1];
         boolean[] createUnanswered = new boolean[1];
@@ -893,6 +929,9 @@ public class TransferTools extends AgentTool
         json.addProperty("created", createTarget);
         json.addProperty("copied", inserted);
         json.addProperty("truncated", truncated[0]);
+        if (!changes.isEmpty()) {
+            json.addProperty("note", "The new table does not hold every value as it was: " + String.join("; ", changes) + ". Tell the user.");
+        }
         QueryTools.addTransactionState(context.getMonitor(), target, AgentArgs.getString(args, "database"), json);
         return json;
     }
@@ -956,16 +995,25 @@ public class TransferTools extends AgentTool
         return zero ? time.substring(0, end) + time.substring(end + ZERO_FRACTION.length()) : time;
     }
 
-    // Same family: the source type name with its length; otherwise a portable type for the JDBC type
+    /**
+     * The source type name with its length for the same product, otherwise a portable type for the JDBC type.
+     */
     @NotNull
-    private static String targetType(@NotNull ResultSetMetaData meta, int column, @NotNull DbFamily source, @NotNull DbFamily target)
-        throws SQLException {
+    private static String targetType(
+        @NotNull ResultSetMetaData meta,
+        int column,
+        @NotNull DBPDataSource sourceDs,
+        @NotNull DbFamily source,
+        @NotNull DBPDataSource targetDs,
+        @NotNull DbFamily target,
+        boolean sameProduct
+    ) throws SQLException {
         int type = meta.getColumnType(column);
         int precision = meta.getPrecision(column);
         int scale = meta.getScale(column);
         String name = meta.getColumnTypeName(column);
         boolean mysql = target == DbFamily.MYSQL || target == DbFamily.MARIADB;
-        if (source == target) {
+        if (sameProduct) {
             // The driver tells a length for others too: uniqueidentifier, rowversion, money
             String upperName = name.toUpperCase(Locale.ENGLISH);
             boolean string = type != Types.ARRAY && (upperName.contains("CHAR") || upperName.contains("BINARY"));
@@ -982,7 +1030,22 @@ public class TransferTools extends AgentTool
             if (mysql && (type == Types.TIME || type == Types.TIMESTAMP) && scale > 0) {
                 return name + "(" + scale + ")";
             }
-            if ((type == Types.DECIMAL || type == Types.NUMERIC) && precision > 0 && !upperName.contains("MONEY")) {
+            if (source == DbFamily.ORACLE && type == Types.NUMERIC && precision > 0 && scale == CopyTypes.ORACLE_NO_SCALE) {
+                return "FLOAT(" + precision + ")";
+            }
+            if (source == DbFamily.ORACLE) {
+                String typeName = switch (upperName) {
+                    case ORACLE_INTERVAL_DAY_SECOND -> OracleConstants.TYPE_INTERVAL_DAY_SECOND;
+                    case ORACLE_INTERVAL_YEAR_MONTH -> OracleConstants.TYPE_INTERVAL_YEAR_MONTH;
+                    default -> upperName;
+                };
+                String withDigits = OracleTableColumn.getTypeWithDigits(typeName, precision, scale);
+                if (withDigits != null) {
+                    return withDigits;
+                }
+            }
+            if ((type == Types.DECIMAL || type == Types.NUMERIC) && precision > 0 && !upperName.contains("MONEY") &&
+                !DBStructUtils.isDecimalFloat(new SimpleTypedObject(name))) {
                 return name + "(" + precision + "," + scale + ")";
             }
             return name.replace(" identity", "");
@@ -1005,17 +1068,22 @@ public class TransferTools extends AgentTool
         if (type == Types.BIGINT && name.equalsIgnoreCase(MYSQL_BIGINT_UNSIGNED) && target != DbFamily.OTHER) {
             return mysql ? name : oracle ? "NUMBER(20)" : "DECIMAL(20)";
         }
+        if (type == Types.DECIMAL || type == Types.NUMERIC) {
+            return CopyTypes.getDecimalType(sourceDs, targetDs, oracle, name, precision, scale);
+        }
+        if ((type == Types.TIME || type == Types.TIMESTAMP) && target == DbFamily.OTHER && !(targetDs instanceof SQLiteDataSource)) {
+            return CopyTypes.getTimeType(sourceDs, targetDs, name, type, scale);
+        }
         return switch (type) {
             case Types.TINYINT, Types.SMALLINT -> oracle ? "NUMBER(5)" : "SMALLINT";
             case Types.INTEGER -> oracle ? "NUMBER(10)" : "INTEGER";
             case Types.BIGINT -> oracle ? "NUMBER(19)" : "BIGINT";
-            case Types.DECIMAL, Types.NUMERIC -> (oracle ? "NUMBER" : "DECIMAL") + (precision > 0 && precision <= 38 ? "(" + precision + "," + scale + ")" : "");
             case Types.REAL, Types.FLOAT, AgentJson.ORACLE_BINARY_FLOAT -> oracle ? "BINARY_FLOAT" : "REAL";
             case Types.DOUBLE, AgentJson.ORACLE_BINARY_DOUBLE -> oracle ? "BINARY_DOUBLE" : sqlServer ? "FLOAT" : "DOUBLE PRECISION";
             case Types.BIT, Types.BOOLEAN -> sqlServer ? "BIT" : oracle ? "NUMBER(1)" : "BOOLEAN";
             case Types.DATE -> "DATE";
             case Types.TIME -> oracle ? "VARCHAR2(20)" : mysql ? "TIME(6)" : "TIME";
-            case Types.TIMESTAMP -> sqlServer ? "DATETIME2" : oracle || target == DbFamily.POSTGRESQL ? "TIMESTAMP" : mysql ? "DATETIME(6)" : "DATETIME";
+            case Types.TIMESTAMP -> sqlServer ? "DATETIME2" : oracle && scale > 6 ? "TIMESTAMP(9)" : oracle || target == DbFamily.POSTGRESQL ? "TIMESTAMP" : mysql ? "DATETIME(6)" : "DATETIME";
             case Types.BINARY, Types.VARBINARY, Types.LONGVARBINARY, Types.BLOB ->
                 sqlServer ? "VARBINARY(MAX)" : oracle ? "BLOB" : target == DbFamily.POSTGRESQL ? "BYTEA" : "LONGBLOB";
             case Types.CHAR, Types.NCHAR, Types.VARCHAR, Types.NVARCHAR -> precision > 0 && precision <= 4000
