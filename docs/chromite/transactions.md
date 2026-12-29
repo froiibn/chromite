@@ -3745,3 +3745,5 @@ DB에 묻는 네 DB(PostgreSQL 5432, SQL Server 1433, MariaDB 3306, Oracle 1521,
   영향받을 수 있는 기능: MySQL·MariaDB와 같은 드라이버를 쓰는 DB의 커밋 방식 표시와 전환, 트랜잭션 상태와 닫기·끊기의 질문, 스마트 커밋, SQL 스크립트 작업, Chromite Agent의 호출.
 - 2026-12-29 PostgreSQL에서 `BEGIN` 뒤의 `SET TRANSACTION`이 거절되지 않고, 스냅숏을 사용자의 첫 질의가 잡음(작업 1139, `chromite/task-1139-first-query`, "첫 질의 전의 트랜잭션"). 회귀 테스트는 실행하지 않았다.
   영향받을 수 있는 기능: PostgreSQL 쿼리 창의 기본 스키마 표시와 열린 트랜잭션 표시, 창 닫기·연결 끊기의 질문, 유휴 트랜잭션 알림, Chromite Agent의 `transactionOpen`, 모든 DB의 문장 실행과 커밋·롤백(기억을 지우는 자리).
+- 2026-12-29 문장이 1,000개를 넘는 트랜잭션도 닫기·끊기·종료 전에 물음(작업 1296, `chromite/task-1296-begin-limit`). DB에 물을 수 있는 것과 문장으로 정하는 것, 기억을 지우는 때는
+  [idle-transactions.md](idle-transactions.md) "문장이 1,000개를 넘을 때". 회귀 테스트는 실행하지 않았다.

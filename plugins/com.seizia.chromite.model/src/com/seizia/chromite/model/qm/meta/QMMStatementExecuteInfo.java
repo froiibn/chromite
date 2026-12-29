@@ -44,6 +44,8 @@ import java.sql.SQLException;
 *   긴 스크립트가 느렸다 (작업 1099, docs/chromite/idle-transactions.md "문장 분류")
 * - 2026-12-29 {@link #getImplicitCommit}: 앞의 트랜잭션을 커밋한 문장(MySQL의 START TRANSACTION 등)
 *   (작업 1165, docs/chromite/idle-transactions.md "커밋하는 다른 문장")
+* - 2026-12-29 {@link #getTransactionControl}: 트랜잭션을 시작했거나 끝낸 문장인지 결과까지 보고 답함. 데이터베이스가 거절한 BEGIN이 열린
+*   트랜잭션으로 보였다 (작업 1296, docs/chromite/idle-transactions.md "문장이 1,000개를 넘을 때")
 */
 public class QMMStatementExecuteInfo extends QMMObject {
 
@@ -228,6 +230,24 @@ public class QMMStatementExecuteInfo extends QMMObject {
             textTraits = traits;
         }
         return traits;
+    }
+
+    /**
+     * Whether the statement began a transaction explicitly (true) or ended it (false), as far as its text and its result
+     * tell; null for others.
+     */
+    @Nullable
+    public Boolean getTransactionControl() {
+        Boolean control = getTextTraits().transactionControl();
+        if (control == null || !hasError()) {
+            return control;
+        }
+        if (!control) {
+            // A COMMIT that failed may have left the transaction open (SQLite at a deferred constraint)
+            return null;
+        }
+        // Refused by the database. Not a canceled one, which may have run, nor a text with more statements after the BEGIN
+        return errorCode != 0 && QMStatementClassifier.isBeginOnly(queryString) ? null : Boolean.TRUE;
     }
 
     /**

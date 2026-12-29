@@ -27,6 +27,7 @@ import com.seizia.chromite.model.exec.DBCTransactionProbe;
 import com.seizia.chromite.model.qm.QMUtils;
 import com.seizia.chromite.model.qm.meta.QMMConnectionInfo;
 import com.seizia.chromite.model.qm.meta.QMMStatementExecuteInfo;
+import com.seizia.chromite.model.qm.meta.QMMTransactionSavepointInfo;
 import com.seizia.chromite.model.runtime.AbstractJob;
 import com.seizia.chromite.model.runtime.DBRProgressMonitor;
 import com.seizia.chromite.model.sql.SQLImplicitCommit;
@@ -86,6 +87,9 @@ import java.util.function.Consumer;
  *     문장 수·변경 문장 수·시각만 따로 둔다({@link Snapshot#unlogged()}). 이벤트·쿼리 관리자 행·트랜잭션 로그 줄은 만들지 않고, 묻지도
  *     "다시 물을 것"으로 표시하지도 않는다(DB에 물을 수 있는 연결은 그 답이 그대로 정한다). 트랜잭션이 끝난 것을 볼 때 지운다: 기록되는
  *     커밋·롤백, 기록을 끈 세션의 커밋·전체 롤백, 커밋 방식 변경, DB의 현재 "없음" 답, 문맥을 다시 열거나 닫을 때.</li>
+ *     <li>열린 트랜잭션에 남은 일({@link Snapshot#work()}, {@link QMOpenWork}, 작업 1296): 상태를 읽을 때 거슬러 보는 문장 수에 한도가 있어서,
+ *     그보다 앞의 명시적 BEGIN과 변경은 문장이 끝날 때 여기에 남긴다. 트랜잭션이 확실히 끝났을 때만 지운다: 커밋·롤백, 앞을 커밋한 문장, 자동
+ *     커밋으로의 전환, DB의 현재 "없음" 답, 문맥을 다시 열거나 닫을 때. 세이브포인트까지의 롤백, 실패한 문장, 답이 없는 질문은 지우지 않는다.</li>
  *     <li>바뀐 것을 알림({@link #addStateListener}, 작업 993): 작업이 끝나 상태가 정해진 때와 세션 밖의 커밋·롤백에서만 알린다. 문장마다나 도는
  *     스크립트 안의 커밋마다 알리지 않는다: 그동안은 다른 창도 트랜잭션을 끝낼 수 없고, 긴 스크립트가 화면을 바쁘게 한다. 알림은 이미 아는
  *     상태를 읽으라는 뜻이고 DB에 묻는 일을 늘리지 않는다.</li>
@@ -116,6 +120,9 @@ import java.util.function.Consumer;
  *   Commit·Roll Back이 꺼져 있던 것 (작업 993, docs/chromite/transactions.md "다른 곳의 작업이 곧바로 보임")
  * - 2026-12-29 {@link #handleStatementExecuteEnd}: COMMIT이 아닌데 앞의 트랜잭션을 확실히 커밋한 문장 뒤에는 그 전의 답과 시작 시각을 버림.
  *   서버에는 작업이 끝날 때 전과 같이 한 번만 묻는다 (작업 1165, docs/chromite/idle-transactions.md "커밋하는 다른 문장")
+ * - 2026-12-29 {@link QMOpenWork}: 문장이 1,000개를 넘으면 그 앞의 BEGIN과 변경이 잊혀, DB에 물을 수 없는 연결의 열린 트랜잭션이 "없음"으로
+ *   보이고 창 닫기·끊기·종료가 묻지 않던 것. 자동 커밋으로 바꾸면 시작 시각도 지움: 그 전환이 커밋한 BEGIN이 열린 것으로 남았다
+ *   (작업 1296, docs/chromite/idle-transactions.md "문장이 1,000개를 넘을 때")
  */
 public class QMTransactionTracker extends DefaultExecutionHandler {
 
@@ -133,9 +140,11 @@ public class QMTransactionTracker extends DefaultExecutionHandler {
      *                      the last user statement
      * @param unlogged what sessions with logging off ran since the transaction was last seen ended ({@link #handleUnloggedWork}),
      *                 null when nothing
+     * @param work     what the recorded statements left since the transaction was last seen ended, however many ran; null
+     *                 when nothing
      */
     public record Snapshot(@Nullable DBCServerTransaction server, boolean pending, long since, long readOnlyEnded,
-        @Nullable UnloggedWork unlogged) {
+        @Nullable UnloggedWork unlogged, @Nullable QMOpenWork work) {
     }
 
     /**
@@ -164,6 +173,36 @@ public class QMTransactionTracker extends DefaultExecutionHandler {
         long readOnlyEnded;
         @Nullable
         UnloggedWork unlogged;
+        @Nullable
+        QMOpenWork work;
+        boolean manualCommit;
+
+        // The transaction is known to have ended
+        void ended() {
+            since = 0;
+            unlogged = null;
+            work = null;
+        }
+
+        void setManualCommit(boolean manualCommit) {
+            if (this.manualCommit == manualCommit) {
+                return;
+            }
+            this.manualCommit = manualCommit;
+            if (manualCommit) {
+                if (work != null && !work.begunInAutoCommit()) {
+                    // Each statement was committed with itself
+                    work = null;
+                }
+            } else {
+                // The switch commits
+                work = null;
+                if (server == null) {
+                    // Else the answer to the question that follows ends it
+                    since = 0;
+                }
+            }
+        }
     }
 
     // Guarded by itself
@@ -181,7 +220,7 @@ public class QMTransactionTracker extends DefaultExecutionHandler {
         synchronized (contexts) {
             Tracked tracked = contexts.get(context);
             return tracked == null ? null : new Snapshot(tracked.server, tracked.pending, tracked.since, tracked.readOnlyEnded,
-                tracked.unlogged);
+                tracked.unlogged, tracked.work);
         }
     }
 
@@ -215,8 +254,17 @@ public class QMTransactionTracker extends DefaultExecutionHandler {
     @Override
     public void handleContextOpen(@NotNull DBCExecutionContext context, boolean transactional) {
         // A new or reopened server session has no transaction
+        Tracked tracked = new Tracked();
+        tracked.manualCommit = transactional;
         synchronized (contexts) {
-            contexts.put(context, new Tracked());
+            contexts.put(context, tracked);
+        }
+    }
+
+    @Override
+    public void handleContextUpdate(@NotNull DBCExecutionContext context, boolean transactional) {
+        synchronized (contexts) {
+            tracked(context).setManualCommit(transactional);
         }
     }
 
@@ -286,8 +334,7 @@ public class QMTransactionTracker extends DefaultExecutionHandler {
     @Override
     public void handleStatementExecuteBegin(@NotNull DBCStatement statement) {
         DBCSession session = statement.getSession();
-        DBCExecutionPurpose purpose = session.getPurpose();
-        boolean internal = purpose == DBCExecutionPurpose.META || purpose == DBCExecutionPurpose.UTIL;
+        boolean internal = isInternal(session);
         DBCExecutionContext context = session.getExecutionContext();
         // The query manager recorded the execution just before this handler (it was registered first)
         QMMConnectionInfo connectionInfo = QMUtils.getCurrentConnection(context);
@@ -314,7 +361,9 @@ public class QMTransactionTracker extends DefaultExecutionHandler {
     }
 
     /**
-     * A statement that certainly committed what was open before it ({@link SQLImplicitCommit}): the last answer and the
+     * Keeps what the statement left in the transaction ({@link QMOpenWork}).
+     * <p>
+     * After a statement that certainly committed what was open before it ({@link SQLImplicitCommit}) the last answer and the
      * start time are those of the ended transaction. Assumed "none" as after a commit in a script; the question at the end
      * of the work, already due since the statement began, replaces it.
      */
@@ -322,22 +371,33 @@ public class QMTransactionTracker extends DefaultExecutionHandler {
     public void handleStatementExecuteEnd(@NotNull DBCStatement statement, long rows, @Nullable Throwable error) {
         DBCExecutionContext context = statement.getSession().getExecutionContext();
         // The query manager closed the execution just before this handler (it was registered first)
-        QMMConnectionInfo connectionInfo = error != null ? null : QMUtils.getCurrentConnection(context);
+        QMMConnectionInfo connectionInfo = QMUtils.getCurrentConnection(context);
         QMMStatementExecuteInfo exec = connectionInfo == null ? null : connectionInfo.getExecution(statement);
-        if (exec == null || exec.getImplicitCommit() == SQLImplicitCommit.NONE) {
+        if (exec == null) {
             return;
         }
+        QMMTransactionSavepointInfo current = connectionInfo.isTransactional() && connectionInfo.getTransaction() != null
+            ? connectionInfo.getTransaction().getCurrentSavepoint() : null;
+        SQLImplicitCommit implicitCommit = exec.getImplicitCommit();
         synchronized (contexts) {
             Tracked tracked = contexts.get(context);
-            if (tracked == null || !tracked.pending) {
-                // Nothing would ask the database after it
+            if (tracked == null) {
                 return;
             }
-            if (tracked.server != null) {
-                tracked.server = DBCServerTransaction.NONE;
+            if (implicitCommit != SQLImplicitCommit.NONE) {
+                tracked.work = null;
+                // Else nothing would ask the database after it
+                if (tracked.pending) {
+                    if (tracked.server != null) {
+                        tracked.server = DBCServerTransaction.NONE;
+                    }
+                    tracked.since = implicitCommit == SQLImplicitCommit.BEGINS ? exec.getOpenTime() : 0;
+                    tracked.unlogged = null;
+                }
             }
-            tracked.since = exec.getImplicitCommit() == SQLImplicitCommit.BEGINS ? exec.getOpenTime() : 0;
-            tracked.unlogged = null;
+            if (implicitCommit != SQLImplicitCommit.ENDS && tracked.since > 0 && exec.getOpenTime() >= tracked.since) {
+                tracked.work = QMOpenWork.add(tracked.work, exec, isInternal(statement.getSession()), current);
+            }
         }
     }
 
@@ -365,7 +425,9 @@ public class QMTransactionTracker extends DefaultExecutionHandler {
     public void handleTransactionAutocommit(@NotNull DBCExecutionContext context, boolean autoCommit) {
         // Switching to auto-commit mode commits; in manual-commit mode nothing ran yet
         synchronized (contexts) {
-            tracked(context).unlogged = null;
+            Tracked tracked = tracked(context);
+            tracked.unlogged = null;
+            tracked.setManualCommit(!autoCommit);
         }
         changed(context);
     }
@@ -409,8 +471,7 @@ public class QMTransactionTracker extends DefaultExecutionHandler {
                 if (tracked.server != null) {
                     tracked.server = DBCServerTransaction.NONE;
                 }
-                tracked.since = 0;
-                tracked.unlogged = null;
+                tracked.ended();
             }
             markPending(tracked);
         }
@@ -423,8 +484,7 @@ public class QMTransactionTracker extends DefaultExecutionHandler {
             if (tracked.server != null) {
                 tracked.server = DBCServerTransaction.NONE;
             }
-            tracked.since = 0;
-            tracked.unlogged = null;
+            tracked.ended();
         }
         changed(context);
     }
@@ -477,8 +537,7 @@ public class QMTransactionTracker extends DefaultExecutionHandler {
                 if (answer.kind() == DBCServerTransaction.Kind.NONE) {
                     // A late "none" may predate a statement that began while asking: keep its start time then
                     if (current) {
-                        tracked.since = 0;
-                        tracked.unlogged = null;
+                        tracked.ended();
                     }
                 } else if (tracked.since == 0 && answer.kind() != DBCServerTransaction.Kind.EMPTY) {
                     // Still open after a commit (nested BEGIN TRAN), or open without a statement of the user seen
@@ -495,6 +554,11 @@ public class QMTransactionTracker extends DefaultExecutionHandler {
         }
         stateChanged(context);
         return current;
+    }
+
+    private static boolean isInternal(@NotNull DBCSession session) {
+        DBCExecutionPurpose purpose = session.getPurpose();
+        return purpose == DBCExecutionPurpose.META || purpose == DBCExecutionPurpose.UTIL;
     }
 
     private static boolean isKnownOpen(@Nullable DBCServerTransaction server) {
