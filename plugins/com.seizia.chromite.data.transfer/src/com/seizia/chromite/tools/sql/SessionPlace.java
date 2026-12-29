@@ -18,7 +18,10 @@ package com.seizia.chromite.tools.sql;
 
 import com.seizia.chromite.Log;
 import com.seizia.chromite.model.DBPDataSource;
+import com.seizia.chromite.model.DBPDataSourceContainer;
 import com.seizia.chromite.model.DBUtils;
+import com.seizia.chromite.model.connection.DBPConnectionConfiguration;
+import com.seizia.chromite.model.connection.DBPDriverConfigurationType;
 import com.seizia.chromite.model.exec.DBCCachedContextDefaults;
 import com.seizia.chromite.model.exec.DBCExecutionContext;
 import com.seizia.chromite.model.exec.DBCExecutionContextDefaults;
@@ -56,6 +59,8 @@ import java.util.Set;
  *     <li>그 단계가 없는 연결(SQLite, Oracle의 Database 칸)은 이름을 보지 않는다. 머리말의 칸도 쓰지 않는다고 보인다. 스키마가 없고 DB가 있는
  *     연결(MySQL)에 Schema만 적힌 쿼리는 그 이름이 지금 DB일 때만 실행한다.</li>
  *     <li>거절하면 세션을 처음 있던 DB·스키마로 되돌린다.</li>
+ *     <li>이름이 없는 단계는 "아무 데나"가 아니다. 세션이 그 단계의 어딘가에 있으면({@link #findUnchosen}) 사용자나 앞의 스크립트가 옮긴 것이다. MySQL의 세션은
+ *     DB에서 나올 수 없으므로(그런 문장이 없음) 부르는 쪽은 DB 없이 돌릴 수 없고 거절해야 한다.</li>
  * </ul>
  *
  * 변경 이력:
@@ -63,6 +68,8 @@ import java.util.Set;
  *   {@link #putBack}을 더함 (작업 742, docs/chromite/swing-database-tasks.md "스크립트가 도는 세션과 DB")
  * - 2026-12-29 드라이버가 기억하던 DB와 같기만 해도 통과하던 것을 고침({@link #readDatabase}): 사용자가 {@code USE}로 옮긴 세션에서 작업의 스크립트가
  *   다른 DB에 썼다 (작업 1219, 같은 문서 같은 절)
+ * - 2026-12-29 {@link #findUnchosen}, {@link #isWithoutDatabase}: 작업에도 연결에도 DB가 없으면 {@link #check}가 아무것도 보지 않고 통과해, 단일 연결의
+ *   작업이 세션이 있던 DB에 썼다 (작업 1237, 같은 문서 같은 절)
  */
 public record SessionPlace(@Nullable String database, @Nullable String schema) {
 
@@ -70,6 +77,8 @@ public record SessionPlace(@Nullable String database, @Nullable String schema) {
 
     // The dialects of the MySQL model, whose sessions are asked with SELECT DATABASE()
     private static final Set<String> MYSQL_DIALECT_IDS = Set.of("mysql", "tidb"); //$NON-NLS-1$ //$NON-NLS-2$
+
+    private static final String SQL_SERVER_DIALECT_ID = "sqlserver"; //$NON-NLS-1$
 
     public static final SessionPlace NOT_SET = new SessionPlace(null, null);
 
@@ -112,20 +121,67 @@ public record SessionPlace(@Nullable String database, @Nullable String schema) {
     }
 
     /**
-     * Refuses a session that is not in this database/schema, without moving it. Job thread.
+     * Refuses a session that is not in this database/schema, without moving it. A level this place does not name is not
+     * compared: see {@link #findUnchosen}. Job thread.
      *
      * @throws DBException the session is somewhere else, or the server does not tell where (a {@code DBCException}): nothing
      *                     may be sent
      */
     public void check(@NotNull DBRProgressMonitor monitor, @NotNull DBCExecutionContext context) throws DBException {
         DBCExecutionContextDefaults<?, ?> defaults = context.getContextDefaults();
-        if (database == null && schema == null || defaults == null) {
+        if (defaults == null) {
             return;
         }
         readPlace(monitor, context, defaults);
         if (!isNamed(defaults.getCachedDefault())) {
             compare(monitor, context, defaults);
         }
+    }
+
+    /**
+     * Where the session is at a level that this place does not name: a statement of the user or of an earlier script put it
+     * there. Call after {@link #check}, which reads the session's place. Job thread.
+     *
+     * @param anySchema this place names a database whose default schema is not known: a missing schema says nothing
+     * @return the database, or the database and schema when only the schema is not named; null when there is no such level
+     */
+    @Nullable
+    public SessionPlace findUnchosen(
+        @NotNull DBRProgressMonitor monitor,
+        @NotNull DBCExecutionContext context,
+        boolean anySchema
+    ) throws DBException {
+        DBCExecutionContextDefaults<?, ?> defaults = context.getContextDefaults();
+        if (defaults == null) {
+            return null;
+        }
+        DBCCachedContextDefaults now = defaults.getCachedDefault();
+        // A schema named on a server without schemas (MySQL) is the database, which check() compared
+        if (database == null && (schema == null || now.schemaName() != null)) {
+            String actual = now.catalogName();
+            if (actual == null && SQL_SERVER_DIALECT_ID.equals(context.getDataSource().getSQLDialect().getDialectId())) {
+                // Always in a database: the model could not read which
+                actual = readDatabase(monitor, context, null);
+            }
+            if (actual != null) {
+                return new SessionPlace(actual, null);
+            }
+        }
+        return schema == null && !anySchema && now.schemaName() != null ? new SessionPlace(now.catalogName(), now.schemaName()) : null;
+    }
+
+    /**
+     * Whether a session starts in no database (MySQL) on a connection whose start place names none: a connected one, or one
+     * whose settings name no database either. Does not connect.
+     */
+    public static boolean isWithoutDatabase(@NotNull DBPDataSourceContainer container) {
+        if (!MYSQL_DIALECT_IDS.contains(container.getScriptDialect().getId())) {
+            return false;
+        }
+        DBPConnectionConfiguration configuration = container.getConnectionConfiguration();
+        return container.isConnected() || configuration.getConfigurationType() != DBPDriverConfigurationType.URL
+            && CommonUtils.isEmpty(configuration.getDatabaseName())
+            && CommonUtils.isEmpty(configuration.getBootstrap().getDefaultCatalogName());
     }
 
     /**
