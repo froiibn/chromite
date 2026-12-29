@@ -1,6 +1,6 @@
 /*
  * DBeaver - Universal Database Manager
- * Copyright (C) 2010-2025 DBeaver Corp and others
+ * Copyright (C) 2010-2026 DBeaver Corp and others
  * Modifications Copyright (C) 2026 Chromite contributors
  *
  * Licensed under the Apache License, Version 2.0 (the "License");
@@ -27,7 +27,6 @@ import com.seizia.chromite.model.app.DBPProject;
 import java.io.IOException;
 import java.io.InputStream;
 import java.nio.file.Path;
-import java.time.Duration;
 import java.util.Date;
 import java.util.Map;
 
@@ -36,6 +35,7 @@ import java.util.Map;
  *
  * 변경 이력(Chromite):
  * - 2026-11-12 {@link #getSchedule}/{@link #setSchedule}: 앱 안 예약을 작업과 함께 저장(앱 변경 #104, docs/chromite/task-scheduling.md "저장")
+ * - 2026-12-29 효과가 없던 시간 제한을 없앰 (작업 1274, docs/chromite/swing-database-tasks.md "없앤 시간 제한")
  */
 public interface DBTTask extends DBPNamedObject, DBPObjectWithDescription {
     @NotNull
@@ -93,14 +93,4 @@ public interface DBTTask extends DBPNamedObject, DBPObjectWithDescription {
      * Refreshes run statistics. This is a <b>thread blocking operation</b>.
      */
     void refreshRunStatistics();
-
-    /**
-     * A duration that represent the total execution time allocated for a task to finish. When expired, the task is terminated.
-     * <p>
-     * The duration must be ignored if it's not {@link Duration#isPositive()}.
-     *
-     * @return total execution time allocated for a task to finish
-     */
-    @NotNull
-    Duration getMaxExecutionTime();
 }

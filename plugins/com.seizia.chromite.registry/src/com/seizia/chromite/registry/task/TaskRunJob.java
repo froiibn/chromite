@@ -47,7 +47,6 @@ import java.util.Date;
 import java.util.Locale;
 import java.util.Objects;
 import java.util.UUID;
-import java.util.concurrent.atomic.AtomicBoolean;
 
 /**
  * TaskRunJob
@@ -64,6 +63,7 @@ import java.util.concurrent.atomic.AtomicBoolean;
  * - 2026-12-27 취소를 누른 실행은 그 취소로 끝났을 때만 "Canceled"({@link #isEndedByCancel}). 전에는 답이 오지 않은 커밋, 끊긴 연결, 다 끝난 뒤의
  *   취소도 "Canceled"라 무엇이 잘못되었는지 기록에 없었다. 취소로 멈춘 처리기는 오류로 끝나야 한다 (작업 852,
  *   docs/chromite/swing-database-tasks.md "실행을 취소했을 때의 결과")
+ * - 2026-12-29 부르는 곳이 없던 시간 제한의 취소를 없앰 (작업 1274, docs/chromite/swing-database-tasks.md "없앤 시간 제한")
  */
 public class TaskRunJob extends AbstractJob implements DBRRunnableContext {
 
@@ -87,7 +87,6 @@ public class TaskRunJob extends AbstractJob implements DBRRunnableContext {
     private QMTaskExecution executionHistory;
     private volatile String runId;
 
-    private final AtomicBoolean canceledByTimeOut = new AtomicBoolean();
 
     public TaskRunJob(TaskImpl task, Locale locale, DBTTaskExecutionListener executionListener) {
         super("Task [" + task.getType().getName() + "] runner - " + task.getName());
@@ -154,8 +153,7 @@ public class TaskRunJob extends AbstractJob implements DBRRunnableContext {
                         taskRun.setRunDuration(elapsedTime.toMillis());
                         if (isEndedByCancel()) {
                             taskRun.setErrorMessage("Canceled");
-                            taskLog.info(getExecutionDescription() + " canceled after " + elapsedTime.toMillis() + " ms"
-                                + (canceledByTimeOut.get() ? " (timeout)" : ""));
+                            taskLog.info(getExecutionDescription() + " canceled after " + elapsedTime.toMillis() + " ms");
                         } else if (taskError != null) {
                             String errorMessage = taskError.getMessage();
                             if (CommonUtils.isEmpty(errorMessage)) {
@@ -208,9 +206,6 @@ public class TaskRunJob extends AbstractJob implements DBRRunnableContext {
         }
         DBTTaskRunStatus taskStatus = taskHandler.executeTask(this, task, locale, taskLog, logWriter, executionListener);
         if (isEndedByCancel()) {
-            if (canceledByTimeOut.get()) {
-                taskStatus.setResultMessage("by timeout reached");
-            }
             if (taskStatus.getResultMessage() == null) {
                 taskStatus.setResultMessage("by user");
             }
@@ -273,14 +268,6 @@ public class TaskRunJob extends AbstractJob implements DBRRunnableContext {
         public boolean isTaskConfirmed(@NotNull DBTTask task) {
             return parent.isTaskConfirmed(task);
         }
-    }
-
-    public void cancelByTimeout() {
-        if (canceledByTimeOut.compareAndSet(false, true)) {
-            taskLog.info("Timeout cancellation requested for " + getExecutionDescription()
-                + " [elapsedMs=" + getElapsedTime().toMillis() + ", limitMs=" + task.getMaxExecutionTime().toMillis() + "]");
-        }
-        cancelExecution();
     }
 
     /** Cancels both scheduled jobs and executions invoked outside the Eclipse job manager. */

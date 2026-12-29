@@ -35,7 +35,6 @@ import java.io.IOException;
 import java.io.InputStream;
 import java.nio.file.Files;
 import java.nio.file.Path;
-import java.time.Duration;
 import java.util.*;
 import java.util.stream.Collectors;
 import java.util.stream.Stream;
@@ -46,6 +45,7 @@ import java.util.stream.Stream;
  * 변경 이력(Chromite):
  * - 2026-11-12 앱 안 예약({@link #getSchedule}, tasks.json의 {@code schedule}) (앱 변경 #104, docs/chromite/task-scheduling.md "저장")
  * - 2026-12-29 실행 기록을 쓰다가 끊겨도 옛 파일이나 새 파일이 온전하게 {@link WholeFileWriter}로 씀 (작업 1207, docs/chromite/settings-files.md)
+ * - 2026-12-29 효과가 없던 시간 제한을 없앰 (작업 1274, docs/chromite/swing-database-tasks.md "없앤 시간 제한")
  */
 public class TaskImpl implements DBTTask, DBPNamedObject2 {
     public static String META_FILE_NAME = "meta.json";
@@ -69,7 +69,6 @@ public class TaskImpl implements DBTTask, DBPNamedObject2 {
     private Map<String, String> schedule = new LinkedHashMap<>();
     private volatile List<DBTTaskRun> runs;
     private DBTTaskFolder taskFolder;
-    private Duration maxExecutionTime = Duration.ZERO;
 
     protected TaskImpl(
         @NotNull DBPProject project,
@@ -287,16 +286,6 @@ public class TaskImpl implements DBTTask, DBPNamedObject2 {
     @Override
     public boolean isTemporary() {
         return TaskConstants.TEMPORARY_ID.equals(id);
-    }
-
-    @NotNull
-    @Override
-    public Duration getMaxExecutionTime() {
-        return maxExecutionTime;
-    }
-
-    public void setMaxExecutionTime(@NotNull Duration maxExecutionTime) {
-        this.maxExecutionTime = maxExecutionTime;
     }
 
     protected Path getTaskStatsFolder(boolean create) {
