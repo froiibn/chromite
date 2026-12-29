@@ -98,6 +98,7 @@ import com.seizia.chromite.model.sql.SQLScriptElement;
 import com.seizia.chromite.model.sql.SQLScriptErrorHandling;
 import com.seizia.chromite.model.sql.SqlJobResult;
 import com.seizia.chromite.model.sql.data.SQLQueryDataContainer;
+import com.seizia.chromite.model.sql.parser.SQLScriptParser;
 import com.seizia.chromite.model.struct.DBSObject;
 import com.seizia.chromite.model.struct.DBSInstance;
 import com.seizia.chromite.model.struct.DBSObjectContainer;
@@ -114,6 +115,7 @@ import javax.swing.event.DocumentListener;
 import javax.swing.filechooser.FileNameExtensionFilter;
 import javax.swing.text.BadLocationException;
 import javax.swing.text.DefaultEditorKit;
+import javax.swing.text.Document;
 import javax.swing.text.Element;
 import java.awt.*;
 import java.awt.datatransfer.DataFlavor;
@@ -522,6 +524,8 @@ import java.util.regex.Pattern;
  * - 2026-12-29 앱의 HTML 글을 {@link UiHtml#own}으로 표시: 표시하지 않은 글은 {@code <html>}로 시작해도 글자 그대로 보임 (작업 1157, docs/chromite/outside-text.md)
  * - 2026-12-29 이름을 찾는 자리({@link #readSessionPlace}): 쿼리 디자이너가 창의 문장을 읽을 때 쓴다 (docs/chromite/query-designer.md
  *   "쿼리 창의 문장")
+ * - 2026-12-30 문장을 들어온 줄바꿈 그대로 실행하고 저장({@link SqlDocument}, {@link SqlSentText}): 실행의 자리는 모두 보내는 글의 것이고
+ *   편집기에 보일 때만 문서의 자리로 바꾼다. 전에는 CRLF 파일의 문자열 값이 LF로 저장됐다 (작업 1325, docs/chromite/swing-sql-editor-plus.md "줄바꿈")
  */
 final class SqlEditorPanel extends JPanel {
 
@@ -1058,11 +1062,11 @@ final class SqlEditorPanel extends JPanel {
     }
 
     /**
-     * The editor text in the format of its file (a new query: UTF-8, platform line separator).
+     * The editor text in the format of its file, with the line breaks it came with ({@link SqlDocument}).
      */
     @NotNull
     SqlFileContent getContent() {
-        return fileFormat.withText(textArea.getText());
+        return fileFormat.withText(textArea.getSentText(textArea.getText()).text());
     }
 
     /**
@@ -1071,7 +1075,8 @@ final class SqlEditorPanel extends JPanel {
      * @param file the file the content was read from, or null for a script that is not a file yet
      */
     void setContent(@NotNull SqlFileContent content, @Nullable Path file) {
-        textArea.setText(content.text());
+        textArea.setText(content.editorText());
+        textArea.setLineEnds(content.text(), content.lineSeparator());
         textArea.setCaretPosition(0);
         textArea.discardAllEdits();
         fileFormat = content;
@@ -1091,7 +1096,9 @@ final class SqlEditorPanel extends JPanel {
     void saved(@NotNull Path file, @NotNull SqlFileContent content) {
         this.file = file;
         this.fileName = file.getFileName().toString();
-        this.fileFormat = content;
+        // A new query's lines have the platform's line breaks in the file now, and in the runs that follow
+        this.fileFormat = content.written();
+        textArea.setLineSeparator(fileFormat.lineSeparator());
         boolean wasDirty = dirty;
         dirty = false;
         host.titleChanged(this);
@@ -1622,6 +1629,20 @@ final class SqlEditorPanel extends JPanel {
     @NotNull
     SqlTextArea getTextArea() {
         return textArea;
+    }
+
+    /**
+     * The selected text with its line breaks as they are executed and saved, null without a selection.
+     */
+    @Nullable
+    String getSelectedSentText() {
+        int start = textArea.getSelectionStart();
+        int end = textArea.getSelectionEnd();
+        if (start == end) {
+            return null;
+        }
+        SqlSentText sent = textArea.getSentText(textArea.getText());
+        return sent.text().substring(sent.toSent(start), sent.toSent(end));
     }
 
     /**
@@ -2359,7 +2380,9 @@ final class SqlEditorPanel extends JPanel {
         }
 
         long connectionMaxRows = container.getPreferenceStore().getInt(ModelPreferences.RESULT_SET_MAX_ROWS);
-        Execution run = new Execution(container, text, offset, length,
+        SqlSentText sent = textArea.getSentText(text);
+        int sentOffset = sent.toSent(offset);
+        Execution run = new Execution(container, sent, sentOffset, sent.toSent(offset + length) - sentOffset,
             maxRows > 0 ? Math.max(maxRows, connectionMaxRows) : connectionMaxRows, maxRows > 0);
         // A connection known to give no actual plans has the toggle disabled: the run does not ask for one
         run.includeActualPlan = isIncludeActualPlan() && !Boolean.FALSE.equals(getActualPlanSupport());
@@ -2628,8 +2651,9 @@ final class SqlEditorPanel extends JPanel {
         updateActions();
         planView.clear(container.isConnected() ? EditorMessages.editor_sql_making_estimated_plan : EditorMessages.editor_sql_connecting);
         host.showPlan(this);
-        int finalOffset = offset;
-        int finalLength = length;
+        SqlSentText sent = textArea.getSentText(text);
+        int finalOffset = sent.toSent(offset);
+        int finalLength = sent.toSent(offset + length) - finalOffset;
         new AbstractJob("Prepare execution plan") {
             @NotNull
             @Override
@@ -2651,7 +2675,7 @@ final class SqlEditorPanel extends JPanel {
                         problem = EditorMessages.editor_sql_no_plans;
                     } else {
                         List<SQLQuery> queries = new ArrayList<>();
-                        for (SQLScriptElement element : SQLScriptBatches.extractQueries(dataSource, text, finalOffset, finalLength)) {
+                        for (SQLScriptElement element : SQLScriptBatches.extractQueries(dataSource, getParserText(dataSource, sent), finalOffset, finalLength)) {
                             if (element instanceof SQLQuery query) {
                                 queries.add(query);
                             }
@@ -2804,6 +2828,7 @@ final class SqlEditorPanel extends JPanel {
             // Opens the window's own session on the first run (QueryWindowContext); fails with editor_sql_no_context
             DBCExecutionContext context = getRunContext(monitor, dataSource, run.binding.getDefaultObjectNames(),
                 openRecordedPlace(monitor, dataSource, openWindowContext(monitor, dataSource)));
+            run.text = getParserText(dataSource, run.sent);
             List<SQLScriptElement> extracted = SqlQueryCommands.extractElements(run.mode, dataSource, run.text, run.offset, run.length);
             if (extracted == null || extracted.isEmpty() && run.mode != SqlQueryCommands.ExecuteMode.SCRIPT) {
                 stopPreparation(run, errorStatus(extracted == null ? QueryCommandMessages.query_no_statement : QueryCommandMessages.query_not_a_query));
@@ -2884,6 +2909,15 @@ final class SqlEditorPanel extends JPanel {
             disableActualPlan(run);
             stopPreparation(run, errorStatus(ErrorText.describe(e)));
         }
+    }
+
+    /**
+     * The text the parser splits: a CR alone outside of strings and comments is an LF, as the parser sends it. The places
+     * stay. The parser ends lines (blank lines between statements, line numbers) only with LF.
+     */
+    @NotNull
+    private static String getParserText(@NotNull DBPDataSource dataSource, @NotNull SqlSentText sent) {
+        return sent.single() ? SQLScriptParser.fixLineFeeds(dataSource, sent.text()) : sent.text();
     }
 
     /**
@@ -3447,8 +3481,8 @@ final class SqlEditorPanel extends JPanel {
             boolean aligned = run.text.startsWith(text, query.getOffset());
             for (OracleCompileErrors.CompileError error : errors) {
                 int offset = query.getOffset() + OracleCompileErrors.getErrorOffset(text, unit.sourceStart(), error);
-                int line = SQLErrorPosition.getLine(run.text, aligned ? offset : query.getOffset());
-                int column = aligned ? offset - run.text.lastIndexOf('\n', offset - 1) : 0;
+                int line = run.sent.getLine(aligned ? offset : query.getOffset());
+                int column = aligned ? run.sent.getColumn(offset) : 0;
                 String message = column > 0 ? NLS.bind(RoutineMessages.routine_compile_error_position, new Object[] {line, column, error.text()})
                     : NLS.bind(RoutineMessages.routine_compile_error_line, line, error.text());
                 lines.add(new CompileErrorLine(message, line - 1, error.error()));
@@ -3574,6 +3608,19 @@ final class SqlEditorPanel extends JPanel {
         SQLErrorPosition position = SQLErrorPosition.find(session, text, query, error);
         int line = position.line();
         int column = position.column();
+        if (included == null && run.sent.single()) {
+            // The editor also ends a line at a CR alone in a string; the servers and SQLErrorPosition do not
+            int place = position.offset();
+            if (place >= 0) {
+                column = run.sent.getColumn(place);
+            } else {
+                place = query.getOffset();
+                for (int i = SQLErrorPosition.getLine(text, place); i < line && text.indexOf('\n', place) >= 0; i++) {
+                    place = text.indexOf('\n', place) + 1;
+                }
+            }
+            line = run.sent.getLine(place);
+        }
 
         StringBuilder header = new StringBuilder();
         SQLException sqlException = findSqlException(error);
@@ -3598,8 +3645,8 @@ final class SqlEditorPanel extends JPanel {
         int sourceOffset = -1;
         QueryResultsView.FilePosition filePosition = null;
         if (included == null) {
-            sourceOffset = position.offset() >= 0 ? position.offset()
-                : Math.min(text.length(), offsetOfLine(text, line) + Math.max(column - 1, 0));
+            sourceOffset = run.sent.toEditor(position.offset() >= 0 ? position.offset()
+                : Math.min(text.length(), offsetOfLine(text, line) + Math.max(column - 1, 0)));
         } else {
             filePosition = new QueryResultsView.FilePosition(included.getFile(), line, Math.max(column, 0));
         }
@@ -3612,15 +3659,16 @@ final class SqlEditorPanel extends JPanel {
      * The offset where a one-based line starts.
      */
     private static int offsetOfLine(@NotNull String text, int line) {
-        int offset = 0;
-        for (int current = 1; current < line; current++) {
-            int next = text.indexOf('\n', offset);
-            if (next < 0) {
-                return text.length();
+        int current = 1;
+        for (int offset = 0; offset < text.length(); offset++) {
+            if (current == line) {
+                return offset;
             }
-            offset = next + 1;
+            if (SqlSentText.isLineEnd(text, offset)) {
+                current++;
+            }
         }
-        return offset;
+        return text.length();
     }
 
     @Nullable
@@ -3662,7 +3710,10 @@ final class SqlEditorPanel extends JPanel {
      */
     private static final class Execution {
         final DBPDataSourceContainer dataSourceContainer;
-        final String text;
+        // The window's text with its line breaks; every offset of the run is in it, until it is shown in the editor
+        final SqlSentText sent;
+        // What the parser splits (set in the preparation job)
+        volatile String text;
         final int offset;
         final int length;
         final long maxRows;
@@ -3742,14 +3793,15 @@ final class SqlEditorPanel extends JPanel {
 
         Execution(
             @NotNull DBPDataSourceContainer dataSourceContainer,
-            @NotNull String text,
+            @NotNull SqlSentText sent,
             int offset,
             int length,
             long maxRows,
             boolean customMaxRows
         ) {
             this.dataSourceContainer = dataSourceContainer;
-            this.text = text;
+            this.sent = sent;
+            this.text = sent.text();
             this.offset = offset;
             this.length = length;
             this.maxRows = maxRows;
@@ -3987,7 +4039,7 @@ final class SqlEditorPanel extends JPanel {
                 int number = getStatementNumber(run, start);
                 post(run, () -> {
                     run.statementNumber = number;
-                    showRunningStatement(run, start, end);
+                    showRunningStatement(run, run.sent.toEditor(start), run.sent.toEditor(end));
                     showRunState();
                 });
             }
@@ -4034,7 +4086,7 @@ final class SqlEditorPanel extends JPanel {
             } else if (!isIncludedStatement(run)) {
                 int start = result.getStatement().getOffset();
                 int end = start + result.getStatement().getLength();
-                post(run, () -> markFailedStatement(run, start, end));
+                post(run, () -> markFailedStatement(run, run.sent.toEditor(start), run.sent.toEditor(end)));
             }
         }
 
@@ -4918,6 +4970,32 @@ final class SqlEditorPanel extends JPanel {
          */
         void disableTemplates() {
             templatesEnabled = false;
+        }
+
+        @Override
+        protected Document createDefaultModel() {
+            return new SqlDocument();
+        }
+
+        /**
+         * The document's text with its line breaks as they are executed and saved ({@link SqlDocument#getSentText}).
+         */
+        @NotNull
+        SqlSentText getSentText(@NotNull String text) {
+            return ((SqlDocument) getDocument()).getSentText(text);
+        }
+
+        /**
+         * Remembers the line breaks of the text just set ({@link SqlDocument#setLineEnds}).
+         *
+         * @param lineSeparator of new lines; null for a query never saved, which executes them as {@code \n}
+         */
+        private void setLineEnds(@NotNull String text, @Nullable String lineSeparator) {
+            ((SqlDocument) getDocument()).setLineEnds(text, lineSeparator == null ? "\n" : lineSeparator); //$NON-NLS-1$
+        }
+
+        private void setLineSeparator(@NotNull String lineSeparator) {
+            ((SqlDocument) getDocument()).setLineSeparator(lineSeparator);
         }
 
         /**

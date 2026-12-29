@@ -115,6 +115,7 @@ import java.util.Set;
  * - 2026-12-26 일정을 읽을 수 없는 쿼리에 경고 점과 까닭(보조 글자, 도구 설명)을 보임(결함 725)
  * - 2026-12-29 앱의 HTML 글을 {@link UiHtml#own}으로 표시: 표시하지 않은 글은 {@code <html>}로 시작해도 글자 그대로 보임. 가져오기 충돌 안내에 넣는 이름을 이스케이프 (작업 1157,
  *   docs/chromite/outside-text.md)
+ * - 2026-12-30 고른 글을 저장할 때 줄바꿈을 그대로 둠 (작업 1325, docs/chromite/swing-query-library.md "저장 형식")
  */
 final class QueryLibraryPanel extends JPanel {
 
@@ -1301,7 +1302,7 @@ final class QueryLibraryPanel extends JPanel {
                 JOptionPane.INFORMATION_MESSAGE);
             return;
         }
-        String selection = editor.getTextArea().getSelectedText();
+        String selection = editor.getSelectedSentText();
         String sql = !CommonUtils.isEmpty(selection) && !selection.isBlank() ? selection : editor.getContent().text();
         if (sql.isBlank()) {
             JOptionPane.showMessageDialog(host.getComponent(), ToolsMessages.library_save_error_empty, ToolsMessages.library_save_title,

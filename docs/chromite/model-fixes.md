@@ -3665,7 +3665,7 @@ DROP 낱말로 썼다(`GenericMetaModel.getProcedureDropTarget`·`getNamedProced
     그 글을 다시 읽어 `ab`로 쓴다. 서버의 동작이라 앱이 고칠 수 없다.
   - Babelfish는 `\`와 줄바꿈을 글자로 둔다(AWS 문서 "T-SQL differences in Babelfish"). 방언이 전과 같은 글을 쓴다.
   - Sybase ASE의 방언도 전과 같은 글을 쓴다. ASE 문서에 줄 이음이 있지만 지워지는 글자를 확인하지 못했고 시험할 서버가 없다.
-- 한계: 쿼리 창에 연 파일과 `@include` 파일은 홀로 있는 CR을 LF로 읽는다. 이 길로 실행하면 `\`+CR 값은 `\`만 남는다(아래 "문자열 안의 홀로 있는 CR").
+- 한계: `@include` 파일은 홀로 있는 CR을 LF로 읽는다(쿼리 창에 연 파일도 작업 1325 전까지). 이 길로 실행하면 `\`+CR 값은 `\`만 남는다(아래 "문자열 안의 홀로 있는 CR").
 - 확인하지 못한 것: Azure Synapse와 Fabric 웨어하우스. 줄 이음 문서의 대상에 없고, SQL Server로 보고 쓴다.
 
 ## 문자열 안의 홀로 있는 CR (2026-12-27, 작업 858)
@@ -3694,7 +3694,8 @@ DROP 낱말로 썼다(`GenericMetaModel.getProcedureDropTarget`·`getNamedProced
 | SQL 스크립트 작업, 에이전트 `runScript` | CRLF | CR |
 | 쿼리 창(스크립트, 커서 문장, 선택), 편집기 문서에 CR이 있을 때 | CRLF | CR |
 | SQL Server의 문장이 둘 이상인 배치(쿼리 창, `runScript`), 에이전트 `runSql`의 한 문장 | CR | 같음 |
-| 쿼리 창에 연 파일, 편집기에 끌어 놓은 글, `@include` 파일 | LF (읽을 때 줄바꿈을 `\n`으로 맞춤) | 같음 |
+| 쿼리 창에 연 파일 | LF (읽을 때 줄바꿈을 `\n`으로 맞춤) | 같음. 작업 1325부터 CR ([swing-sql-editor-plus.md](swing-sql-editor-plus.md) "줄바꿈") |
+| 편집기에 끌어 놓은 글, `@include` 파일 | LF (읽을 때 줄바꿈을 `\n`으로 맞춤) | 같음 |
 
 - 되돌리기 스크립트는 문장에 줄바꿈 글자를 쓰지 않아(`SQLUndoScript`가 거절) 이 일과 상관없다. 네이티브 클라이언트의 스크립트 파일 실행은 파서를 쓰지 않는다.
 - 모듈 본문(`CREATE PROCEDURE` 등): PostgreSQL의 달러 따옴표 본문은 쓴 글 그대로 저장된다. SQL Server, MariaDB, Oracle은 본문도 코드라 줄 끝의 CR은 LF로 저장되고

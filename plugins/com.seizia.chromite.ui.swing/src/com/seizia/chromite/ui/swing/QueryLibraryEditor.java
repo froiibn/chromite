@@ -109,6 +109,7 @@ import java.util.Objects;
  *   (앱 변경 728, docs/chromite/swing-query-library.md "찾기", "조회 목록 읽기")
  * - 2026-12-29 앱의 HTML 글을 {@link UiHtml#own}으로 표시: 표시하지 않은 글은 {@code <html>}로 시작해도 글자 그대로 보임. 저장 충돌 안내에 넣는 이름을 이스케이프 (작업 1157,
  *   docs/chromite/outside-text.md)
+ * - 2026-12-30 쿼리를 라이브러리 파일의 형식과 줄바꿈으로 엶 (작업 1325, docs/chromite/swing-query-library.md "저장 형식")
  */
 final class QueryLibraryEditor implements SqlEditorExtension {
 
@@ -213,7 +214,14 @@ final class QueryLibraryEditor implements SqlEditorExtension {
         Path file = QueryLibrary.getInstance().resolveFile(item);
         String fileName = file != null ? String.valueOf(file.getFileName()) : QueryLibraryFile.toFileName(item.getName()) + QueryLibraryFile.EXTENSION;
         SqlEditorPanel editor = host.openQueryWindow(container, fileName);
-        editor.setContent(SqlFileContent.newFile(item.getSql()), file);
+        SqlFileContent content;
+        try {
+            content = QueryLibraryFile.getContent(item.getSql(), file);
+        } catch (IOException e) {
+            // A file in a charset that can't be read any more: a new file's format
+            content = SqlFileContent.newFile(item.getSql());
+        }
+        editor.setContent(content, file);
         QueryLibraryEditor extension = new QueryLibraryEditor(host, item);
         extension.editor = editor;
         editor.setExtension(extension);

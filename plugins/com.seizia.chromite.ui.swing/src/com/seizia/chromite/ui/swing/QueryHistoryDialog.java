@@ -78,6 +78,8 @@ import java.util.concurrent.ExecutionException;
  *   변경은 열 수만 있고 바로 실행할 수 없다 (작업 810, docs/chromite/swing-sql-editor-plus.md "쿼리 창 밖의 변경")
  * - 2026-12-30 Chromite: 오류 글의 CR 뒤에도 주석 기호를 붙임 (작업 1324,
  *   docs/chromite/script-comments.md)
+ * - 2026-12-30 미리 보기에 줄바꿈을 {@code \n}으로 바꿔 넣음: 기록은 실행한 글의 줄바꿈을 그대로 가진다 (작업 1325,
+ *   docs/chromite/swing-sql-editor-plus.md "줄바꿈")
  */
 final class QueryHistoryDialog extends JDialog {
 
@@ -576,7 +578,7 @@ final class QueryHistoryDialog extends JDialog {
      */
     @NotNull
     private static String getPreviewText(@NotNull QueryHistory.Entry entry) {
-        StringBuilder text = new StringBuilder(entry.query());
+        StringBuilder text = new StringBuilder(SqlFileContent.toEditorText(entry.query()));
         if (entry.parameters() != null && !entry.parameters().isEmpty()) {
             text.append("\n\n").append(QueryHistory.Parameter.toCommentLines(entry.parameters())); //$NON-NLS-1$
         }

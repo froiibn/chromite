@@ -23,13 +23,12 @@ import com.seizia.chromite.utils.GeneralUtils;
 import org.jkiss.utils.CommonUtils;
 
 import java.io.IOException;
-import java.nio.charset.StandardCharsets;
 import java.nio.file.Files;
 import java.nio.file.Path;
 import java.time.OffsetDateTime;
 import java.time.format.DateTimeParseException;
-import java.util.List;
 import java.util.Locale;
+import java.util.Objects;
 
 /**
  * Query Library 쿼리 파일 형식: SQL 파일 맨 앞의 주석 머리말에 정보를 담는다.
@@ -60,7 +59,7 @@ import java.util.Locale;
  *     다른 줄이 나오면 끝나고, 바로 뒤의 빈 줄 하나는 구분 줄이라 SQL에 넣지 않는다. 값의 줄바꿈, 역슬래시, 앞뒤 빈칸은
  *     {@code \n}, {@code \\}, {@code \s}로 쓴다.</li>
  *     <li>모르는 항목은 원래 줄 그대로 보관했다가 머리말 끝에 다시 쓴다(새 버전의 항목, 예: 예약 실행·공유 정보를 지우지 않음).</li>
- *     <li>문자 집합·BOM·줄바꿈은 {@link SqlFileContent}로 읽고 저장할 때 되살린다(다른 도구가 만든 파일 보존). 새 파일은 UTF-8(BOM 없음), LF다:
+ *     <li>문자 집합·BOM·줄바꿈은 {@link SqlFileContent}로 읽고 저장할 때 되살린다(다른 도구가 만든 파일 보존). SQL의 줄바꿈은 바꾸지 않는다. 새 파일은 UTF-8(BOM 없음)이고 SQL에 줄바꿈이 없으면 LF다:
  *     여러 사람이 Git이나 공유 폴더로 나눠 쓸 때 운영체제에 따라 바뀌지 않게 하기 위해서다.</li>
  *     <li>머리말이 없는 파일은 SQL 전체가 쿼리이고 이름은 파일 이름(확장자 제외)이다. 이 파일을 Chromite에서 저장하면 머리말이 붙는다.</li>
  * </ul>
@@ -75,6 +74,8 @@ import java.util.Locale;
  * - 2026-12-26 읽을 수 없는 일정 값을 그대로 다시 씀({@link ScheduleTiming#getUnreadable}, 결함 725)
  * - 2026-12-26 값의 앞뒤 빈칸을 {@code \s}로 적음: 예약에 고른 CHAR 열의 값이 빈칸을 잃어 Oracle에서 맞는 행이 없었다
  *   (앱 변경 728, docs/chromite/swing-query-library.md "저장 형식")
+ * - 2026-12-30 SQL의 줄바꿈을 바꾸지 않고 읽고 씀: 쿼리 창과 예약 실행이 파일의 글을 그대로 실행한다 (작업 1325,
+ *   docs/chromite/swing-query-library.md "저장 형식")
  */
 final class QueryLibraryFile {
 
@@ -115,7 +116,7 @@ final class QueryLibraryFile {
     }
 
     /**
-     * Parses file text ({@code \n} line breaks).
+     * Parses file text; the SQL keeps its line breaks.
      */
     @NotNull
     static QueryLibraryItem parse(@NotNull String text, @NotNull Path file) {
@@ -124,7 +125,7 @@ final class QueryLibraryFile {
         QueryLibraryItem item = new QueryLibraryItem(stem);
         item.setFile(file);
 
-        String[] lines = text.split("\n", -1); //$NON-NLS-1$
+        String[] lines = SqlFileContent.toEditorText(text).split("\n", -1); //$NON-NLS-1$
         int index = 0;
         QueryLibraryParameter parameter = null;
         QueryLibrarySchedule schedule = null;
@@ -181,8 +182,26 @@ final class QueryLibraryFile {
             // The blank line that separates the header from the SQL
             index++;
         }
-        item.setSql(String.join("\n", List.of(lines).subList(Math.min(index, lines.length), lines.length))); //$NON-NLS-1$
+        item.setSql(skipLines(text, index));
         return item;
+    }
+
+    /**
+     * The text after its first lines, empty when it has no more.
+     */
+    @NotNull
+    private static String skipLines(@NotNull String text, int lines) {
+        int offset = 0;
+        for (int i = 0; i < lines; i++) {
+            while (offset < text.length() && !SqlSentText.isLineEnd(text, offset)) {
+                offset++;
+            }
+            if (offset == text.length()) {
+                return ""; //$NON-NLS-1$
+            }
+            offset++;
+        }
+        return text.substring(offset);
     }
 
     private static boolean readKey(@NotNull QueryLibraryItem item, @NotNull String key, @NotNull String value) {
@@ -297,16 +316,28 @@ final class QueryLibraryFile {
     }
 
     /**
-     * Writes the query to its file, keeping the format (charset, BOM, line separator) of an existing file.
+     * The SQL in the format (charset, BOM, line separator) of its library file. A new file is UTF-8 without BOM with the
+     * line breaks of the SQL, {@code \n} when it has none.
+     */
+    @NotNull
+    static SqlFileContent getContent(@NotNull String sql, @Nullable Path file) throws IOException {
+        SqlFileContent format = file != null && Files.isRegularFile(file) ? SqlFileContent.read(file) : SqlFileContent.newFile(sql);
+        return new SqlFileContent(sql, format.charset(), format.bom(), Objects.requireNonNullElse(format.lineSeparator(), "\n")); //$NON-NLS-1$
+    }
+
+    /**
+     * Writes the query to its file, keeping the format (charset, BOM, line separator) of an existing file. The line
+     * separator is the header's: the SQL has its own line breaks.
      */
     static void write(@NotNull QueryLibraryItem item, @NotNull Path file) throws IOException {
-        SqlFileContent format = Files.isRegularFile(file) ? SqlFileContent.read(file)
-            : new SqlFileContent("", StandardCharsets.UTF_8, false, "\n"); //$NON-NLS-1$ //$NON-NLS-2$
+        SqlFileContent format = getContent(item.getSql(), file);
         Path parent = file.getParent();
         if (parent != null) {
             Files.createDirectories(parent);
         }
-        format.withText(format(item)).write(file);
+        String text = format(item);
+        String header = text.substring(0, text.length() - item.getSql().length());
+        format.withText(header.replace("\n", Objects.requireNonNull(format.lineSeparator())) + item.getSql()).write(file); //$NON-NLS-1$
         item.setFile(file);
         item.setHasHeader(true);
     }

@@ -837,18 +837,62 @@ read it again." 결과 표의 행은 그대로 남고, DB 선택에서 A로 돌�
   빈 줄에 문 구분 기호(SWT 모델 키). Editor 페이지의 미리 보기가 저장하지 않은 값으로 서식한 견본을 보인다([swing-options.md](swing-options.md) "서식기 세부 설정").
   외부 서식기는 두지 않는다(결정 D33): Format SQL은 default·compact만 쓰고, 저장된 값이 다른 서식기이면 Default로 서식한다.
 - 선택이 있으면 선택만, 없으면 문서 전체를 바꾸고 되돌리기 한 번에 취소된다(`beginAtomicEdit`). 서식기가 지운 선택 끝의 줄바꿈은 되살린다.
-- 줄바꿈: 편집기 문서는 `\n`만 두고, 저장할 때 파일의 원래 줄바꿈(`SqlFileContent.lineSeparator`, 새 쿼리는 플랫폼 줄바꿈)으로 바꾼다.
-  모델의 서식기와 생성기(`SQLFormatterTokenized`, `IndentFormatter`, `SQLTableManager` 등)는 플랫폼 줄바꿈(`GeneralUtils.getDefaultLineSeparator`,
-  Windows에서 `\r\n`)을 쓰므로 그 글은 문서에 들어가기 전에 `SqlFileContent.toEditorText`로 바꾼다: Format SQL의 결과(`SqlEditCommands.formatSql`),
-  새 쿼리 창에 넣는 모든 글(`SqlFileContent` 생성자: Generate SQL, Script as, 실행 기록·Query Manager·Agent가 여는 글, 파일, 복구한 창),
-  View DDL 탭(`DdlViewerPanel`). 붙여넣기(전송 처리기), 템플릿(`SqlTemplates.expand`), Agent의 창 편집(`AiQueryWindowBridge`),
-  Modify 스크립트(`SourceScripts`)는 원래 바꿔 넣는다. 고치기 전(앱 변경 #217)에는 Format SQL과 Generate SQL ▸ DDL이 문서에 CR을 남겨,
-  CRLF 파일을 저장하면 줄 끝이 `\r\r\n`, LF 파일은 CRLF와 LF가 섞였다.
+- 서식기와 생성기(`SQLFormatterTokenized`, `IndentFormatter`, `SQLTableManager` 등)는 플랫폼 줄바꿈(`GeneralUtils.getDefaultLineSeparator`, Windows에서
+  `\r\n`)을 쓴다. 문서에는 `\n`만 두므로 Format SQL의 결과(`SqlEditCommands.formatSql`)와 View DDL 탭(`DdlViewerPanel`)은 `SqlFileContent.toEditorText`로
+  바꿔 넣고, 새 쿼리 창은 받은 줄바꿈을 기억한다(아래 "줄바꿈"). 붙여넣기(전송 처리기), 템플릿(`SqlTemplates.expand`), Agent의 창 편집
+  (`AiQueryWindowBridge`), Modify 스크립트(`SourceScripts`)는 원래 바꿔 넣는다. 고치기 전(앱 변경 #217)에는 Format SQL과 Generate SQL ▸ DDL이 문서에 CR을
+  남겨, CRLF 파일을 저장하면 줄 끝이 `\r\r\n`이었다.
 - 주석: 방언의 한 줄 주석 기호(`--`, MySQL·MariaDB `-- `)를 선택한 줄의 가장 작은 들여쓰기 위치에 넣고(빈 줄 제외), 빼기는 줄 앞(들여쓰기 뒤)의
   기호를 지운다. Ctrl+/ 토글은 빈 줄이 아닌 모든 줄이 주석이면 빼고 아니면 넣는다(`SqlEditCommands.toggleComment`).
 - 들여쓰기는 RSyntaxTextArea 동작(여러 줄 선택에서 Tab = 들여쓰기, `RSTA.DecreaseIndentAction`)을 그대로 쓴다.
 - 편집 명령의 키는 편집 영역의 키 바인딩이고 같은 키가 Edit > Advanced 항목의 가속기다(서식 Ctrl+Shift+F, 주석 토글 Ctrl+/, 블록 주석
   Ctrl+Shift+/, 템플릿 Ctrl+Shift+X). 2026-12-02까지 있던 두 번 누르는 키(키 리스너가 둘째 키를 받던 구조)는 앱 변경 #220에서 지웠다.
+
+### 줄바꿈
+
+쿼리 창은 들어온 글의 줄바꿈을 기억하고, 그 줄바꿈으로 실행하고 저장한다(작업 1325). 26.6.0까지는 모두 `\n`으로 실행해서, CRLF 파일의 문자열 값과
+루틴 본문, 기본값이 서버에 LF로 저장됐다. 줄바꿈이 섞인 파일은 저장할 때 첫 줄바꿈 하나로 바뀌었다.
+
+규칙:
+
+- 고치지 않은 파일은 실행하는 문장이 파일의 글이고, 저장하면 같은 바이트다. 줄바꿈이 섞여 있어도 같다.
+- 입력하거나 붙여넣은 줄, 새로 쓴 글(Format SQL, 대·소문자 바꾸기, 템플릿, 글 전체 바꾸기, 옮긴 줄)은 **창의 줄바꿈**을 쓴다: `\n`으로 끝나는 첫 줄의 것이고,
+  그런 줄이 없으면 홀로 있는 CR이다.
+- 지운 줄바꿈은 잊는다. 되돌리면 글과 함께 돌아온다. 주석 토글, 들여쓰기, 찾아 바꾸기는 줄 안만 고치므로 줄바꿈이 그대로다.
+- 줄바꿈이 없는 새 창은 창의 줄바꿈이 아직 없다. 입력한 줄은 `\n`으로 실행하고, 저장할 때 플랫폼의 줄바꿈(Windows CRLF)으로 정한다. 저장한 뒤에는 파일에
+  있는 대로 실행한다. 저장한 창과 그 파일을 다시 연 창이 같은 글을 실행한다.
+- 앱이 만든 글로 연 창(Generate SQL, Script as, 쿼리 기록, Agent)은 파일을 연 것과 같다. 그래서 `\n`으로 만든 스크립트는 Windows에서도 LF 파일로 저장된다.
+  저장하면서 CRLF로 바꾸면 값 안의 줄바꿈도 바뀌어, 저장한 파일은 화면의 스크립트와 다른 값을 넣는다.
+- 문자열, 따옴표 이름, 달러 따옴표 본문, 여러 줄 주석 밖에 홀로 있는 CR은 실행할 때만 `\n`이다([model-fixes.md](model-fixes.md) "홀로 있는 CR"과 같은 규칙).
+  저장하면 CR이다.
+
+구조:
+
+- `SqlDocument`(편집기의 문서): 글은 `\n`만 둔다. 창의 줄바꿈 하나와, 그것과 다른 줄바꿈의 자리만 기억한다. 자리는 넣고 지울 때 함께 옮기고, 지운 자리는 그 편집의
+  되돌리기가 갖는다. Swing의 `Position`은 지운 줄바꿈이 뒤의 다른 줄바꿈을 가리키게 되어 쓰지 않았다.
+- `SqlSentText`(실행하고 저장하는 글): 실행은 문장 나누기부터 서버의 오류 자리까지 이 글 하나와 그 오프셋으로 한다. 문서의 자리와는 실행을 시작할 때(선택, 커서)와
+  편집기에 보일 때(실행 중·실패한 문장의 표시, 오류 자리, Oracle 컴파일 오류의 줄)만 바꾼다. 예상 실행 계획도 같다.
+- `SqlFileContent`: `text`는 파일의 글 그대로이고, 문서에는 `editorText()`를 넣는다. `lineSeparator`는 창의 줄바꿈이고 아직 없으면 null이다.
+- 실행한 문장을 보이는 곳(Messages와 Terminal, 기록의 미리 보기, 매개변수 대화상자, 실행 계획의 속성)은 `toEditorText`로 바꿔 넣는다.
+- 쿼리 기록은 실행한 글을 그대로 갖는다. 기록에서 열면 같은 문장이다. 복원은 [swing-query-window-recovery.md](swing-query-window-recovery.md) "줄바꿈",
+  라이브러리는 [swing-query-library.md](swing-query-library.md) "저장 형식".
+
+알아둘 점:
+
+- PostgreSQL의 "위치: N"처럼 서버가 센 글자 수는 CR도 센 것이다. Messages의 줄과 열, 오류로 가기는 편집기의 자리다.
+- 복사한 글과 Agent가 읽는 글은 `\n`이다. 클립보드의 줄바꿈으로는 원래 줄바꿈을 알 수 없어 붙여넣을 때도 쓰지 않는다.
+- Modify가 여는 정의, 스키마 비교, `@include`로 읽은 파일은 아직 `\n`으로 바꾼다.
+
+확인(2026-12-30, 이 브랜치 빌드, Docker 테스트 DB):
+
+| 확인 | 결과 |
+|---|---|
+| CRLF 파일의 문자열 값, 함수 본문, 기본값 (PostgreSQL) | 전 LF, 지금 CRLF |
+| 값에 CRLF, LF, CR이 든 INSERT 스크립트를 새 창에서 실행 | 세 값 모두 그대로 |
+| 같은 스크립트를 LF, CRLF, 섞인 줄바꿈으로 (PostgreSQL·SQL Server·MySQL·MariaDB·Oracle 23개, CR만 있는 파일은 PostgreSQL·SQL Server 14개) | 문장, 오류 줄·열·자리, 표시, 커서, 묻는 대화상자가 같음. 다른 것은 PostgreSQL의 "위치: N"뿐 |
+| 임의의 편집·되돌리기·다시 하기 252,000번, 임의의 파일 3,000개 | 기억한 줄바꿈이 모두 맞고, 고치지 않은 파일은 같은 글 |
+| 5 MB(134,504문장) LF / CRLF / 섞임: 열기 | 861 / 1,000 / 487 ms |
+| 같은 파일의 첫 문장 실행 | 2.8 / 2.6 / 2.8초 (문장 하나를 골라도 파일 전체를 살피는 시간) |
 
 ### 대화상자와 패널의 줄바꿈
 
@@ -1120,3 +1164,6 @@ SQL Server는 통계를 다시 계산하지 않는 `chr_plan_stale`)이다.
   전체가 비어 보였고, 한도나 보관 기간으로 파일을 다시 쓸 때 모두 사라졌다. 회귀 테스트는 실행하지 않았다. 영향받을 수 있는 기능: 쿼리 기록의 읽기, 한도, 보관 기간, Clear History, `getEditorHistory`.
 - 2026-12-28 줄바꿈 없이 끝난 쿼리 기록 파일에 새 줄에서 이어 씀(작업 1137, `chromite/task-1137-history-line-end`), "쿼리 기록". 회귀 테스트는 실행하지 않았다.
   영향받을 수 있는 기능: 쿼리 기록의 쓰기.
+- 2026-12-30 쿼리 창이 들어온 줄바꿈 그대로 실행하고 저장함(작업 1325, `chromite/task-1325-line-ends`), "줄바꿈". 회귀 테스트는 실행하지 않았다.
+  영향받을 수 있는 기능: 쿼리 창의 열기·저장·실행·예상 실행 계획, 문장 표시와 오류로 가기, 되돌리기, 창 복원과 닫은 탭 다시 열기, 쿼리 기록, 쿼리 라이브러리와 예약 실행,
+  Messages와 Terminal.
