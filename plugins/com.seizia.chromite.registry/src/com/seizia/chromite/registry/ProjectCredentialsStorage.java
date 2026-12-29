@@ -58,6 +58,7 @@ import java.util.stream.Stream;
  *
  * 변경 이력:
  * - 2026-11-07 최초 작성
+ * - 2026-12-29 읽지 못한 저장소를 지우지 말고 옮기라고 안내함 (작업 1207)
  */
 public final class ProjectCredentialsStorage {
 
@@ -141,7 +142,7 @@ public final class ProjectCredentialsStorage {
         if (unreadable.contains(getId(metadataFolder, fileName))) {
             throw new DBSecurityException("Saved passwords were not saved: they could not be read from the secure storage "
                 + ChromiteSecureStorage.getStorageFile() + " when this project was opened, and saving now would overwrite them. "
-                + "Restart Chromite; if the storage file came from another computer or account, close Chromite and delete it.");
+                + "Restart Chromite. If that does not help: " + ChromiteSecureStorage.START_AGAIN);
         }
         if (credentials.isEmpty() && !ChromiteSecureStorage.isAvailable()) {
             // Nothing to keep (headless application without passwords)

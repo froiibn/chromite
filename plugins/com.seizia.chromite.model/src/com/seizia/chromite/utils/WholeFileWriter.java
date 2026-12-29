@@ -65,6 +65,7 @@ import java.util.concurrent.TimeUnit;
  *
  * 변경 이력:
  * - 2026-12-29 최초 작성 (작업 1207)
+ * - 2026-12-29 {@link #replace}: Equinox처럼 파일에 직접 쓰는 코드도 임시 파일에 쓰게 함 (작업 1207)
  */
 public final class WholeFileWriter {
 
@@ -89,6 +90,13 @@ public final class WholeFileWriter {
     private static long waitPeriodStart;
     private static long waited;
 
+    /**
+     * Writes the new content into the temporary file, which is there, empty and has the rights of the file it will replace.
+     */
+    public interface ContentWriter<E extends Exception> {
+        void write(@NotNull Path temporary) throws IOException, E;
+    }
+
     private WholeFileWriter() {
     }
 
@@ -105,39 +113,67 @@ public final class WholeFileWriter {
      */
     public static void write(@NotNull Path file, @NotNull byte[] content) throws IOException {
         Path target = resolveLinks(file);
-        synchronized (fileLocks.computeIfAbsent(target, path -> new Object())) {
-            boolean exists = Files.exists(target);
-            if (exists && !Files.isWritable(target) && !canOpenForWriting(target)) {
-                // The swap itself would replace a read-only file on some systems
-                throw new AccessDeniedException(target.toString());
-            }
-            Path temporary = getTemporaryFile(target);
-            if (!prepareTemporaryFile(target, temporary, exists)) {
-                writeInPlace(target, content);
-                return;
-            }
-            try {
+        // The same lock as in replace
+        synchronized (getLock(target)) {
+            boolean replaced = replace(target, temporary -> {
                 // Not a channel: it would close when the saving thread is interrupted
                 try (FileOutputStream stream = new FileOutputStream(temporary.toFile())) {
                     stream.write(content);
-                    stream.getFD().sync();
+                }
+            });
+            if (!replaced) {
+                writeInPlace(target, content);
+            }
+        }
+    }
+
+    /**
+     * Replaces a file with what {@code writer} writes, or creates the file. The folder must exist. Any exception leaves the old
+     * file as it was.
+     *
+     * @return false if the rights do not allow a new file in the place of the old one; the file is then unchanged, and the
+     *         caller writes it in place
+     */
+    public static <E extends Exception> boolean replace(@NotNull Path file, @NotNull ContentWriter<E> writer) throws IOException, E {
+        Path target = resolveLinks(file);
+        synchronized (getLock(target)) {
+            boolean exists = Files.exists(target);
+            if (exists && !Files.isWritable(target) && !canOpenForWriting(target)) {
+                // The swap itself would replace a read-only file on some systems
+                throw new IOException(NLS.bind(ModelMessages.file_not_writable_error, target));
+            }
+            Path temporary = getTemporaryFile(target);
+            if (!prepareTemporaryFile(target, temporary, exists)) {
+                return false;
+            }
+            boolean replaced = false;
+            try {
+                writer.write(temporary);
+                try (RandomAccessFile written = new RandomAccessFile(temporary.toFile(), "rw")) {
+                    written.getFD().sync();
                 }
                 if (exists && RuntimeUtils.isWindows()) {
                     // Windows does not open a hidden file for writing, so this comes last
                     copyHiddenFlag(target, temporary);
                 }
-                if (!replace(temporary, target)) {
-                    writeInPlace(target, content);
+                replaced = swap(temporary, target);
+                return replaced;
+            } finally {
+                if (!replaced) {
+                    try {
+                        Files.deleteIfExists(temporary);
+                    } catch (IOException e) {
+                        // Found again by the next write and by deleteLeftover
+                        log.debug("Can't delete the temporary file of " + target, e);
+                    }
                 }
-            } catch (IOException | RuntimeException e) {
-                try {
-                    Files.deleteIfExists(temporary);
-                } catch (IOException deleteError) {
-                    e.addSuppressed(deleteError);
-                }
-                throw e;
             }
         }
+    }
+
+    @NotNull
+    private static Object getLock(@NotNull Path target) {
+        return fileLocks.computeIfAbsent(target, path -> new Object());
     }
 
     /**
@@ -313,7 +349,7 @@ public final class WholeFileWriter {
     /**
      * @return false if the rights do not allow replacing the file
      */
-    private static boolean replace(@NotNull Path temporary, @NotNull Path target) throws IOException {
+    private static boolean swap(@NotNull Path temporary, @NotNull Path target) throws IOException {
         while (true) {
             long tryStart = System.nanoTime();
             try {
