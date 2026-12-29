@@ -28,6 +28,7 @@ import com.seizia.chromite.model.DBPDataTypeProvider;
 import com.seizia.chromite.model.DBPErrorAssistant;
 import com.seizia.chromite.model.DBPEvaluationContext;
 import com.seizia.chromite.model.DBPNamedObject;
+import com.seizia.chromite.model.DBPObjectWithLazyDescription;
 import com.seizia.chromite.model.DBPOverloadedObject;
 import com.seizia.chromite.model.DBPQualifiedObject;
 import com.seizia.chromite.model.DBPScriptObject;
@@ -274,6 +275,8 @@ import java.util.stream.Stream;
  *   거절했다 (작업 1210, docs/chromite/schema-compare.md "소수 형식의 식별 열")
  * - 2026-12-29 SQL Server 열의 SPARSE, COLUMN_SET, MASKED, ROWGUIDCOL({@link #readAttributes})과 XML 스키마 컬렉션({@link #getXmlType})을 비교함:
  *   달라도 같다고 나왔다 (작업 1076, docs/chromite/schema-compare.md "SQL Server 열의 성질")
+ * - 2026-12-29 정의가 다른 뷰의 설명을 읽지 못하면 뷰를 보류함({@link #checkLazyDescriptions}): Oracle 뷰의 정의에는 설명이 들어 있어, 읽지 못한 설명
+ *   때문에 뷰를 다시 만들었다 (작업 1211, docs/chromite/unread-table-parts.md "설명을 읽지 못하면")
  */
 public final class SchemaComparer {
 
@@ -999,6 +1002,8 @@ public final class SchemaComparer {
         if (same == null) {
             notCompared++;
         } else if (!same) {
+            checkLazyDescriptions(sourceView);
+            checkLazyDescriptions(targetView);
             item.addDifference(SchemaCompareItem.Property.DEFINITION, null, null);
         } else {
             // The names a user gave them, which index hints use: matched by name only, so a renamed index is a difference
@@ -1008,6 +1013,23 @@ public final class SchemaComparer {
         compareDescription(item, sourceView, targetView);
         if (Boolean.TRUE.equals(same) && item.getChildren().isEmpty() && item.getDifferences().isEmpty()) {
             identical++;
+        }
+    }
+
+    /**
+     * Fails when a description of a view or of its columns can't be read. Oracle's view definition has them, and a comment with
+     * the error in place of an unread one: that alone makes the definition differ.
+     */
+    private void checkLazyDescriptions(@NotNull DBSObject view) throws DBException {
+        if (view instanceof DBPObjectWithLazyDescription lazyView) {
+            lazyView.getDescription(monitor);
+            if (view instanceof DBSEntity entity) {
+                for (DBSEntityAttribute column : getColumns(monitor, entity)) {
+                    if (column instanceof DBPObjectWithLazyDescription lazyColumn) {
+                        lazyColumn.getDescription(monitor);
+                    }
+                }
+            }
         }
     }
 

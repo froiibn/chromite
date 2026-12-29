@@ -90,6 +90,8 @@ import java.util.regex.Pattern;
  *   NUMBER(5) (task 1168, docs/chromite/swing-table-designer.md "Oracle의 NUMBER").
  * - 2026-12-29 Chromite: INTEGER and NUMBER(*,s) tell that they hold numbers of 38 digits ({@link #getImpliedPrecision}): they were
  *   copied as DOUBLE, which rounds keys of 17 digits (task 1206, docs/chromite/swing-data-transfer.md "Oracle의 INTEGER").
+ * - 2026-12-29 Chromite: a failed read of the comments is an error, not a column without one (task 1211,
+ *   docs/chromite/unread-table-parts.md "설명을 읽지 못하면").
  */
 public class OracleTableColumn extends JDBCTableColumn<OracleTableBase> implements
     DBSTableColumn, DBSTypedObjectEx, DBSTypedObjectExt3, DBPHiddenObject, DBPNamedObject2, DBSTypedObjectExt4<OracleDataType>, DBPObjectWithLazyDescription, DBSDescriptionEditable,
@@ -491,13 +493,13 @@ public class OracleTableColumn extends JDBCTableColumn<OracleTableBase> implemen
 
     @Nullable
     @Override
-    public String getDescription(@NotNull DBRProgressMonitor monitor) {
+    public String getDescription(@NotNull DBRProgressMonitor monitor) throws DBException {
         return getComment(monitor);
     }
 
     @Property(viewable = true, editable = true, updatable = true, length = PropertyLength.MULTILINE, order = 100)
     @LazyProperty(cacheValidator = CommentLoadValidator.class)
-    public String getComment(DBRProgressMonitor monitor) {
+    public String getComment(DBRProgressMonitor monitor) throws DBException {
         if (isPersisted() && comment == null && !DBWorkbench.getPlatform().isUnitTestMode()) {
             // Load comments for all table columns
             getTable().loadColumnComments(monitor);

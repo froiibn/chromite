@@ -21,6 +21,7 @@ import org.eclipse.osgi.util.NLS;
 import org.jkiss.code.NotNull;
 import org.jkiss.code.Nullable;
 import org.jkiss.dbeaver.DBException;
+import com.seizia.chromite.DBDatabaseException;
 import com.seizia.chromite.Log;
 import com.seizia.chromite.ext.generic.model.GenericDataSource;
 import com.seizia.chromite.ext.generic.model.meta.GenericMetaModel;
@@ -34,6 +35,7 @@ import com.seizia.chromite.model.access.DBAUserPasswordManager;
 import com.seizia.chromite.model.access.DBAuthUtils;
 import com.seizia.chromite.model.connection.DBPConnectionConfiguration;
 import com.seizia.chromite.model.exec.DBCException;
+import com.seizia.chromite.model.exec.DBExecUtils;
 import com.seizia.chromite.model.exec.jdbc.JDBCPreparedStatement;
 import com.seizia.chromite.model.exec.jdbc.JDBCResultSet;
 import com.seizia.chromite.model.exec.jdbc.JDBCSession;
@@ -58,6 +60,13 @@ import java.util.Collection;
 import java.util.Locale;
 import java.util.Properties;
 
+/**
+ * VerticaDataSource
+ *
+ * 변경 이력:
+ * - 2026-12-29 Chromite: a lost connection or a cancel is no answer to {@link #isChildCommentColumnAvailable} (task 1211,
+ *   docs/chromite/unread-table-parts.md "설명을 읽지 못하면").
+ */
 public class VerticaDataSource extends GenericDataSource {
 
     private static final Log log = Log.getLog(VerticaDataSource.class);
@@ -245,7 +254,7 @@ public class VerticaDataSource extends GenericDataSource {
         return super.getAdapter(adapter);
     }
 
-    public boolean isChildCommentColumnAvailable(@NotNull DBRProgressMonitor monitor) {
+    public boolean isChildCommentColumnAvailable(@NotNull DBRProgressMonitor monitor) throws DBException {
         // child_object is very helpful column in v_catalog.comments table, but it's not childObjectColumnAvailable in Vertica versions < 9.3 and in some other cases
         if (childObjectColumnAvailable == null) {
             if (avoidCommentsReading()) {
@@ -261,7 +270,11 @@ public class VerticaDataSource extends GenericDataSource {
                         childObjectColumnAvailable = true;
                     }
                 }
-            } catch (Exception e) {
+            } catch (SQLException e) {
+                if (DBExecUtils.isAnswerLost(this, e) || DBExecUtils.isExecutionCanceled(this, e)) {
+                    // Not an answer: the columns would seem to have no comments until the next connect
+                    throw new DBDatabaseException(e, this);
+                }
                 childObjectColumnAvailable = false;
             }
         }

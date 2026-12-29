@@ -39,10 +39,16 @@ import org.jkiss.utils.CommonUtils;
 
 import java.sql.SQLException;
 import java.sql.Types;
+import java.util.LinkedHashMap;
 import java.util.Locale;
+import java.util.Map;
 
 /**
  * VerticaUtils
+ *
+ * 변경 이력:
+ * - 2026-12-29 Chromite: a failed read of the comments is an error, not a table without comments
+ *   ({@link #readTableAndColumnsDescriptions}) (task 1211, docs/chromite/unread-table-parts.md "설명을 읽지 못하면").
  */
 public class VerticaUtils {
 
@@ -148,7 +154,12 @@ public class VerticaUtils {
     }
 */
 
-    public static void readTableAndColumnsDescriptions(@NotNull DBRProgressMonitor monitor, @NotNull GenericDataSource dataSource, @NotNull GenericTableBase table, boolean isView) {
+    /**
+     * Sets the descriptions of a table with its columns, or of a view. When the read fails, none is set: the next one reads again.
+     */
+    public static void readTableAndColumnsDescriptions(@NotNull DBRProgressMonitor monitor, @NotNull GenericDataSource dataSource, @NotNull GenericTableBase table, boolean isView) throws DBException {
+        String tableDescription = null;
+        Map<GenericTableColumn, String> columnDescriptions = new LinkedHashMap<>();
         Boolean childColumnAvailable = dataSource instanceof VerticaDataSource && ((VerticaDataSource) dataSource).isChildCommentColumnAvailable(monitor);
 
         try (JDBCSession session = DBUtils.openMetaSession(monitor, dataSource, "Read table description")) {
@@ -162,7 +173,7 @@ public class VerticaUtils {
                         String objectType = JDBCUtils.safeGetString(resultSet, 1);
                         String comment = JDBCUtils.safeGetString(resultSet, 2);
                         if ("TABLE".equals(objectType) || (isView && "VIEW".equals(objectType))) {
-                            table.setDescription(comment);
+                            tableDescription = comment;
                             if (isView) {
                                 // View Column do not have columns comments in Vertica
                                 break;
@@ -172,7 +183,7 @@ public class VerticaUtils {
                             if (CommonUtils.isNotEmpty(columnName)) {
                                 GenericTableColumn column = table.getAttribute(monitor, columnName);
                                 if (column != null) {
-                                    column.setDescription(comment);
+                                    columnDescriptions.put(column, comment);
                                 } else {
                                     log.warn("Column '" + columnName + "' not found in table '" + table.getFullyQualifiedName(DBPEvaluationContext.DDL) + "'");
                                 }
@@ -181,9 +192,13 @@ public class VerticaUtils {
                     }
                 }
             }
-        } catch (Exception e) {
-            log.debug("Error reading table description ", e);
+        } catch (SQLException e) {
+            throw new DBDatabaseException(e, dataSource);
         }
+        if (tableDescription != null) {
+            table.setDescription(tableDescription);
+        }
+        columnDescriptions.forEach(GenericTableColumn::setDescription);
     }
 
 }

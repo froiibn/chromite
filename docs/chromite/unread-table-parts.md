@@ -75,6 +75,16 @@
 - 키와 외래 키의 열: `getKeySignature`, `getForeignKeySignature`가 오류를 올린다. 전에는 키의 이름을 열 대신 써서, 양쪽의 이름이 다른 같은 키가 다른 키로 보였고 지우고 만드는 문장이 나왔다.
 - generic 드라이버의 함수 목록은 오류로 보지 않는다. `getFunctions`를 지원하지 않는 드라이버가 오류를 내고, 그런 드라이버와 읽기 실패를 가를 방법이 없다. 경고 로그만 남긴다.
 
+### 설명을 읽지 못하면
+
+Oracle과 Vertica는 테이블과 열의 설명을 필요할 때 따로 읽는다. 26.5.0까지는 그 조회가 실패하면 오류를 로그에만 남기고 설명이 없는 것으로 두었다. Schema Compare는 원본의 설명을 읽지 못하면 대상의
+설명을 지우는 `COMMENT ON … IS ''`를 썼다. 이제 오류를 올리고 값을 기억하지 않는다. 다음에 다시 읽는다.
+
+- Schema Compare: 테이블과 열은 설명만 그대로 두고 주석(`script_description_unread`)을 쓴다. 뷰는 전체를 보류한다. Oracle 뷰의 정의에는 `COMMENT ON` 문장이 들어 있어, 설명을 읽지 못한 것만으로도
+  정의가 달라 보이기 때문이다(`SchemaComparer.checkLazyDescriptions`).
+- Oracle의 DDL: `-- Comment: 이유` 또는 `-- Column comments: 이유` 한 줄을 쓰고 나머지를 이어 쓴다(`OracleUtils.addCommentsToDDL`).
+- Vertica: 열 설명의 이름 열(`child_object`)이 있는지 묻다가 연결이 끊기거나 취소되면 "없음"으로 기억하지 않는다(`VerticaDataSource.isChildCommentColumnAvailable`).
+
 ## 설계 결정
 
 - 목록을 오류로 멈추지 않는다. 이상한 행 하나 때문에 스키마 전체를 쓸 수 없게 되기 때문이다.
@@ -85,8 +95,7 @@
 
 - Schema Compare는 비교하기 전에 두 스키마를 새로 고친다. 그래서 목록보다 새로운 열은 비교하는 동안 다른 연결이 바꾼 때에만 나오고, 읽지 못한 행은 언제나 나올 수 있다.
 - 새 테이블의 문장을 만들다 난 읽기 오류는 거절이어도 스크립트를 멈춘다. 테이블 하나를 문장 여럿이 만들고 다른 테이블과 뷰가 그것을 쓴다.
-- Oracle(`OracleTableBase.getComment`, `loadColumnComments`)과 Vertica(`VerticaUtils.readTableAndColumnsDescriptions`)는 설명을 읽다 난 오류를 드라이버 모델이 로그에만 남긴다. 비교에는 설명이 없는 것으로
-  보인다.
+- Vertica 9.3 이전에는 열의 설명을 테이블의 설명과 가를 수 없어 읽지 않는다. 비교에는 설명이 없는 것으로 보인다.
 - 참조하는 테이블을 읽지 못한 외래 키는 여기에 적지 않는다([schema-compare.md](schema-compare.md) "다른 스키마의 테이블을 가리키는 외래 키").
 
 ## 확인
@@ -103,6 +112,8 @@
 - 비교하다 난 읽기 오류: PostgreSQL에서 비교하는 동안 키의 열 읽기를 실패하게 하거나(기본 키와 외래 키), 다른 연결이 시퀀스(양쪽, 한쪽에만), 뷰, 함수, 트리거를 지웠다. 원본이든 대상이든 그 객체만
   "읽지 못함"이고 스크립트에 이유를 쓴 주석 한 줄이 나오며, 나머지 객체의 문장은 그대로다. 비교한 뒤 지운 원본에만 있는 뷰와 함수도 같다. 비교하는 동안 연결을 닫으면 비교가 오류로 끝난다.
   MySQL에서 테이블 설명의 조회를 거절당하게 하면 설명만 그대로 두고 열의 차이는 바꾼다. 오류가 없는 비교의 결과는 전과 같다. 권한이 없는 시퀀스와 CockroachDB는 실행하지 않았다(계정과 서버가 없음)
+- 설명을 읽지 못하면: Oracle에서 설명 조회만 ORA-00942로 거절당하게 하고 테이블, 열, 뷰를 원본과 대상 양쪽에서 비교했다. 설명을 지우거나 뷰를 다시 만드는 문장이 나오지 않는다. 거절이 없는 비교와
+  DDL은 전과 같다. Vertica는 서버가 없어 실행하지 않았다.
 - 회귀 테스트는 실행하지 않았다.
 
 ## upstream 대비 변경점
@@ -111,6 +122,8 @@ DBeaver는 읽지 못한 행을 로그에만 남긴다. `DBSPartiallyRead`와 �
 
 ## 변경 이력
 
+- 2026-12-29 Oracle과 Vertica의 설명 읽기 실패를 "설명 없음"으로 보지 않음 (작업 1211, `chromite/task-1211-comment-reads`).
+  영향받을 수 있는 기능: Oracle·Vertica 테이블과 뷰의 속성, DDL, Schema Compare, 설명을 보이는 ERD.
 - 2026-12-29 Schema Compare가 속성과 키의 열을 읽다 난 오류를 "없음"으로 보지 않음: 연결 오류는 비교를 멈추고 거절당한 객체는 보류함. 주석의 끝을 "직접 확인하세요."로 바꿈 (작업 1083, `chromite/task-1083-unread-parts-3`).
   영향받을 수 있는 기능: Schema Compare.
 - 2026-12-29 PostgreSQL 계열에서 형식을 읽지 못한 열을 `varchar`로 두지 않고 적음 (작업 1187, `chromite/task-1187-unlisted-column-types`).

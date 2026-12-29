@@ -621,7 +621,13 @@ public class OracleUtils {
         StringBuilder ddlBuilder = new StringBuilder(ddl);
         String objectFullName = object.getFullyQualifiedName(DBPEvaluationContext.DDL);
 
-        String objectComment = object.getComment(monitor);
+        String objectComment = null;
+        try {
+            objectComment = object.getComment(monitor);
+        } catch (DBException e) {
+            log.debug("Error reading object comment", e);
+            ddlBuilder.append("\n\n").append(makeReadErrorComment(object.getDataSource(), "Comment", e));
+        }
         if (!CommonUtils.isEmpty(objectComment)) {
             String objectTypeName = "TABLE";
             if (object instanceof OracleMaterializedView) {
