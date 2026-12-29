@@ -28,6 +28,9 @@ import com.seizia.chromite.model.data.DBDComposite;
 import com.seizia.chromite.model.data.DBDContent;
 import com.seizia.chromite.model.data.DBDDataFormatter;
 import com.seizia.chromite.model.data.DBDDisplayFormat;
+import com.seizia.chromite.model.data.DBDExactTime;
+import com.seizia.chromite.model.data.DBDInstantValueHandler;
+import com.seizia.chromite.model.data.DBDValueRenderer;
 import com.seizia.chromite.model.exec.DBCException;
 import com.seizia.chromite.model.impl.data.formatters.DateTimeDataFormatter;
 import com.seizia.chromite.model.preferences.DBPPreferenceStore;
@@ -40,9 +43,14 @@ import org.jkiss.utils.CommonUtils;
 import java.lang.reflect.Array;
 import java.math.BigDecimal;
 import java.math.BigInteger;
+import java.sql.Time;
+import java.sql.Timestamp;
 import java.text.DecimalFormat;
 import java.text.DecimalFormatSymbols;
 import java.text.ParseException;
+import java.time.LocalTime;
+import java.time.format.DateTimeFormatter;
+import java.time.format.DateTimeFormatterBuilder;
 import java.time.temporal.ChronoField;
 import java.time.temporal.TemporalAccessor;
 import java.util.ArrayList;
@@ -80,6 +88,8 @@ import java.util.regex.Pattern;
  * - 2026-12-29 처리기가 따로 없는 이진 값(SQL Server {@code sql_variant}, H2 {@code JSON})은 화면에 보이는 글만 2,000바이트에서 자름:
  *   SQL에는 전부 쓰고, 파일에는 {@link #getWholeDisplayString}(배열과 구조체 안의 값도). 잘린 글이 값으로 쓰였다 (작업 1209,
  *   docs/chromite/swing-data-transfer.md "잘린 글")
+ * - 2026-12-29 파일에 쓸 시각의 글에 기본 형식이 줄인 소수 초를 채움({@link #getExactDisplayString}). CSV와 XML 파일에는 밀리초나 초까지만
+ *   있었다 (작업 1184, docs/chromite/exact-times.md "CSV와 XML")
  */
 public final class DBValueFormatting {
 
@@ -96,6 +106,13 @@ public final class DBValueFormatting {
 
     // 101, b'101' or 0b101
     private static final Pattern BIT_STRING = Pattern.compile("(?:0b)?([01]+)|b'([01]+)'", Pattern.CASE_INSENSITIVE);
+
+    // Nothing when there is no fraction
+    private static final DateTimeFormatter FRACTION = new DateTimeFormatterBuilder()
+        .appendFraction(ChronoField.NANO_OF_SECOND, 0, 9, true)
+        .toFormatter();
+    // The fraction in the text of a time, or the place for it
+    private static final Pattern TEXT_FRACTION = Pattern.compile("(?<=\\d:\\d\\d:\\d\\d)(\\.\\d+)?(?!\\d)");
 
     private static final Log log = Log.getLog(DBValueFormatting.class);
 
@@ -600,6 +617,111 @@ public final class DBValueFormatting {
             }
         }
         return end == 0 ? text : whole.append(text, end, text.length()).toString();
+    }
+
+    /**
+     * The text of a time, or of the times in an array or a structure, for a file: with the digits of the fraction that the default display format
+     * leaves out. A format that the user has set tells which digits to write, so its text is not changed.
+     *
+     * @param text the text that the renderer gives
+     */
+    @NotNull
+    public static String getExactDisplayString(
+        @NotNull DBDValueRenderer renderer,
+        @NotNull DBSTypedObject type,
+        @Nullable Object value,
+        @NotNull String text
+    ) {
+        if (value instanceof DBDCollection || value instanceof DBDComposite) {
+            if (!TEXT_FRACTION.matcher(text).find()) {
+                return text;
+            }
+            StringBuilder exact = new StringBuilder();
+            try {
+                int end = appendExactPart(exact, text, 0, renderer, type, value);
+                return end < 0 ? text : exact.append(text, end, text.length()).toString();
+            } catch (DBCException e) {
+                log.debug("Can't read the attributes of a structure", e);
+                return text;
+            }
+        }
+        String exact = value == null ? text : addFraction(text, value);
+        return exact.equals(text) || !(renderer instanceof DBDInstantValueHandler timeHandler) || !timeHandler.isDefaultFormat(type) ?
+            text : exact;
+    }
+
+    /**
+     * Appends the text of an array or a structure up to the end of a value in it, with the digits of {@link #getExactDisplayString}.
+     *
+     * @param start the end of the value before it
+     * @return the end of the value in the text, or -1 when the text has another form of it, such as the SQL one with all digits
+     */
+    private static int appendExactPart(
+        @NotNull StringBuilder exact,
+        @NotNull String text,
+        int start,
+        @NotNull DBDValueRenderer renderer,
+        @NotNull DBSTypedObject type,
+        @Nullable Object value
+    ) throws DBCException {
+        if (DBUtils.isNullValue(value)) {
+            return start;
+        }
+        int end = start;
+        if (value instanceof DBDCollection collection) {
+            for (int i = 0; i < collection.getItemCount() && end >= 0; i++) {
+                end = appendExactPart(
+                    exact, text, end, collection.getComponentValueHandler(), collection.getComponentType(), collection.getItem(i));
+            }
+            return end;
+        }
+        if (value instanceof DBDComposite composite) {
+            DBPDataSource dataSource = composite.getDataType().getDataSource();
+            for (DBSAttributeBase attribute : composite.getAttributes()) {
+                if (end >= 0) {
+                    end = appendExactPart(exact, text, end, DBUtils.findValueHandler(dataSource, attribute), attribute,
+                        composite.getAttributeValue(attribute));
+                }
+            }
+            return end;
+        }
+        // The format of elements (JDBCComplexValueHandler)
+        String part = renderer.getValueDisplayString(type, value, DBDDisplayFormat.EDIT);
+        int position = text.indexOf(part, start);
+        end = position + part.length();
+        if (position < 0 || end < text.length() && (Character.isDigit(text.charAt(end)) || text.charAt(end) == '.')) {
+            return -1;
+        }
+        exact.append(text, start, position).append(getExactDisplayString(renderer, type, value, part));
+        return end;
+    }
+
+    /**
+     * The text of a time with the digits of its fraction that the text does not have. A text without seconds is not changed.
+     */
+    @NotNull
+    public static String addFraction(@NotNull String text, @NotNull Object time) {
+        String fraction = getFraction(time);
+        Matcher matcher = TEXT_FRACTION.matcher(text);
+        if (fraction.isEmpty() || !matcher.find() || matcher.end() - matcher.start() >= fraction.length()) {
+            return text;
+        }
+        return text.substring(0, matcher.start()) + fraction + text.substring(matcher.end());
+    }
+
+    @NotNull
+    private static String getFraction(@NotNull Object time) {
+        TemporalAccessor value;
+        if (time instanceof Timestamp timestamp) {
+            value = LocalTime.MIDNIGHT.withNano(timestamp.getNanos());
+        } else if (time instanceof Time timeOfDay) {
+            value = DBDExactTime.toLocalTime(timeOfDay);
+        } else if (time instanceof TemporalAccessor temporal) {
+            value = temporal;
+        } else {
+            return "";
+        }
+        return value.isSupported(ChronoField.NANO_OF_SECOND) ? FRACTION.format(value) : "";
     }
 
     @NotNull

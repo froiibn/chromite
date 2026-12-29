@@ -284,6 +284,7 @@ import java.util.stream.IntStream;
  *   docs/chromite/swing-grid-editing.md "새 행의 NULL")
  * - 2026-12-29 내보내기가 읽을 칸의 내용({@link #getExportContents})에 표에서 넣은 LOB와, 읽지 않은 LOB가 든 배열·구조체를 더함 (작업 1209,
  *   docs/chromite/swing-data-transfer.md "잘린 글")
+ * - 2026-12-29 CSV 내보내기는 표가 줄여 보이는 소수 초도 씀({@link Host#getCellValues}) (작업 1184, docs/chromite/exact-times.md "CSV와 XML")
  */
 final class ResultSetGrid extends JPanel {
 
@@ -493,6 +494,15 @@ final class ResultSetGrid extends JPanel {
         @Nullable
         default ResultSetCellContent getExportContent(int row, int column) {
             return null;
+        }
+
+        /**
+         * The values of all cells as they are now, by row and column of the table model, for an export that reads them in its
+         * own thread. Empty when the host has none.
+         */
+        @NotNull
+        default List<Object[]> getCellValues() {
+            return List.of();
         }
 
         /**
@@ -2258,7 +2268,7 @@ final class ResultSetGrid extends JPanel {
                     Toolkit.getDefaultToolkit().getSystemClipboard().setContents(contents, null);
                 }
             });
-        Action exportCsvAction = createAction(EditorMessages.editor_grid_export_csv, null, () -> ResultSetExport.exportCsv(table, getCurrentData(), getExportContents()));
+        Action exportCsvAction = createAction(EditorMessages.editor_grid_export_csv, null, () -> ResultSetExport.exportCsv(table, getCurrentData(), getExportContents(), host.getCellValues()));
         Action exportXlsxAction = createAction(EditorMessages.editor_grid_export_xlsx, null, () -> ResultSetExport.exportXlsx(table, getCurrentData(), getExportContents()));
         Action openXlsxAction = createAction(EditorMessages.editor_grid_open_xlsx, null, () -> ResultSetExport.openXlsx(getCurrentData(), getExportContents()));
         openXlsxAction.putValue(Action.SHORT_DESCRIPTION, EditorMessages.editor_grid_open_xlsx_tip);

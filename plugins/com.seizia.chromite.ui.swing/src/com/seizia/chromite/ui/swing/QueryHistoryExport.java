@@ -90,7 +90,7 @@ final class QueryHistoryExport {
     }
 
     static void exportCsv(@NotNull Component parent, @NotNull List<QueryHistory.Entry> entries) {
-        ResultSetExport.exportCsv(parent, FILE_NAME, createNote(), monitor -> createData(monitor, entries, Integer.MAX_VALUE), Map.of());
+        ResultSetExport.exportCsv(parent, FILE_NAME, createNote(), monitor -> createData(monitor, entries, Integer.MAX_VALUE), Map.of(), List.of());
     }
 
     static void exportXlsx(@NotNull Component parent, @NotNull List<QueryHistory.Entry> entries) {

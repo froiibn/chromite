@@ -65,6 +65,7 @@ import java.util.Date;
  * - 2026-12-28 Chromite: a wrapped NULL is NULL, it was refused (task 980, docs/chromite/swing-data-transfer.md "기하 값").
  * - 2026-12-28 Chromite: a text as servers write it, 2026-06-01 10:20:30.1234567 +03:00, is read; it was refused (task 974,
  *   docs/chromite/date-input.md).
+ * - 2026-12-29 Chromite: tells whether the display format is the default one (task 1184, docs/chromite/exact-times.md "CSV와 XML").
  */
 public abstract class TemporalAccessorValueHandler extends BaseValueHandler implements DBDValueHandlerConfigurable, DBDInstantValueHandler {
 
@@ -151,6 +152,11 @@ public abstract class TemporalAccessorValueHandler extends BaseValueHandler impl
         }
         ZoneId zone = fileZone == null ? InstantReader.getOptionsZone(formatSettings) : fileZone;
         return zone == null ? ZoneId.systemDefault() : zone;
+    }
+
+    @Override
+    public boolean isDefaultFormat(@NotNull DBSTypedObject type) {
+        return DateTimeDataFormatter.isDefaultPattern(formatSettings, getFormatterId(type));
     }
 
     @NotNull

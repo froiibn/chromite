@@ -37,8 +37,6 @@ import java.time.format.DateTimeFormatter;
 import java.time.format.DateTimeFormatterBuilder;
 import java.time.temporal.ChronoField;
 import java.time.temporal.TemporalAccessor;
-import java.util.regex.Matcher;
-import java.util.regex.Pattern;
 
 /**
  * Abstract Exporter
@@ -49,6 +47,8 @@ import java.util.regex.Pattern;
  * - 2026-12-28 Chromite: 이 시각의 밀리초보다 작은 자리도 쓰고, 화면 형식이 줄인 소수 초를 채우는 메서드를 둠
  *   (작업 1025, docs/chromite/exact-times.md)
  * - 2026-12-29 Chromite: 화면이 앞 2,000바이트만 보이는 이진 값을 전부 씀 (작업 1209, docs/chromite/swing-data-transfer.md "잘린 글")
+ * - 2026-12-29 Chromite: CSV와 XML이 쓰는, 기본 화면 형식이 줄인 소수 초를 채운 글을 둠({@link #getFileDisplayString}) (작업 1184,
+ *   docs/chromite/exact-times.md "CSV와 XML")
  */
 public abstract class StreamExporterAbstract implements IStreamDataExporter {
 
@@ -56,12 +56,6 @@ public abstract class StreamExporterAbstract implements IStreamDataExporter {
         .appendPattern("uuuu-MM-dd'T'HH:mm:ss")
         .appendFraction(ChronoField.NANO_OF_SECOND, 3, 9, true)
         .toFormatter();
-    // Nothing when there is no fraction
-    private static final DateTimeFormatter FRACTION = new DateTimeFormatterBuilder()
-        .appendFraction(ChronoField.NANO_OF_SECOND, 0, 9, true)
-        .toFormatter();
-    // The fraction in the text of a time, or the place for it
-    private static final Pattern TEXT_FRACTION = Pattern.compile("(?<=\\d:\\d\\d:\\d\\d)(\\.\\d+)?(?!\\d)");
 
     private IStreamDataExporterSite site;
     private DBDDisplayFormat exportFormat;
@@ -99,6 +93,15 @@ public abstract class StreamExporterAbstract implements IStreamDataExporter {
         return DBValueFormatting.getWholeDisplayString(value, valueHandler.getValueDisplayString(column, value, getValueExportFormat(column)));
     }
 
+    /**
+     * The display text with all digits of the fractions, for a file that other programs read: its reader has nothing else to see
+     * that digits are missing.
+     */
+    @NotNull
+    protected String getFileDisplayString(@NotNull DBDAttributeBinding column, @Nullable Object value) {
+        return DBValueFormatting.getExactDisplayString(column.getValueHandler(), column, value, getValueDisplayString(column, value));
+    }
+
     protected DBDDisplayFormat getValueExportFormat(DBDAttributeBinding column) {
         if (this.exportFormat == null) {
             this.exportFormat = getSite().getExportFormat();
@@ -129,13 +132,7 @@ public abstract class StreamExporterAbstract implements IStreamDataExporter {
      */
     @NotNull
     protected String getExactDisplayString(@NotNull DBDAttributeBinding column, @NotNull TemporalAccessor value) {
-        String text = getValueDisplayString(column, value);
-        String fraction = value.isSupported(ChronoField.NANO_OF_SECOND) ? FRACTION.format(value) : "";
-        Matcher matcher = TEXT_FRACTION.matcher(text);
-        if (fraction.isEmpty() || !matcher.find() || matcher.end() - matcher.start() >= fraction.length()) {
-            return text;
-        }
-        return text.substring(0, matcher.start()) + fraction + text.substring(matcher.end());
+        return DBValueFormatting.addFraction(getValueDisplayString(column, value), value);
     }
 
 }

@@ -58,6 +58,7 @@ import java.util.regex.Pattern;
  *   (작업 941, docs/chromite/date-input.md)
  * - 2026-12-28 Chromite: 순간을 담는 열에 입력한 시간대 없는 글을 앱이 정한 시간대로 읽음. 서버마다 다른 순간이 되었다 (작업 977, 같은 문서
  *   "순간을 담는 열")
+ * - 2026-12-29 Chromite: 화면 형식이 기본인지 답함 (작업 1184, docs/chromite/exact-times.md "CSV와 XML")
  */
 public abstract class DateTimeCustomValueHandler extends DateTimeValueHandler implements DBDValueHandlerConfigurable, DBDInstantValueHandler {
 
@@ -160,6 +161,11 @@ public abstract class DateTimeCustomValueHandler extends DateTimeValueHandler im
         }
         ZoneId zone = fileZone == null ? InstantReader.getOptionsZone(formatSettings) : fileZone;
         return zone == null ? ZoneId.systemDefault() : zone;
+    }
+
+    @Override
+    public boolean isDefaultFormat(@NotNull DBSTypedObject type) {
+        return DateTimeDataFormatter.isDefaultPattern(formatSettings, getFormatterId(type));
     }
 
     /**

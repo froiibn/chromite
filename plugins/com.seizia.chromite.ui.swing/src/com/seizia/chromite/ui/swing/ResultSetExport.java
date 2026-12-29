@@ -26,6 +26,7 @@ import org.jkiss.dbeaver.DBException;
 import com.seizia.chromite.Log;
 import com.seizia.chromite.data.office.export.DataExporterXLSX;
 import com.seizia.chromite.model.DBPNamedObject;
+import com.seizia.chromite.model.DBValueFormatting;
 import com.seizia.chromite.model.data.DBDAttributeBinding;
 import com.seizia.chromite.model.data.DBDContentStorage;
 import com.seizia.chromite.model.data.DBDDisplayFormat;
@@ -118,6 +119,8 @@ import java.util.stream.Stream;
  *   (작업 1197, docs/chromite/swing-data-transfer.md "읽지 않은 값")
  * - 2026-12-29 XLSX도 LOB의 전문을 쓰고, 이진 값을 CSV와 XLSX에 {@code 0x…}로 씀. {@code abab...}이 값처럼 파일에 쓰였다.
  *   읽지 않은 값은 쓰면서 셈 (작업 1209, 같은 문서 "잘린 글")
+ * - 2026-12-29 CSV에 표가 줄여 보이는 소수 초를 씀. 칸이 많을 때 창이 멈추지 않도록 파일을 쓰는 스레드에서 값마다 채움 (작업 1184,
+ *   docs/chromite/exact-times.md "CSV와 XML")
  */
 final class ResultSetExport {
 
@@ -177,9 +180,15 @@ final class ResultSetExport {
      *
      * @param contents the cells whose text is not their value ({@link ResultSetGrid#getExportContents}): they are
      *                 written whole when their value is available without the database
+     * @param cellValues the values of the cells ({@link ResultSetGrid.Host#getCellValues})
      */
-    static void exportCsv(@NotNull Component parent, @NotNull ResultSetGrid.Data data, @NotNull Map<Long, ResultSetCellContent> contents) {
-        exportCsv(parent, RESULTS_NAME, createFetchedRowsNote(data), monitor -> data, contents);
+    static void exportCsv(
+        @NotNull Component parent,
+        @NotNull ResultSetGrid.Data data,
+        @NotNull Map<Long, ResultSetCellContent> contents,
+        @NotNull List<Object[]> cellValues
+    ) {
+        exportCsv(parent, RESULTS_NAME, createFetchedRowsNote(data), monitor -> data, contents, cellValues);
     }
 
     /**
@@ -187,13 +196,15 @@ final class ResultSetExport {
      *
      * @param name the file name offered, without the extension
      * @param note what the user should know about the rows, under the options
+     * @param cellValues as above, empty if the texts of the rows are the values
      */
     static void exportCsv(
         @NotNull Component parent,
         @NotNull String name,
         @NotNull JComponent note,
         @NotNull DataReader reader,
-        @NotNull Map<Long, ResultSetCellContent> contents
+        @NotNull Map<Long, ResultSetCellContent> contents,
+        @NotNull List<Object[]> cellValues
     ) {
         JCheckBox headersCheck = new JCheckBox(EditorMessages.editor_export_include_headers, lastIncludeHeaders);
         JComboBox<String> delimiterCombo = new JComboBox<>(DELIMITER_LABELS);
@@ -229,7 +240,7 @@ final class ResultSetExport {
         Path target = file;
         try {
             reportLosses(EditorMessages.editor_export_csv_title, ProgressDialog.runTask(EditorMessages.editor_export_csv_title,
-                monitor -> writeCsv(monitor, target, reader.read(monitor), csvOptions, contents)));
+                monitor -> writeCsv(monitor, target, reader.read(monitor), csvOptions, contents, cellValues)));
         } catch (DBInterruptedException e) {
             // Canceled: the partial file was removed
         } catch (DBException e) {
@@ -689,7 +700,8 @@ final class ResultSetExport {
         @NotNull Path file,
         @NotNull ResultSetGrid.Data data,
         @NotNull CsvOptions options,
-        @NotNull Map<Long, ResultSetCellContent> contents
+        @NotNull Map<Long, ResultSetCellContent> contents,
+        @NotNull List<Object[]> cellValues
     ) throws DBException {
         Losses losses = new Losses();
         List<Object[]> rows = data.rows();
@@ -697,7 +709,7 @@ final class ResultSetExport {
         try (ExportFile exportFile = ExportFile.open(file, false)) {
             // Closed before the commit: the writer writes its last characters then
             try (BufferedWriter writer = new BufferedWriter(new OutputStreamWriter(exportFile.openStream(false), StandardCharsets.UTF_8))) {
-                writeCsvRows(monitor, writer, data, options, contents, losses);
+                writeCsvRows(monitor, writer, data, options, contents, cellValues, losses);
             }
             exportFile.commit();
             return losses;
@@ -714,6 +726,7 @@ final class ResultSetExport {
         @NotNull ResultSetGrid.Data data,
         @NotNull CsvOptions options,
         @NotNull Map<Long, ResultSetCellContent> contents,
+        @NotNull List<Object[]> cellValues,
         @NotNull Losses losses
     ) throws DBException, IOException {
         List<Object[]> rows = data.rows();
@@ -752,6 +765,10 @@ final class ResultSetExport {
                 }
                 if (text == null) {
                     text = value.toString();
+                    if (rowIndex < cellValues.size()) {
+                        DBDAttributeBinding binding = data.bindings()[i];
+                        text = DBValueFormatting.getExactDisplayString(binding.getValueRenderer(), binding, cellValues.get(rowIndex)[i], text);
+                    }
                 }
                 if (i >= data.numeric().length || !data.numeric()[i]) {
                     text = escapeFormula(text, options);
