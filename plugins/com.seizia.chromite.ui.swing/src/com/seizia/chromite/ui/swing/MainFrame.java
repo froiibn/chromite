@@ -67,6 +67,7 @@ import com.seizia.chromite.model.struct.DBSObject;
 import com.seizia.chromite.model.struct.rdb.DBSCatalog;
 import com.seizia.chromite.model.struct.rdb.DBSSchema;
 import com.seizia.chromite.registry.DataSourceRegistry;
+import com.seizia.chromite.registry.ProjectCredentialsStorage;
 import com.seizia.chromite.runtime.DBWorkbench;
 import com.seizia.chromite.utils.GeneralUtils;
 import com.seizia.chromite.utils.PrefUtils;
@@ -1215,6 +1216,7 @@ final class MainFrame extends JFrame implements SqlEditorPanel.Host, ObjectExplo
                     // The query windows of the last session, once the window is there to show them
                     recovery.start();
                     UndoScripts.scheduleCleanup();
+                    ProjectCredentialsStorage.showUnreadStorage();
                     for (DBPDataSourceRegistry registry : listenedRegistries) {
                         if (registry instanceof DataSourceRegistry<?> files) {
                             files.showDamagedConnections();
