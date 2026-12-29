@@ -54,6 +54,9 @@ import java.util.Map;
 
 /**
  * YashanDBSchema
+ *
+ * 변경 이력:
+ * - 2026-12-29 모델에 없는 열을 쓰는 키와 인덱스를 테이블에 적음 (작업 1083, docs/chromite/unread-table-parts.md)
  */
 public class YashanDBSchema extends OracleSchema {
 
@@ -237,6 +240,7 @@ public class YashanDBSchema extends OracleSchema {
                     OracleTableColumn column = getTableColumn(session, parent, dbResult,
                         positions.get(idx).getColumn());
                     if (column == null) {
+                        noteMissingColumn(object, parent, toMissingColumn(positions.get(idx).getColumn()));
                         continue;
                     }
                     // YashanDB position start 0
@@ -245,9 +249,12 @@ public class YashanDBSchema extends OracleSchema {
                 return result;
 
             } else {
-                OracleTableColumn column = getTableColumn(session, parent, dbResult,
-                    JDBCUtils.safeGetStringTrimmed(dbResult, "COLUMN_NAME"));
+                String columnName = JDBCUtils.safeGetStringTrimmed(dbResult, "COLUMN_NAME");
+                OracleTableColumn column = getTableColumn(session, parent, dbResult, columnName);
                 if (column == null) {
+                    if (columnName != null) {
+                        noteMissingColumn(object, parent, toMissingColumn(columnName));
+                    }
                     return null;
                 }
                 // YashanDB position start 0
@@ -286,6 +293,9 @@ public class YashanDBSchema extends OracleSchema {
             if (tableColumn == null) {
                 log.debug("Column '" + columnName + "' not found in table '" + parent.getName() + "' for index '"
                     + object.getName() + "'");
+                if (columnName != null) {
+                    noteMissingColumn(object, parent, toMissingColumn(columnName));
+                }
                 return null;
             }
 

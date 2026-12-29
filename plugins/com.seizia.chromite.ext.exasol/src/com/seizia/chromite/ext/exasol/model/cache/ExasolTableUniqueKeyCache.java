@@ -34,6 +34,12 @@ import com.seizia.chromite.model.struct.DBSEntityConstraintType;
 import java.sql.SQLException;
 import java.util.List;
 
+/**
+ * Cache for the primary and unique keys of Exasol tables
+ *
+ * 변경 이력:
+ * - 2026-12-29 모델에 없는 열을 쓰는 키를 테이블에 적음 (작업 1083, docs/chromite/unread-table-parts.md)
+ */
 public final class ExasolTableUniqueKeyCache
     extends JDBCCompositeCache<ExasolSchema, ExasolTable, ExasolTableUniqueKey, ExasolTableKeyColumn> {
 
@@ -161,6 +167,7 @@ public final class ExasolTableUniqueKeyCache
         ExasolTableColumn tableColumn = exasolTable.getAttribute(session.getProgressMonitor(), columnName);
         if (tableColumn == null) {
             log.info("Column '" + columnName + "' not found in table '" + exasolTable.getFullyQualifiedName(DBPEvaluationContext.UI) + "' ??");
+            noteMissingColumn(object, exasolTable, columnName);
             return null;
         } else {
             /* verify that the column is not null -> even though it is not in the meta data
