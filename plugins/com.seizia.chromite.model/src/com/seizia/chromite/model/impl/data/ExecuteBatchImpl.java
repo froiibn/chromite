@@ -20,6 +20,7 @@ package com.seizia.chromite.model.impl.data;
 import org.jkiss.code.NotNull;
 import org.jkiss.code.Nullable;
 import org.jkiss.dbeaver.DBException;
+import com.seizia.chromite.DBRuntimeException;
 import com.seizia.chromite.Log;
 import com.seizia.chromite.model.DBUtils;
 import com.seizia.chromite.model.DBValueFormatting;
@@ -81,6 +82,8 @@ import java.util.Map;
  *   docs/chromite/swing-data-transfer.md "sql_mode에 달린 값")
  * - 2026-12-29 Chromite: 문장을 새로 준비할 NULL과 NULL의 쓰임을 열마다 물음({@link #isPreparedForNull}, {@link #getNullUse}). NULL을 보내는
  *   INSERT는 NULL인 열이 달라도 같은 문장이다 (작업 1191, 같은 문서 "기본값이 있는 열의 NULL")
+ * - 2026-12-29 Chromite: 값을 문장에 글로 쓸 때({@link #makeLiteral}) 읽지 못한 큰 값은 열 이름을 말하는 오류. NULL로 저장되고 성공으로
+ *   끝났다 (작업 1020, 같은 문서 "읽지 못한 큰 값")
 */
 public abstract class ExecuteBatchImpl implements DBSDataManipulator.ExecuteBatch {
 
@@ -417,7 +420,26 @@ public abstract class ExecuteBatchImpl implements DBSDataManipulator.ExecuteBatc
         return paramIndex;
     }
 
-    String formatQueryParameters(DBCSession session, String queryString, DBDValueHandler[] handlers, Object[] rowValues) {
+    /**
+     * @throws DBCException a large value can't be read: the statement must not get another value in its place
+     */
+    @NotNull
+    static String makeLiteral(
+        @NotNull DBCSession session,
+        @NotNull DBSAttributeBase attribute,
+        @NotNull DBDValueHandler handler,
+        @Nullable Object value
+    ) throws DBCException {
+        try {
+            return SQLUtils.convertValueToSQL(session.getDataSource(), attribute, handler, value, DBDDisplayFormat.NATIVE, false);
+        } catch (DBRuntimeException e) {
+            throw new DBCException("Can't write the value of column '" + attribute.getName() + "'", e);
+        }
+    }
+
+    String formatQueryParameters(
+        DBCSession session, String queryString, DBDValueHandler[] handlers, Object[] rowValues
+    ) throws DBCException {
         if (handlers.length == 0) {
             return queryString;
         }
@@ -437,13 +459,8 @@ public abstract class ExecuteBatchImpl implements DBSDataManipulator.ExecuteBatc
                         log.error("Parameter index out of range (" + paramIndex + " > " + handlers.length + ")");
                         continue;
                     }
-                    String paramValue = SQLUtils.convertValueToSQL(
-                        session.getDataSource(),
-                        attributes[paramIndex],
-                        handlers[paramIndex],
-                        rowValues[paramIndex],
-                        DBDDisplayFormat.NATIVE,
-                        false);
+                    String paramValue = makeLiteral(
+                        session, attributes[paramIndex], handlers[paramIndex], rowValues[paramIndex]);
                     if (paramIndex >= getWrittenAttributeCount() && !DBUtils.isNullValue(rowValues[paramIndex])) {
                         // A key is compared by the rules of its column (CAST(? AS varchar(8000))). The dialect may have a
                         // shorter form for a literal

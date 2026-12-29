@@ -21,6 +21,7 @@ import com.seizia.chromite.ui.swing.internal.EditorMessages;
 import com.seizia.chromite.ui.swing.internal.GridEditMessages;
 import org.jkiss.code.NotNull;
 import org.jkiss.code.Nullable;
+import com.seizia.chromite.DBRuntimeException;
 import com.seizia.chromite.model.DBPDataSource;
 import com.seizia.chromite.model.DBPEvaluationContext;
 import com.seizia.chromite.model.DBUtils;
@@ -94,6 +95,7 @@ import java.util.function.Supplier;
  *   들어갔다 (작업 1021, docs/chromite/swing-result-generate-sql.md "열의 이름")
  * - 2026-12-28 격자 밖의 표(레코드 보기)도 오류를 보이는 칸을 NULL로 복사 (작업 1026, docs/chromite/swing-saved-filters-virtual-columns.md "식의 결과")
  * - 2026-12-29 읽지 않은 값의 주석을 가져온 행의 SQL 내보내기와 함께 씀({@link UnreadValue#toSQLComment}) (작업 1190, docs/chromite/swing-data-transfer.md "읽지 않은 값")
+ * - 2026-12-29 큰 값을 읽지 못하면 오류를 보이고 클립보드를 그대로 둠 (작업 1020, 같은 문서 "읽지 못한 큰 값")
  */
 final class ResultSetCopyFormats {
 
@@ -416,7 +418,14 @@ final class ResultSetCopyFormats {
                 ResultSetGrid.Data rows = table.getSelectedRowCount() > 0 && table.getSelectedColumnCount() > 0 ? data.get() : null;
                 // Null: no selection, or reading the whole text of LOB cells was canceled
                 if (rows != null) {
-                    DBWorkbench.getPlatformUI().copyTextToClipboard(format(format, table, rows, dataSource.get(), values), false);
+                    String text;
+                    try {
+                        text = format(format, table, rows, dataSource.get(), values);
+                    } catch (DBRuntimeException e) {
+                        DBWorkbench.getPlatformUI().showError(EditorMessages.editor_copy_as, ErrorText.describeLine(e), e);
+                        return;
+                    }
+                    DBWorkbench.getPlatformUI().copyTextToClipboard(text, false);
                 }
             }));
         }

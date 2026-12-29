@@ -20,6 +20,7 @@ package com.seizia.chromite.model.impl.sql;
 import org.jkiss.code.NotNull;
 import org.jkiss.code.Nullable;
 import org.jkiss.dbeaver.DBException;
+import com.seizia.chromite.DBRuntimeException;
 import com.seizia.chromite.Log;
 import com.seizia.chromite.ModelPreferences;
 import com.seizia.chromite.model.DBPAttributeReferencePurpose;
@@ -63,6 +64,8 @@ import java.util.regex.Pattern;
  *   골랐다 (작업 869, docs/chromite/model-fixes.md "따옴표로 싸인 것처럼 보이는 이름")
  * - 2026-12-28 Chromite: 여러 값이나 NULL이 든 조건의 둘째 항이 첫 항과 같은 이름을 씀. 감싼 쿼리의 조건과 정렬은 별칭을 씀(MySQL, MariaDB).
  *   {@code a AS b}의 필터가 말없이 다른 행을 보였다 (작업 967, docs/chromite/swing-grid-column-filters.md "별칭이 있는 열")
+ * - 2026-12-29 Chromite: 조건의 큰 값을 읽지 못하면 {@link DBException} (작업 1020,
+ *   docs/chromite/swing-data-transfer.md "읽지 못한 큰 값")
  */
 public class StandardSQLDialectQueryGenerator implements SQLQueryGenerator {
     private static final Log log = Log.getLog(StandardSQLDialectQueryGenerator.class);
@@ -107,6 +110,22 @@ public class StandardSQLDialectQueryGenerator implements SQLQueryGenerator {
 
     @Override
     public void appendConditionString(
+        @NotNull DBDDataFilter filter,
+        @NotNull List<DBDAttributeConstraint> constraints,
+        @NotNull DBPDataSource dataSource,
+        @Nullable String conditionTable,
+        @NotNull StringBuilder query,
+        boolean inlineCriteria,
+        boolean subQuery
+    ) throws DBException {
+        try {
+            appendConditions(filter, constraints, dataSource, conditionTable, query, inlineCriteria, subQuery);
+        } catch (DBRuntimeException e) {
+            throw new DBException("Can't write the value of a condition", e);
+        }
+    }
+
+    private void appendConditions(
         @NotNull DBDDataFilter filter,
         @NotNull List<DBDAttributeConstraint> constraints,
         @NotNull DBPDataSource dataSource,

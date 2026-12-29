@@ -316,7 +316,7 @@ public class ExecuteInsertBatchImpl extends ExecuteBatchImpl {
                 if (valueHandler instanceof DBDValueBinder && !DBUtils.isNullValue(attributeValues[k])) {
                     rowValuesPart.add(((DBDValueBinder) valueHandler).makeQueryBind(attribute, attributeValues[k]));
                 } else if (skipBindValues) {
-                    rowValuesPart.add(SQLUtils.convertValueToSQL(session.getDataSource(), attribute, valueHandler, attributeValues[k], DBDDisplayFormat.NATIVE, false));
+                    rowValuesPart.add(makeLiteral(session, attribute, valueHandler, attributeValues[k]));
                 } else if (allNulls && attributeHasDefaultValue(attribute)) {
                     rowValuesPart.add("DEFAULT");
                 } else {

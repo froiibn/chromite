@@ -25,6 +25,7 @@ import org.eclipse.jface.text.BadLocationException;
 import org.jkiss.code.NotNull;
 import org.jkiss.code.Nullable;
 import org.jkiss.dbeaver.DBException;
+import com.seizia.chromite.DBRuntimeException;
 import com.seizia.chromite.Log;
 import com.seizia.chromite.model.*;
 import com.seizia.chromite.model.data.DBDDisplayFormat;
@@ -65,6 +66,8 @@ import java.util.Map.Entry;
  * 변경 이력:
  * - 2026-12-29 Chromite: 두 테이블의 조인 조건을 정하지 못하면 조건을 제안하지 않음. 전에는 NullPointerException이 났다 (작업 1171,
  *   docs/chromite/swing-explorer-object-actions.md "조인 생성")
+ * - 2026-12-29 Chromite: 읽지 못한 큰 값은 제안하지 않음 (작업 1020,
+ *   docs/chromite/swing-data-transfer.md "읽지 못한 큰 값")
  */
 public class SQLCompletionAnalyzer implements DBRRunnableParametrized<DBRProgressMonitor> {
 
@@ -609,13 +612,20 @@ public class SQLCompletionAnalyzer implements DBRRunnableParametrized<DBRProgres
                         DBDValueHandler valueHandler = DBUtils.findValueHandler(session, attribute);
                         DBPImage attrImage = null;
                         for (DBDLabelValuePair valuePair : valueEnumeration) {
-                            String displayString = SQLUtils.convertValueToSQL(session.getDataSource(), attribute, valueHandler, valuePair.getValue(), DBDDisplayFormat.UI, false);
+                            String displayString;
+                            String sqlValue;
+                            try {
+                                displayString = SQLUtils.convertValueToSQL(session.getDataSource(), attribute, valueHandler, valuePair.getValue(), DBDDisplayFormat.UI, false);
+                                sqlValue = isInLiteral ?
+                                    valueHandler.getValueDisplayString(attribute, valuePair.getValue(), DBDDisplayFormat.NATIVE) :
+                                    SQLUtils.convertValueToSQL(dataSource.getDataSource(), attribute, valueHandler, valuePair.getValue(), DBDDisplayFormat.NATIVE, false);
+                            } catch (DBRuntimeException e) {
+                                log.debug("Can't propose a value of column '" + attribute.getName() + "'", e);
+                                continue;
+                            }
                             if (!CommonUtils.isEmpty(valuePair.getLabel()) && !CommonUtils.equalObjects(valuePair.getLabel(), valuePair.getValue())) {
                                 displayString += " - " + valuePair.getLabel() + "";
                             }
-                            String sqlValue = isInLiteral ?
-                                valueHandler.getValueDisplayString(attribute, valuePair.getValue(), DBDDisplayFormat.NATIVE) :
-                                SQLUtils.convertValueToSQL(dataSource.getDataSource(), attribute, valueHandler, valuePair.getValue(), DBDDisplayFormat.NATIVE, false);
                             proposals.add(request.getContext().createProposal(
                                 request,
                                 displayString,

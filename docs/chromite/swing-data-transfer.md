@@ -2451,6 +2451,28 @@ strict 모드의 서버에는 전과 똑같이 보낸다.
 - "여러 행 INSERT 문 사용"은 전처럼 모든 열에 NULL을 쓴다. `NOT NULL` 열에 기본값이 있어도 서버가 거절한다.
 - 실행하지 못한 것: Manticore Search, StarRocks, ShardSphere(Altibase 계열), Hive.
 
+## 읽지 못한 큰 값 (2026-12-29, 작업 1020)
+
+- 증상(26.5.0까지): 옮기는 동안 큰 값(LOB)을 읽지 못하면 다른 값이 저장되었고 작업은 "성공"으로 끝났다. 큰 값은 임시 파일을 거치므로, 파일이 지워지거나 디스크를 읽지 못하면 일어난다. 값을 글로 쓰는 문장에서는 메모리가 모자라도 같다.
+- 원인: `ContentUtils.getContentStringValue`와 `getContentBinaryValue`가 읽기 오류를 로그에만 쓰고 화면의 글(`[CLOB]`)이나 `null`을 주었다. `SQLUtils.convertStreamToSQL`은 모든 오류를 `NULL`로 바꾸었다. DBeaver에서 온 코드다.
+- 고친 것: 두 함수는 `DBCException`을, `convertStreamToSQL`은 `DBRuntimeException`을 낸다. 읽는 도중 취소해도 앞부분만 주지 않고 오류를 낸다. 화면에 보이는 글은 전과 같다.
+
+| 임시 파일을 지우며 확인한 것 | 전 | 지금 |
+|---|---|---|
+| Oracle `CLOB` → PostgreSQL, MySQL, SQL Server, SQLite의 글자 열 | 모든 행이 `[CLOB]` | 멈추고 오류. 저장된 행 없음 |
+| Oracle → Oracle, 값을 글로 쓰는 INSERT | `CLOB`은 `[CLOB]`, `BLOB`은 NULL | 멈추고 열 이름과 함께 오류. 저장된 행 없음 |
+| 테이블을 SQL로 내보내기 | `TO_CLOB('[CLOB]')` | 멈추고 오류 |
+| CSV와 JSON으로 내보내기, Oracle → Oracle(매개 변수로) | 멈추고 오류 | 전과 같음 |
+| 결과의 SQL 생성(INSERT, UPDATE) | `NULL`이나 `[CLOB]` | 문장 대신 오류 |
+| 결과를 SQL INSERT·SQL IN으로 복사 | 읽지 않았다는 주석 | 전과 같음 |
+
+- **저장한 뒤의 확인:** 행 수만으로 알 수 없는 저장(트리거가 있는 테이블, 뷰)은 행을 다시 읽어 비교한다(`SavedRowCheck`). 읽지 못한 두 값은 전에는 같은 글(`[CLOB]`)이라 저장된 것으로 보였다. 이제 "저장했는지 알 수 없는
+  행"으로 알리고 변경 내용을 표에 남긴다.
+- **변환을 부르는 곳:** 넣기와 변경 스크립트(`ExecuteBatchImpl.makeLiteral`), 필터 조건(`StandardSQLDialectQueryGenerator`), SQL 생성(`SQLGeneratorResultSet`)은 `DBException`으로 바꿔 알린다. 다른 형식으로 복사는 오류를 보이고
+  클립보드를 그대로 둔다. 자동 완성은 그 값만 제안하지 않는다.
+- 되돌리기 스크립트는 이 변환을 쓰지 않는다. 서버가 만든 글을 읽고, 읽지 못하면 전부터 거절한다.
+- 멈추기 전에 커밋한 묶음의 행은 다른 오류로 멈춘 때와 같이 대상에 남는다.
+
 ## 원본에만 있는 형식 (2026-12-28, 작업 903)
 
 - 증상: 다른 종류 DB로 새 테이블을 만들어 옮기면, 대상에 없는 형식의 값이 알리지 않고 바뀌었다. 형식이 이름이나 데이터 종류로 골라져 원본의 모든 값을 담지 못했다.
@@ -3202,3 +3224,5 @@ MariaDB `items`·`tags`, SQL Server `dbo.customers`에 지울 행 2개). 한국�
 - 한계: 원본 테이블에 열 집합이 있으면 `SELECT *`에 희소 열이 없어, 새 테이블의 희소 열은 NULL이고 값은 열 집합의 XML 열에만 있다.
 
 - 2026-12-29 작업 1076(`chromite/task-1076-column-attributes`). 회귀 테스트는 실행하지 않았다. 영향받을 수 있는 기능: SQL Server에서 SQL Server로 가는 데이터 전송의 새 테이블.
+- 2026-12-29 읽지 못한 큰 값이 있으면 옮기기, SQL 생성, SQL 내보내기가 멈춤. NULL이나 `[CLOB]`이 저장되었다(작업 1020, `chromite/task-1020-unread-values`, 위 "읽지 못한 큰 값"). 회귀 테스트는 실행하지 않았다.
+  영향받을 수 있는 기능: 큰 값이 있는 데이터 옮기기와 SQL 내보내기, 결과의 SQL 생성, 변경 스크립트 미리 보기, 트리거가 있는 테이블의 저장, 값으로 거르기, 자동 완성의 값 제안

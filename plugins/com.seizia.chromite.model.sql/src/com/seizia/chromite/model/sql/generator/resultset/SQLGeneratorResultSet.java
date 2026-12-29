@@ -20,6 +20,7 @@ package com.seizia.chromite.model.sql.generator.resultset;
 import org.jkiss.code.NotNull;
 import org.jkiss.code.Nullable;
 import org.jkiss.dbeaver.DBException;
+import com.seizia.chromite.DBRuntimeException;
 import com.seizia.chromite.model.DBPDataKind;
 import com.seizia.chromite.model.DBPDataSource;
 import com.seizia.chromite.model.DBPEvaluationContext;
@@ -54,6 +55,8 @@ import java.util.List;
  *   docs/chromite/missing-times.md)
  * - 2026-12-28 Chromite: 문장에는 결과가 이어진 테이블 열만({@link #selectTableColumns}), 그 열의 이름으로 씀. {@code SELECT u AS i}의
  *   UPDATE·INSERT·SELECT가 별칭 {@code i}를 써서 실행하면 다른 열이 바뀌었다 (작업 1021, docs/chromite/swing-result-generate-sql.md "열의 이름")
+ * - 2026-12-29 Chromite: 읽지 못한 큰 값이 있으면 문장을 만들지 않음. 전에는 NULL이나 화면의 글({@code [CLOB]})이 들어갔다 (작업 1020,
+ *   docs/chromite/swing-data-transfer.md "읽지 못한 큰 값")
  */
 public abstract class SQLGeneratorResultSet extends SQLGeneratorBase<DBDResultSetDataProvider> {
 
@@ -207,6 +210,20 @@ public abstract class SQLGeneratorResultSet extends SQLGeneratorBase<DBDResultSe
         DBPDataSource dataSource = binding.getDataSource();
         Object value = dataProvider.getCellValue(binding, row);
         DBSAttributeBase attribute = binding.getAttribute();
+        try {
+            appendAttributeValue(sql, dataSource, attribute, value, isInCondition);
+        } catch (DBRuntimeException e) {
+            throw new DBException("Can't write the value of column '" + attribute.getName() + "'", e);
+        }
+    }
+
+    private void appendAttributeValue(
+        @NotNull StringBuilder sql,
+        @NotNull DBPDataSource dataSource,
+        @NotNull DBSAttributeBase attribute,
+        @Nullable Object value,
+        boolean isInCondition
+    ) {
         if (attribute.getDataKind() == DBPDataKind.DATETIME && isUseCustomDataFormat()) {
             sql.append(SQLUtils.quoteString(
                 dataSource,
