@@ -52,6 +52,7 @@ import org.jkiss.utils.CommonUtils;
 
 import java.lang.reflect.InvocationTargetException;
 import java.util.ArrayList;
+import java.util.HashMap;
 import java.util.HashSet;
 import java.util.LinkedHashMap;
 import java.util.List;
@@ -125,6 +126,8 @@ import java.util.StringJoiner;
  * - 2026-12-28 한 행을 고치거나 지우는 문장이 여러 행을 바꾸었으면 저장을 실패로 끝내고 되돌림({@link #checkChangedRows}). 앱이 고유하다고 아는
  *   키와 가상 키는 세지 않으므로, 그 키가 여러 행에 맞으면 모두 바뀌고 저장되었다고 했다. 되돌릴 수 없는 곳에서는 첫 문장 앞에서 행 수를 셈
  *   ({@link #checkLastingChanges}) (작업 1032, 같은 문서 "여러 행을 바꾼 저장")
+ * - 2026-12-29 새 행에서 사용자가 준 NULL({@link #isNullGiven})을 보내고 값이 없는 열은 INSERT에서 뺌. 표는 NULL을 보였는데 열의 기본값이
+ *   저장되었다 (작업 1194, 같은 문서 "새 행의 NULL")
  */
 public abstract class DBDResultSetDataUpdater<T extends DBDDataStatementInfo, R extends DBDValueRow, M extends DBDResultSetModel> {
     private static final Log log = Log.getLog(DBDResultSetDataUpdater.class);
@@ -336,6 +339,7 @@ public abstract class DBDResultSetDataUpdater<T extends DBDDataStatementInfo, R 
             if (docAttr != null) {
                 statement.getKeyAttributes().add(new DBDAttributeValue(docAttr, getInsertDocumentValue(docAttr, row)));
             } else {
+                List<DBDAttributeValue> withoutValue = new ArrayList<>();
                 for (DBDAttributeBinding column : model.getAttributes()) {
                     if (!isVirtualColumn(column)) {
                         Object value = model.getCellValue(column, row);
@@ -344,9 +348,21 @@ public abstract class DBDResultSetDataUpdater<T extends DBDDataStatementInfo, R 
                         }
                         // A column the database always makes refuses any value, also one copied into a duplicated row
                         if (!DBExecUtils.isGeneratedAlways(column) && shouldInsertAttribute(column, value)) {
-                            statement.getKeyAttributes().add(new DBDAttributeValue(column, value));
+                            DBDAttributeValue attributeValue = new DBDAttributeValue(column, value);
+                            statement.getKeyAttributes().add(attributeValue);
+                            if (DBUtils.isNullValue(value)) {
+                                if (isNullGiven(column, row)) {
+                                    statement.setNullsWritten(true);
+                                } else {
+                                    withoutValue.add(attributeValue);
+                                }
+                            }
                         }
                     }
+                }
+                if (statement.isNullsWritten()) {
+                    // The INSERT can't tell them from the NULLs it writes
+                    statement.getKeyAttributes().removeAll(withoutValue);
                 }
             }
             insertStatements.add(statement);
@@ -364,6 +380,14 @@ public abstract class DBDResultSetDataUpdater<T extends DBDDataStatementInfo, R 
 
     protected boolean shouldInsertAttribute(@NotNull DBDAttributeBinding attribute, @Nullable Object value) {
         return true;
+    }
+
+    /**
+     * Whether the NULL of a new row's cell is its value. Otherwise the cell has no value yet, and the database puts the default
+     * of the column there.
+     */
+    protected boolean isNullGiven(@NotNull DBDAttributeBinding attribute, @NotNull R row) {
+        return false;
     }
 
     @NotNull
@@ -747,20 +771,22 @@ public abstract class DBDResultSetDataUpdater<T extends DBDDataStatementInfo, R 
                 }
                 try {
                     DBSDataManipulator dataContainer = getDataManipulator(statement.getEntity());
+                    Map<String, Object> insertOptions = new HashMap<>(options);
+                    insertOptions.put(DBSDataManipulator.OPTION_WRITE_NULLS, statement.isNullsWritten());
                     try (
                         DBSDataManipulator.ExecuteBatch batch = dataContainer.insertData(
                             session,
                             DBDAttributeValue.getAttributes(statement.getKeyAttributes()),
                             statement.needKeys() ? getKeyReceiver(statement) : null,
                             createExecutionSource(dataContainer),
-                            options
+                            insertOptions
                         )
                     ) {
                         batch.add(DBDAttributeValue.getValues(statement.getKeyAttributes()));
                         if (generateScript) {
-                            batch.generatePersistActions(session, actions, options);
+                            batch.generatePersistActions(session, actions, insertOptions);
                         } else {
-                            DBCStatistics bs = batch.execute(session, options);
+                            DBCStatistics bs = batch.execute(session, insertOptions);
                             // Notify rsv container about statement execute
                             this.notifyContainer(bs);
 

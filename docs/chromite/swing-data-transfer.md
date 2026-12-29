@@ -2422,7 +2422,8 @@ strict 모드의 서버에는 전과 똑같이 보낸다.
 - 증상(26.5.0까지): 원본의 NULL이 대상 열의 기본값이 되었다. 작업은 "성공"으로 끝났고 알리지 않았다. 테이블 복사, 쿼리 결과의 복사, "빈 문자열을 NULL로"를 켠 파일 가져오기가 그랬다. "여러 행 INSERT 문 사용"과
   대량 로드는 NULL을 넣었다.
 - 원인: 한 행씩 넣는 INSERT는 NULL인 열을 뺀다(`ExecuteInsertBatchImpl`). 서버는 빠진 열에 기본값을 넣는다. 그리드의 새 행에서 비워 둔 칸에는 맞지만, 옮긴 행의 NULL은 원본의 값이다. DBeaver에서 온 코드다.
-- 고친 것: 데이터 전송이 새 선택 `DBSDataManipulator.OPTION_WRITE_NULLS`로 NULL도 값이라고 알리고, INSERT는 NULL을 받는 열에 NULL을 보낸다. 그리드와 스크립트 만들기는 이 선택을 쓰지 않아 전과 같다.
+- 고친 것: 데이터 전송이 새 선택 `DBSDataManipulator.OPTION_WRITE_NULLS`로 NULL도 값이라고 알리고, INSERT는 NULL을 받는 열에 NULL을 보낸다. 그리드는 새 행의 칸이 값을 가졌을 때만 이 선택을 쓴다(작업 1194,
+  [swing-grid-editing.md](swing-grid-editing.md) "새 행의 NULL").
 
 | 원본이 NULL일 때 대상 열 | 전 | 지금 |
 |---|---|---|

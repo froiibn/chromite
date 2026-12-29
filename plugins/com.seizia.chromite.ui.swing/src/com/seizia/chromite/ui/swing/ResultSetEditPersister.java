@@ -218,6 +218,7 @@ import java.util.stream.Stream;
  *   다시 저장해도 같은 자리에서 멈췄다 (작업 1118, docs/chromite/undo-script.md "저장의 결과와 파일")
  * - 2026-12-28 행을 읽은 뒤 테이블의 열이 바뀌었으면 저장하지 않음({@link #checkTableColumns}). 탐색기에서 테이블을 새로 고친 뒤 두 열의 이름을
  *   맞바꾸면 열려 있던 결과 표가 다른 열이나 다른 행에 썼다 (작업 1127, docs/chromite/swing-grid-editing.md "읽은 뒤 바뀐 열")
+ * - 2026-12-29 새 행에 넣거나 복사한 NULL을 저장함({@link #isNullGiven}). 열의 기본값이 저장되었다 (작업 1194, 같은 문서 "새 행의 NULL")
  */
 final class ResultSetEditPersister extends DBDResultSetDataUpdater<ResultSetEditPersister.StatementInfo, ResultSetEditModel.Row, ResultSetEditModel> {
 
@@ -640,14 +641,18 @@ final class ResultSetEditPersister extends DBDResultSetDataUpdater<ResultSetEdit
     }
 
     /**
-     * Only columns of the source table go into an INSERT (not expressions or pseudo columns). The model's insert
-     * batch leaves NULL values out itself, so columns not set in the new row get their database defaults.
+     * Only columns of the source table go into an INSERT (not expressions or pseudo columns).
      */
     @Override
     protected boolean shouldInsertAttribute(@NotNull DBDAttributeBinding attribute, @Nullable Object value) {
         DBDRowIdentifier identifier = attribute.getRowIdentifier();
         return !attribute.isPseudoAttribute() && attribute.getEntityAttribute() != null
             && identifier != null && identifier.getEntity() == model.getSingleSource();
+    }
+
+    @Override
+    protected boolean isNullGiven(@NotNull DBDAttributeBinding attribute, @NotNull ResultSetEditModel.Row row) {
+        return row.isGiven(attribute.getOrdinalPosition());
     }
 
     @NotNull

@@ -46,7 +46,7 @@ import java.util.StringJoiner;
  * Inserts the rows one statement per row (in JDBC batches), with the insert replace method of the destination.
  *
  * 설계: 한 행씩 넣을 때 값이 NULL인 열은 INSERT 열 목록에서 빼서 데이터베이스가 기본값을 쓰게 한다. {@link DBSDataManipulator#OPTION_WRITE_NULLS}로
- * 넣는 행(데이터 옮기기)의 NULL은 원본의 값이므로 보내고, 보내면 문장이 실패하거나 실패할지 모르는 열만 뺀다({@link #isNullWritable}). 중복 키일 때의 갱신 절
+ * 넣는 행(데이터 옮기기, NULL을 준 그리드의 새 행)의 NULL은 값이므로 보내고, 보내면 문장이 실패하거나 실패할지 모르는 열만 뺀다({@link #isNullWritable}). 중복 키일 때의 갱신 절
  * ({@link DBDInsertReplaceMethod#getTrailingClause})에는 그렇게 뺀 열 가운데 데이터베이스가 값을 만드는 열(identity, serial·AUTO_INCREMENT,
  * 생성 열)을 넘기지 않는다. 갱신 절에서 그 열의 값({@code EXCLUDED}, {@code VALUES()})은 새 행에 만든 값이라 충돌한 행의 번호를 바꾸고,
  * 생성 열은 갱신을 거절한다. 뺀 다른 열은 넘긴다: 충돌한 행도 새 행과 같은 값(기본값, 없으면 NULL)이 된다.
