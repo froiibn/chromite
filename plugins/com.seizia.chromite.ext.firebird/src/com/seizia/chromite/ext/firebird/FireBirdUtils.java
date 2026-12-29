@@ -49,6 +49,9 @@ import java.util.regex.Pattern;
 
 /**
  * Firebird utils
+ *
+ * 변경 이력:
+ * - 2026-12-30 Chromite: 트리거와 뷰의 이름을 필요하면 따옴표로 쌈 (작업 1344, docs/chromite/quoted-names.md)
  */
 public class FireBirdUtils {
 
@@ -288,7 +291,7 @@ public class FireBirdUtils {
         if (version.getMajor() > 2 || (version.getMajor() == 2 && version.getMinor() >= 5)) {
             sql.append("OR ALTER ");
         }
-        sql.append("VIEW ").append(view.getName()).append(" ");
+        sql.append("VIEW ").append(DBUtils.getQuotedIdentifier(view)).append(" ");
         Collection<? extends GenericTableColumn> columns = view.getAttributes(monitor);
         if (columns != null) {
             sql.append("(");
@@ -314,7 +317,7 @@ public class FireBirdUtils {
         @NotNull String source
     ) throws DBException {
         StringBuilder sql = new StringBuilder();
-        sql.append("CREATE TRIGGER ").append(trigger.getName());
+        sql.append("CREATE TRIGGER ").append(DBUtils.getQuotedIdentifier(trigger));
         FireBirdTriggerType type = trigger.getType();
         if (type != null && type.isDbEvent()) {
             sql.append(" ").append(type.getDisplayName());

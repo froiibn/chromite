@@ -71,6 +71,7 @@ import java.util.Map;
  * - 2026-11-08 만료된 암호 바꾸기의 새 암호를 식별자가 아니라 암호로 따옴표 처리 (docs/chromite/password-handling.md)
  * - 2026-12-27 {@link #openConnection}: 돌려주지 않는 연결은 언제나 닫음. 라이선스를 바꾼 뒤 다시 열 때와 확인 중의 예외에서 서버에 세션이 남았다
  *   (작업 793, docs/chromite/connection-lifecycle.md "열다가 실패한 연결")
+ * - 2026-12-30 Chromite: 만료된 암호를 바꾸는 문장의 사용자 이름을 필요하면 따옴표로 쌈 (작업 1344, docs/chromite/quoted-names.md)
  */
 public class HANADataSource extends GenericDataSource implements DBCQueryPlanner {
 
@@ -259,7 +260,7 @@ public class HANADataSource extends GenericDataSource implements DBCQueryPlanner
             }
             try (Connection connection = super.openConnection(monitor, context, purpose);
                  Statement statement = connection.createStatement()) {
-                statement.execute("ALTER USER " + passwordInfo.getUserName() + " PASSWORD " + HANAUserPasswordManager.quotePassword(passwordInfo.getNewPassword()));
+                statement.execute("ALTER USER " + HANAUserPasswordManager.quoteUserName(this, passwordInfo.getUserName()) + " PASSWORD " + HANAUserPasswordManager.quotePassword(passwordInfo.getNewPassword()));
             }
             
             connectionInfo.setUserPassword(passwordInfo.getNewPassword());

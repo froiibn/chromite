@@ -60,6 +60,7 @@ import javax.swing.table.AbstractTableModel;
 import java.awt.*;
 import java.io.ByteArrayOutputStream;
 import java.io.File;
+import java.io.IOException;
 import java.io.OutputStream;
 import java.io.PrintStream;
 import java.nio.charset.StandardCharsets;
@@ -128,6 +129,8 @@ import java.util.function.Predicate;
  * - 2026-12-25 주석에서 내려받는 클라이언트를 뺌: 그런 클라이언트의 정의가 없어졌다(작업 714, docs/chromite/swing-backup-restore.md "로컬 클라이언트")
  * - 2026-12-26 쓰기 전에 연결 이름을 입력하게 하는 연결 유형이면 복원도 실행 전에 물음 (작업 721, docs/chromite/production-protection.md)
  * - 2026-12-29 종료 코드 1의 문구를 지움: 작업 처리기의 오류를 그대로 보인다 (작업 1297, docs/chromite/swing-backup-restore.md "종료 코드 1")
+ * - 2026-12-30 SQL*Plus의 로그온 명령을 만들 수 없으면 그 이유를 미리 보기와 실행 전 검사에 보임 (작업 1344,
+ *   docs/chromite/swing-database-tasks.md)
  */
 final class NativeBackupRestoreDialog extends DatabaseTaskDialog {
 
@@ -1392,7 +1395,10 @@ final class NativeBackupRestoreDialog extends DatabaseTaskDialog {
             return;
         }
         try {
-            commandArea.setText(describeCommand(createSettings()));
+            AbstractNativeToolSettings<?> settings = createSettings();
+            NativeBackupRestore.getCommandLine(settings);
+            String inputProblem = getStandardInputProblem(settings);
+            commandArea.setText(inputProblem != null ? inputProblem : describeCommand(settings));
             commandArea.setCaretPosition(0);
             clientStatus.setText(NLS.bind(BackupRestoreMessages.native_client_found, client.getPath().getAbsolutePath()));
         } catch (Exception e) {
@@ -1443,7 +1449,20 @@ final class NativeBackupRestoreDialog extends DatabaseTaskDialog {
         } catch (Exception e) {
             return NLS.bind(BackupRestoreMessages.native_client_tool_missing, getToolNames(), client.getPath().getAbsolutePath());
         }
-        return null;
+        return getStandardInputProblem(createSettings());
+    }
+
+    /**
+     * Why the tool can't get the commands before the script, or null. Not a missing tool: the run would end with this reason.
+     */
+    @Nullable
+    private static String getStandardInputProblem(@NotNull AbstractNativeToolSettings<?> settings) {
+        try {
+            NativeBackupRestore.getStandardInputPreview(settings);
+            return null;
+        } catch (IOException e) {
+            return e.getMessage();
+        }
     }
 
     /**

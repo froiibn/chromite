@@ -51,6 +51,7 @@ import java.util.stream.Collectors;
  * 변경 이력:
  * - 2026-11-08 {@link #quotePassword} 추가(ExasolUserManager의 것을 옮김), {@link #getConnectionDdl}의 사용자 이름 따옴표 처리
  *   (docs/chromite/password-handling.md)
+ * - 2026-12-30 Chromite: 스키마 DDL의 스키마와 소유자 이름을 필요하면 따옴표로 쌈 (작업 1344, docs/chromite/quoted-names.md)
  *
  * @author Karl Griesser
  */
@@ -269,8 +270,10 @@ public class ExasolUtils {
 
     public static String generateDDLforSchema(DBRProgressMonitor monitor,
                                               ExasolSchema exasolSchema) {
-        return "CREATE SCHEMA " + exasolSchema.getName() + ";\n"
-                + "ALTER SCHEMA " + exasolSchema.getName() + " CHANGE OWNER " + exasolSchema.getOwner() + ";\n";
+        String schemaName = DBUtils.getQuotedIdentifier(exasolSchema);
+        String ownerName = exasolSchema.getDataSource().getSQLDialect().getQuotedObjectName(exasolSchema.getOwner());
+        return "CREATE SCHEMA " + schemaName + ";\n"
+                + "ALTER SCHEMA " + schemaName + " CHANGE OWNER " + ownerName + ";\n";
     }
 
     public static ExasolTableObjectType getTableObjectType(String objectType) {

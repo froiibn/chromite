@@ -25,6 +25,7 @@ import com.seizia.chromite.ext.exasol.model.ExasolScript;
 import com.seizia.chromite.ext.exasol.tools.ExasolUtils;
 import com.seizia.chromite.model.DBPDataSource;
 import com.seizia.chromite.model.DBPEvaluationContext;
+import com.seizia.chromite.model.DBUtils;
 import com.seizia.chromite.model.edit.DBECommandContext;
 import com.seizia.chromite.model.edit.DBEPersistAction;
 import com.seizia.chromite.model.exec.DBCExecutionContext;
@@ -38,6 +39,10 @@ import org.jkiss.utils.CommonUtils;
 import java.util.List;
 import java.util.Map;
 
+/**
+ * 변경 이력:
+ * - 2026-12-30 Chromite: 여는 스키마의 이름을 필요하면 따옴표로 쌈 (작업 1344, docs/chromite/quoted-names.md)
+ */
 public class ExasolScriptManager extends SQLObjectEditor<ExasolScript, ExasolSchema> {
 
     @Override
@@ -89,7 +94,7 @@ public class ExasolScriptManager extends SQLObjectEditor<ExasolScript, ExasolSch
     private void createOrReplaceScriptQuery(List<DBEPersistAction> actions, ExasolScript script, Boolean replace)
     {
         actions.add(
-                new SQLDatabasePersistAction("Create Script", "OPEN SCHEMA " + script.getSchema().getName()));
+                new SQLDatabasePersistAction("Create Script", "OPEN SCHEMA " + DBUtils.getQuotedIdentifier(script.getSchema())));
         if (replace) { 
             actions.add(
                 new SQLDatabasePersistAction("Create Script", dropScript(script)));

@@ -41,6 +41,10 @@ import com.seizia.chromite.model.struct.cache.DBSObjectCache;
 import java.util.List;
 import java.util.Map;
 
+/**
+ * 변경 이력:
+ * - 2026-12-30 Chromite: 켜고 끄는 문장의 제약조건 이름을 필요하면 따옴표로 쌈 (작업 1344, docs/chromite/quoted-names.md)
+ */
 public class ExasolForeignKeyManager
     extends SQLForeignKeyManager<ExasolTableForeignKey, ExasolTable> implements DBEObjectRenamer<ExasolTableForeignKey> {
 
@@ -118,7 +122,7 @@ public class ExasolForeignKeyManager
             actionList.add(
                 new SQLDatabasePersistAction("Alter FK",
                     "ALTER TABLE " + constraint.getTable().getFullyQualifiedName(DBPEvaluationContext.DDL) +
-                        " MODIFY CONSTRAINT " + constraint.getName() + " " +
+                        " MODIFY CONSTRAINT " + DBUtils.getQuotedIdentifier(constraint) + " " +
                         (constraint.getEnabled() ? ExasolConstants.KEYWORD_ENABLE : ExasolConstants.KEYWORD_DISABLE)
                 )
             );

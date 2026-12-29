@@ -25,8 +25,10 @@ import com.seizia.chromite.model.exec.DBCException;
 import com.seizia.chromite.model.exec.jdbc.JDBCSession;
 import com.seizia.chromite.model.impl.jdbc.JDBCUtils;
 import com.seizia.chromite.model.runtime.DBRProgressMonitor;
+import com.seizia.chromite.model.sql.SQLDialect;
 import org.jkiss.utils.CommonUtils;
 import java.sql.SQLException;
+import java.util.Locale;
 
 /**
  * Changes the password of the connected HANA user ({@code ALTER USER … PASSWORD …}).
@@ -37,6 +39,7 @@ import java.sql.SQLException;
  *
  * 변경 이력:
  * - 2026-11-08 암호를 식별자가 아니라 암호로 따옴표 처리 (docs/chromite/password-handling.md)
+ * - 2026-12-30 Chromite: 사용자 이름을 필요하면 따옴표로 쌈 (작업 1344, docs/chromite/quoted-names.md)
  */
 public class HANAUserPasswordManager implements DBAUserPasswordManager {
 
@@ -51,10 +54,25 @@ public class HANAUserPasswordManager implements DBAUserPasswordManager {
         dataSource.validateUserPassword(monitor, userName, oldPassword);
         try (JDBCSession session = DBUtils.openMetaSession(monitor, dataSource, "Change user password")) {
             session.enableLogging(false);
-            JDBCUtils.executeSQL(session, "ALTER USER " + userName + " PASSWORD " + quotePassword(CommonUtils.notEmpty(newPassword)));
+            JDBCUtils.executeSQL(session, "ALTER USER " + quoteUserName(dataSource, userName) + " PASSWORD " + quotePassword(CommonUtils.notEmpty(newPassword)));
         } catch (SQLException e) {
             throw new DBCException("Error changing user password", e);
         }
+    }
+
+    /**
+     * The user name of the connection in a statement. It is what the user typed: in quotes, or without them and then in any
+     * case, so the case alone is no reason for quotes. Quotes that are needed for another reason (SYSTEM is a reserved word of
+     * the dialect) get the name in upper case, as the server reads a name without quotes.
+     */
+    @NotNull
+    static String quoteUserName(@NotNull HANADataSource dataSource, @NotNull String userName) {
+        SQLDialect dialect = dataSource.getSQLDialect();
+        if (dialect.isQuotedIdentifier(userName)) {
+            return dialect.getQuotedIdentifier(dialect.getUnquotedIdentifier(userName), true, true);
+        }
+        String quoted = dialect.getQuotedIdentifier(userName, false, false);
+        return quoted.equals(userName) ? userName : quoted.toUpperCase(Locale.ENGLISH);
     }
 
     /**
