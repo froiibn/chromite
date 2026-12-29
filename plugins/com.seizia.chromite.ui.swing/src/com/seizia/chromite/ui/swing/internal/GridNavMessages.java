@@ -33,6 +33,7 @@ import org.eclipse.osgi.util.NLS;
  *   (앱 변경 452 P03, docs/chromite/swing-grid-navigation.md "열 고정")
  * - 2026-12-19 결과 안 바꾸기와 찾기 선택 문구 {@code gridnav_replace*}, {@code gridnav_find_whole_word}, {@code gridnav_find_regex},
  *   {@code gridnav_find_in_selection} (앱 변경 458 P42, docs/chromite/swing-grid-navigation.md "결과 안 찾기와 바꾸기")
+ * - 2026-12-29 집계가 비교하지 않은 값의 수(gridnav_agg_unread) 추가 (작업 1287, docs/chromite/swing-grid-navigation.md "집계 패널")
  */
 public class GridNavMessages extends NLS {
     private static final String BUNDLE_NAME = "com.seizia.chromite.ui.swing.internal.GridNavMessages"; //$NON-NLS-1$
@@ -91,6 +92,7 @@ public class GridNavMessages extends NLS {
     public static String gridnav_agg_selection;
     public static String gridnav_agg_select_cells;
     public static String gridnav_agg_capped;
+    public static String gridnav_agg_unread;
     public static String gridnav_agg_count;
     public static String gridnav_agg_count_distinct;
     public static String gridnav_agg_nulls;

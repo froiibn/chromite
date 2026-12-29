@@ -68,10 +68,17 @@ import java.util.function.Supplier;
  *   docs/chromite/swing-grid-editing.md "엑셀로 붙여넣는 복사")
  * - 2026-12-29 이진 값을 바이트로 비교하고({@link BinaryValue}) 전부 복사함. 화면의 글로 비교해 글이 같은 다른 값을 하나로 셌다
  *   (작업 1253, docs/chromite/swing-result-viewer.md "표 밖의 복사")
+ * - 2026-12-29 전체가 메모리에 없는 값({@link #UNREAD})을 비교하지 않고 그 수를 알림. 자리 표시(<code>[CLOB]</code>)가 같은 다른 값을 하나로 셌다
+ *   (작업 1287, docs/chromite/swing-grid-navigation.md "집계 패널")
  */
 final class ResultSetAggregatePanel extends JPanel {
 
     private static final int MAX_CELLS = 100_000;
+
+    /**
+     * Stands for a value that can't be compared: only the database or a file has all of it.
+     */
+    static final Object UNREAD = new Object();
 
     /**
      * The aggregate functions of the panel, in column order.
@@ -115,10 +122,18 @@ final class ResultSetAggregatePanel extends JPanel {
             boolean isNull = value == null || DBUtils.isNullValue(value);
             return switch (this) {
                 case NULLS -> true;
-                case COUNT, COUNT_DISTINCT, MODE -> !isNull;
+                case COUNT -> !isNull;
+                case COUNT_DISTINCT, MODE -> !isNull && value != UNREAD;
                 case SUM, AVG, MEDIAN -> value instanceof Number;
                 case MIN, MAX -> !isNull && value instanceof Comparable<?>;
             };
+        }
+
+        /**
+         * Whether the function compares values, for which it needs all of each.
+         */
+        boolean isComparing() {
+            return this == COUNT_DISTINCT || this == MIN || this == MAX || this == MODE;
         }
     }
 
@@ -130,7 +145,7 @@ final class ResultSetAggregatePanel extends JPanel {
         JTable getTable();
 
         /**
-         * The original value of a cell (table row, model column), or null.
+         * The original value of a cell (table row, model column), {@link #UNREAD} when only a part of it is in memory, or null.
          */
         @Nullable
         Object getValue(int row, int column);
@@ -225,6 +240,8 @@ final class ResultSetAggregatePanel extends JPanel {
         List<Object[]> rows = new ArrayList<>();
         JTable table = source.getTable();
         boolean capped = false;
+        boolean comparing = functions.stream().anyMatch(Function::isComparing);
+        int unread = 0;
         if (table != null && table.getSelectedRowCount() > 0 && table.getSelectedColumnCount() > 0) {
             int[] selectedRows = table.getSelectedRows();
             int[] selectedColumns = table.getSelectedColumns();
@@ -239,7 +256,11 @@ final class ResultSetAggregatePanel extends JPanel {
                         break;
                     }
                     counted++;
-                    accumulator.add(source.getValue(row, column), () -> source.getDisplayText(row, column));
+                    Object value = source.getValue(row, column);
+                    if (comparing && value == UNREAD) {
+                        unread++;
+                    }
+                    accumulator.add(value, () -> source.getDisplayText(row, column));
                 }
                 if (all == null) {
                     names.add(source.getColumnName(column));
@@ -255,8 +276,9 @@ final class ResultSetAggregatePanel extends JPanel {
             }
         }
         model.set(functions, names, rows);
-        noteLabel.setText(table == null || rows.isEmpty() ? GridNavMessages.gridnav_agg_select_cells
-            : capped ? NLS.bind(GridNavMessages.gridnav_agg_capped, String.format("%,d", MAX_CELLS)) : " "); //$NON-NLS-1$ //$NON-NLS-2$
+        String note = (capped ? NLS.bind(GridNavMessages.gridnav_agg_capped, String.format("%,d", MAX_CELLS)) + " " : "") //$NON-NLS-1$ //$NON-NLS-2$ //$NON-NLS-3$
+            + (unread > 0 ? NLS.bind(GridNavMessages.gridnav_agg_unread, String.format("%,d", unread)) : ""); //$NON-NLS-1$ //$NON-NLS-2$
+        noteLabel.setText(table == null || rows.isEmpty() ? GridNavMessages.gridnav_agg_select_cells : note.isEmpty() ? " " : note); //$NON-NLS-1$
     }
 
     /**
@@ -278,12 +300,6 @@ final class ResultSetAggregatePanel extends JPanel {
         @Override
         public int hashCode() {
             return Arrays.hashCode(bytes);
-        }
-
-        // The mode tries to read this as a number: no bytes in it
-        @Override
-        public String toString() {
-            return "binary"; //$NON-NLS-1$
         }
     }
 

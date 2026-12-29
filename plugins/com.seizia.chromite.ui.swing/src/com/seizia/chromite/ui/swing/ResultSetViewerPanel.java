@@ -281,6 +281,8 @@ import java.util.function.Consumer;
  * - 2026-12-29 CSV 내보내기에 칸의 값을 줌: 표가 줄여 보이는 소수 초를 쓴다 (작업 1184, docs/chromite/exact-times.md "CSV와 XML")
  * - 2026-12-29 집계가 이진 값을 화면의 글이 아니라 바이트로 받음
  *   (작업 1253, docs/chromite/swing-result-viewer.md "표 밖의 복사")
+ * - 2026-12-29 전체가 메모리에 없는 값은 집계에 {@link ResultSetAggregatePanel#UNREAD}로 줌
+ *   (작업 1287, docs/chromite/swing-grid-navigation.md "집계 패널")
  */
 final class ResultSetViewerPanel extends JPanel {
 
@@ -2092,11 +2094,25 @@ final class ResultSetViewerPanel extends JPanel {
         }
         if (value instanceof ResultSetCellContent content) {
             // A bit string is shown whole, and copied as it is shown
-            byte[] bytes = fetched.data().bindings()[column].getTypeID() == Types.BIT ? null : content.getBytesInMemory();
-            return bytes == null ? getDisplayValue(row, column) : new ResultSetAggregatePanel.BinaryValue(bytes, true);
+            if (fetched.data().bindings()[column].getTypeID() == Types.BIT) {
+                return getDisplayValue(row, column);
+            }
+            byte[] bytes = content.getBytesInMemory();
+            if (bytes != null) {
+                return new ResultSetAggregatePanel.BinaryValue(bytes, true);
+            }
+            if (!content.isPartial()) {
+                return getDisplayValue(row, column);
+            }
+            String text = content.getTextInMemory();
+            return text == null ? ResultSetAggregatePanel.UNREAD : text;
         }
-        if (value instanceof ResultSetCursorView.Snapshot) {
-            return getDisplayValue(row, column);
+        if (value instanceof ResultSetCursorView.Snapshot cursor) {
+            // The app does not read the rows of a PostgreSQL refcursor, whose value is the name that is shown
+            return cursor.statement() == null ? ResultSetAggregatePanel.UNREAD : getDisplayValue(row, column);
+        }
+        if (ResultSetCellContent.hasUnreadPart(value)) {
+            return ResultSetAggregatePanel.UNREAD;
         }
         return value;
     }

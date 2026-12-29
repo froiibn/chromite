@@ -317,6 +317,7 @@ SWT: 결과 뷰어의 레코드 모드(`ResultSetViewer.toggleMode`).
     26.5.1까지는 칸 글자가 복사되었다: `abab…...`은 값처럼 보이고, 글자로 보이는 바이트는 되돌릴 수 없다. `sql_variant`와 H2 `JSON`의 이진 값은 표에 보이는 형식대로 `0x` 없는 16진수 전부다.
     MySQL·MariaDB의 비트열은 이미 전부 보이므로 보이는 글(`b'101'`)을 복사한다: 그 열이 읽는 글이라 다시 붙여넣을 수 있다. `0x…`는 이진 열에 붙여넣으면 같은 바이트가 된다([swing-grid-editing.md](swing-grid-editing.md) "붙여넣기").
     레코드 보기의 Ctrl+C도 표의 복사와 같은 값을 쓴다(`ResultSetGrid.getCopyValue`).
+    읽지 않은 값은 칸 글자(`[BLOB]`)다. SQL INSERT와 SQL IN은 전처럼 DB의 리터럴이다.
   - 표 밖의 복사(작업 1253): 결과 값을 보이는 다른 표의 Ctrl+C도 이진 값을 같은 규칙으로 전부 복사한다(`ResultSetCopyFormats.getCopyText`). 화면에는 전처럼 앞부분이 보인다.
 
     | 표 | 26.5.1까지 | 지금 |
@@ -329,7 +330,6 @@ SWT: 결과 뷰어의 레코드 모드(`ResultSetViewer.toggleMode`).
     - 커서의 값은 행을 읽은 뒤 놓으므로 읽을 때 복사할 글을 함께 만든다(화면의 글과 다른 칸만). 읽지 않은 LOB는 칸 글자(`[BLOB]`)다.
   - **집계는 이진 값을 바이트로 비교한다**(작업 1253). 전에는 화면의 글로 비교해 앞 16바이트가 같거나 보이지 않는 바이트로만 된 다른 값을 하나로 셌다: 서로 다른 값 세 개의 "서로 다른 값"이 1이었고
     최솟값도 아무 값이나 나왔다. `sql_variant`의 이진 값은 반대로 같은 값도 다르게 셌다. 순서는 부호 없는 바이트 순서다(데이터베이스와 같음).
-    읽지 않은 값은 칸 글자(`[BLOB]`)다. SQL INSERT와 SQL IN은 전처럼 DB의 리터럴이다.
   - 파일은 백그라운드 Job에서 읽는다(`ProgressDialog.runTask`: 300ms 넘으면 진행 대화상자, 취소하면 아무것도 복사하지 않음). Ctrl+C는 머리글 포함 복사와 같이
     전문을 넣은 복사용 행(`ResultSetGrid.getCopyData`)으로 글자와 HTML 표를 만든다(2026-11-28부터, 그 전에는 표의 기본 전송 처리기가 복사하는 동안만 표 모델이 전문을 줌).
     여러 줄 글자는 다른 여러 줄 값처럼 큰따옴표로 감싼다([swing-grid-editing.md](swing-grid-editing.md) "엑셀로 붙여넣는 복사").
