@@ -21,6 +21,7 @@ import com.seizia.chromite.ui.swing.internal.DbCopyMessages;
 import com.seizia.chromite.ui.swing.internal.ErrorMessages;
 import com.seizia.chromite.ui.swing.internal.ObjectMaintenanceMessages;
 import com.seizia.chromite.ui.swing.internal.ToolsMessages;
+import com.seizia.chromite.ui.swing.internal.TransferOptionsMessages;
 import org.eclipse.osgi.util.NLS;
 import org.jkiss.code.NotNull;
 import org.jkiss.code.Nullable;
@@ -124,6 +125,8 @@ import java.util.Set;
  * - 2026-12-28 저장된 작업을 고친 파일 설정이 새 가져오기의 기본값이 되지 않음 (작업 1069, docs/chromite/swing-data-transfer.md "CSV의 역슬래시")
  * - 2026-12-28 저장된 작업을 열면 첫 화면의 설정 표가 작업의 값을 보임({@link #openForTask}). 기본값이 보이고, "다음"을 누르기 전에 고친 값은
  *   버려졌다 (작업 1106, docs/chromite/swing-database-tasks.md)
+ * - 2026-12-29 여러 행 INSERT를 쓰지 않는 대상이면 그 칸을 끄고 까닭을 알림 (작업 1075, docs/chromite/swing-data-transfer.md "여러 행 INSERT를 쓰지
+ *   않는 대상")
  */
 final class DataImportWizard extends DataTransferWizard {
 
@@ -216,6 +219,12 @@ final class DataImportWizard extends DataTransferWizard {
     private final JSpinner commitSpinner = new JSpinner(new SpinnerNumberModel(10000, 1, Integer.MAX_VALUE, 1000));
     private final JCheckBox multiRowCheck = new JCheckBox(ToolsMessages.import_load_multi_row);
     private final JSpinner multiRowSpinner = new JSpinner(new SpinnerNumberModel(500, 2, 100000, 100));
+    /**
+     * Whether the destination takes several rows in one INSERT. If not, the box is off, and {@link #multiRowKept} is what a task
+     * is saved with: opening a saved task does not change it.
+     */
+    private boolean multiRowSupported = true;
+    private boolean multiRowKept;
     private final JCheckBox disableBatchesCheck = new JCheckBox(ToolsMessages.import_load_disable_batches);
 
     private DataImportWizard(
@@ -525,7 +534,7 @@ final class DataImportWizard extends DataTransferWizard {
         consumerSettings.setOpenNewConnections(newConnectionCheck.isSelected());
         consumerSettings.setUseTransactions(transactionsCheck.isSelected());
         consumerSettings.setCommitAfterRows(((Number) commitSpinner.getValue()).intValue());
-        consumerSettings.setUseMultiRowInsert(multiRowCheck.isSelected());
+        consumerSettings.setUseMultiRowInsert(isMultiRowChosen());
         consumerSettings.setMultiRowInsertBatch(((Number) multiRowSpinner.getValue()).intValue());
         consumerSettings.setDisableUsingBatches(disableBatchesCheck.isSelected());
         editedProperties.put(importer.getId(), new HashMap<>(importerProperties.getPropertyValues()));
@@ -1002,6 +1011,23 @@ final class DataImportWizard extends DataTransferWizard {
         }
     }
 
+    private void showMultiRowSupport(boolean supported) {
+        if (supported != multiRowSupported) {
+            if (supported) {
+                multiRowCheck.setSelected(multiRowKept);
+            } else {
+                multiRowKept = multiRowCheck.isSelected();
+                multiRowCheck.setSelected(false);
+            }
+            multiRowSupported = supported;
+        }
+        multiRowCheck.setToolTipText(supported ? null : TransferOptionsMessages.load_multi_row_unsupported);
+    }
+
+    private boolean isMultiRowChosen() {
+        return multiRowSupported ? multiRowCheck.isSelected() : multiRowKept;
+    }
+
     /**
      * How rows are inserted (SWT "Data load settings").
      */
@@ -1037,12 +1063,14 @@ final class DataImportWizard extends DataTransferWizard {
             if (!emptied) {
                 truncateCheck.setSelected(false);
             }
+            showMultiRowSupport(DataTransferObjects.acceptsMultiRowInsert((table != null ? table : targetContainer).getDataSource()));
+            updateEnablement();
         }
 
         private void updateEnablement() {
             commitSpinner.setEnabled(transactionsCheck.isSelected());
             multiRowSpinner.setEnabled(multiRowCheck.isSelected() && !disableBatchesCheck.isSelected());
-            multiRowCheck.setEnabled(!disableBatchesCheck.isSelected());
+            multiRowCheck.setEnabled(multiRowSupported && !disableBatchesCheck.isSelected());
         }
 
         @NotNull
