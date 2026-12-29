@@ -32,13 +32,15 @@ import com.seizia.chromite.model.impl.app.BaseApplicationImpl;
 import com.seizia.chromite.runtime.DBSecurityException;
 import com.seizia.chromite.runtime.DBWorkbench;
 import com.seizia.chromite.utils.RuntimeUtils;
+import com.seizia.chromite.utils.WholeFileWriter;
 import org.jkiss.utils.CommonUtils;
 
+import java.io.ByteArrayInputStream;
+import java.io.ByteArrayOutputStream;
 import java.io.File;
 import java.io.FileInputStream;
 import java.io.IOException;
 import java.io.InputStream;
-import java.io.OutputStream;
 import java.net.URL;
 import java.net.URLConnection;
 import java.net.URLStreamHandler;
@@ -46,6 +48,7 @@ import java.nio.channels.FileChannel;
 import java.nio.channels.FileLock;
 import java.nio.charset.StandardCharsets;
 import java.nio.file.Files;
+import java.nio.file.NoSuchFileException;
 import java.nio.file.Path;
 import java.nio.file.StandardOpenOption;
 import java.security.MessageDigest;
@@ -73,7 +76,9 @@ import java.util.Properties;
  *     다른 Eclipse 기반 앱이 자기 사본으로 덮어써 연결 비밀번호가 사라질 수 있다. {@code -eclipse.keyring}이나 {@code ECLIPSE_KEYRING}을
  *     주면 Equinox처럼 그 파일을 쓴다(시험에서 실제 사용자 저장소를 건드리지 않기 위해).</li>
  *     <li>Chromite 창 여러 개(다른 작업 공간)는 같은 파일을 쓴다. 그래서 읽고 쓰는 동안 옆 파일 {@code secure_storage.lock}을 잠그고,
- *     파일이 마지막으로 읽은 뒤 바뀌었으면 다시 읽은 뒤 바꾼다. 쓴 뒤에는 flush하고 파일을 다시 읽어 값을 비교한다(되읽기 확인).</li>
+ *     파일이 마지막으로 읽은 뒤 바뀌었으면 다시 읽은 뒤 바꾼다.</li>
+ *     <li>Equinox는 파일을 원래 자리에 쓰므로 원래 파일은 읽기만 한다. 사본을 만들어 Equinox가 사본에 쓰게 하고, 사본을 다시 읽어 바꾼 값과
+ *     나머지 항목 모두를 확인한 뒤에 원래 파일과 바꾼다({@link #change}). 어디서 끊기거나 실패해도 저장된 비밀번호가 온전하다.</li>
  *     <li>범위(scope): 프로젝트 메타데이터 폴더와 작업 공간 {@code .metadata} 폴더마다 경로에서 만든 키 아래에 둔다. OS 저장소는 OS
  *     사용자 단위라 작업 공간을 복사한 두 사본이 같은 ID를 가져도 서로 덮어쓰지 않게 하기 위해서다. 폴더에는 그 키를 적은 상태 파일
  *     ({@value #STATE_FILE})을 두고, 폴더가 옮겨지거나 복사돼 키가 달라지면 이전 키의 값을 새 키로 복사한다(원래 것은 그대로 둔다:
@@ -87,10 +92,17 @@ import java.util.Properties;
  * - 2026-11-07 최초 작성: 연결 비밀번호와 작업 공간 비밀을 OS 보안 저장소로 옮김
  * - 2026-12-29 {@link #getLocation}: 저장 파일의 경로에 빈칸 같은 글자가 있거나 네트워크 경로이면 읽는 파일과 다른 파일에 써서 비밀번호가 저장되지 않던 것을
  *   고침 (작업 1220, docs/chromite/credential-storage.md "저장 파일의 주소")
+ * - 2026-12-29 저장 파일과 상태 파일을 끊겨도 온전하게 씀({@link #change}, 작업 1207, docs/chromite/settings-files.md)
  */
 public final class ChromiteSecureStorage {
 
     private static final Log log = Log.getLog(ChromiteSecureStorage.class);
+
+    /**
+     * What the user can do when the storage can't be read, for the end of an error message.
+     */
+    public static final String START_AGAIN = "Close Chromite, move the file elsewhere (don't delete it), start Chromite again "
+        + "and enter the user names and passwords again.";
 
     /**
      * Scope state file (no secrets): the scope key the folder used last, and the finished legacy migrations.
@@ -105,11 +117,21 @@ public final class ChromiteSecureStorage {
     private static final String KEYRING_ARGUMENT = "-eclipse.keyring"; //$NON-NLS-1$
     private static final String KEYRING_ENVIRONMENT = "ECLIPSE_KEYRING"; //$NON-NLS-1$
     private static final String PATH_SEPARATOR = "/"; //$NON-NLS-1$
+    // SecurePreferencesRoot.PASSWORD_VERIFICATION_NODE
+    private static final String VERIFICATION_NODE = "/org.eclipse.equinox.secure.storage/verification"; //$NON-NLS-1$
     private static final String FILE_PROTOCOL = "file"; //$NON-NLS-1$
     private static final int SCOPE_KEY_LENGTH = 32;
 
     // Modification time of the storage file when this JVM last read or wrote it
     private static long loadedModified = Long.MIN_VALUE;
+
+    private interface StorageChange {
+        void apply(@NotNull ISecurePreferences root) throws DBException, StorageException;
+    }
+
+    private interface StorageChecker {
+        boolean isDone(@NotNull ISecurePreferences root) throws StorageException;
+    }
 
     private ChromiteSecureStorage() {
     }
@@ -147,6 +169,11 @@ public final class ChromiteSecureStorage {
         if (!CommonUtils.isEmpty(keyring)) {
             return Path.of(keyring).toAbsolutePath();
         }
+        return getDataFolderFile();
+    }
+
+    @NotNull
+    private static Path getDataFolderFile() {
         return DBWorkbench.getPlatform().getApplication().getGlobalDataPath()
             .resolve(BaseApplicationImpl.SECURE_DATA_FOLDER)
             .resolve(STORAGE_FILE);
@@ -175,7 +202,7 @@ public final class ChromiteSecureStorage {
     }
 
     /**
-     * Writes (or with {@code null} removes) a value, then reads the storage file again and compares.
+     * Writes (or with {@code null} removes) a value and makes sure that the storage file holds it.
      *
      * @throws DBException if the secure storage is not available, did not encrypt the value or did not keep it;
      *                     the value is then not in the storage
@@ -184,31 +211,32 @@ public final class ChromiteSecureStorage {
         String[] names = splitPath(path);
         String key = names[names.length - 1];
         try (FileLock ignored = lockStorage()) {
-            ISecurePreferences root = openRoot(false);
+            ISecurePreferences current = openRoot(false);
             if (value == null) {
-                ISecurePreferences node = findNode(root, names);
+                ISecurePreferences node = findNode(current, names);
                 if (node == null || node.get(key, null) == null) {
                     return;
                 }
-                node.remove(key);
-            } else {
-                ISecurePreferences node = getNode(root, names);
-                node.put(key, value, true);
-                if (!node.isEncrypted(key)) {
-                    // Equinox keeps the value unencrypted when the provider cannot supply a password
-                    node.remove(key);
-                    flush(root);
-                    throw new DBSecurityException("The secure storage of the operating system did not encrypt the value");
-                }
             }
-            flush(root);
-            // Read back what is on disk, not the cached copy
-            ISecurePreferences reread = openRoot(true);
-            ISecurePreferences node = findNode(reread, names);
-            String stored = node == null ? null : node.get(key, null);
-            if (!Objects.equals(stored, value)) {
-                throw new DBSecurityException("The secure storage " + getStorageFile() + " did not keep the value of '" + path + "'");
-            }
+            change(
+                path,
+                root -> {
+                    if (value == null) {
+                        findNode(root, names).remove(key);
+                        return;
+                    }
+                    ISecurePreferences node = getNode(root, names);
+                    node.put(key, value, true);
+                    if (!node.isEncrypted(key)) {
+                        // Equinox keeps the value unencrypted when the provider cannot supply a password
+                        node.remove(key);
+                        throw new DBSecurityException("The secure storage of the operating system did not encrypt the value");
+                    }
+                },
+                root -> {
+                    ISecurePreferences node = findNode(root, names);
+                    return Objects.equals(node == null ? null : node.get(key, null), value);
+                });
         } catch (StorageException e) {
             throw storageFailure(path, e);
         } catch (IOException e) {
@@ -223,14 +251,21 @@ public final class ChromiteSecureStorage {
      */
     public static synchronized void removeNode(@NotNull String path) throws DBException {
         String[] names = splitPath(path);
+        String name = names[names.length - 1];
         try (FileLock ignored = lockStorage()) {
-            ISecurePreferences root = openRoot(false);
-            ISecurePreferences parent = findNode(root, names);
-            if (parent == null || !parent.nodeExists(names[names.length - 1])) {
+            ISecurePreferences parent = findNode(openRoot(false), names);
+            if (parent == null || !parent.nodeExists(name)) {
                 return;
             }
-            parent.node(names[names.length - 1]).removeNode();
-            flush(root);
+            change(
+                path,
+                root -> findNode(root, names).node(name).removeNode(),
+                root -> {
+                    ISecurePreferences node = findNode(root, names);
+                    return node == null || !node.nodeExists(name);
+                });
+        } catch (StorageException e) {
+            throw storageFailure(path, e);
         } catch (IOException e) {
             throw new DBSecurityException("Cannot write the secure storage " + getStorageFile() + ": " + e.getMessage(), e);
         } catch (RuntimeException e) {
@@ -298,28 +333,146 @@ public final class ChromiteSecureStorage {
     }
 
     /**
+     * Changes the storage: Equinox writes a copy of the file, and the copy takes the file's place after it was read back. The
+     * file is only read, so a failure at any point leaves it as it was. Call with the storage locked.
+     *
+     * @param path    the node or value that changes; everything else in the file must stay the same
+     * @param change  makes the change
+     * @param checker whether the storage holds the change
+     */
+    private static void change(
+        @NotNull String path,
+        @NotNull StorageChange change,
+        @NotNull StorageChecker checker
+    ) throws DBException, IOException, StorageException {
+        Path file = getStorageFile();
+        boolean replaced = WholeFileWriter.<DBException>replace(file, temporary -> {
+            Properties before = new Properties();
+            try {
+                byte[] content = Files.readAllBytes(file);
+                before.load(new ByteArrayInputStream(content));
+                Files.write(temporary, content);
+            } catch (NoSuchFileException e) {
+                // The first saved password. Any other error must not make a new storage in the place of this one
+                log.debug("New secure storage " + file);
+            }
+            try {
+                changeFile(temporary, change);
+                checkFile(temporary, path, before, checker);
+            } catch (StorageException e) {
+                throw storageFailure(path, e);
+            }
+        });
+        if (replaced) {
+            // From now on what is on disk, not the content read before
+            openRoot(true);
+            return;
+        }
+        // The rights do not allow a new file in the place of the storage: Equinox writes it as it is
+        ISecurePreferences root = openRoot(false);
+        try {
+            change.apply(root);
+            root.flush();
+        } finally {
+            close(root);
+        }
+        if (!checker.isDone(openRoot(true))) {
+            throw notKept(path);
+        }
+    }
+
+    private static void changeFile(
+        @NotNull Path temporary,
+        @NotNull StorageChange change
+    ) throws DBException, IOException, StorageException {
+        ISecurePreferences root = open(temporary);
+        try {
+            change.apply(root.node(ROOT_NODE));
+            root.flush();
+        } finally {
+            close(root);
+        }
+    }
+
+    /**
+     * Reads the copy back: it must hold the change, and everything else as it was, in the same encrypted text.
+     */
+    private static void checkFile(
+        @NotNull Path temporary,
+        @NotNull String path,
+        @NotNull Properties before,
+        @NotNull StorageChecker checker
+    ) throws DBException, IOException, StorageException {
+        ISecurePreferences root = open(temporary);
+        try {
+            if (!checker.isDone(root.node(ROOT_NODE))) {
+                throw notKept(path);
+            }
+        } finally {
+            close(root);
+        }
+        Properties after = new Properties();
+        after.load(new ByteArrayInputStream(Files.readAllBytes(temporary)));
+        String changed = PATH_SEPARATOR + ROOT_NODE + PATH_SEPARATOR + String.join(PATH_SEPARATOR, splitPath(path));
+        for (String name : before.stringPropertyNames()) {
+            boolean isChanged = name.equals(changed) || name.startsWith(changed + PATH_SEPARATOR);
+            if (!isChanged && !before.getProperty(name).equals(after.getProperty(name))) {
+                // Neither the name nor the value: what it is about is a password
+                throw new DBSecurityException("The secure storage " + getStorageFile() + " did not keep the other saved passwords");
+            }
+        }
+    }
+
+    @NotNull
+    private static DBSecurityException notKept(@NotNull String path) {
+        return new DBSecurityException("The secure storage " + getStorageFile() + " did not keep the value of '" + path + "'");
+    }
+
+    /**
      * Opens the storage. A copy that this JVM read before is dropped when the file changed since then (another Chromite
      * window wrote it), or always with {@code reload}.
      */
     @NotNull
     private static ISecurePreferences openRoot(boolean reload) throws DBException, IOException {
-        Map<Object, Object> options = Map.of(IProviderHints.REQUIRED_MODULE_ID, getProviderId());
         Path file = getStorageFile();
-        URL location = getLocation(file);
-        ISecurePreferences root = SecurePreferencesFactory.open(location, options);
-        long modified = getModified(file);
-        if (root instanceof SecurePreferencesWrapper wrapper) {
-            SecurePreferencesRoot data = wrapper.getContainer().getRootData();
-            if ((reload || modified != loadedModified) && !data.isModified()) {
-                SecurePreferencesMapper.close(data);
-                root = SecurePreferencesFactory.open(location, options);
-            }
+        if (file.equals(getDataFolderFile())) {
+            // Nothing is deleted in a folder that the user named
+            WholeFileWriter.deleteLeftover(file);
         }
+        long modified = getModified(file);
+        ISecurePreferences root = open(file);
+        if (reload || modified != loadedModified) {
+            close(root);
+            root = open(file);
+        }
+        loadedModified = modified;
+        ISecurePreferences node = root.node(ROOT_NODE);
+        if (node.childrenNames().length > 0 && !root.nodeExists(VERIFICATION_NODE)) {
+            // With the check value of the master password gone, Equinox would make a new master password even when it only reads,
+            // and write it over the old one at once: no saved password could be read again
+            throw new DBSecurityException("The secure storage " + file + " is damaged: the check value of its master password is missing. "
+                + START_AGAIN);
+        }
+        return node;
+    }
+
+    @NotNull
+    private static ISecurePreferences open(@NotNull Path file) throws DBException, IOException {
+        ISecurePreferences root = SecurePreferencesFactory.open(
+            getLocation(file), Map.of(IProviderHints.REQUIRED_MODULE_ID, getProviderId()));
         if (root == null) {
             throw new IOException("Secure storage " + file + " cannot be opened");
         }
-        loadedModified = modified;
-        return root.node(ROOT_NODE);
+        return root;
+    }
+
+    /**
+     * Drops what Equinox holds of a file, so that it neither uses it again nor writes it when it stops.
+     */
+    private static void close(@NotNull ISecurePreferences root) {
+        if (root instanceof SecurePreferencesWrapper wrapper) {
+            SecurePreferencesMapper.close(wrapper.getContainer().getRootData());
+        }
     }
 
     /**
@@ -359,11 +512,6 @@ public final class ChromiteSecureStorage {
         return new URL(null, FILE_PROTOCOL + ":", handler); //$NON-NLS-1$
     }
 
-    private static void flush(@NotNull ISecurePreferences node) throws IOException {
-        node.flush();
-        loadedModified = getModified(getStorageFile());
-    }
-
     /**
      * Locks the storage against other Chromite processes. The JVM's own threads are serialized by the class lock.
      */
@@ -398,8 +546,10 @@ public final class ChromiteSecureStorage {
             if (!root.nodeExists(fromPath) || root.nodeExists(toPath)) {
                 return;
             }
-            copyNode(root.node(fromPath), root.node(toPath));
-            flush(root);
+            change(
+                toPath,
+                changed -> copyNode(changed.node(fromPath), changed.node(toPath)),
+                changed -> changed.nodeExists(toPath) && isSame(changed.node(fromPath), changed.node(toPath)));
             log.info("Saved passwords of " + folder + " were copied from its previous location in the secure storage");
         } catch (StorageException e) {
             throw storageFailure(area, e);
@@ -420,6 +570,20 @@ public final class ChromiteSecureStorage {
         for (String child : source.childrenNames()) {
             copyNode(source.node(child), target.node(child));
         }
+    }
+
+    private static boolean isSame(@NotNull ISecurePreferences source, @NotNull ISecurePreferences target) throws StorageException {
+        for (String key : source.keys()) {
+            if (!Objects.equals(source.get(key, null), target.get(key, null))) {
+                return false;
+            }
+        }
+        for (String child : source.childrenNames()) {
+            if (!isSame(source.node(child), target.node(child))) {
+                return false;
+            }
+        }
+        return true;
     }
 
     @NotNull
@@ -447,6 +611,7 @@ public final class ChromiteSecureStorage {
     private static Properties readState(@NotNull Path folder) {
         Properties state = new Properties();
         Path file = folder.resolve(STATE_FILE);
+        WholeFileWriter.deleteLeftover(file);
         if (Files.isRegularFile(file)) {
             try (InputStream is = Files.newInputStream(file)) {
                 state.load(is);
@@ -459,8 +624,10 @@ public final class ChromiteSecureStorage {
 
     private static void writeState(@NotNull Path folder, @NotNull Properties state) {
         Path file = folder.resolve(STATE_FILE);
-        try (OutputStream os = Files.newOutputStream(file)) {
-            state.store(os, "Chromite saved passwords: scope in the secure storage (no secrets)"); //$NON-NLS-1$
+        try {
+            ByteArrayOutputStream content = new ByteArrayOutputStream();
+            state.store(content, "Chromite saved passwords: scope in the secure storage (no secrets)"); //$NON-NLS-1$
+            WholeFileWriter.write(file, content.toByteArray());
         } catch (IOException e) {
             log.error("Error writing " + file, e);
         }

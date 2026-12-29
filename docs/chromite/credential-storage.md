@@ -26,13 +26,13 @@
 | 노드 | `/chromite/projects/<범위>/credentials-config<부 ID>.json` = 예전 파일과 같은 JSON(데이터 소스 ID → `#connection`/`network/<처리기>`/`profile:<ID>` → 속성) |
 | | `/chromite/workspaces/<범위>/<비밀 ID>` = 작업 공간 비밀(예: `global/network-profile/<이름>`, `maven/<저장소>/auth-password`, `ui.proxy.user`) |
 | 범위 | 폴더 실제 경로(Windows는 소문자)의 SHA-256 앞 32자. 프로젝트는 `<프로젝트>/.chromite`, 작업 공간은 `<작업 공간>/.metadata`. 그 폴더의 `credentials-storage.properties`에 범위 키와 이전 기록을 적는다(비밀 없음) |
-| AI 키 | 그대로(#103): Eclipse 기본 파일(`~/.eclipse/org.eclipse.equinox.security/secure_storage`) 노드 `chromite` 바로 아래 |
+| AI 키 | 그대로(#103): Eclipse 기본 파일(`~/.eclipse/org.eclipse.equinox.security/secure_storage`) 노드 `chromite` 바로 아래. 다른 Eclipse 앱과 함께 쓰는 파일이라 Equinox가 원래 자리에 바로 쓴다 |
 
 코드:
 
 | 번들 | 클래스 | 역할 |
 |---|---|---|
-| `model.security` | `ChromiteSecureStorage` (새) | 파일 위치, 제공자, 읽기·쓰기(쓴 뒤 flush하고 파일을 다시 읽어 비교), 노드 지우기, 범위와 상태 파일, 다른 프로세스 잠금 |
+| `model.security` | `ChromiteSecureStorage` (새) | 파일 위치, 제공자, 읽기·쓰기(사본에 쓰고 되읽어 확인한 뒤 바꿈), 노드 지우기, 범위와 상태 파일, 다른 프로세스 잠금 |
 | `model.security` | `WorkspaceSecretController` (새) | 데스크톱 작업 공간 세션의 비밀 컨트롤러("전역" 컨트롤러). 예전 평문 값 이전. 셸 명령, 초기화 SQL, SQLite 확장 승인의 지문 키도 여기에 둔다([shell-command-approval.md](shell-command-approval.md) "변수") |
 | `registry` | `ProjectCredentialsStorage` (새) | 프로젝트 자격 증명 읽기·저장, 예전 파일 이전, "읽지 못함" 표시 |
 | `registry` | `DataSourceConfigurationManagerNIO` | 데스크톱 프로젝트의 자격 증명을 `ProjectCredentialsStorage`로 읽고 씀. 회사 정책이 주는 연결의 로그인은 부 ID `-company-policy`의 노드에 있다([company-policy.md](company-policy.md)) |
@@ -83,6 +83,25 @@ URL(`File.toURL`)도 `%`와 `#`에서 달라진다. `ChromiteSecureStorage.getLo
 전에는 이런 경로에서 비밀번호가 저장되지 않고 이름이 인코딩된 옆 폴더(예: `My%20Data`) 같은 다른 곳에 저장 파일이 생겼다. Chromite는
 그 파일을 읽거나 옮기거나 지우지 않는다. 그 폴더에는 다른 사용자 파일이 있을 수 있어 지우라고 안내하지도 않는다.
 
+### 저장 파일 쓰기
+
+Equinox는 저장 파일을 원래 자리에 바로 쓴다. 쓰는 도중 전원이 꺼지면 모든 연결의 비밀번호를 잃을 수 있다. 그래서 원래 파일은 읽기만 하고
+Equinox는 사본에 쓰게 한다(`ChromiteSecureStorage.change`. 바꾸기는 [settings-files.md](settings-files.md)의 `WholeFileWriter`).
+
+1. `secure_storage.lock`을 잡은 채 같은 폴더에 원래 파일과 같은 권한의 임시 파일을 만들고 내용을 복사한다.
+2. 임시 파일을 Equinox로 열어 바꾸고 쓴 뒤 닫는다.
+3. 임시 파일을 새로 열어 확인한다: 바꾼 값이 같게 읽히고(지웠으면 없고), 원래 파일의 다른 항목은 암호화된 글자까지 모두 같아야 한다.
+4. 원래 파일과 바꾸고, Equinox가 쥔 옛 내용을 버린 뒤 다시 연다.
+
+어느 단계에서든 실패하면 원래 파일은 그대로이고 저장 실패로 낸다. 오류에 다른 항목의 이름이나 값을 넣지 않는다. Equinox가 읽지 못하는 파일(다른
+버전)에 쓰면 다른 항목이 없어지므로 3에서 멈춘다. 권한 때문에 바꿀 수 없으면 Equinox가 원래 파일에 바로 쓴다.
+두 창이 함께 쓸 때는 1~4를 잠근 채 하므로 서로의 값을 잃지 않는다.
+
+Equinox는 읽기만 해도 파일을 쓸 때가 있다. 마스터 비밀번호의 확인 값(`/org.eclipse.equinox.secure.storage/verification`)이 없으면 새 마스터
+비밀번호를 만들어 옛것 위에 바로 쓰고, 그 뒤로는 어떤 비밀번호도 읽지 못한다. 그래서 저장소를 열 때 저장된 값이 있는데 확인 값이 없으면 읽기와
+쓰기를 모두 실패로 낸다(`ChromiteSecureStorage.openRoot`). 파일은 그대로 남는다. 시작할 때는 로그에만 남고, 저장할 때 할 일을 안내한다.
+저장된 사용자 이름과 비밀번호가 없는 채로 시작하지만, 연결 창이나 묻는 창에 입력하면 연결된다.
+
 ### 범위(scope)
 
 OS 저장소는 OS 사용자 단위, 프로젝트 ID와 작업 공간 ID는 작업 공간을 복사하면 같다. ID로 나누면 복사한 두 작업 공간이 서로의 비밀번호를
@@ -93,7 +112,7 @@ OS 저장소는 OS 사용자 단위, 프로젝트 ID와 작업 공간 ID는 작�
 ### 저장 실패
 
 - OS 제공자가 없거나 헤드리스 앱이면 `DBSecurityException`. 평문이나 고정 키로 대신 저장하지 않는다.
-- 값을 쓴 뒤 `isEncrypted`로 암호화를 확인하고(아니면 지우고 예외), flush한 뒤 캐시를 버리고 파일을 다시 읽어 같은지 비교한다.
+- 값을 쓴 뒤 `isEncrypted`로 암호화를 확인하고(아니면 예외), 바꾸기 전에 되읽어 같은지 비교한다(위 "저장 파일 쓰기").
 - 연결 저장: 직렬화기가 예외를 레지스트리의 마지막 오류로 올린다(예전에는 `saveSecureCredentialsFile`이 로그만 남겼다). 연결 편집은
   `persistConfiguration`이 "Save error" 대화상자를 보이고, 새 연결(`ConnectionDialog`)과 가져오기(`ConnectionTransferCommands`)는 저장 뒤 마지막
   오류를 확인해 알린다. 연결 설정 파일(`data-sources.json`)은 저장되고 비밀번호만 저장되지 않는다.
@@ -199,8 +218,8 @@ PC를 옮길 때는 #108 내보내기가 있으므로 남길 이유가 없다.
   `~/Library/ChromiteData`는 생기지 않았다(`CHROMITE_DATA`). 남은 것: Developer ID로 서명한 앱(다음 릴리스)에서 같은 확인. 그 앱도 키체인 접근 그룹 권한이 없어
   로그인 키체인을 쓸 것으로 보이나 실행으로 확인하지 않았다. 참고로 v0.1.1 `Info.plist`의 `-keyring ~/.eclipse_keyring`은 옛 Platform 인증 저장소만 읽고 이 저장소와
   관계없다. 다음 릴리스부터 지운다([platform-startup.md](platform-startup.md) "macOS Info.plist").
-- **Equinox 저장 파일 쓰기는 원자적이지 않다**: flush가 파일을 바로 덮어쓴다. 쓰는 도중 전원이 꺼지면 파일이 깨질 수 있다. 이전 중에는 예전 파일이 확인 뒤에만 지워지므로 잃지 않지만, 이전 뒤에는 그 파일이 유일한 사본이다(#108 내보내기가 백업 수단).
-- **다른 PC·계정의 저장 파일**: 데이터 폴더째 옮기면 그 파일을 지워야 다시 저장할 수 있다(메시지가 안내).
+- **저장 파일은 유일한 사본이다**: 쓰다가 끊겨도 온전하지만(위 "저장 파일 쓰기"), 권한 때문에 바로 쓸 때와 디스크 고장은 막지 못한다. 백업은 내보내기(#108)로 한다.
+- **다른 PC·계정의 저장 파일**: 데이터 폴더째 옮기면 그 파일을 다른 곳으로 옮기고 다시 시작해야 저장할 수 있다. 사용자 이름과 비밀번호를 다시 입력한다(메시지가 안내).
 - **네이티브 도구 작업 자격 증명**(`AbstractNativeToolSettings`의 `tool.password`)과 암호화 프로젝트 설정은 여전히 고정 키다. 작업 설정 파일 형식과 실행기를 함께 바꿔야 해서 이번 범위에서 뺐다.
 - **헤드리스·CLI**: Chromite 제품에는 헤드리스 앱이 없다(`com.seizia.chromite.headless`는 시험 기능에만 있다). 헤드리스에서는 저장소를 쓰지 않고 비밀번호가 있는 저장은 실패한다. 그 시험 앱으로 도는 기존 테스트 중 비밀번호를 저장하는 것은 이제 실패할 수 있다(실행하지 않음).
 - **예전 파일이 세션 중 다시 생기면**(외부 도구가 쓴 경우): 다음 저장이 합치지 않고 지운다. 시작·다시 읽기 때 나타난 파일은 합친다.
@@ -220,3 +239,4 @@ PC를 옮길 때는 #108 내보내기가 있으므로 남길 이유가 없다.
 - 2026-12-29 저장 파일의 주소: 데이터 폴더의 경로에 빈칸 같은 글자가 있거나 네트워크 경로이면 비밀번호가 저장되지 않던 것을 고침. 기존 테스트를 `mvn verify`로
   실행했고 새 테스트는 없다(작업 1220).
 - 2026-12-29 승인의 지문 키를 전역 컨트롤러에 둠(작업 1176·1185, [shell-command-approval.md](shell-command-approval.md)).
+- 2026-12-29 저장 파일을 쓰다가 끊겨도 온전하게 함("저장 파일 쓰기", 작업 1207, [settings-files.md](settings-files.md)).

@@ -36,7 +36,7 @@
 
 임시 파일은 어떤 코드도 읽지 않는다. 쓰다가 끊겨 남은 것은 다음 실행에서 원래 파일을 처음 읽을 때 지운다. 그 파일의 정확한 이름만, 보통 파일일 때만
 (링크와 폴더는 그대로 둔다) 지운다. 원래 파일이 기호 링크면 링크 너머의 폴더에서는 지우지 않고, 다음 쓰기가 같은 이름을 다시 쓴다. 10초가 지나지 않은 것은 함께 실행 중인 다른 Chromite의 것일 수 있어 그대로 둔다.
-연결 비밀번호는 이 파일들에 없다([credential-storage.md](credential-storage.md)).
+연결 비밀번호가 든 임시 파일은 보안 저장소의 것뿐이고, 원래 파일처럼 암호화되어 있으며 권한도 같다([credential-storage.md](credential-storage.md)).
 
 ## 이렇게 쓰는 파일
 
@@ -48,9 +48,18 @@
 | 프로젝트 설정, 프로젝트 메타데이터, `.project` | `BaseProjectImpl` |
 | 작업 공간 정보 | `BaseWorkspaceImpl` |
 | 전역 설정, 제품 기능 설정, 셸 명령과 확장의 승인 | `GlobalSettings`, `ProductConfigRegistry`, `ConfirmedActionsStore` |
+| 저장된 비밀번호(OS 보안 저장소 `secure_storage`)와 그 상태 파일 | `ChromiteSecureStorage`. 바꾸기 전에 되읽어 확인한다([credential-storage.md](credential-storage.md)) |
 | 작업 공간 파일 저장소, 설정 가져오기 되돌리기 | `LocalFileController`, `SettingsBackup` |
 
 Eclipse 환경 설정(`.prefs`)은 Eclipse가 스스로 임시 파일을 거쳐 쓴다.
+
+원래 자리에 그대로 쓰는 파일:
+
+| 파일 | 쓰는 곳 | 이유 |
+|---|---|---|
+| AI 제공자 키(Eclipse 기본 `secure_storage`) | Equinox | 다른 Eclipse 앱과 함께 쓰는 파일이다 |
+| 인증서 키 저장소 | `DefaultCertificateStorage` | 시작할 때마다 지우고 연결할 때 원래 인증서 파일로 다시 만든다 |
+| 외부 파일 목록 | `DesktopWorkspaceImpl` | 지금은 이 목록을 바꾸는 코드가 없어 파일이 쓰이지 않는다 |
 
 ## 연결 파일과 비밀번호 사이에서 끊기면
 
@@ -89,3 +98,5 @@ upstream은 이 파일들을 원래 자리에 바로 쓴다.
 - 2026-12-29 최초 작성 (작업 1207). 쓰는 중에 프로세스를 40번 끊어 확인했다: 바로 쓰면 38번 잘렸고, 이 방법으로는 한 번도 잘리지 않았다.
   가득 찬 디스크는 오류를 내는 쓰기로 흉내 냈다.
   회귀 테스트는 실행하지 않았다.
+- 2026-12-29 보안 저장소와 그 상태 파일도 같은 방법으로 씀 (작업 1207). 저장하는 동안 파일을 계속 읽어 비교했다: 바로 쓰면 읽은 내용 218개 가운데
+  104개가 온전하지 않았고, 이 방법으로는 115개 모두 온전했다. 기존 테스트를 `mvn verify`로 실행했고 새 테스트는 없다.
