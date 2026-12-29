@@ -65,6 +65,7 @@ import java.nio.file.Path;
 import java.nio.file.StandardCopyOption;
 import java.time.Instant;
 import java.util.*;
+import java.util.function.BooleanSupplier;
 import java.util.regex.Pattern;
 import java.util.zip.ZipEntry;
 import java.util.zip.ZipException;
@@ -100,6 +101,8 @@ import java.util.zip.ZipOutputStream;
  * - 2026-12-28 {@link #loadDriver}: 가져온 복사한 드라이버가 원본의 설정을 받음(작업 954, docs/chromite/driver-copies.md)
  * - 2026-12-29 {@link Change#warn}: 직접 골라야 가져오는 항목. 드라이버의 라이브러리와 클라이언트 경로를 미리 보기에 보임
  *   (작업 1177, docs/chromite/settings-transfer.md "직접 골라야 하는 항목")
+ * - 2026-12-29 {@link ConfigFile#replace}: 읽지 못한 파일을 바꿀 때 그 파일을 하루 한 번의 백업으로 두지 않음
+ *   (작업 1292, docs/chromite/settings-files.md "하루 한 번의 백업")
  */
 public final class SettingsTransfer {
 
@@ -202,14 +205,26 @@ public final class SettingsTransfer {
      * A settings file of the configuration controller, imported as one item (option pages that keep their own file).
      *
      * @param product  in the product configuration (otherwise the workspace configuration)
+     * @param unread   whether the application could not read the file as it is now
      * @param onChange reloads what the application keeps in memory from the file; called after it is written or restored
      */
-    public record ConfigFile(@NotNull String name, boolean product, @Nullable Runnable onChange) {
+    public record ConfigFile(@NotNull String name, boolean product, @NotNull BooleanSupplier unread, @Nullable Runnable onChange) {
         @NotNull
         DBConfigurationController getController() {
             return product
                 ? DBWorkbench.getPlatform().getProductConfigurationController()
                 : DBWorkbench.getPlatform().getConfigurationController();
+        }
+
+        /**
+         * Writes the imported content. The import's own backup has the old one, damaged or not.
+         */
+        void replace(@NotNull String content) throws DBException {
+            if (unread.getAsBoolean() && getController() instanceof LocalConfigurationController controller) {
+                controller.replaceUnreadFile(name, content);
+            } else {
+                getController().saveConfigurationFile(name, content);
+            }
         }
 
         void changed() {
@@ -903,7 +918,7 @@ public final class SettingsTransfer {
         int count = 0;
         for (Change change : changes) {
             if (change.isApplied() && change.target instanceof ConfigTarget target) {
-                target.file().getController().saveConfigurationFile(target.file().name(), target.content());
+                target.file().replace(target.content());
                 target.file().changed();
                 count++;
             }

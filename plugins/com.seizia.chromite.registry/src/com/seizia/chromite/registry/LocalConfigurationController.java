@@ -34,6 +34,8 @@ import java.nio.file.Path;
  *
  * 변경 이력:
  * - 2026-12-29 쓰다가 끊겨도 옛 파일이나 새 파일이 온전하게 {@link WholeFileWriter}로 씀 (작업 1207, docs/chromite/settings-files.md)
+ * - 2026-12-29 {@link #replaceUnreadFile}: 읽지 못한 파일을 설정 가져오기로 바꿀 때 하루 한 번의 백업을 만들지 않음. 손상된 파일이 온전한
+ *   백업을 바꿨다 (작업 1292, docs/chromite/settings-files.md "하루 한 번의 백업")
  */
 public class LocalConfigurationController implements DBConfigurationController {
 
@@ -76,6 +78,17 @@ public class LocalConfigurationController implements DBConfigurationController {
 
     @Override
     public void saveConfigurationFile(@NotNull String filePath, @NotNull String data) throws DBException {
+        write(filePath, data, true);
+    }
+
+    /**
+     * Saves a file whose content could not be read: it is no backup, and must not replace the last good one.
+     */
+    void replaceUnreadFile(@NotNull String filePath, @NotNull String data) throws DBException {
+        write(filePath, data, false);
+    }
+
+    private void write(@NotNull String filePath, @NotNull String data, boolean backup) throws DBException {
         Path localPath = configFolder.resolve(filePath);
         if (!localPath.normalize().startsWith(configFolder)) {
             throw new DBException("Invalid configuration path '" + localPath + "'");
@@ -85,7 +98,7 @@ public class LocalConfigurationController implements DBConfigurationController {
             if (!Files.exists(localFolder)) {
                 Files.createDirectories(localFolder);
             }
-            if (Files.exists(localPath)) {
+            if (backup && Files.exists(localPath)) {
                 ContentUtils.makeFileBackup(localPath);
             }
             WholeFileWriter.writeString(localPath, data);

@@ -692,7 +692,7 @@ public class DataSourceProviderRegistry implements DBPDataSourceProviderRegistry
         return driversReadError != null;
     }
 
-    boolean isConnectionTypesUnread() {
+    public boolean isConnectionTypesUnread() {
         return typesReadError != null;
     }
 
