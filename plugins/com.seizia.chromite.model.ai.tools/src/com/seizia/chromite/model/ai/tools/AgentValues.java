@@ -34,7 +34,6 @@ import com.seizia.chromite.ext.sqlite.SQLiteUtils;
 import com.seizia.chromite.ext.sqlite.model.SQLiteDataSource;
 import com.seizia.chromite.model.DBPDataSource;
 import com.seizia.chromite.model.DBPDataSourceContainer;
-import com.seizia.chromite.model.DBUtils;
 import com.seizia.chromite.model.DBValueFormatting;
 import com.seizia.chromite.model.ai.AITextUtils;
 import com.seizia.chromite.model.ai.agent.AIToolArgumentException;
@@ -43,6 +42,7 @@ import com.seizia.chromite.model.exec.DBCException;
 import com.seizia.chromite.model.gis.DBGeometry;
 import com.seizia.chromite.model.impl.data.InstantReader;
 import com.seizia.chromite.model.impl.data.formatters.DateTimeDataFormatter;
+import com.seizia.chromite.model.sql.SQLDialect;
 import org.jkiss.utils.CommonUtils;
 import org.locationtech.jts.io.ParseException;
 import org.locationtech.jts.io.WKBReader;
@@ -160,6 +160,8 @@ import java.util.regex.Pattern;
  *   앞의 순간 (작업 977, docs/chromite/date-input.md "순간을 담는 열")
  * - 2026-12-28 {@code copyTable}이 숫자 열에 넣을 비트의 수({@link #getNumberOfBits}). Oracle의 {@code BINARY_FLOAT},
  *   {@code BINARY_DOUBLE}도 숫자 열로 봄 (작업 1115, docs/chromite/ai-agent.md "복사하고 내보내는 값")
+ * - 2026-12-29 SQL이 다른 열로 읽을 이름의 열은 값과 키로 받지 않음({@link TableColumns#column}) (작업 979, docs/chromite/ai-agent.md
+ *   "이름이 따옴표째인 열")
  */
 final class AgentValues {
 
@@ -250,14 +252,22 @@ final class AgentValues {
 
     /**
      * Column name (as the database spells it) → type, in table order.
+     *
+     * @param misread the columns whose name SQL takes for another column ({@code DBStructUtils.getWriteRefusal}) → that column
      */
-    record TableColumns(@NotNull Map<String, ColumnType> types) {
+    record TableColumns(@NotNull Map<String, ColumnType> types, @NotNull Map<String, String> misread) {
         /**
          * The database spelling of a column name given by the model (case-insensitive).
+         *
+         * @throws AIToolArgumentException there is no such column, or a statement can't name it
          */
         @NotNull
         String column(@NotNull String name) throws AIToolArgumentException {
             if (types.containsKey(name)) {
+                String refusal = getRefusal(name);
+                if (refusal != null) {
+                    throw new AIToolArgumentException(refusal);
+                }
                 return name;
             }
             for (String column : types.keySet()) {
@@ -266,6 +276,13 @@ final class AgentValues {
                 }
             }
             throw new AIToolArgumentException("Column '" + name + "' not found; columns: " + String.join(", ", types.keySet()));
+        }
+
+        @Nullable
+        String getRefusal(@NotNull String column) {
+            String other = misread.get(column);
+            return other == null ? null : "Column '" + column + "' can't be named in a statement of this connection: SQL would take its name"
+                + " for column '" + other + "'";
         }
 
         @NotNull
@@ -281,7 +298,7 @@ final class AgentValues {
     static TableColumns asShown(@NotNull TableColumns columns) {
         Map<String, ColumnType> types = new LinkedHashMap<>(columns.types());
         types.replaceAll((name, type) -> type.withShown(true));
-        return new TableColumns(types);
+        return new TableColumns(types, columns.misread());
     }
 
     private AgentValues() {
@@ -317,7 +334,7 @@ final class AgentValues {
                     mysql ? meta.getColumnTypeName(i) : null,
                     sqliteType,
                     sqliteType != null && isSQLiteDate(meta.getColumnType(i), sqliteType) && SQLiteUtils.isDateLeftToDriver(
-                        dataSource, connection, quotedTable, DBUtils.getQuotedIdentifier(dataSource, meta.getColumnName(i))),
+                        dataSource, connection, quotedTable, dataSource.getSQLDialect().getQuotedObjectName(meta.getColumnName(i))),
                     false,
                     oracle,
                     postgresql,
@@ -328,7 +345,14 @@ final class AgentValues {
                 ));
             }
         }
-        return new TableColumns(types);
+        SQLDialect dialect = dataSource.getSQLDialect();
+        Map<String, String> misread = new HashMap<>();
+        for (String name : types.keySet()) {
+            if (!dialect.isObjectNamePlain() && dialect.isQuotedIdentifier(name) && types.containsKey(dialect.getUnquotedIdentifier(name))) {
+                misread.put(name, dialect.getUnquotedIdentifier(name));
+            }
+        }
+        return new TableColumns(types, misread);
     }
 
     private static boolean isSpatial(@Nullable String typeName) {
