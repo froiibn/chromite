@@ -91,6 +91,7 @@ import java.util.ArrayList;
 import java.util.Arrays;
 import java.util.Collection;
 import java.util.Collections;
+import java.util.Comparator;
 import java.util.Deque;
 import java.util.EnumMap;
 import java.util.EnumSet;
@@ -259,6 +260,9 @@ import java.util.stream.Stream;
  *   docs/chromite/schema-compare.md "다른 스키마의 테이블을 가리키는 외래 키")
  * - 2026-12-29 CHECK 제약 조건의 차이를 보임({@link #compareCheckConstraints}). 전에는 SQLite끼리만 비교하고 그 말이 없었다 (작업 1154,
  *   docs/chromite/schema-compare.md "CHECK 제약 조건")
+ * - 2026-12-29 MySQL의 고유 키를 다른 종류의 DB의 고유 인덱스와 견주고({@link #pairIndexKeys}), 대상 MySQL의 외래 키에 필요한 인덱스를 알리지
+ *   않음({@link #getForeignKeyIndexNames}): 스크립트를 실행해도 끝없이 남았다 (작업 1041, docs/chromite/schema-compare.md
+ *   "MySQL의 고유 키와 다른 종류의 고유 인덱스")
  * - 2026-12-29 H2가 제약으로 만든 인덱스를 인덱스로 보지 않음({@link #getConstraintIndexNames}): 끝까지 "대상에만 있음"으로 남았다 (작업 1097,
  *   docs/chromite/schema-compare.md "H2가 제약 조건으로 만든 인덱스")
  * - 2026-12-29 한쪽이 읽지 못한 열·키·인덱스를 없는 것으로 보지 않음({@link #holdUnread}). 대상의 것을 지우는 문장이 나왔다 (작업 1083,
@@ -1294,10 +1298,10 @@ public final class SchemaComparer {
         }
         compareCheckConstraints(item, sourceTable, targetTable);
         comparePrimaryKeys(item, sourceTable, targetTable);
-        compareUniqueKeys(item, sourceTable, targetTable);
+        List<DBSEntityConstraint> indexKeys = compareUniqueKeys(item, sourceTable, targetTable);
         compareForeignKeys(item, sourceTable, targetTable);
         if (sourceTable instanceof DBSTable sourceRdb && targetTable instanceof DBSTable targetRdb) {
-            compareIndexes(item, sourceTable, targetTable, sourceRdb, targetRdb);
+            compareIndexes(item, sourceTable, targetTable, sourceRdb, targetRdb, indexKeys);
             compareTriggers(item, sourceRdb, targetRdb);
         }
         holdUnread(item, sourceTable, targetTable);
@@ -2646,7 +2650,17 @@ public final class SchemaComparer {
         return String.join(",", getColumnNames(monitor, key)).toLowerCase(Locale.ROOT); //$NON-NLS-1$
     }
 
-    private void compareUniqueKeys(@NotNull SchemaCompareItem item, @NotNull DBSEntity sourceTable, @NotNull DBSEntity targetTable) throws DBException {
+    /**
+     * Unique key children of a table. Returns the MySQL keys without a pair that can be a unique index on the other side
+     * ({@link #getUniqueKeyIndex}): they are left to {@link #compareIndexes}.
+     */
+    @NotNull
+    private List<DBSEntityConstraint> compareUniqueKeys(
+        @NotNull SchemaCompareItem item,
+        @NotNull DBSEntity sourceTable,
+        @NotNull DBSEntity targetTable
+    ) throws DBException {
+        List<DBSEntityConstraint> indexKeys = new ArrayList<>();
         List<DBSEntityConstraint> sourceKeys = getUniqueKeys(monitor, sourceTable);
         List<DBSEntityConstraint> targetKeys = getUniqueKeys(monitor, targetTable);
         Map<DBSEntityConstraint, String> signatures = new IdentityHashMap<>();
@@ -2660,6 +2674,13 @@ public final class SchemaComparer {
         for (Pair<DBSEntityConstraint> pair : pairs) {
             DBSEntityConstraint sourceKey = pair.source();
             DBSEntityConstraint targetKey = pair.target();
+            if (sourceKey == null || targetKey == null) {
+                DBSEntityConstraint key = Objects.requireNonNull(sourceKey == null ? targetKey : sourceKey);
+                if (getUniqueKeyIndex(key, sourceKey == null ? sourceTable : targetTable) != null) {
+                    indexKeys.add(key);
+                    continue;
+                }
+            }
             if (targetKey == null) {
                 item.addChild(new SchemaCompareItem(SchemaCompareItem.Kind.UNIQUE_KEY, Objects.requireNonNull(sourceKey).getName(),
                     SchemaCompareItem.Status.ONLY_IN_SOURCE, sourceKey, null));
@@ -2684,6 +2705,43 @@ public final class SchemaComparer {
                 item.addChild(child);
             }
         }
+        return indexKeys;
+    }
+
+    private static boolean isMySQL(@NotNull DBSObject object) {
+        return object.getDataSource() != null
+            && SchemaScriptGenerator.DIALECT_MYSQL.equals(object.getDataSource().getSQLDialect().getDialectId());
+    }
+
+    /**
+     * The index of a MySQL or MariaDB unique key, when the other side is another database: there the same can be a unique
+     * index, which these servers don't tell from a key. Null for other keys.
+     */
+    @Nullable
+    private DBSTableIndex getUniqueKeyIndex(@NotNull DBSEntityConstraint key, @NotNull DBSEntity otherTable) throws DBException {
+        if (!isMySQL(key) || isMySQL(otherTable) || !(otherTable instanceof DBSTable) || !(key.getParentObject() instanceof DBSTable table)) {
+            return null;
+        }
+        for (DBSTableIndex index : CommonUtils.safeCollection(table.getIndexes(monitor))) {
+            if (index.isUnique() && index.getName().equals(key.getName())) {
+                return index;
+            }
+        }
+        return null;
+    }
+
+    /**
+     * Whether a foreign key refers to the columns of the key.
+     */
+    private boolean isReferenced(@NotNull DBSEntityConstraint key) throws DBException {
+        String columns = getKeySignature(key);
+        for (DBSEntityAssociation reference : CommonUtils.safeCollection(Objects.requireNonNull(key.getParentObject()).getReferences(monitor))) {
+            if (reference.getReferencedConstraint() == key
+                || String.join(",", getReferencedColumnNames(monitor, reference)).equalsIgnoreCase(columns)) { //$NON-NLS-1$
+                return true;
+            }
+        }
+        return false;
     }
 
     @NotNull
@@ -3095,10 +3153,14 @@ public final class SchemaComparer {
         @NotNull DBSEntity sourceTable,
         @NotNull DBSEntity targetTable,
         @NotNull DBSTable sourceRdb,
-        @NotNull DBSTable targetRdb
+        @NotNull DBSTable targetRdb,
+        @NotNull List<DBSEntityConstraint> indexKeys
     ) throws DBException {
         List<DBSTableIndex> sourceIndexes = getIndexes(monitor, sourceTable, sourceRdb, sameDialect);
         List<DBSTableIndex> targetIndexes = getIndexes(monitor, targetTable, targetRdb, sameDialect);
+        if (!indexKeys.isEmpty()) {
+            pairIndexKeys(item, sourceTable, targetTable, sourceIndexes, targetIndexes, indexKeys);
+        }
         Map<DBSTableIndex, String> signatures = new IdentityHashMap<>();
         for (DBSTableIndex index : sourceIndexes) {
             signatures.put(index, getIndexSignature(index, true));
@@ -3106,8 +3168,105 @@ public final class SchemaComparer {
         for (DBSTableIndex index : targetIndexes) {
             signatures.put(index, getIndexSignature(index, false));
         }
-        compareIndexes(item, sourceIndexes, targetIndexes, getConstraintIndexNames(monitor, targetTable),
-            List.of(DBSObject::getName, i -> i.getName().toLowerCase(Locale.ROOT), signatures::get), false);
+        List<Function<DBSTableIndex, String>> keys = List.of(DBSObject::getName, i -> i.getName().toLowerCase(Locale.ROOT), signatures::get);
+        Set<String> madeInTarget = new HashSet<>(getConstraintIndexNames(monitor, targetTable));
+        if (!sameDialect && isMySQL(targetTable)) {
+            List<DBSTableIndex> onlyInTarget = new ArrayList<>();
+            for (Pair<DBSTableIndex> pair : match(sourceIndexes, targetIndexes, keys)) {
+                if (pair.source() == null) {
+                    onlyInTarget.add(pair.target());
+                }
+            }
+            madeInTarget.addAll(getForeignKeyIndexNames(item, targetTable, targetRdb, onlyInTarget));
+        }
+        compareIndexes(item, sourceIndexes, targetIndexes, madeInTarget, keys, false);
+    }
+
+    /**
+     * Compares MySQL's unique keys ({@link #getUniqueKeyIndex}) with the unique indexes of the other side. The same columns:
+     * the same, nothing to show. The same name and other columns: one index item, as with two items the script would make the
+     * new one before it drops the old one. A key that a foreign key refers to is never remade that way. The other keys are
+     * unique key items of one side.
+     */
+    private void pairIndexKeys(
+        @NotNull SchemaCompareItem item,
+        @NotNull DBSEntity sourceTable,
+        @NotNull DBSEntity targetTable,
+        @NotNull List<DBSTableIndex> sourceIndexes,
+        @NotNull List<DBSTableIndex> targetIndexes,
+        @NotNull List<DBSEntityConstraint> indexKeys
+    ) throws DBException {
+        boolean keysInSource = isMySQL(sourceTable);
+        DBSEntity otherTable = keysInSource ? targetTable : sourceTable;
+        List<DBSTableIndex> otherIndexes = keysInSource ? targetIndexes : sourceIndexes;
+        // Oracle's foreign keys refer to keys only (ORA-02270)
+        boolean keyNeeded = keysInSource && otherTable.getDataSource() != null
+            && SchemaScriptGenerator.DIALECT_ORACLE.equals(otherTable.getDataSource().getSQLDialect().getDialectId());
+        Map<String, DBSTableIndex> plainIndexes = new HashMap<>();
+        for (DBSTableIndex index : otherIndexes) {
+            if (index.isUnique() && getIndexCondition(monitor, index) == null && getIncludedColumns(monitor, index).isEmpty()) {
+                plainIndexes.putIfAbsent(getIndexSignature(index, !keysInSource), index);
+            }
+        }
+        List<DBSEntityConstraint> unpaired = new ArrayList<>();
+        for (DBSEntityConstraint key : indexKeys) {
+            DBSTableIndex same = keyNeeded && isReferenced(key) ? null
+                : plainIndexes.remove(getIndexSignature(Objects.requireNonNull(getUniqueKeyIndex(key, otherTable)), keysInSource));
+            if (same == null) {
+                unpaired.add(key);
+            } else {
+                otherIndexes.remove(same);
+            }
+        }
+        for (DBSEntityConstraint key : unpaired) {
+            if (otherIndexes.stream().anyMatch(index -> index.getName().equalsIgnoreCase(key.getName())) && !isReferenced(key)) {
+                (keysInSource ? sourceIndexes : targetIndexes).add(getUniqueKeyIndex(key, otherTable));
+            } else {
+                item.addChild(new SchemaCompareItem(SchemaCompareItem.Kind.UNIQUE_KEY, key.getName(),
+                    keysInSource ? SchemaCompareItem.Status.ONLY_IN_SOURCE : SchemaCompareItem.Status.ONLY_IN_TARGET,
+                    keysInSource ? key : null, keysInSource ? null : key));
+            }
+        }
+    }
+
+    /**
+     * The indexes only in a MySQL target that its foreign keys need: the server makes such an index for a foreign key whose
+     * columns no other index begins with, and refuses to drop it (1553). One that the user made can't be told from it.
+     */
+    @NotNull
+    private Set<String> getForeignKeyIndexNames(
+        @NotNull SchemaCompareItem item,
+        @NotNull DBSEntity targetTable,
+        @NotNull DBSTable targetRdb,
+        @NotNull List<DBSTableIndex> onlyInTarget
+    ) throws DBException {
+        List<List<String>> foreignKeys = new ArrayList<>();
+        for (DBSEntityAssociation key : getForeignKeys(monitor, targetTable)) {
+            if (item.getChildren().stream().noneMatch(c -> c.getStatus() == SchemaCompareItem.Status.ONLY_IN_TARGET && c.getTarget() == key)) {
+                foreignKeys.add(getColumnNames(monitor, key));
+            }
+        }
+        Set<String> names = new HashSet<>();
+        // An index that is shown may be dropped, so it doesn't count for the next one
+        Map<DBSTableIndex, List<String>> staying = new IdentityHashMap<>();
+        for (DBSTableIndex index : CommonUtils.safeCollection(targetRdb.getIndexes(monitor))) {
+            if (!index.isUnique() || !onlyInTarget.contains(index)) {
+                staying.put(index, getColumnNames(monitor, index));
+            }
+        }
+        // The server's own index has the foreign key's columns only, so the longer ones are shown first
+        List<DBSTableIndex> indexes = new ArrayList<>(staying.keySet());
+        indexes.retainAll(onlyInTarget);
+        indexes.sort(Comparator.<DBSTableIndex>comparingInt(index -> staying.get(index).size()).reversed().thenComparing(DBSObject::getName));
+        for (DBSTableIndex index : indexes) {
+            List<String> columns = Objects.requireNonNull(staying.remove(index));
+            if (foreignKeys.stream().anyMatch(key -> SchemaScriptGenerator.isPrefix(key, columns)
+                && staying.values().stream().noneMatch(other -> SchemaScriptGenerator.isPrefix(key, other)))) {
+                names.add(index.getName());
+                staying.put(index, columns);
+            }
+        }
+        return names;
     }
 
     /**
