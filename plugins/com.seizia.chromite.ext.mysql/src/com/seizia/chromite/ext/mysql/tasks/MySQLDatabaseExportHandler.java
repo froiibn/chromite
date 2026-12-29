@@ -32,7 +32,6 @@ import com.seizia.chromite.model.runtime.VoidProgressMonitor;
 import com.seizia.chromite.model.struct.DBSObject;
 import com.seizia.chromite.model.task.DBTTask;
 import com.seizia.chromite.registry.task.TaskPreferenceStore;
-import com.seizia.chromite.utils.GeneralUtils;
 import com.seizia.chromite.utils.RuntimeUtils;
 import org.jkiss.utils.CommonUtils;
 
@@ -42,8 +41,6 @@ import java.nio.file.Path;
 import java.text.NumberFormat;
 import java.util.Collection;
 import java.util.List;
-import java.util.regex.Matcher;
-import java.util.regex.Pattern;
 
 /**
  * Runs mysqldump for the MySQL backup task.
@@ -53,6 +50,8 @@ import java.util.regex.Pattern;
  *   빈 파일 때문에 다시 실행하면 "Output file already exists"로 실패했다 (docs/chromite/swing-backup-restore.md "실패한 백업과 psql 오류")
  * - 2026-12-29 Chromite: DEFINER를 지우는 출력 복사의 쓰기 오류도 백업을 실패로 끝냄 (작업 1023, docs/chromite/swing-backup-restore.md
  *   "끝까지 쓰지 못한 백업")
+ * - 2026-12-29 Chromite: DEFINER를 지우는 출력 복사가 덤프를 글로 바꾸지 않음({@link MySQLDefinerRemover}). UTF-8로 읽고 다시 써서 이진 값을 망가뜨렸다
+ *   (작업 1279, docs/chromite/swing-backup-restore.md "DEFINER 제거")
  */
 public class MySQLDatabaseExportHandler extends MySQLNativeToolHandler<MySQLExportSettings, DBSObject, MySQLDatabaseExportInfo> {
     private static final String DISTRIB = "Distrib ";
@@ -199,51 +198,27 @@ public class MySQLDatabaseExportHandler extends MySQLNativeToolHandler<MySQLExpo
 
 
     class DumpFilterJob extends DumpJob {
-        private final Pattern DEFINER_PATTER = Pattern.compile("DEFINER\\s*=\\s*`.*?`@`.*?`", Pattern.CASE_INSENSITIVE);
 
-        DumpFilterJob(DBRProgressMonitor monitor, InputStream stream, Path outFile, Log log) {
-            super("MySQL database dump filter", monitor, stream, outFile, log);
+        DumpFilterJob(DBRProgressMonitor monitor, InputStream stream, Path backupFile, Log log) {
+            super("MySQL database dump filter", monitor, stream, backupFile, log);
         }
 
         @Override
         public void runDump() throws IOException {
             monitor.beginTask("Export database", 100);
-            long prevStatusUpdateTime = 0;
             try {
-                NumberFormat numberFormat = NumberFormat.getInstance();
-
-                LineNumberReader reader = new LineNumberReader(new InputStreamReader(input, GeneralUtils.DEFAULT_ENCODING));
+                long totalBytesDumped;
                 try (OutputStream output = Files.newOutputStream(outFile)) {
-                    BufferedWriter writer = new BufferedWriter(new OutputStreamWriter(output, GeneralUtils.DEFAULT_ENCODING));
-                    for (; ; ) {
-                        String line = reader.readLine();
-                        if (line == null) {
-                            break;
-                        }
-                        final Matcher matcher = DEFINER_PATTER.matcher(line);
-                        if (matcher.find()) {
-                            line = matcher.replaceFirst("");
-                        }
-                        long currentTime = System.currentTimeMillis();
-                        if (currentTime - prevStatusUpdateTime > 300) {
-                            monitor.subTask("Saved " + numberFormat.format(reader.getLineNumber()) + " lines");
-                            prevStatusUpdateTime = currentTime;
-                        }
-                        line = filterLine(line);
-                        writer.write(line);
-                        writer.newLine();
-                    }
-                    writer.flush();
+                    totalBytesDumped = new MySQLDefinerRemover(input, output, this::showProgress).run();
                 }
-                deleteIfEmpty(outFile, reader.getLineNumber(), log);
+                deleteIfEmpty(outFile, totalBytesDumped, log);
             } finally {
                 monitor.done();
             }
         }
 
-        @NotNull
-        private String filterLine(@NotNull String line) {
-            return line;
+        private void showProgress(long totalBytesDumped) {
+            monitor.subTask(NumberFormat.getInstance().format(totalBytesDumped) + " bytes");
         }
     }
 
