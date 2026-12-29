@@ -1761,7 +1761,8 @@ aborted it at the error"라고 적어, 커밋할 수 있는 트랜잭션을 롤�
 **남은 것**
 
 - 트리거가 바꾼 값: strict가 아니면 서버가 트리거 안에서 자른 값에 경고를 내지 않는다(`SET NEW.v`, 다른 테이블의 `INSERT`).
-- `DATETIME`의 소수 초와 `DECIMAL`의 소수 자리는 모든 모드에서 열에 맞춰 반올림하거나 자른다.
+- `DATETIME`의 소수 초와 `DECIMAL(10,2)`의 소수 자리는 모든 모드에서 열에 맞춰 반올림하거나 자른다. 소수 자리가 없는 `DECIMAL(10,0)`(Oracle `NUMBER(10)`과 `INTEGER`도)에 넣는 2.7은 `INT` 열처럼 어느 DB에서나 쓰기 전에
+  거절한다(`AgentValues.checkWholeNumber`, 작업 1299). SQLite는 2.7을 그대로 저장하므로 받는다. 키로 준 2.7은 거절하지 않는다: 맞는 행이 없을 뿐이다.
 - 고정 길이 열(`CHAR(5)`)에 넣은 글의 끝 빈칸은 전처럼 남지 않는다. 그 형식은 빈칸을 구별하지 않는다.
 - `runSql`과 `runScript`의 문장은 사용자가 쓴 SQL이라 거절하지 않는다. 데이터 전송과 표의 저장은 [swing-data-transfer.md](swing-data-transfer.md) "MySQL·MariaDB가 바꿔 저장하는 값"에서 다룬다.
 
@@ -5131,6 +5132,7 @@ SQL Server와 PostgreSQL의 문장은 스키마까지만 말한다. 26.5.1까지
 - 2026-12-29 작업 1060(`chromite/task-904-agent-copy-types`): `exportData`가 파일의 확장자를 봄(위 "내보내는 파일의 형식"). `model.ai.tools`의 `TransferTools`. 회귀 테스트는 실행하지 않았다. 영향받을 수 있는 기능: `exportData`.
 - 2026-12-29 작업 1059(`chromite/task-904-agent-copy-types`): SQL Server의 `varchar` 열이 담지 못하는 글자를 쓰기 전에 거절함(위 "SQL Server의 varchar 열"). `ext.mssql`, `model.ai.tools`의 `AgentValues`. 회귀 테스트는 실행하지 않았다.
   영향받을 수 있는 기능: SQL Server에 쓰는 `insertRows`, `updateRows`, `importCsv`, `copyTable`, 그리드와 데이터 전송의 같은 확인.
+- 2026-12-29 작업 1299(`chromite/task-1299-fraction-everywhere`): `insertRows`, `updateRows`, `importCsv`, `copyTable`이 `DECIMAL(10,0)` 열에 넣는 소수를 거절함(위 "서버가 바꿔 저장한 값"). `AgentValues`, `DataTools`, `TransferTools`. 회귀 테스트는 실행하지 않았다.
 - 2026-12-29 작업 904(`chromite/task-904-agent-copy-types`): `copyTable`의 `createTarget`이 소수를 정수로 반올림하던 것(위 "copyTable이 만드는 수와 시각의 열"). `model.ai.tools`의 `CopyTypes`, `TransferTools`, `ext.oracle`, `ext.sqlite`.
   회귀 테스트는 실행하지 않았다. 영향받을 수 있는 기능: `copyTable`의 `createTarget`(채팅과 MCP).
 - 2026-12-29 작업 979(`chromite/task-979-quoted-column-names`): 행 도구가 열 이름을 서버의 이름으로 씀(위 "이름이 따옴표째인 열"). `model.ai.tools`의 `AgentValues`, `DataTools`, `TransferTools`. 회귀 테스트는 실행하지 않았다.

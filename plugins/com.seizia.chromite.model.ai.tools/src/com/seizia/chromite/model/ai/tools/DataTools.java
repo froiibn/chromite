@@ -117,6 +117,7 @@ import java.util.TreeMap;
  *   docs/chromite/ai-agent.md "둘째 연결의 규칙")
  * - 2026-12-29 열 이름을 서버의 이름으로 씀. 이름이 따옴표째 {@code "v"}인 열의 값이 열 {@code v}로 갔다 (작업 979, docs/chromite/ai-agent.md
  *   "이름이 따옴표째인 열")
+ * - 2026-12-29 insertRows·updateRows가 DECIMAL(10,0) 열에 넣는 소수를 거절함({@link AgentValues#checkWholeNumber}) (작업 1299)
  */
 public class DataTools extends AgentTool implements AIToolOtherConnections, AIToolPreviewProvider {
 
@@ -529,7 +530,7 @@ public class DataTools extends AgentTool implements AIToolOtherConnections, AITo
             int rowNumber = 0;
             for (JsonElement r : rows) {
                 rowNumber++;
-                checkTexts(r.getAsJsonObject(), columns, rowNumber);
+                checkValues(r.getAsJsonObject(), columns, rowNumber);
             }
             int count = 0;
             rowNumber = 0;
@@ -546,11 +547,12 @@ public class DataTools extends AgentTool implements AIToolOtherConnections, AITo
         return json;
     }
 
-    private static void checkTexts(@NotNull JsonObject row, @NotNull AgentValues.TableColumns columns, int rowNumber)
+    private static void checkValues(@NotNull JsonObject row, @NotNull AgentValues.TableColumns columns, int rowNumber)
         throws AIToolArgumentException {
         for (Map.Entry<String, JsonElement> e : row.entrySet()) {
             String column = columns.column(e.getKey());
             AgentValues.checkText(e.getValue(), column, columns.type(column), rowNumber, false);
+            AgentValues.checkWholeNumber(e.getValue(), columns.type(column));
         }
     }
 
@@ -650,7 +652,7 @@ public class DataTools extends AgentTool implements AIToolOtherConnections, AITo
             int keyNumber = 0;
             StoredRowKey storedRowKey = new StoredRowKey();
             if (!delete) {
-                checkTexts(valuesArg.getAsJsonObject(), columns, 1);
+                checkValues(valuesArg.getAsJsonObject(), columns, 1);
             }
             try (MySQLWriteCheck check = delete ? null : MySQLWriteCheck.begin(connection, runner, dataSource, name, columns, 0)) {
                 for (JsonElement k : keys) {

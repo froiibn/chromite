@@ -173,6 +173,7 @@ import java.util.Set;
  *   MySQL, MariaDB, SQL Server에서 1235가 되었다. 잘리는 시각은 결과가 말한다 (작업 904, docs/chromite/ai-agent.md "copyTable이 만드는 수와 시각의 열")
  * - 2026-12-29 {@code exportData}가 파일의 확장자로 형식을 고르고, 준 형식과 다르면 거절함({@link #exportFormat}) (작업 1060, docs/chromite/ai-agent.md
  *   "내보내는 파일의 형식")
+ * - 2026-12-29 copyTable·importCsv가 DECIMAL(10,0) 열에 넣는 소수를 거절함({@link AgentValues#checkWholeNumber}) (작업 1299)
  */
 public class TransferTools extends AgentTool
     implements AIToolAccessClassifier, AIToolOtherConnections, AIToolPreviewProvider, AIToolTransactionGuard,
@@ -648,6 +649,7 @@ public class TransferTools extends AgentTool
             for (int i = 0; i < Math.min(targetColumns.size(), row.size()); i++) {
                 String column = targetColumns.get(i);
                 AgentValues.checkText(row.get(i), column, columns.type(column), r + 1, paddedColumns.contains(i));
+                AgentValues.checkWholeNumber(row.get(i), columns.type(column));
             }
         }
         StringBuilder sql = new StringBuilder("INSERT INTO ").append(table.quoted(dataSource)).append(" (");

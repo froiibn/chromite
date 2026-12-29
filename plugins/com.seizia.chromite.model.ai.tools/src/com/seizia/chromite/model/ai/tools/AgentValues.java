@@ -171,6 +171,8 @@ import java.util.regex.Pattern;
  * - 2026-12-29 JSON의 참과 거짓을 수의 열에 1과 0으로 넣음. MySQL {@code BOOLEAN}이 거절되었다 (작업 1062, docs/chromite/ai-agent.md "수로 담는 참과 거짓")
  * - 2026-12-29 SQLite 기본 키의 열을 드라이버가 아니라 DB에서 읽음({@link #readSQLiteKey}). {@code describeTable}이 정렬 규칙을 붙인 이름과 주석에 적힌 열을 키라고 했다
  *   (작업 1081, docs/chromite/ai-agent.md "SQLite의 기본 키")
+ * - 2026-12-29 서버가 반올림하는 DECIMAL(10,0) 열에 넣는 소수를 INT 열처럼 거절함({@link #checkWholeNumber}). 키는 전과 같음 (작업 1299,
+ *   docs/chromite/swing-grid-editing.md "정수 열에 넣은 소수")
  */
 final class AgentValues {
 
@@ -202,6 +204,7 @@ final class AgentValues {
     private static final Set<String> POSTGRESQL_TEXTS = Set.of("varchar", "text", POSTGRESQL_NAME);
     // A byte of the type "char" as the server writes it
     private static final Pattern POSTGRESQL_CHAR_OCTAL = Pattern.compile("\\\\[0-7]{3}");
+    private static final String DECFLOAT = "DECFLOAT";
     private static final String SQLITE_MAIN = "main";
     private static final Pattern SQLITE_NUMERIC = Pattern.compile("(?i)^(num|dec)");
 
@@ -219,6 +222,7 @@ final class AgentValues {
      * @param ownText    whether the name of the type is no binary one. If the driver calls it binary, the server may read texts of
      *                   its own for it, such as /1/ for a hierarchyid of SQL Server
      * @param spatial    geometry or geography for a column of these types of SQL Server, else null
+     * @param wholeNumber whether the server rounds a fraction for this DECIMAL column (10,0)
      * @param limit      the longest text of the column, null for a column whose texts the server refuses itself or has no limit for
      * @param characters refuses a text whose characters SQL Server would store as other ones, null for a column that holds all
      */
@@ -234,6 +238,7 @@ final class AgentValues {
         boolean sqlServer,
         boolean ownText,
         @Nullable String spatial,
+        boolean wholeNumber,
         @Nullable TextLimit limit,
         @Nullable DBSAttributeValueGuard characters
     ) {
@@ -247,7 +252,7 @@ final class AgentValues {
 
         @NotNull
         ColumnType withShown(boolean shown) {
-            return sqliteType == null ? this : new ColumnType(jdbcType, precision, mysqlType, sqliteType, driverDate, shown, oracle, postgresql, sqlServer, ownText, spatial, limit, characters);
+            return sqliteType == null ? this : new ColumnType(jdbcType, precision, mysqlType, sqliteType, driverDate, shown, oracle, postgresql, sqlServer, ownText, spatial, wholeNumber, limit, characters);
         }
     }
 
@@ -300,7 +305,7 @@ final class AgentValues {
 
         @NotNull
         ColumnType type(@NotNull String column) {
-            return types.getOrDefault(column, new ColumnType(Types.VARCHAR, 0, null, null, false, false, false, false, false, false, null, null, null));
+            return types.getOrDefault(column, new ColumnType(Types.VARCHAR, 0, null, null, false, false, false, false, false, false, null, false, null, null));
         }
     }
 
@@ -356,6 +361,7 @@ final class AgentValues {
                     sqlServer,
                     !BINARY_NAME.matcher(CommonUtils.notEmpty(meta.getColumnTypeName(i))).find(),
                     spatial,
+                    !sqlite && isRoundedDecimal(meta, i),
                     sqlite ? null : getTextLimit(connection, meta, i, postgresql),
                     characters.get(meta.getColumnName(i))
                 ));
@@ -400,6 +406,15 @@ final class AgentValues {
             log.debug("Can't read the collations of " + quotedTable, e);
         }
         return guards;
+    }
+
+    private static boolean isRoundedDecimal(@NotNull ResultSetMetaData meta, int column) throws SQLException {
+        int type = meta.getColumnType(column);
+        // A decimal type without a precision keeps decimals, and so do FLOAT of Oracle and DECFLOAT, whose precision says nothing
+        // of the scale
+        return (type == Types.NUMERIC || type == Types.DECIMAL) && meta.getPrecision(column) > 0
+            && meta.getScale(column) <= 0 && meta.getScale(column) != CopyTypes.ORACLE_NO_SCALE
+            && !CommonUtils.notEmpty(meta.getColumnTypeName(column)).toUpperCase(Locale.ROOT).startsWith(DECFLOAT);
     }
 
     private static boolean isSpatial(@Nullable String typeName) {
@@ -720,9 +735,31 @@ final class AgentValues {
                 default -> statement.setString(index, text);
             }
         } catch (NumberFormatException | ArithmeticException | DateTimeException e) {
-            throw new SQLException("Value '" + shorten(text) + "' does not fit column type " +
-                sqlType + (e.getMessage() == null ? "" : ": " + e.getMessage()), e);
+            throw new SQLException(getMisfit(text, sqlType, e.getMessage()), e);
         }
+    }
+
+    /**
+     * Refuses a new value with a fraction that the server would round without an error, as {@link #bind} refuses it for INT. That
+     * one sends keys too, and there a fraction only finds no row.
+     */
+    static void checkWholeNumber(@Nullable Object value, @NotNull ColumnType type) throws AIToolArgumentException {
+        if (!type.wholeNumber() || value == null || value instanceof byte[]) {
+            return;
+        }
+        String text = value instanceof JsonElement json ? getText(json) : value.toString();
+        try {
+            if (new BigDecimal(text.trim()).stripTrailingZeros().scale() > 0) {
+                throw new AIToolArgumentException(getMisfit(text, type.jdbcType(), "Rounding necessary"));
+            }
+        } catch (NumberFormatException e) {
+            // Not a number: bind and the server tell what it is
+        }
+    }
+
+    @NotNull
+    private static String getMisfit(@NotNull String text, int sqlType, @Nullable String reason) {
+        return "Value '" + shorten(text) + "' does not fit column type " + sqlType + (reason == null ? "" : ": " + reason);
     }
 
     // SQLite: by the name, as its driver tells no type for LONGBLOB. A column without a type keeps any text
