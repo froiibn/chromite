@@ -43,6 +43,8 @@ import java.util.List;
  * 변경 이력:
  * - 2026-11-08 Chromite: {@link QMTransactionTracker}(DB가 말한 세션의 트랜잭션 상태)를 수집기 다음에 등록. 수집기가 기록한 실행을
  *   추적기가 읽으므로 순서가 중요하다 (docs/chromite/idle-transactions.md "트랜잭션 상태")
+ * - 2026-12-29 세션을 연 것을 기록하지 못하면 오류로 남김: 그 뒤 세션의 기록이 없다 (작업 1296, docs/chromite/idle-transactions.md
+ *   "앱의 기록이 없을 때")
  */
 public class QMRegistryImpl implements QMRegistry {
 
@@ -194,7 +196,13 @@ public class QMRegistryImpl implements QMRegistry {
                         try {
                             method.invoke(handler, args);
                         } catch (InvocationTargetException e) {
-                            log.debug("Error notifying QM handler '" + handler.getHandlerName() + "'", e.getTargetException());
+                            String message = "Error notifying QM handler '" + handler.getHandlerName() + "'";
+                            if (method.getName().equals("handleContextOpen")) {
+                                // The session has no record from now on
+                                log.error(message, e.getTargetException());
+                            } else {
+                                log.debug(message, e.getTargetException());
+                            }
                         }
                     }
 

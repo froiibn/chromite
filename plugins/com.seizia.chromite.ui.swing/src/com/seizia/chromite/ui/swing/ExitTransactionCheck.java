@@ -19,6 +19,7 @@ package com.seizia.chromite.ui.swing;
 import com.seizia.chromite.Log;
 import com.seizia.chromite.model.DBPDataSource;
 import com.seizia.chromite.model.DBPDataSourceContainer;
+import com.seizia.chromite.model.DBUtils;
 import com.seizia.chromite.model.ai.tools.AgentSql;
 import com.seizia.chromite.model.exec.DBCExecutionContext;
 import com.seizia.chromite.model.exec.DBCExecutionPurpose;
@@ -133,6 +134,8 @@ import java.util.function.Function;
  *   트랜잭션은 드라이버의 오류만 보임: 그 예외의 글은 모델이 읽는 영어다 (작업 901, docs/chromite/transactions.md "실패한 커밋 뒤의 트랜잭션")
  * - 2026-12-27 커밋하다 연결이 끊긴 세션의 버리기 질문이 커밋을 보내기 전의 줄을 보임. 그때는 기록이 끝나 있어, 데이터 변경이 있던 트랜잭션을
  *   "잠금 유지 또는 명시적으로 시작함"이라고 했다 (작업 902, docs/chromite/transactions.md "답이 오지 않은 커밋")
+ * - 2026-12-29 세션 목록을 읽지 못한 연결을 묻지 않고 넘기지 않음: 주 세션을 "확인할 수 없음"으로 물음 (작업 1296,
+ *   docs/chromite/idle-transactions.md "앱의 기록이 없을 때")
  */
 final class ExitTransactionCheck {
 
@@ -452,7 +455,8 @@ final class ExitTransactionCheck {
             String name = context.getDataSource().getContainer().getName() + " (" + (windows != null ? windows : context.getContextName()) + ")"; //$NON-NLS-1$ //$NON-NLS-2$
             QMTransactionState state = QMUtils.getTransactionState(context);
             String item;
-            if (state.isUnknown()) {
+            if (state.isUnknown() || !state.isOpen()) {
+                // Not open: the main session of a connection whose sessions can't be listed (findActive)
                 item = UpdateMessages.exit_txn_unknown_item;
             } else if (state.isReadOnly()) {
                 item = UpdateMessages.exit_txn_read_only_item;
@@ -501,7 +505,11 @@ final class ExitTransactionCheck {
                     }
                 }
             } catch (RuntimeException e) {
-                log.debug("Cannot check the transactions of " + container.getName() + ": " + e.getMessage()); //$NON-NLS-1$ //$NON-NLS-2$
+                log.warn("Cannot list the sessions of " + container.getName(), e); //$NON-NLS-1$
+                DBCExecutionContext main = DBUtils.getDefaultContext(dataSource, false);
+                if (main != null && !active.contains(main)) {
+                    active.add(main);
+                }
             }
         }
         return active;

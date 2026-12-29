@@ -47,6 +47,8 @@ import org.jkiss.utils.CommonUtils;
  * - 2026-12-29 {@link #endExecution}: 오류 없이 끝난 문장이 앞의 트랜잭션을 커밋했는지 방언에 물어 그 실행에 둠 (작업 1165,
  *   docs/chromite/idle-transactions.md "커밋하는 다른 문장")
  * - 2026-12-29 닫히지 않은 문장의 경고에서 URL의 비밀번호를 가림 (작업 1200, docs/chromite/connection-lifecycle.md "URL의 비밀번호 가리기")
+ * - 2026-12-29 {@link #beginExecution}: 글이나 기본 DB를 읽다 실패해도 문장을 기록함. 기록이 없으면 그 문장이 연 트랜잭션이 보이지 않았다
+ *   (작업 1296, docs/chromite/idle-transactions.md "앱의 기록이 없을 때")
  */
 public class QMMConnectionInfo extends QMMObject implements QMMDataSourceInfo {
 
@@ -280,19 +282,23 @@ public class QMMConnectionInfo extends QMMObject implements QMMDataSourceInfo {
     {
         QMMStatementInfo stat = getStatement(statement);
         if (stat != null) {
-            String queryString = statement instanceof DBCParameterizedStatement ?
-                ((DBCParameterizedStatement) statement).getFormattedQuery() : statement.getQueryString();
+            String queryString = getQueryText(statement);
             final QMMTransactionSavepointInfo savepoint =
                 isTransactional() && getTransaction() != null ?
                     getTransaction().getCurrentSavepoint() : null;
             var sqlDialect = statement.getSession().getDataSource().getSQLDialect();
             String schema = null;
             String catalog = null;
-            DBCExecutionContextDefaults contextDefaults = statement.getSession().getExecutionContext().getContextDefaults();
-            if (contextDefaults != null) {
-                DBCCachedContextDefaults cachedDefault = contextDefaults.getCachedDefault();
-                schema = cachedDefault.schemaName();
-                catalog = cachedDefault.catalogName();
+            try {
+                DBCExecutionContextDefaults contextDefaults = statement.getSession().getExecutionContext().getContextDefaults();
+                if (contextDefaults != null) {
+                    DBCCachedContextDefaults cachedDefault = contextDefaults.getCachedDefault();
+                    schema = cachedDefault.schemaName();
+                    catalog = cachedDefault.catalogName();
+                }
+            } catch (RuntimeException e) {
+                // Only shown in the Query Manager; the statement must be recorded, or its transaction would not show
+                log.warn("Can't read the default database and schema of a statement", e);
             }
             QMMStatementExecuteInfo exec = new QMMStatementExecuteInfo(
                 stat,
@@ -308,6 +314,18 @@ public class QMMConnectionInfo extends QMMObject implements QMMDataSourceInfo {
         } else {
             return null;
         }
+    }
+
+    @Nullable
+    private static String getQueryText(@NotNull DBCStatement statement) {
+        if (statement instanceof DBCParameterizedStatement parameterized) {
+            try {
+                return parameterized.getFormattedQuery();
+            } catch (RuntimeException e) {
+                log.warn("Can't put the parameter values into the text of a statement", e);
+            }
+        }
+        return statement.getQueryString();
     }
 
     public QMMStatementExecuteInfo endExecution(DBCStatement statement, long rowCount, Throwable error)

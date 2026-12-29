@@ -142,9 +142,10 @@ public class QMTransactionTracker extends DefaultExecutionHandler {
      *                 null when nothing
      * @param work     what the recorded statements left since the transaction was last seen ended, however many ran; null
      *                 when nothing
+     * @param lastWork when the last statement that this tracker saw started or its session closed, 0 when none ran
      */
     public record Snapshot(@Nullable DBCServerTransaction server, boolean pending, long since, long readOnlyEnded,
-        @Nullable UnloggedWork unlogged, @Nullable QMOpenWork work) {
+        @Nullable UnloggedWork unlogged, @Nullable QMOpenWork work, long lastWork) {
     }
 
     /**
@@ -175,6 +176,7 @@ public class QMTransactionTracker extends DefaultExecutionHandler {
         UnloggedWork unlogged;
         @Nullable
         QMOpenWork work;
+        long lastWork;
         boolean manualCommit;
 
         // The transaction is known to have ended
@@ -220,7 +222,7 @@ public class QMTransactionTracker extends DefaultExecutionHandler {
         synchronized (contexts) {
             Tracked tracked = contexts.get(context);
             return tracked == null ? null : new Snapshot(tracked.server, tracked.pending, tracked.since, tracked.readOnlyEnded,
-                tracked.unlogged, tracked.work);
+                tracked.unlogged, tracked.work, tracked.lastWork);
         }
     }
 
@@ -286,6 +288,7 @@ public class QMTransactionTracker extends DefaultExecutionHandler {
                 return;
             }
             if (tracked.workingSessions.remove(session)) {
+                tracked.lastWork = System.currentTimeMillis();
                 ask = tracked.pending;
             } else if (tracked.internalSessions.remove(session)) {
                 // A transaction already seen open stays open after a read
@@ -350,6 +353,7 @@ public class QMTransactionTracker extends DefaultExecutionHandler {
                 tracked.internalSessions.add(session);
             } else {
                 tracked.workingSessions.add(session);
+                tracked.lastWork = start;
                 tracked.readOnlyEnded = 0;
             }
             // Also for an internal statement: an answer being asked now predates it (the race of app change 292)
