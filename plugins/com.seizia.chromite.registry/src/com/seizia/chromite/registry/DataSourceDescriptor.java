@@ -79,6 +79,7 @@ import java.net.URL;
 import java.net.URLClassLoader;
 import java.nio.file.Path;
 import java.nio.file.Paths;
+import java.sql.SQLException;
 import java.text.DateFormat;
 import java.util.*;
 import java.util.concurrent.CountDownLatch;
@@ -122,6 +123,9 @@ import java.util.concurrent.TimeUnit;
  *   (작업 1164, docs/chromite/connection-transfer.md "연결 테스트")
  * - 2026-12-29 {@link #findNetworkProfile}: 네트워크 프로필이 없거나 읽지 못했으면 프로필의 터널, 프록시, SSL 없이 연결하지 않고 끝냄
  *   (작업 1245, docs/chromite/swing-conn-advanced.md "네트워크 프로필")
+ * - 2026-12-29 {@link UnansweredLogin}: 묻지 못하는 실행이 저장되지 않은 비밀번호 없이 로그인하다 서버가 거절하면, 같은 설정으로는 다시 로그인하지 않음.
+ *   예약할 때마다 거절된 로그인이 쌓였다. 처음부터 막지 않는 것은 비밀번호 없이 들어가는 서버가 있기 때문이다 (작업 1252,
+ *   docs/chromite/task-scheduling.md "저장되지 않은 비밀번호")
  */
 public class DataSourceDescriptor
     implements
@@ -241,6 +245,13 @@ public class DataSourceDescriptor
      */
     @Nullable
     private transient volatile DBPAuthInfo connectCredentials;
+
+    // The login of the running connect without a password that is not saved
+    @Nullable
+    private transient volatile UnansweredLogin unansweredLogin;
+    // The last one that was refused; forgotten after a successful connect and never saved
+    @Nullable
+    private transient volatile UnansweredLogin refusedLogin;
 
     // secrets resolved from secret controller
     private volatile boolean secretsResolved = false;
@@ -1356,6 +1367,7 @@ public class DataSourceDescriptor
         connectedPolicyVerdict = DBPCompanyPolicy.getCurrent().judge(this, driver, connectionInfo);
         // Update auth properties if possible
         lastConnectionError = null;
+        unansweredLogin = null;
         try {
             // Before anything runs or is sent
             DBWNetworkProfile networkProfile = findNetworkProfile();
@@ -1480,6 +1492,7 @@ public class DataSourceDescriptor
                 }
 
                 this.connectFailed = false;
+                this.refusedLogin = null;
             } finally {
                 exclusiveLock.releaseExclusiveLock(dsLock);
             }
@@ -1510,6 +1523,14 @@ public class DataSourceDescriptor
             // Failed
             if (!CommonUtils.hasCause(e, DBCDriverLicenseException.class)) {
                 connectFailed = true;
+            }
+            String missingPassword = getMissingPassword(e);
+            if (missingPassword != null) {
+                // The reason is also the innermost cause, which is what the script tasks report. As a refused question it lets
+                // a connect of the user that waited for this one ask for the password itself
+                DBException failure = new DBException(missingPassword, new DBRQuestionRefusedException(missingPassword));
+                failure.addSuppressed(e);
+                throw failure;
             }
             if (e instanceof DBException) {
                 throw (DBException) e;
@@ -2446,6 +2467,9 @@ public class DataSourceDescriptor
                 // A test of many connections asks nothing: this one ends here, without a login
                 throw e;
             }
+            if (CommonUtils.isEmpty(password)) {
+                dataSourceContainer.goOnWithoutPassword(networkHandler == null ? null : authType, e);
+            }
             authInfo = new DBPAuthInfo(user, password, false);
         } catch (Exception e) {
             log.debug(e);
@@ -2494,6 +2518,104 @@ public class DataSourceDescriptor
         }
 
         return true;
+    }
+
+    /**
+     * A login without a password that is not saved, in a run that can't ask for it. Some servers let it in (an empty password,
+     * PostgreSQL trust), so it is tried until the server refuses it once.
+     */
+    private static final class UnansweredLogin {
+        // Resolved: a changed network profile counts as other settings
+        private final DBPConnectionConfiguration settings;
+        private boolean database;
+        private boolean tunnel;
+        @Nullable
+        private String refusal;
+
+        private UnansweredLogin(@NotNull DBPConnectionConfiguration settings) {
+            this.settings = settings;
+        }
+    }
+
+    /**
+     * Returns if the login may be tried without the password.
+     *
+     * @param tunnelCredentials what the tunnel needs, or null for the database login
+     * @throws DBRQuestionRefusedException the one given: this login was refused before, or can't succeed
+     */
+    private void goOnWithoutPassword(@Nullable DBWTunnel.AuthCredentials tunnelCredentials, @NotNull DBRQuestionRefusedException e) {
+        UnansweredLogin login = unansweredLogin;
+        if (login == null) {
+            login = new UnansweredLogin(new DBPConnectionConfiguration(getActualConnectionConfiguration()));
+            UnansweredLogin refused = refusedLogin;
+            if (refused != null && refused.settings.equals(login.settings)) {
+                unansweredLogin = refused;
+                throw e;
+            }
+            unansweredLogin = login;
+        }
+        if (tunnelCredentials == null) {
+            login.database = true;
+        } else if (tunnelCredentials == DBWTunnel.AuthCredentials.PASSWORD) {
+            // The passphrase of an encrypted key
+            login.refusal = getMissingTunnelPassword();
+            throw e;
+        } else {
+            login.tunnel = true;
+        }
+    }
+
+    /**
+     * What to tell when the connect failed because of a password that is not saved, or null. A refused login is remembered;
+     * any other failure (network, timeout) says nothing about the password.
+     */
+    @Nullable
+    private String getMissingPassword(@NotNull Throwable error) {
+        UnansweredLogin login = unansweredLogin;
+        if (login == null) {
+            return null;
+        }
+        if (login.refusal == null) {
+            if (login.tunnel && isTunnelLoginRefused(error)) {
+                login.refusal = getMissingTunnelPassword();
+            } else if (login.database && (DBExecUtils.isLoginRefused(error) || isPasswordRequested(error))) {
+                login.refusal = NLS.bind(RegistryMessages.connect_password_missing, getName());
+            } else {
+                return null;
+            }
+            refusedLogin = login;
+        }
+        return login.refusal;
+    }
+
+    /**
+     * The PostgreSQL driver hangs up when the server asks for a password and there is none, and reports it as a rejected
+     * connection. MySQL servers use that state too, but with an error code (too many connections).
+     */
+    private static boolean isPasswordRequested(@NotNull Throwable error) {
+        for (Throwable cause = error; cause != null; cause = cause.getCause()) {
+            if (cause instanceof SQLException sql && "08004".equals(sql.getSQLState()) && sql.getErrorCode() == 0) { //$NON-NLS-1$
+                return true;
+            }
+        }
+        return false;
+    }
+
+    @NotNull
+    private String getMissingTunnelPassword() {
+        return NLS.bind(RegistryMessages.connect_tunnel_password_missing, getName());
+    }
+
+    /**
+     * SSHJ also reports a connection lost during the login with this exception, but with the loss as its cause. Its classes are
+     * not visible here. JSch asks before it sends a login, and the refused question ends the connect.
+     */
+    private static boolean isTunnelLoginRefused(@NotNull Throwable error) {
+        Throwable cause = error;
+        while (cause.getCause() != null && cause.getCause() != cause) {
+            cause = cause.getCause();
+        }
+        return cause.getClass().getSimpleName().equals("UserAuthException"); //$NON-NLS-1$
     }
 
     /**

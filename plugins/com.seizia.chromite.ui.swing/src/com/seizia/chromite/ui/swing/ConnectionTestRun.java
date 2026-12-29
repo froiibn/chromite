@@ -22,7 +22,6 @@ import com.seizia.chromite.ext.mssql.auth.SQLServerAuthModelADPassword;
 import com.seizia.chromite.ext.mssql.auth.SQLServerAuthModelMFA;
 import com.seizia.chromite.ext.mssql.auth.SQLServerAuthModelNTLM;
 import com.seizia.chromite.model.DBPDataSourceContainer;
-import com.seizia.chromite.model.DBPErrorAssistant;
 import com.seizia.chromite.model.connection.ConnectionUrlMask;
 import com.seizia.chromite.model.connection.DBPAuthModelDescriptor;
 import com.seizia.chromite.model.connection.DBPConnectionConfiguration;
@@ -297,7 +296,7 @@ final class ConnectionTestRun {
         if (CommonUtils.hasCause(error, SQLException.class)) {
             // The driver was reached, so the tunnel is open
             setTunnelOpened(item);
-            if (item.account != null && isLoginRefused(error)) {
+            if (item.account != null && DBExecUtils.isLoginRefused(error)) {
                 setFailed(item.account, item);
             }
         } else if (item.tunnel != null) {
@@ -330,19 +329,6 @@ final class ConnectionTestRun {
             text = text.substring(0, url) + ConnectionUrlMask.mask(text.substring(url));
         }
         return new Result(State.FAILED, HiddenCharacters.escape(NLS.bind(ConnectionMessages.test_servers_failed, text)));
-    }
-
-    private static boolean isLoginRefused(@NotNull Throwable error) {
-        if (DBExecUtils.discoverErrorType(null, error) == DBPErrorAssistant.ErrorType.AUTHENTICATION_FAILED) {
-            return true;
-        }
-        for (Throwable cause = error; cause != null; cause = cause.getCause()) {
-            // Class 28: invalid authorization specification
-            if (cause instanceof SQLException sql && sql.getSQLState() != null && sql.getSQLState().startsWith("28")) { //$NON-NLS-1$
-                return true;
-            }
-        }
-        return false;
     }
 
     @NotNull
