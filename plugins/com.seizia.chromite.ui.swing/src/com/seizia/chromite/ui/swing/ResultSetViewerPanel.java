@@ -283,6 +283,7 @@ import java.util.function.Consumer;
  *   (작업 1253, docs/chromite/swing-result-viewer.md "표 밖의 복사")
  * - 2026-12-29 전체가 메모리에 없는 값은 집계에 {@link ResultSetAggregatePanel#UNREAD}로 줌
  *   (작업 1287, docs/chromite/swing-grid-navigation.md "집계 패널")
+ * - 2026-12-29 집계도 SQL Server sql_variant의 이진 값을 표처럼 {@code 0x…}로 복사함 (작업 1254, docs/chromite/swing-result-viewer.md "긴 LOB 칸")
  */
 final class ResultSetViewerPanel extends JPanel {
 
@@ -2090,7 +2091,8 @@ final class ResultSetViewerPanel extends JPanel {
     private Object getAggregateValue(int row, int column) {
         Object value = getCellValue(row, column);
         if (value instanceof byte[] bytes) {
-            return new ResultSetAggregatePanel.BinaryValue(bytes, column < fetched.data().bindings().length && isLobColumn(column, false));
+            return new ResultSetAggregatePanel.BinaryValue(bytes, column < fetched.data().bindings().length
+                && (isLobColumn(column, false) || ResultSetEditModel.isVariantColumn(fetched.data().bindings()[column])));
         }
         if (value instanceof ResultSetCellContent content) {
             // A bit string is shown whole, and copied as it is shown

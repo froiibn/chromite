@@ -292,6 +292,8 @@ import java.util.stream.IntStream;
  *   docs/chromite/swing-result-viewer.md "긴 LOB 칸"). 붙여넣기는 그 글을 이진 열의 바이트로 읽음 ({@link #pasteValue})
  * - 2026-12-29 SQL이 다른 열로 읽을 이름의 열은 도움말, 값 편집, 붙여넣기가 고칠 수 없는 까닭을 말함
  *   (작업 979, docs/chromite/generic-keys.md "이름이 따옴표째인 열")
+ * - 2026-12-29 SQL Server sql_variant의 이진 값도 {@code 0x…}로 복사함({@link #getCopyData}): 다시 붙여넣으면 이진 값이다 (작업 1254,
+ *   docs/chromite/swing-result-viewer.md "긴 LOB 칸")
  */
 final class ResultSetGrid extends JPanel {
 
@@ -1021,6 +1023,11 @@ final class ResultSetGrid extends JPanel {
             for (int column : columns) {
                 if (current.rows().get(row)[column] instanceof ErrorCell) {
                     replaced.put(cellKey(row, column), NULL_VALUE);
+                } else if (column < data.bindings().length && ResultSetEditModel.isVariantColumn(data.bindings()[column])
+                    && host.getCellValue(row, column) instanceof byte[] bytes
+                ) {
+                    // The files have these bytes as the grid shows them, without 0x. Pasted here, that would be a text
+                    replaced.put(cellKey(row, column), ResultSetExport.getBinaryText(bytes, bytes.length));
                 }
             }
         }

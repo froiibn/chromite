@@ -17,6 +17,7 @@
 package com.seizia.chromite.ui.swing;
 
 import com.seizia.chromite.Log;
+import com.seizia.chromite.ext.mssql.model.data.SQLServerSQLVariantValueHandler;
 import com.seizia.chromite.ext.oracle.model.OracleDataSource;
 import com.seizia.chromite.ext.postgresql.model.data.PostgreStructValueHandler;
 import com.seizia.chromite.ext.sqlite.model.data.SQLiteValueHandler;
@@ -150,6 +151,8 @@ import java.util.Set;
  *   (작업 979, docs/chromite/generic-keys.md "이름이 따옴표째인 열")
  * - 2026-12-29 형식 없는 SQLite 열에서 숫자가 든 칸에 친 수는 숫자로 둠({@link #setTypedValue}): 글이 되었다 (작업 918,
  *   docs/chromite/sqlite-untyped-columns.md "친 글과 숫자")
+ * - 2026-12-29 SQL Server sql_variant에서 이진 값이 든 칸에 넣은 {@code 0x…}는 이진 값으로 둠({@link #setTypedValue}): 말없이 nvarchar가 되었다
+ *   (작업 1254, docs/chromite/swing-data-transfer.md "sql_variant의 값")
  */
 final class ResultSetEditModel implements DBDResultSetModel {
 
@@ -761,6 +764,13 @@ final class ResultSetEditModel implements DBDResultSetModel {
     }
 
     /**
+     * Whether each value of the column has a type of its own, which the server keeps (SQL Server sql_variant).
+     */
+    static boolean isVariantColumn(@NotNull DBDAttributeBinding binding) {
+        return binding.getValueHandler() instanceof SQLServerSQLVariantValueHandler;
+    }
+
+    /**
      * An editable cell that is edited in the grid (text, boolean or ENUM combo, date picker); LOB cells are edited in
      * the value panel or from a file.
      */
@@ -963,6 +973,9 @@ final class ResultSetEditModel implements DBDResultSetModel {
         ) {
             // A SQLite column without a type keeps what it gets: a number would become its text
             value = text.equals(read.toString()) ? read : CommonUtils.notNull(SQLiteValueHandler.getWrittenNumber(text), value);
+        } else if (value instanceof String text && read instanceof byte[] && isVariantColumn(bindings[column])) {
+            // The server would store the text of the bytes, as nvarchar
+            value = CommonUtils.notNull(ResultSetExport.parseBinaryText(text), value);
         }
         setValue(rowIndex, column, value);
     }
