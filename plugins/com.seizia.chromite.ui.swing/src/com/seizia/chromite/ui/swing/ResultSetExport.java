@@ -89,7 +89,7 @@ import java.util.stream.Stream;
  *     열기에 실패하면(.xlsx에 연결된 앱이 없음 등) 파일을 바로 지우고 오류 창에 운영체제의 이유를 보인다. 열기는 프로그램이 뜨는 동안 기다리지
  *     않도록 따로 스레드에서 부른다({@link ResultSetExternalEditor}와 같음).</li>
  *     <li>LOB 칸: 칸 글자가 값의 일부(앞부분·자리 표시)이면 DB 없이 얻을 수 있는 값 전체를 쓴다. 글은 {@link ResultSetCellContent#readFullText}(쓰는 동안 한 칸씩 읽음),
- *     이진 값은 내보내기 마법사의 기본 형식인 {@code 0x…}다. 값의 앞부분에 {@code ...}이 붙은 글은 진짜 값처럼 보이기 때문이다. XLSX는 엑셀 칸 하나에 드는 32,767자까지만
+ *     이진 값은 짧아도 내보내기 마법사의 기본 형식인 {@code 0x…}다. 값의 앞부분에 {@code ...}이 붙은 글은 진짜 값처럼 보이고, 글자로 보이는 바이트는 되돌릴 수 없기 때문이다. XLSX는 엑셀 칸 하나에 드는 32,767자까지만
  *     넘기고({@link #getXlsxText}) 자르기와 그 알림은 엔진이 한다. DB만 가진 값은 칸 글자를 쓰고, 쓴 곳에서 센 수를 끝난 뒤 알린다({@link Losses}).</li>
  *     <li>쿼리 기록의 내보내기({@link QueryHistoryExport})도 같은 저장 대화상자와 쓰기를 쓴다. 파일을 고른 뒤 작업 스레드에서 행을 만들고({@link DataReader}),
  *     가져온 행 안내 대신 자기 안내를 준다.</li>
@@ -116,7 +116,7 @@ import java.util.stream.Stream;
  *   (작업 1026, docs/chromite/swing-saved-filters-virtual-columns.md "식의 결과")
  * - 2026-12-29 읽지 않은 LOB의 칸 수도 끝난 뒤 알림. {@code [XML]} 같은 화면의 글이 말없이 파일에 쓰였다
  *   (작업 1197, docs/chromite/swing-data-transfer.md "읽지 않은 값")
- * - 2026-12-29 XLSX도 LOB의 전문을 쓰고, 길어서 잘려 보이는 이진 값을 CSV와 XLSX에 {@code 0x…}로 씀. {@code abab...}이 값처럼 파일에 쓰였다.
+ * - 2026-12-29 XLSX도 LOB의 전문을 쓰고, 이진 값을 CSV와 XLSX에 {@code 0x…}로 씀. {@code abab...}이 값처럼 파일에 쓰였다.
  *   읽지 않은 값은 쓰면서 셈 (작업 1209, 같은 문서 "잘린 글")
  */
 final class ResultSetExport {
@@ -175,7 +175,7 @@ final class ResultSetExport {
     /**
      * Asks for the file and options, then writes the fetched rows as CSV.
      *
-     * @param contents the cells whose text is not their whole value ({@link ResultSetGrid#getExportContents}): they are
+     * @param contents the cells whose text is not their value ({@link ResultSetGrid#getExportContents}): they are
      *                 written whole when their value is available without the database
      */
     static void exportCsv(@NotNull Component parent, @NotNull ResultSetGrid.Data data, @NotNull Map<Long, ResultSetCellContent> contents) {
@@ -500,7 +500,7 @@ final class ResultSetExport {
 
     /**
      * Values of one row for the XLSX exporter: the kept original value (number, boolean, date) where there is one,
-     * null for NULL and errors, otherwise the display string of the grid, or the value where that is only a part of it.
+     * null for NULL and errors, otherwise the display string of the grid, or the value where that is not it.
      */
     @NotNull
     private static Object[] getExportValues(
@@ -529,7 +529,7 @@ final class ResultSetExport {
     }
 
     /**
-     * The value of a cell whose text is not its whole value, or null when only the database has it. A longer value than an
+     * The value of a cell whose text is not its value, or null when only the database has it. A longer value than an
      * Excel cell holds has one character too many, for which the exporter cuts it and tells so: the texts of a whole row are
      * in memory at once.
      */

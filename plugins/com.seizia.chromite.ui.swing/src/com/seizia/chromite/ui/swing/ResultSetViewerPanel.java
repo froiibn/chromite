@@ -512,7 +512,7 @@ final class ResultSetViewerPanel extends JPanel {
                     : value instanceof byte[] bytes && dataSource != null && isLobColumn(column, false) ? ResultSetCellContent.ofBytes(bytes, dataSource)
                     : DBValueFormatting.isDisplayedInPart(value) ? ResultSetCellContent.ofWholeText(() -> getWholeText(column, value))
                     : null;
-                return content != null && content.isPartial() ? content : null;
+                return content != null && (content.isPartial() || content.getBytesInMemory() != null) ? content : null;
             }
 
             @NotNull

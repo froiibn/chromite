@@ -98,7 +98,7 @@ final class ResultSetFetchedRows implements DBDAttributeFilter, SQLQueryContaine
      */
     private final List<Object[]> cellValues;
     /**
-     * The cells whose text is not their whole value ({@link ResultSetGrid#getExportContents}), by {@link ResultSetGrid#cellKey}.
+     * The cells whose text is not their value ({@link ResultSetGrid#getExportContents}), by {@link ResultSetGrid#cellKey}.
      */
     private final Map<Long, ResultSetCellContent> partialContents;
     private final int[] selectedRows;
