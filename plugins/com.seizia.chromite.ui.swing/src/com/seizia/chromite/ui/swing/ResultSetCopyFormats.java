@@ -46,6 +46,7 @@ import java.util.Arrays;
 import java.util.HashSet;
 import java.util.LinkedHashSet;
 import java.util.Set;
+import java.util.concurrent.CancellationException;
 import java.util.function.IntFunction;
 import java.util.function.Supplier;
 
@@ -59,6 +60,7 @@ import java.util.function.Supplier;
  * SWT는 JSON·XML·HTML·INSERT 복사에 데이터 전송 처리기를 다시 실행했다. Swing은 표가 가진 값(숫자·불리언·날짜 원래 값과 표시 문자열)으로
  * 바로 만든다: 쿼리를 다시 실행하지 않고 저장하지 않은 변경도 그대로 복사하기 위해서다. LOB 값은 표에 보이는 글자이되, 칸 글자가 값의 일부인 LOB를 DB 없이 얻을 수 있으면
  * 전문이다({@link ResultSetGrid#getCopyData}: 로컬 임시 파일이나 값 패널이 읽은 글자, 백그라운드에서 읽음). 읽지 않은 LOB는 칸 글자(자리 표시)다.
+ * 이진 값은 내보내기처럼 {@code 0x…}로 전부 쓴다.
  * SQL을 쓰는 형식(INSERT, IN 목록)의 값은 표시 글자가 아니라 SQL 만들기와 같은 칸의 문장 값({@link StatementValues})을 같은 변환
  * ({@link SQLUtils#convertValueToSQL})으로 쓴다: 표시 글자는 구조체·배열·이진·XML 값의 리터럴이 아니다(Oracle 객체 {@code '[…]'}, 이진 값의
  * 글자 깨짐, {@code '[XML]'}). 문장 값은 DB를 읽지 않고 얻는다. DB만 가진 LOB는 그 자리에 SQL 주석({@link #NOT_READ})을 써서 자리 표시를
@@ -95,6 +97,7 @@ import java.util.function.Supplier;
  *   들어갔다 (작업 1021, docs/chromite/swing-result-generate-sql.md "열의 이름")
  * - 2026-12-28 격자 밖의 표(레코드 보기)도 오류를 보이는 칸을 NULL로 복사 (작업 1026, docs/chromite/swing-saved-filters-virtual-columns.md "식의 결과")
  * - 2026-12-29 읽지 않은 값의 주석을 가져온 행의 SQL 내보내기와 함께 씀({@link UnreadValue#toSQLComment}) (작업 1190, docs/chromite/swing-data-transfer.md "읽지 않은 값")
+ * - 2026-12-29 이진 값을 파일처럼 {@code 0x…}로 씀 (작업 1223, docs/chromite/swing-result-viewer.md "긴 LOB 칸")
  * - 2026-12-29 큰 값을 읽지 못하면 오류를 보이고 클립보드를 그대로 둠 (작업 1020, 같은 문서 "읽지 못한 큰 값")
  */
 final class ResultSetCopyFormats {
@@ -333,10 +336,25 @@ final class ResultSetCopyFormats {
             }
             int[] rows = table.getRowSelectionAllowed() ? table.getSelectedRows() : allIndexes(table.getRowCount());
             int[] columns = table.getColumnSelectionAllowed() ? table.getSelectedColumns() : allIndexes(table.getColumnCount());
-            return selection(rows, columns, table::getColumnName, (row, column) -> {
-                Object value = table.getValueAt(row, column);
-                return value == null ? "" : value instanceof ResultSetGrid.ErrorCell ? ResultSetGrid.NULL_VALUE : value; //$NON-NLS-1$
-            }, false);
+            try {
+                return selection(rows, columns, table::getColumnName, (row, column) -> {
+                    Object value = getCellValue(table, row, column);
+                    return value == null ? "" : value instanceof ResultSetGrid.ErrorCell ? ResultSetGrid.NULL_VALUE : value; //$NON-NLS-1$
+                }, false);
+            } catch (CancellationException e) {
+                // The clipboard stays as it is
+                return null;
+            }
+        }
+
+        /**
+         * The value to copy, for a table that shows only a part of it.
+         *
+         * @throws CancellationException the user canceled reading the value
+         */
+        @Nullable
+        protected Object getCellValue(@NotNull JTable table, int row, int column) {
+            return table.getValueAt(row, column);
         }
 
         @NotNull

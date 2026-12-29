@@ -68,6 +68,8 @@ import java.util.Locale;
  * - 2026-12-19 값의 정렬이 표의 숫자·날짜 오른쪽 정렬 설정을 따름({@link Source#isRightAligned}): 숫자는 늘 오른쪽, 날짜는 늘 왼쪽이었다
  *   (결함 489, docs/chromite/swing-result-viewer.md "레코드 보기")
  * - 2026-12-27 ◀·▶ 단추를 아이콘 단추의 둥글기로 (작업 778, docs/chromite/design-spec.md "모서리 토큰")
+ * - 2026-12-29 Ctrl+C가 이진 값과 긴 글을 표의 복사처럼 전부 씀({@link Source#getCopyValue}): 보이는 앞부분만 복사했다 (작업 1223,
+ *   docs/chromite/swing-result-viewer.md "긴 LOB 칸")
  */
 final class ResultSetRecordView extends JPanel {
 
@@ -100,6 +102,12 @@ final class ResultSetRecordView extends JPanel {
          * Whether the grid right-aligns the column's cells ({@link ResultSetGrid#isRightAligned}).
          */
         boolean isRightAligned(int column);
+
+        /**
+         * What the grid copies for the cell ({@link ResultSetGrid#getCopyValue}).
+         */
+        @Nullable
+        Object getCopyValue(int row, int column);
 
         boolean isEditable(int row, int column);
 
@@ -166,7 +174,13 @@ final class ResultSetRecordView extends JPanel {
                 setMessage("");
             }
         };
-        table.setTransferHandler(new ResultSetCopyFormats.TableCopyHandler());
+        table.setTransferHandler(new ResultSetCopyFormats.TableCopyHandler() {
+            @Nullable
+            @Override
+            protected Object getCellValue(@NotNull JTable recordTable, int line, int column) {
+                return column == COLUMN_VALUE ? source.getCopyValue(row, line) : super.getCellValue(recordTable, line, column);
+            }
+        });
         table.putClientProperty("JTable.autoStartsEdit", Boolean.FALSE); //$NON-NLS-1$
         table.putClientProperty("terminateEditOnFocusLost", Boolean.TRUE); //$NON-NLS-1$
         table.setSelectionMode(ListSelectionModel.SINGLE_SELECTION);
