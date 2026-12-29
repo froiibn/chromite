@@ -89,6 +89,7 @@ import java.time.OffsetDateTime;
 import java.time.ZoneId;
 import java.util.ArrayList;
 import java.util.Arrays;
+import java.util.Collection;
 import java.util.Collections;
 import java.util.HashMap;
 import java.util.IdentityHashMap;
@@ -208,6 +209,8 @@ import java.util.regex.Pattern;
  *   (작업 914, docs/chromite/swing-data-transfer.md "정밀도 없는 수")
  * - 2026-12-29 글로 읽은 수(PostgreSQL money)를 수 열에 수로 넣음({@link DBDNumberTextHandler}). 다른 DB는 {@code $12.34}를 거절했다 (작업 909,
  *   docs/chromite/swing-data-transfer.md "PostgreSQL의 money")
+ * - 2026-12-29 모든 열을 건너뛰면 대상을 건드리기 전에 거절함({@link #checkMappedColumns}). 원본의 행 수만큼 빈 행을 넣고 성공이라 했다
+ *   (작업 1269, docs/chromite/swing-data-transfer.md "모든 열을 건너뛴 테이블")
  */
 @DBSerializable(DatabaseTransferConsumer.NODE_ID)
 public class DatabaseTransferConsumer implements IDataTransferConsumer<DatabaseConsumerSettings, IDataTransferProcessor>,
@@ -1962,6 +1965,26 @@ public class DatabaseTransferConsumer implements IDataTransferConsumer<DatabaseC
             }
         } finally {
             monitor.done();
+        }
+    }
+
+    /**
+     * Refuses a table whose columns are all skipped, before any target is created, recreated or emptied. The INSERT would name
+     * no column: a row of default values for each source row.
+     */
+    public void checkMappedColumns(@NotNull DBRProgressMonitor monitor) throws DBException {
+        if (isPreview || containerMapping == null || containerMapping.getMappingType() == DatabaseMappingType.skip) {
+            return;
+        }
+        DBSObjectContainer container = settings.getContainer();
+        if (container == null || container.getDataSource().getInfo().isDynamicMetadata()) {
+            // A document database maps no columns
+            return;
+        }
+        Collection<DatabaseMappingAttribute> attributes = containerMapping.getAttributeMappings(monitor);
+        if (!attributes.isEmpty() && attributes.stream().allMatch(a -> a.getMappingType() == DatabaseMappingType.skip)) {
+            throw new DBException(NLS.bind(DTMessages.database_transfer_consumer_no_columns,
+                containerMapping.getSource().getName(), containerMapping.getTargetName()));
         }
     }
 

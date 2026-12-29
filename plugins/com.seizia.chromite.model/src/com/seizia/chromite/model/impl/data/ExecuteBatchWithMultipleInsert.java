@@ -58,6 +58,7 @@ import java.util.Map;
  *   docs/chromite/swing-data-transfer.md "트리거가 결과를 내는 테이블")
  * - 2026-12-29 Chromite: NOT NULL 열과 데이터베이스가 값을 만드는 열의 NULL은 한 행 INSERT처럼 열을 뺌. 빼는 열이 달라지면 새 문장을 시작함. 전에는 NULL을 보내
  *   기본값이 있는데도 서버가 거절했다 (작업 1228, docs/chromite/swing-data-transfer.md "여러 행 INSERT와 NULL")
+ * - 2026-12-29 Chromite: 넣을 열이 없는 행도 기본값의 행을 넣음. "/ by zero"로 멈췄다 (작업 1269, 같은 문서 "모든 열을 건너뛴 테이블")
  */
 public class ExecuteBatchWithMultipleInsert extends ExecuteInsertBatchImpl {
 
@@ -186,7 +187,7 @@ public class ExecuteBatchWithMultipleInsert extends ExecuteInsertBatchImpl {
         if (!skipBindValues) {
             bindStatement(handlers, batchStatement, allMultiInsertValues);
         }
-        int rows = allMultiInsertValues.length / attributes.length;
+        int rows = getRowCount(allMultiInsertValues);
         if (batchStatement.isEveryAnswerRead()) {
             // As a batch of one, the driver would leave out an error behind a trigger's result
             long startTime = System.currentTimeMillis();

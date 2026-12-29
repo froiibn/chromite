@@ -65,6 +65,8 @@ import org.eclipse.osgi.util.NLS;
  * - 2026-12-29 첫 행의 값으로 정한 형식에 맞지 않는 값의 오류(database_transfer_consumer_first_row_type) 추가 (작업 1004)
  * - 2026-12-29 결과에 없는 원본 열의 오류(database_transfer_consumer_columns_missing) 추가 (작업 1229)
  * - 2026-12-29 앱이 고른 형식이 담지 못하는 수의 오류(database_transfer_consumer_number_not_held) 추가 (작업 914)
+ * - 2026-12-29 모든 열을 건너뛴 테이블의 거절 문구(database_transfer_consumer_no_columns) 추가
+ *   (작업 1269, docs/chromite/swing-data-transfer.md "모든 열을 건너뛴 테이블")
  */
 public class DTMessages extends NLS {
     static final String BUNDLE_NAME = "com.seizia.chromite.tools.transfer.internal.DTMessages"; //$NON-NLS-1$
@@ -204,6 +206,7 @@ public class DTMessages extends NLS {
     public static String database_transfer_producer_read_failed;
     public static String database_transfer_producer_bulk_read_failed;
     public static String database_transfer_consumer_rows_kept;
+    public static String database_transfer_consumer_no_columns;
     public static String database_transfer_consumer_no_rows_kept;
     public static String database_transfer_consumer_truncate_kept;
     public static String database_transfer_consumer_binary_text_refused;
