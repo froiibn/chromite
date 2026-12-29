@@ -78,7 +78,7 @@ SSMS·Visual Studio의 Schema Compare, DataGrip의 "Compare Content / Migrate"�
   같은 종류 DB면 원본 DDL의 스키마 이름을 대상 이름으로 바꿔 보인다(머리글에 표시). 보기는 텍스트 비교와 함께 쓰는 `TextDiffView`다([text-compare.md](text-compare.md)):
   줄 앞뒤 공백을 무시한 Myers 줄 비교(EDT 밖), 좌우를 맞춘 빈 행, 바뀐 낱말의 진한 표시, 스크롤 맞춤, 오른쪽 개요 띠. 2026-11-12 전에는 줄 단위 최장 공통 부분열(LCS)이었고
   줄 수의 곱이 4백만을 넘으면 같은 위치끼리 비교했다.
-- 아래 상태 줄: `차이 n개, 같은 객체 m개`(다른 종류 DB면 비교하지 않은 정의 수도, 필터나 "테이블과 뷰만 표시" 설정으로 뺀 것이 있으면 그것과 어느 쪽인지도), 오른쪽 **Generate Script(스크립트 만들기)**.
+- 아래 상태 줄: `차이 n개, 같은 객체 m개`(다른 종류 DB면 비교하지 않은 정의 수도, 필터나 "테이블과 뷰만 표시" 설정으로 뺀 것이 있으면 그것과 어느 쪽인지도). CHECK를 비교하지 않은 제품이 있으면 그 아래 한 줄이 더 있다(아래 "CHECK 제약 조건"). 오른쪽 **Generate Script(스크립트 만들기)**.
 
 ## 비교 (`SchemaComparer`)
 
@@ -1787,6 +1787,11 @@ MySQL이 원본이면 이 인덱스를 전처럼 대상에 만든다. 다른 DB�
 |---|---|
 | PostgreSQL끼리, MySQL끼리, MariaDB끼리, Oracle끼리, H2끼리, SQL Server끼리 | 서버가 알려 주는 식과 상태를 비교한다 |
 | 이 DB들 사이(MySQL과 MariaDB 포함) | 한쪽에만 CHECK가 있을 때 알린다. 같은 식을 서버마다 다르게 적어서 식은 비교하지 않는다 |
+| SQLite끼리 | 저장된 정의의 식을 비교한다 |
+| 한쪽이라도 드라이버가 CHECK를 읽지 않음(SQLite와 다른 DB, Db2 LUW, DuckDB처럼 읽지 않는 일반 드라이버) | 비교하지 않는다. 결과의 요약 아래 한 줄이 그 드라이버를 말한다: "CHECK 제약 조건은 비교하지 않음: SQLite" |
+
+- 이 줄은 두 쪽에 있는 테이블을 하나라도 비교했을 때만 나온다(`SchemaCompareResult.LeftOut.productsWithoutChecks`). CHECK가 없는 옛 MySQL과 MariaDB끼리는 비교할 것이
+  없으므로 나오지 않는다. 다른 드라이버는 서버에 CHECK가 있는지 알 수 없어서, CHECK가 없는 제품이어도 나온다.
 
 - 원본의 CHECK는 비교가 키를 읽을 때 함께 읽은 것이다. 질의가 늘지 않는다. SQL Server에서는 스키마마다 질의 하나가 늘어난다(`SQLServerTable.getSchemaCheckConstraints`).
 - 데이터베이스가 스스로 만든 CHECK는 비교하지 않는다: Oracle의 `"C" IS NOT NULL`, MariaDB JSON 열의 `json_valid`(위 "MariaDB의 JSON 열"). PostgreSQL 도메인의 CHECK는 테이블의 것이 아니라 도메인의 것이다.
@@ -2428,3 +2433,4 @@ SQL Server 2022(`chr_schema_compare` DB의 `cmp_ms` 스키마). 화면 문구는
 - 2026-12-29 작업 1300(`chromite/task-1300-h2-key-names`): H2끼리 서버가 지은 이름의 키와 인덱스를 이름 없이 만든다("H2가 지은 이름"). 회귀 테스트는 실행하지 않았다. 영향받을 수 있는 기능: H2의 스키마 비교와 동기화 스크립트.
 - 2026-12-29 작업 1307(`chromite/task-1307-check-backslash`): 대상 세션이 `NO_BACKSLASH_ESCAPES`면 역슬래시가 든 CHECK를 쓰지 않고 알린다. 회귀 테스트는 실행하지 않았다. 영향받을 수 있는 기능: MySQL과 MariaDB의 스키마 비교와 동기화 스크립트.
 - 2026-12-29 작업 1074(`chromite/task-1074-keep-default`): SQL Server에서 열을 바꾸는 문장이 실패해도 열이 기본값을 잃지 않는다("SQL Server 기본값 제약 조건"). 회귀 테스트는 실행하지 않았다. 영향받을 수 있는 기능: SQL Server의 스키마 비교와 동기화 스크립트, 테이블 디자이너와 속성 화면의 열 바꾸기.
+- 2026-12-30 작업 1291(`chromite/task-1291-checks-not-compared`): CHECK를 읽지 않는 드라이버가 있으면 비교 결과가 CHECK를 비교하지 않았다고 알린다("CHECK 제약 조건"). 회귀 테스트는 실행하지 않았다. 영향받을 수 있는 기능: 스키마 비교 결과 화면.

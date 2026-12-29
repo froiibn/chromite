@@ -120,6 +120,7 @@ import java.util.Objects;
  * - 2026-12-29 읽지 못한 열·키·인덱스가 있는 테이블을 알림 (작업 1083, docs/chromite/unread-table-parts.md)
  * - 2026-12-29 SQL Server 열의 성질 차이의 이름 (작업 1076, docs/chromite/schema-compare.md "SQL Server 열의 성질")
  * - 2026-12-29 CHECK 항목의 이름과 아이콘 (작업 1154, docs/chromite/schema-compare.md "CHECK 제약 조건")
+ * - 2026-12-30 CHECK를 비교하지 않은 제품을 요약 아래 한 줄로 알림 (작업 1291, 같은 절)
  */
 final class SchemaComparePanel extends JPanel implements ToolDocument {
 
@@ -140,6 +141,8 @@ final class SchemaComparePanel extends JPanel implements ToolDocument {
     private final CompareSidePicker targetPicker = new CompareSidePicker(false, this::clearResult, this::showError);
     private final JButton generateButton = new JButton(CompareMessages.compare_generate);
     private final JLabel statusLabel = new JLabel(CompareMessages.compare_hint);
+    // A line of its own: the end of a long summary is cut off
+    private final JLabel checksLabel = new JLabel();
     private final DefaultMutableTreeNode treeRoot = new DefaultMutableTreeNode();
     private final DefaultTreeModel treeModel = new DefaultTreeModel(treeRoot);
     private final JTree tree = new JTree(treeModel);
@@ -223,7 +226,12 @@ final class SchemaComparePanel extends JPanel implements ToolDocument {
         statusLabel.putClientProperty(FlatClientProperties.STYLE, "foreground: $Label.disabledForeground"); //$NON-NLS-1$
         JPanel statusBar = new JPanel(new BorderLayout(UIScale.scale(8), 0));
         statusBar.setBorder(BorderFactory.createEmptyBorder(UIScale.scale(4), UIScale.scale(12), UIScale.scale(6), UIScale.scale(12)));
-        statusBar.add(statusLabel, BorderLayout.CENTER);
+        checksLabel.putClientProperty(FlatClientProperties.STYLE, "foreground: $Label.disabledForeground"); //$NON-NLS-1$
+        checksLabel.setVisible(false);
+        JPanel statusLines = new JPanel(new BorderLayout());
+        statusLines.add(statusLabel, BorderLayout.CENTER);
+        statusLines.add(checksLabel, BorderLayout.SOUTH);
+        statusBar.add(statusLines, BorderLayout.CENTER);
         statusBar.add(generateButton, BorderLayout.EAST);
 
         add(form, BorderLayout.NORTH);
@@ -287,6 +295,7 @@ final class SchemaComparePanel extends JPanel implements ToolDocument {
         treeRoot.removeAllChildren();
         treeModel.reload();
         generateButton.setEnabled(false);
+        checksLabel.setVisible(false);
         setHint(CompareMessages.compare_hint);
         showTexts(null, null, null, null);
     }
@@ -364,6 +373,8 @@ final class SchemaComparePanel extends JPanel implements ToolDocument {
                 getSideName(leftOut.onlyTablesSource(), leftOut.onlyTablesTarget()));
         }
         statusLabel.setText(summary);
+        checksLabel.setText(NLS.bind(CompareMessages.compare_checks_not_compared, String.join(", ", leftOut.productsWithoutChecks()))); //$NON-NLS-1$
+        checksLabel.setVisible(!leftOut.productsWithoutChecks().isEmpty());
         generateButton.setEnabled(differences > 0);
         if (treeRoot.getChildCount() > 0) {
             tree.setSelectionRow(0);

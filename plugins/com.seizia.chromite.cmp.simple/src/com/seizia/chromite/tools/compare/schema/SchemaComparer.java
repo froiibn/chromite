@@ -305,6 +305,8 @@ import java.util.stream.Stream;
  *   보여 대상의 것을 지우는 문장이 나올 수 있었다 (작업 1154, 같은 절)
  * - 2026-12-29 H2가 지은 이름의 인덱스는 이름보다 열로 먼저 짝을 지음({@link #isMadeName}) (작업 1300, docs/chromite/schema-compare.md
  *   "H2가 지은 이름")
+ * - 2026-12-30 CHECK를 읽지 않는 드라이버를 결과에 알림({@link #addProductsWithoutChecks}): 비교하지 않았는데 같다고 보였다 (작업 1291,
+ *   docs/chromite/schema-compare.md "CHECK 제약 조건")
  */
 public final class SchemaComparer {
 
@@ -543,6 +545,7 @@ public final class SchemaComparer {
     private boolean filteredBySource;
     private boolean filteredByTarget;
     private int filtered;
+    private final Set<String> productsWithoutChecks = new LinkedHashSet<>();
     private int identical;
     private int notCompared;
 
@@ -640,7 +643,8 @@ public final class SchemaComparer {
         monitor.worked(1);
         monitor.done();
         return new SchemaCompareResult(source, target, sameDialect, items, tablePairs, filteredTables, nameMapper, indexNames, identical, notCompared,
-            new SchemaCompareResult.LeftOut(filtered, filteredBySource, filteredByTarget, sourceSide.isOnlyTables(), targetSide.isOnlyTables()));
+            new SchemaCompareResult.LeftOut(filtered, filteredBySource, filteredByTarget, sourceSide.isOnlyTables(), targetSide.isOnlyTables(),
+                List.copyOf(productsWithoutChecks)));
     }
 
     /**
@@ -1750,9 +1754,12 @@ public final class SchemaComparer {
         @NotNull DBSEntity sourceTable,
         @NotNull DBSEntity targetTable
     ) throws DBException {
-        if (!hasCheckConstraints(sourceTable) || !hasCheckConstraints(targetTable)
-            // One that is not in the list may be there all the same (holdUnread)
-            || isChecksHidden(monitor, sourceTable) || isChecksHidden(monitor, targetTable)) {
+        if (!hasCheckConstraints(sourceTable) || !hasCheckConstraints(targetTable)) {
+            addProductsWithoutChecks(sourceTable, targetTable);
+            return;
+        }
+        // One that is not in the list may be there all the same (holdUnread)
+        if (isChecksHidden(monitor, sourceTable) || isChecksHidden(monitor, targetTable)) {
             return;
         }
         if (isCheckScripted(sourceTable.getDataSource(), targetTable.getDataSource())) {
@@ -1861,6 +1868,27 @@ public final class SchemaComparer {
     private static boolean hasCheckConstraints(@NotNull DBSEntity table) {
         return table instanceof DBSCheckConstraintContainer || table instanceof DBSEntityConstrainable constrainable
             && constrainable.getSupportedConstraints().stream().anyMatch(info -> info.getType() == DBSEntityConstraintType.CHECK);
+    }
+
+    /**
+     * Notes the products whose CHECK constraints are not read here. Not where both tables have them in their stored definition
+     * ({@link #compareStoredDefinitions}), nor where neither can have any: the MySQL driver reads them from every server that has
+     * them. Of the other drivers it isn't known whether the server has any.
+     */
+    private void addProductsWithoutChecks(@NotNull DBSEntity sourceTable, @NotNull DBSEntity targetTable) {
+        if (sameDialect && findHiddenProperty(null, sourceTable, PROP_TABLE_OPTIONS) != null) {
+            return;
+        }
+        List<DBSEntity> tables = List.of(sourceTable, targetTable);
+        if (tables.stream().allMatch(table -> !hasCheckConstraints(table)
+            && SchemaScriptGenerator.DIALECT_MYSQL.equals(table.getDataSource().getSQLDialect().getDialectId()))) {
+            return;
+        }
+        for (DBSEntity table : tables) {
+            if (!hasCheckConstraints(table)) {
+                productsWithoutChecks.add(table.getDataSource().getContainer().getDriver().getName());
+            }
+        }
     }
 
     @NotNull
