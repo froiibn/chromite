@@ -151,10 +151,11 @@ WHERE, MERGE, 중복 키 INSERT), 데이터 전송의 SQL 내보내기, 저장�
   읽기 전용 결과의 배열 값만큼이다(아래 확인의 측정). 정렬은 전처럼 표시 문자열로 하고(`getSortValue`), 필터 메뉴는 전처럼 배열 값을 쓰지 않는다.
   값 패널과 가져온 행 내보내기는 편집할 수 있는 결과와 같이 배열 값을 받는다.
 - **변환이 리터럴로 만들지 않던 값을 고쳤다**(SQL 생성·SQL 내보내기·저장 미리 보기에도 해당):
-  - 드라이버가 글자로 준 다른 종류 열의 값(PostgreSQL money·varbit, MariaDB inet6, SQL Server sql_variant의 문자열)은 처리기가 리터럴로 만들지
+  - 드라이버가 글자로 준 다른 종류 열의 값(PostgreSQL money·varbit, MariaDB inet6)은 처리기가 리터럴로 만들지
     않으면(MySQL bit 처리기는 `b'…'`로 만든다) 문자열 리터럴로 쓴다. 숫자 열의 숫자 글자는 그대로다. 전에는 `$12.34`, `101`, `2001:db8::1`, `v`가
     그대로 들어가 실행되지 않거나 다른 값이 되었고, 빈 varbit은 값 자리가 비었다. PostgreSQL varbit는 숫자 종류의 열이라 숫자 글자(`101`)가
-    정수로 들어가므로 방언이 bit처럼 따옴표를 붙인다(`PostgreDialect.escapeScriptValue`).
+    정수로 들어가므로 방언이 bit처럼 따옴표를 붙인다(`PostgreDialect.escapeScriptValue`). SQL Server sql_variant의 값은 형식을 지키는 리터럴이다
+    ([swing-data-transfer.md](swing-data-transfer.md) "sql_variant의 값", 작업 1259).
   - MySQL·MariaDB의 빈 이진 값은 `X''`이다(`MySQLDialect.getNativeBinaryFormatter`). 일반 형식의 `0x`는 리터럴이 아니라 1054(알 수 없는 열)였다.
   - Float·Double의 원래 형식은 정수 자리가 38자리를 넘으면 지수 표기다(`DBValueFormatting.convertNumberToNativeString`). 1.5E300이 301자리
     글자가 되어 MySQL은 1E65로 넣고 SQL Server는 거절했다(103).

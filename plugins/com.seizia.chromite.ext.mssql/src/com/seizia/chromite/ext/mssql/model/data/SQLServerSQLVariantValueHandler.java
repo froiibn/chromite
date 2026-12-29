@@ -17,22 +17,218 @@
  */
 package com.seizia.chromite.ext.mssql.model.data;
 
-import org.jkiss.code.NotNull;
+import com.seizia.chromite.ext.mssql.SQLServerConstants;
+import com.seizia.chromite.model.DBPDataSource;
+import com.seizia.chromite.model.DBUtils;
+import com.seizia.chromite.model.data.DBDContent;
+import com.seizia.chromite.model.data.DBDExactTime;
+import com.seizia.chromite.model.data.DBDValueBinder;
+import com.seizia.chromite.model.exec.DBCException;
+import com.seizia.chromite.model.exec.DBCSession;
 import com.seizia.chromite.model.exec.jdbc.JDBCPreparedStatement;
+import com.seizia.chromite.model.exec.jdbc.JDBCResultSet;
 import com.seizia.chromite.model.exec.jdbc.JDBCSession;
 import com.seizia.chromite.model.impl.jdbc.data.handlers.JDBCStringValueHandler;
+import com.seizia.chromite.model.struct.DBSAttributeBase;
 import com.seizia.chromite.model.struct.DBSTypedObject;
+import com.seizia.chromite.utils.ContentUtils;
+import org.jkiss.code.NotNull;
+import org.jkiss.code.Nullable;
 
+import java.math.BigDecimal;
+import java.math.BigInteger;
 import java.sql.SQLException;
+import java.sql.Time;
+import java.sql.Timestamp;
+import java.sql.Types;
+import java.time.LocalDate;
+import java.time.LocalDateTime;
+import java.time.LocalTime;
+import java.time.OffsetDateTime;
+import java.time.temporal.Temporal;
+import java.util.Date;
+import java.util.UUID;
 
-public class SQLServerSQLVariantValueHandler extends JDBCStringValueHandler {
+/**
+ * Handler of sql_variant, whose values have a type of their own.
+ *
+ * 설계: 서버는 값을 보낸 형식을 값과 함께 저장한다. 그래서 값을 글로 바꾸지 않고 드라이버가 준 Java 형식 그대로 보낸다. 드라이버는 저장된 형식의 이름을 알려
+ * 주지 않으므로 Java 형식이 같은 것({@code money}와 {@code decimal}, {@code datetime}과 {@code datetime2}, {@code uniqueidentifier}와 글)은
+ * 구별하지 못한다. 매개 변수와 리터럴을 {@code sql_variant}로 바꾸는 까닭은 여러 행의 VALUES에서 서버가 한 열의 값들을 한 형식으로 맞추기 때문이다.
+ * 시각은 드라이버가 {@code datetime}으로 보내므로 글로 묶고 문장에서 형식을 정한다. Microsoft 드라이버에서만 쓴다.
+ *
+ * 변경 이력:
+ * - 2026-12-29 값의 형식을 지킴. 쓰이지 않던 처리기라 모든 값이 nvarchar로 저장되었다 (작업 1259, docs/chromite/swing-data-transfer.md
+ *   "sql_variant의 값")
+ */
+public class SQLServerSQLVariantValueHandler extends JDBCStringValueHandler implements DBDValueBinder {
+
+    public static final SQLServerSQLVariantValueHandler INSTANCE = new SQLServerSQLVariantValueHandler();
+
+    // Of decimal. The driver cuts off a longer fraction without an error
+    private static final int MAX_DIGITS = 38;
+
+    @Nullable
+    @Override
+    protected Object fetchColumnValue(@NotNull DBCSession session, @NotNull JDBCResultSet resultSet, @NotNull DBSTypedObject type, int index)
+        throws SQLException {
+        Object value = super.fetchColumnValue(session, resultSet, type, index);
+        if (value instanceof Time) {
+            // A java.sql.Time of the driver has no fraction
+            LocalTime time = resultSet.getObject(index, LocalTime.class);
+            return time == null ? value : new DBDExactTime(time);
+        }
+        return value;
+    }
+
+    @Nullable
+    @Override
+    public Object getValueFromObject(
+        @NotNull DBCSession session,
+        @NotNull DBSTypedObject type,
+        @Nullable Object object,
+        boolean copy,
+        boolean validateValue
+    ) throws DBCException {
+        if (DBUtils.isNullValue(object)) {
+            return null;
+        }
+        if (object instanceof DBDContent content && !ContentUtils.isTextContent(content)) {
+            return ContentUtils.getContentBinaryValue(session.getProgressMonitor(), content);
+        }
+        Object value = toTypedValue(object);
+        return value != null ? value : super.getValueFromObject(session, type, object, copy, validateValue);
+    }
+
+    /**
+     * The value as the driver sends it with its type.
+     *
+     * @return null if it is sent as text
+     */
+    @Nullable
+    private static Object toTypedValue(@NotNull Object value) {
+        return switch (value) {
+            // The driver sends a Byte as tinyint, which has no negative numbers, and cuts a BigInteger to a bigint
+            case Byte number -> number.shortValue();
+            case BigInteger number -> toDecimal(new BigDecimal(number));
+            case BigDecimal number -> toDecimal(number);
+            case Double number -> Double.isFinite(number) ? number : null;
+            case Float number -> Float.isFinite(number) ? number : null;
+            case Short number -> number;
+            case Integer number -> number;
+            case Long number -> number;
+            case Boolean bool -> bool;
+            case byte[] bytes -> bytes;
+            case Date date -> date;
+            case LocalTime time -> new DBDExactTime(time);
+            case LocalDate date -> date;
+            case LocalDateTime dateTime -> dateTime;
+            case OffsetDateTime dateTime -> dateTime;
+            case UUID uuid -> uuid;
+            default -> SQLServerDateTimeOffsetHandler.toOffsetDateTime(value);
+        };
+    }
+
+    @Nullable
+    private static BigDecimal toDecimal(@NotNull BigDecimal value) {
+        BigDecimal decimal = value.scale() < 0 ? value.setScale(0) : value;
+        return decimal.precision() <= MAX_DIGITS && decimal.scale() <= MAX_DIGITS ? decimal : null;
+    }
 
     @Override
-    public void bindParameter(@NotNull JDBCSession session, @NotNull JDBCPreparedStatement statement, @NotNull DBSTypedObject paramType, int paramIndex, Object value) throws SQLException {
+    public void bindParameter(
+        @NotNull JDBCSession session,
+        @NotNull JDBCPreparedStatement statement,
+        @NotNull DBSTypedObject paramType,
+        int paramIndex,
+        @Nullable Object value
+    ) throws SQLException {
         if (value == null) {
-            statement.setNull(paramIndex, paramType.getTypeID());
-        } else {
-            statement.setObject(paramIndex, value);
+            // As the texts are: each change of the type inside a batch is a request of its own
+            statement.setNull(paramIndex, Types.NVARCHAR);
+            return;
         }
+        Object typed = toTypedValue(value);
+        if (typed == null) {
+            super.bindParameter(session, statement, paramType, paramIndex, value);
+        } else if (typed instanceof Time time) {
+            statement.setString(paramIndex, SQLServerTimeValueHandler.toServerText(time));
+        } else if (typed instanceof LocalDate || typed instanceof LocalDateTime) {
+            SQLServerDateTimeValueHandler.bindWallTime(statement, paramIndex, (Temporal) typed);
+        } else {
+            statement.setObject(paramIndex, typed);
+        }
+    }
+
+    @NotNull
+    @Override
+    public String makeQueryBind(@NotNull DBSAttributeBase attribute, @Nullable Object value) {
+        return castToVariant(switch (value) {
+            // The driver sends it as float
+            case Float number -> cast("?", "real");
+            // The values that may be bound as text
+            case Time time -> cast("?", SQLServerConstants.TYPE_TIME);
+            case LocalDate date -> cast("?", SQLServerConstants.TYPE_DATE);
+            case LocalDateTime dateTime -> cast("?", SQLServerConstants.TYPE_DATETIME2);
+            case null, default -> "?";
+        });
+    }
+
+    @NotNull
+    @Override
+    public String makeNullBind(@NotNull DBSAttributeBase attribute) {
+        return makeQueryBind(attribute, null);
+    }
+
+    @Nullable
+    @Override
+    public String getValueLiteral(@NotNull DBPDataSource dataSource, @NotNull DBSTypedObject type, @Nullable Object value) {
+        if (value instanceof String text) {
+            return castToVariant(dataSource.getSQLDialect().getQuotedString(text));
+        }
+        String literal = switch (value == null ? null : toTypedValue(value)) {
+            case Short number -> cast(number.toString(), "smallint");
+            case Integer number -> cast(number.toString(), "int");
+            case Long number -> cast(number.toString(), "bigint");
+            case BigDecimal number -> cast(number.toPlainString(), "decimal(" + MAX_DIGITS + ", " + number.scale() + ")");
+            case Double number -> cast(toFloatLiteral(number.toString()), "float");
+            case Float number -> cast(toFloatLiteral(number.toString()), "real");
+            case Boolean bool -> cast(bool ? "1" : "0", "bit");
+            case Time time -> cast("'" + SQLServerTimeValueHandler.toServerText(time) + "'", SQLServerConstants.TYPE_TIME);
+            case java.sql.Date date -> cast("'" + date.toLocalDate() + "'", SQLServerConstants.TYPE_DATE);
+            case LocalDate date -> cast("'" + date + "'", SQLServerConstants.TYPE_DATE);
+            case Timestamp timestamp -> castDateTime(timestamp.toLocalDateTime());
+            case Date date -> castDateTime(new Timestamp(date.getTime()).toLocalDateTime());
+            case LocalDateTime dateTime -> castDateTime(dateTime);
+            case OffsetDateTime dateTime -> cast(
+                "'" + SQLServerDateTimeOffsetHandler.toServerText(dateTime) + "'", SQLServerConstants.TYPE_DATETIMEOFFSET);
+            case UUID uuid -> cast("'" + uuid + "'", "uniqueidentifier");
+            // Bytes are the literal of the dialect
+            case null, default -> null;
+        };
+        return literal == null ? null : castToVariant(literal);
+    }
+
+    /**
+     * Without an exponent the server reads a decimal, whose conversion may change the last digit.
+     */
+    @NotNull
+    private static String toFloatLiteral(@NotNull String text) {
+        return text.indexOf('E') < 0 ? text + "E0" : text;
+    }
+
+    @NotNull
+    private static String castDateTime(@NotNull LocalDateTime dateTime) {
+        return cast("'" + SQLServerDateTimeValueHandler.TEXT_FORMAT.format(dateTime) + "'", SQLServerConstants.TYPE_DATETIME2);
+    }
+
+    @NotNull
+    private static String castToVariant(@NotNull String expression) {
+        return cast(expression, SQLServerConstants.TYPE_SQL_VARIANT);
+    }
+
+    @NotNull
+    private static String cast(@NotNull String expression, @NotNull String typeName) {
+        return "CAST(" + expression + " AS " + typeName + ")";
     }
 }

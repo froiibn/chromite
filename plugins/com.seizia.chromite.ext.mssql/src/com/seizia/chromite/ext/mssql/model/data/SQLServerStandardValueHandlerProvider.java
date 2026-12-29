@@ -25,6 +25,7 @@ import com.seizia.chromite.model.DBPDataSource;
 import com.seizia.chromite.model.data.DBDFormatSettings;
 import com.seizia.chromite.model.data.DBDValueHandler;
 import com.seizia.chromite.model.impl.jdbc.data.handlers.JDBCStandardValueHandlerProvider;
+import com.seizia.chromite.model.impl.jdbc.data.handlers.JDBCStringValueHandler;
 import com.seizia.chromite.model.struct.DBSTypedObject;
 
 import java.sql.Types;
@@ -39,6 +40,7 @@ import java.sql.Types;
  * - 2026-12-28 {@code geometry}와 {@code geography}에 {@link SQLServerSpatialValueHandler}를 줌 (작업 1056,
  *   docs/chromite/swing-data-transfer.md "SQL Server의 기하 열")
  * - 2026-12-29 {@code decimal}과 {@code numeric}에 {@link SQLServerDecimalValueHandler}를 줌 (작업 1255, 같은 문서 "SQL Server에서 반올림되던 소수")
+ * - 2026-12-29 {@code sql_variant}의 처리기를 Microsoft 드라이버에서만 줌 (작업 1259, 같은 문서 "sql_variant의 값")
  */
 public class SQLServerStandardValueHandlerProvider extends JDBCStandardValueHandlerProvider {
 
@@ -53,7 +55,10 @@ public class SQLServerStandardValueHandlerProvider extends JDBCStandardValueHand
         if (typeName.equals(SQLServerConstants.TYPE_MONEY) || typeName.equals(SQLServerConstants.TYPE_SMALLMONEY)) {
             return SQLServerMoneyValueHandler.INSTANCE;
         } else if (typeName.equals(SQLServerConstants.TYPE_SQL_VARIANT)) {
-            return SQLServerSQLVariantValueHandler.INSTANCE;
+            // Not known how other drivers send the types of the values
+            return SQLServerUtils.isDriverMicrosoft(dataSource.getContainer().getDriver())
+                ? SQLServerSQLVariantValueHandler.INSTANCE
+                : JDBCStringValueHandler.INSTANCE;
         } else if (typeName.equals(SQLServerConstants.TYPE_GEOMETRY) || typeName.equals(SQLServerConstants.TYPE_GEOGRAPHY)) {
             return SQLServerSpatialValueHandler.INSTANCE;
         } else if (typeName.equals(SQLServerConstants.TYPE_DATETIMEOFFSET)) {
