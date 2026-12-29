@@ -66,6 +66,8 @@ import java.sql.Statement;
  * - 2026-12-28 Chromite: {@link #statementExecuteStarted}: 연결의 다른 세션에 열린 트랜잭션이 있는 동안 메타데이터 읽기는 잠금을 {@value #OWN_LOCK_TIMEOUT_MS}ms만
  *   기다림. 수동 커밋 창에서 ALTER TABLE 뒤의 SELECT가 창 자신의 트랜잭션을 끝없이 기다렸고, 그동안 롤백도 할 수 없었다
  *   (작업 1126, docs/chromite/transactions.md "자기 트랜잭션을 기다리는 읽기")
+ * - 2026-12-29 Chromite: {@link #refreshDefaults}: 세션이 답하지 못하면 현재 DB를 드라이버에 물음. NOEXEC, FMTONLY에서 전의 DB가 남고
+ *   SHOWPLAN에서는 계획의 글이 DB 이름이 되었다 (작업 1238, docs/chromite/swing-sql-editor-session-ui.md "읽지 못한 현재 DB")
  */
 public class SQLServerExecutionContext extends JDBCExecutionContext implements DBCExecutionContextDefaults<SQLServerDatabase, SQLServerSchema> {
     private static final Log log = Log.getLog(SQLServerExecutionContext.class);
@@ -327,21 +329,29 @@ public class SQLServerExecutionContext extends JDBCExecutionContext implements D
             getDataSource().readServerProperties(session);
             try {
                 try (JDBCStatement dbStat = session.createStatement()) {
-                    String query = "SELECT db_name(), schema_name(), original_login()";
+                    String query = "SELECT db_name() AS current_db, schema_name() AS schema_name, original_login() AS original_login";
                     if (getDataSource().isBabelfish()) {
-                        query = "SELECT db_name(), s.name AS schema_name, session_user AS original_login FROM sys.schemas s";
+                        query = "SELECT db_name() AS current_db, s.name AS schema_name, session_user AS original_login FROM sys.schemas s";
                     } else if (SQLServerUtils.isDriverAzure(session.getDataSource().getContainer().getDriver())) {
-                        query = "SELECT db_name(), schema_name(), CURRENT_USER AS original_login";
+                        query = "SELECT db_name() AS current_db, schema_name() AS schema_name, CURRENT_USER AS original_login";
                     }
                     try (JDBCResultSet dbResult = dbStat.executeQuery(query)) {
-                        dbResult.next();
-                        currentDatabase = dbResult.getString(1);
-                        currentSchema = dbResult.getString(2);
-                        currentUser = dbResult.getString(3);
+                        if (dbResult.next()) {
+                            // By label: with SHOWPLAN on the server sends the plan of this query, whose columns are others
+                            currentDatabase = dbResult.getString("current_db");
+                            currentSchema = dbResult.getString("schema_name");
+                            currentUser = dbResult.getString("original_login");
+                        }
                     }
                 }
             } catch (Throwable e) {
                 log.debug("Error getting current user: " + e.getMessage());
+            }
+            if (CommonUtils.isEmpty(currentDatabase)) {
+                currentDatabase = getDriverDatabase(session);
+                if (CommonUtils.isEmpty(currentDatabase) || currentDatabase.equals(activeDatabaseName)) {
+                    currentSchema = activeSchemaName;
+                }
             }
             if (!CommonUtils.isEmpty(currentDatabase) && (activeDatabaseName == null || !CommonUtils.equalObjects(currentDatabase, activeDatabaseName))) {
                 activeDatabaseName = currentDatabase;
@@ -380,6 +390,21 @@ public class SQLServerExecutionContext extends JDBCExecutionContext implements D
         }
 
         return refreshed;
+    }
+
+    /**
+     * The session's database as the driver knows it: the server tells it every change, also while the session runs no query
+     * (NOEXEC, FMTONLY, SHOWPLAN). Null for a closed connection; then the names known before are kept, for the session that
+     * is opened instead.
+     */
+    @Nullable
+    private static String getDriverDatabase(@NotNull JDBCSession session) {
+        try {
+            return session.getOriginal().getCatalog();
+        } catch (SQLException e) {
+            log.debug("Error getting the driver's current database: " + e.getMessage());
+            return null;
+        }
     }
 
     boolean setCurrentDatabase(DBRProgressMonitor monitor, SQLServerDatabase object) throws DBCException {
