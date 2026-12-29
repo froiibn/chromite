@@ -284,7 +284,7 @@ final class ResultSetAggregatePanel extends JPanel {
     /**
      * The bytes of a cell, compared as databases compare them: the grid's text can be the same for different bytes.
      *
-     * @param content the grid copies the value with {@code 0x} and shows it otherwise (a value of a binary column)
+     * @param content the grid copies the value with {@code 0x} and shows it otherwise (a value of a binary or sql_variant column)
      */
     record BinaryValue(@NotNull byte[] bytes, boolean content) implements Comparable<BinaryValue> {
         @Override
