@@ -44,6 +44,7 @@ import java.util.List;
  * 변경 이력:
  * - 2026-12-15 PL/SQL {@code CURSOR c [(params)] [RETURN type] IS query}도 커서로 읽음(앱 변경 398,
  *   docs/chromite/swing-sql-completion.md "PL/SQL 선언부")
+ * - 2026-12-29 {@link #getBinding}: 앞 문장의 테이블 변수를 뒤 문장의 분석에 넘김 (작업 1239, docs/chromite/swing-sql-completion.md "본문 안의 문장")
  */
 public final class SQLQueryRelationDeclarationStatement extends SQLQueryStatementModel {
     @Nullable
@@ -55,6 +56,8 @@ public final class SQLQueryRelationDeclarationStatement extends SQLQueryStatemen
     private final SQLQueryRowsLocalTableModel rows;
     @Nullable
     private final SQLQueryModelContent sql;
+    @Nullable
+    private SQLQueryLocalVariableInfo binding;
 
     private SQLQueryRelationDeclarationStatement(
         @NotNull STMTreeNode node, @Nullable SQLQuerySymbolEntry name,
@@ -144,6 +147,15 @@ public final class SQLQueryRelationDeclarationStatement extends SQLQueryStatemen
         return this.name;
     }
 
+    /**
+     * What the statement declares, once it is resolved: a later statement of the script that is analyzed alone gets it with
+     * {@link SQLQueryModelRecognizer#recognizeQuery(SQLQueryRecognitionContext, String, SQLQueryVariablesSubset, List)}.
+     */
+    @Nullable
+    public SQLQueryLocalVariableInfo getBinding() {
+        return this.binding;
+    }
+
     @NotNull
     @Override
     protected SQLQueryRowsSourceContext resolveStatementImpl(
@@ -156,20 +168,20 @@ public final class SQLQueryRelationDeclarationStatement extends SQLQueryStatemen
             if (this.rows != null) {
                 this.rows.resolveRowSources(context, statistics);
             }
-            SQLQueryLocalVariableInfo binding = new SQLQueryLocalVariableInfo(
+            this.binding = new SQLQueryLocalVariableInfo(
                 this.name, this.kind, SQLQueryExprType.UNKNOWN, this.rows, false);
             if (this.temporary) {
-                context = context.withTemporaryRelation(binding);
-                this.name.setDefinition(binding);
+                context = context.withTemporaryRelation(this.binding);
+                this.name.setDefinition(this.binding);
             } else {
-                SQLQueryLocalVariablesContext next = context.getLocalVariables().withLocalVariable(binding);
+                SQLQueryLocalVariablesContext next = context.getLocalVariables().withLocalVariable(this.binding);
                 if (next == context.getLocalVariables()) {
                     statistics.appendError(this.name.getSyntaxNode(), "Local relation is already declared in this scope");
                     if (this.name.isNotClassified()) {
                         this.name.getSymbol().setSymbolClass(SQLQuerySymbolClass.ERROR);
                     }
                 } else {
-                    this.name.setDefinition(binding);
+                    this.name.setDefinition(this.binding);
                     context = context.withLocalVariables(next);
                 }
             }

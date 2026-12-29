@@ -66,7 +66,9 @@ import com.seizia.chromite.model.sql.semantics.completion.SQLQueryCompletionItem
 import com.seizia.chromite.model.sql.semantics.completion.SQLQueryCompletionProposal;
 import com.seizia.chromite.model.sql.semantics.completion.SQLQueryCompletionProposalContext;
 import com.seizia.chromite.model.sql.semantics.completion.SQLQueryWordEntry;
+import com.seizia.chromite.model.sql.semantics.context.SQLQueryLocalVariableInfo;
 import com.seizia.chromite.model.sql.semantics.model.SQLQueryModel;
+import com.seizia.chromite.model.sql.semantics.model.statements.SQLQueryRelationDeclarationStatement;
 import com.seizia.chromite.model.sql.semantics.tracking.SQLScriptVariablesTracker;
 import com.seizia.chromite.model.struct.DBSObject;
 import org.jkiss.utils.CommonUtils;
@@ -149,6 +151,8 @@ import java.util.stream.Collectors;
  *   변수처럼 제안한다 (작업 984, docs/chromite/swing-sql-completion.md "본문 안의 문장")
  * - 2026-12-29 배치가 있는 방언의 {@code DECLARE}는 테이블 변수를 지우고 읽음({@link SqlProceduralBlockText#withoutRelations}): 하나만 섞여도 같은
  *   {@code DECLARE}의 변수가 모두 빠졌다 (작업 1170, docs/chromite/swing-sql-completion.md "본문 안의 문장")
+ * - 2026-12-29 배치가 있는 방언의 테이블 변수를 문장의 분석에 넘김({@link #addTableVariables}): 문법은 입력 중인 문장이 든 블록을 일부만 읽어, 선언을 글로 앞에
+ *   붙여서는 열이 나오지 않는다 (작업 1239, docs/chromite/swing-sql-completion.md "본문 안의 문장")
  */
 final class SqlCompletionAnalysis {
 
@@ -280,8 +284,8 @@ final class SqlCompletionAnalysis {
         // have no block and is often long
         boolean batches = parserContext.getSyntaxManager().getBatchDelimiters().length > 0;
         SQLScriptElement variablesQuery = wholeBlock || batches ? activeQuery : editorQuery;
-        // The variables a T-SQL statement declares itself, without a ";" behind the DECLARE. In a block the text below has them.
-        SQLScriptElement readQuery = batches && activeQuery instanceof SQLQuery query && !inner.inBlock()
+        // The variables a T-SQL statement declares itself, without a ";" behind the DECLARE
+        SQLScriptElement readQuery = batches && activeQuery instanceof SQLQuery query
             ? SqlProceduralBlockText.withoutRelations(parserContext, query, offset) : activeQuery;
         Result result = analyze(
             monitor, parserContext, completionContext, executionContext, readQuery, variablesQuery, block, contentType, request);
@@ -591,9 +595,16 @@ final class SqlCompletionAnalysis {
         SQLDialect dialect = parserContext.getDialect();
         SQLQueryRecognitionContext recognitionContext = new SQLQueryRecognitionContext(
             monitor, executionContext, useRealMetadata, validateFunctions, parserContext.getSyntaxManager(), dialect);
-        SQLQueryVariablesSubset variables = SQLQueryVariablesSubset.EMPTY;
+        ScriptNames names = ScriptNames.NONE;
         if (request != null) {
-            variables = getVisibleScriptVariables(recognitionContext, parserContext, variablesQuery, request);
+            names = getVisibleScriptVariables(recognitionContext, parserContext, variablesQuery, request);
+            if (parserContext.getSyntaxManager().getBatchDelimiters().length > 0) {
+                // Those the statement declares itself, without a ";" behind the DECLARE
+                List<SQLQueryLocalVariableInfo> tables = new ArrayList<>(names.tables());
+                addTableVariables(recognitionContext, parserContext, variablesQuery.getOffset(),
+                    variablesQuery.getOffset() + variablesQuery.getOriginalText().length(), request.offset(), tables);
+                names = new ScriptNames(names.variables(), tables);
+            }
             if (monitor.isCanceled()) {
                 return null;
             }
@@ -605,7 +616,7 @@ final class SqlCompletionAnalysis {
         String text = query.getOriginalText();
         int prefixLength = getStatementProperStart(dialect, text);
         String statement = text.substring(prefixLength);
-        SQLQueryModel model = SQLQueryModelRecognizer.recognizeQuery(recognitionContext, statement, variables);
+        SQLQueryModel model = SQLQueryModelRecognizer.recognizeQuery(recognitionContext, statement, names.variables(), names.tables());
         if (model == null || monitor.isCanceled()) {
             return null;
         }
@@ -621,6 +632,32 @@ final class SqlCompletionAnalysis {
     }
 
     /**
+     * The names the script before a statement declares: its variables, and in a dialect with batches the table variables
+     */
+    private record ScriptNames(@NotNull SQLQueryVariablesSubset variables, @NotNull List<SQLQueryLocalVariableInfo> tables) {
+        static final ScriptNames NONE = new ScriptNames(SQLQueryVariablesSubset.EMPTY, List.of());
+    }
+
+    /**
+     * Adds the table variables with their columns that a part of a T-SQL script declares before the caret
+     */
+    private static void addTableVariables(
+        @NotNull SQLQueryRecognitionContext recognitionContext,
+        @NotNull SQLParserContext parserContext,
+        int from,
+        int to,
+        int caret,
+        @NotNull List<SQLQueryLocalVariableInfo> tables
+    ) {
+        for (String declaration : SqlProceduralBlockText.findTableVariables(parserContext, from, to, caret)) {
+            SQLQueryModel model = SQLQueryModelRecognizer.recognizeQuery(recognitionContext, declaration);
+            if (model != null && model.getQueryModel() instanceof SQLQueryRelationDeclarationStatement table && table.getBinding() != null) {
+                tables.add(table.getBinding());
+            }
+        }
+    }
+
+    /**
      * The script variables of the dialect (SQL Server {@code DECLARE @v}, MySQL/MariaDB {@code SET @v}...) visible at the
      * statement, by the dialect's variable lifetime ({@link SQLDialect#getScriptVariableScope}) and the connection's
      * tracking setting, as the SWT editor's background parsing tracked them ({@code SQLBackgroundParsingJob}). The Swing
@@ -631,7 +668,7 @@ final class SqlCompletionAnalysis {
      * outside that statement, the session or the lifetime changes.
      */
     @NotNull
-    private static SQLQueryVariablesSubset getVisibleScriptVariables(
+    private static ScriptNames getVisibleScriptVariables(
         @NotNull SQLQueryRecognitionContext recognitionContext,
         @NotNull SQLParserContext parserContext,
         @NotNull SQLQuery query,
@@ -641,30 +678,30 @@ final class SqlCompletionAnalysis {
             ? parserContext.getDialect().getScriptVariableScope() : null;
         int length = scope == SQLScriptVariableScope.SESSION ? parserContext.getDocument().getLength() : query.getOffset();
         if (scope == null || length <= 0) {
-            return SQLQueryVariablesSubset.EMPTY;
+            return ScriptNames.NONE;
         }
         // The request's text equals the analyzed document outside the statement (a statement prefix is blanked inside
         // it only, same offsets), so the kept entry holds the string the request already holds instead of a copy
         VisibleVariables kept = new VisibleVariables(recognitionContext.getExecutionContext(), scope, request.text(),
-            query.getOffset(), Math.min(request.text().length(), query.getOffset() + query.getLength()), SQLQueryVariablesSubset.EMPTY);
+            query.getOffset(), Math.min(request.text().length(), query.getOffset() + query.getLength()), ScriptNames.NONE);
         KeptVariables window = request.keptVariables();
         VisibleVariables last = window.last;
         if (last != null && last.sameOutside(kept)) {
             // Same variables; keep this request's text so the window holds one script text, not an old one as well
-            window.last = kept.with(last.variables());
-            return last.variables();
+            window.last = kept.with(last.names());
+            return last.names();
         }
-        SQLQueryVariablesSubset variables = trackScriptVariables(recognitionContext, parserContext, query, scope, length);
+        ScriptNames names = trackScriptVariables(recognitionContext, parserContext, query, scope, length);
         if (!recognitionContext.getMonitor().isCanceled()) {
-            window.last = kept.with(variables);
+            window.last = kept.with(names);
         }
-        return variables;
+        return names;
     }
 
     /**
      * A result of {@link #getVisibleScriptVariables} with what it depends on: the session, the lifetime and the script
-     * text outside the statement ({@code statementStart} to {@code statementEnd}). Immutable; the subset is not changed
-     * after it is built.
+     * text outside the statement ({@code statementStart} to {@code statementEnd}). Immutable; the names are not changed
+     * after they are read.
      */
     private record VisibleVariables(
         @Nullable DBCExecutionContext executionContext,
@@ -672,7 +709,7 @@ final class SqlCompletionAnalysis {
         @NotNull String text,
         int statementStart,
         int statementEnd,
-        @NotNull SQLQueryVariablesSubset variables
+        @NotNull ScriptNames names
     ) {
         /**
          * Same session and lifetime, the same text before the statement, and for the session lifetime also after it.
@@ -693,13 +730,13 @@ final class SqlCompletionAnalysis {
         }
 
         @NotNull
-        VisibleVariables with(@NotNull SQLQueryVariablesSubset variables) {
-            return new VisibleVariables(executionContext, scope, text, statementStart, statementEnd, variables);
+        VisibleVariables with(@NotNull ScriptNames names) {
+            return new VisibleVariables(executionContext, scope, text, statementStart, statementEnd, names);
         }
     }
 
     @NotNull
-    private static SQLQueryVariablesSubset trackScriptVariables(
+    private static ScriptNames trackScriptVariables(
         @NotNull SQLQueryRecognitionContext recognitionContext,
         @NotNull SQLParserContext parserContext,
         @NotNull SQLQuery query,
@@ -728,7 +765,23 @@ final class SqlCompletionAnalysis {
             }
             relevantElements.addAll(SqlProceduralBlockText.findInnerStatement(parserContext, module, query.getOffset()).declarations());
         }
+        List<SQLQueryLocalVariableInfo> tables = new ArrayList<>();
         if (parserContext.getSyntaxManager().getBatchDelimiters().length > 0) {
+            int batchStart = 0;
+            for (int i = 0; i < relevantElements.size(); i++) {
+                if (relevantElements.get(i) instanceof SQLBatchDelimiterElement) {
+                    batchStart = i + 1;
+                }
+            }
+            for (SQLScriptElement element : relevantElements.subList(batchStart, relevantElements.size())) {
+                addTableVariables(recognitionContext, parserContext, element.getOffset(),
+                    element.getOffset() + element.getOriginalText().length(), query.getOffset(), tables);
+            }
+            if (module != null) {
+                // The table a function returns
+                addTableVariables(recognitionContext, parserContext, statementStart,
+                    SqlProceduralBlockText.findHeading(parserContext, module).end(), query.getOffset(), tables);
+            }
             relevantElements.replaceAll(element -> element instanceof SQLQuery declaration && declaration.hasVariableKeyword()
                 ? SqlProceduralBlockText.withoutRelations(parserContext, declaration, query.getOffset()) : element);
         }
@@ -739,7 +792,7 @@ final class SqlCompletionAnalysis {
             // Session: knows what was accepted, in script order
             for (SQLScriptElement element : relevantElements) {
                 if (recognitionContext.getMonitor().isCanceled()) {
-                    return SQLQueryVariablesSubset.EMPTY;
+                    return ScriptNames.NONE;
                 }
                 if (element instanceof SQLQuery) {
                     SQLQueryModel model = SQLQueryModelRecognizer.recognizeVariableStatement(recognitionContext,
@@ -750,7 +803,7 @@ final class SqlCompletionAnalysis {
                 }
             }
         }
-        return tracker.getVisibleVariablesAt(recognitionContext, query.getOffset());
+        return new ScriptNames(tracker.getVisibleVariablesAt(recognitionContext, query.getOffset()), tables);
     }
 
     /**

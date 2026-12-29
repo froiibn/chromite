@@ -29,10 +29,16 @@ import java.util.EnumSet;
 import java.util.HashMap;
 import java.util.HashSet;
 import java.util.List;
+import java.util.Locale;
 import java.util.Map;
 import java.util.Set;
 
-/** Immutable lexical snapshots of locally bound names, indexed by dialect-defined operation namespaces. */
+/**
+ * Immutable lexical snapshots of locally bound names, indexed by dialect-defined operation namespaces.
+ * <p>
+ * 변경 이력:
+ * - 2026-12-29 Chromite: {@code @T}로 선언한 이름을 {@code @t}로도 찾음 (작업 1239, docs/chromite/swing-sql-completion.md "본문 안의 문장")
+ */
 public final class SQLQueryLocalVariablesContext {
     @NotNull
     private final SQLDialect dialect;
@@ -142,7 +148,9 @@ public final class SQLQueryLocalVariablesContext {
 
     @NotNull
     private String key(@NotNull SQLQuerySymbolEntry name) {
-        return name.getName();
+        String key = name.getName();
+        // T-SQL variables are read without regard to case, as SQLQueryVariablesSubset does for script variables
+        return key.startsWith("@") ? key.toLowerCase(Locale.ENGLISH) : key;
     }
 
     /**
