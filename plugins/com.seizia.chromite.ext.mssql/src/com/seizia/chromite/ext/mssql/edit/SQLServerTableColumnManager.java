@@ -43,9 +43,11 @@ import com.seizia.chromite.model.struct.cache.DBSObjectCache;
 import org.jkiss.utils.CommonUtils;
 
 import java.sql.Types;
+import java.util.ArrayList;
 import java.util.Collection;
 import java.util.List;
 import java.util.Map;
+import java.util.regex.Pattern;
 
 /**
  * SQLServer table column manager
@@ -84,6 +86,9 @@ import java.util.Map;
  *   docs/chromite/model-fixes.md "따옴표로 싸인 것처럼 보이는 이름")
  * - 2026-12-29 저장하지 않는 계산 열에 NOT NULL을 쓰지 않고(8183), 있는 계산 열을 바꾸는 문장은 서버가 거절하므로(4928) 만들지 않음 (작업 853,
  *   docs/chromite/schema-compare.md "같은 제품의 생성 열")
+ * - 2026-12-29 ALTER COLUMN이 DEFAULT 제약 조건을 둔 채 되면 지우지 않고, 지워야 하면 스크립트에서는 실패할 때 되돌리는 한 문장으로 씀
+ *   ({@link #addWithDefaultKept}). ALTER COLUMN이 실패하면 기본값이 사라졌다 (작업 1074, docs/chromite/schema-compare.md
+ *   "SQL Server 기본값 제약 조건")
  */
 public class SQLServerTableColumnManager extends SQLTableColumnManager<SQLServerTableColumn, SQLServerTableBase> implements DBEStructEditor<SQLServerTableColumn>, DBEObjectRenamer<SQLServerTableColumn> {
 
@@ -98,6 +103,7 @@ public class SQLServerTableColumnManager extends SQLTableColumnManager<SQLServer
     private static final String XML_SCHEMA = "xmlSchema"; //$NON-NLS-1$
     // The only mask that every type takes
     private static final String MASK_OF_ANY_TYPE = "default()"; //$NON-NLS-1$
+    private static final Pattern LINE_BREAK = Pattern.compile("\r\n|\r|\n"); //$NON-NLS-1$
 
     protected final ColumnModifier<SQLServerTableColumn> IdentityModifier = (monitor, column, sql, command) -> {
         // ALTER COLUMN takes no IDENTITY: the column keeps its own. One set on a saved column is written, so that the server refuses it
@@ -420,25 +426,28 @@ public class SQLServerTableColumnManager extends SQLTableColumnManager<SQLServer
         boolean rowGuidColChanged = command.hasProperty(ROW_GUID_COL);
         boolean maskChanged = command.hasProperty(MASKING_FUNCTION);
         totalProps -= (sparseChanged ? 1 : 0) + (rowGuidColChanged ? 1 : 0) + (maskChanged ? 1 : 0);
-        // ALTER COLUMN fails while a DEFAULT constraint depends on the column (errors 5074 and 4922), so the constraint
-        // is dropped before the column changes and created again after it, with the new or the kept default
-        boolean recreateDefault = defaultChanged
-            || totalProps > 0 && column.isPersisted() && column.getDefaultConstraintName() != null;
         if ((totalProps > 0 || defaultChanged) && column.isPersisted() && CommonUtils.isNotEmpty(column.getComputedDefinition())) {
             throw new DBException("SQL Server can't change the computed column " + column.getName()
                 + ". Drop it and add it again with the new definition.");
         }
-        if (recreateDefault) {
+        DBEPersistAction alterAction = totalProps <= 0 ? null : new SQLDatabasePersistAction(
+            "Modify column",
+            "ALTER TABLE " + column.getTable().getFullyQualifiedName(DBPEvaluationContext.DDL) + //$NON-NLS-1$
+                " ALTER COLUMN " + getNestedDeclaration(monitor, column.getTable(), command, options)); //$NON-NLS-1$
+        // ALTER COLUMN to another type fails while a DEFAULT constraint depends on the column (errors 5074 and 4922). Otherwise the
+        // constraint stays: a failed ALTER COLUMN would leave the column without it
+        boolean defaultInTheWay = alterAction != null && column.isPersisted() && column.getDefaultConstraintName() != null
+            && column.isDefaultInTheWay(monitor);
+        if (alterAction != null && !defaultInTheWay) {
+            actionList.add(alterAction);
+        }
+        if (defaultChanged || defaultInTheWay) {
+            List<DBEPersistAction> actions = new ArrayList<>();
             // [Re]create default constraint. Classic MS-style pain in the ass
-            addDropConstraintAction(actionList, column);
-        }
-        if (totalProps > 0) {
-            actionList.add(new SQLDatabasePersistAction(
-                "Modify column",
-                "ALTER TABLE " + column.getTable().getFullyQualifiedName(DBPEvaluationContext.DDL) + //$NON-NLS-1$
-                    " ALTER COLUMN " + getNestedDeclaration(monitor, column.getTable(), command, options))); //$NON-NLS-1$
-        }
-        if (recreateDefault) {
+            addDropConstraintAction(actions, column);
+            if (defaultInTheWay) {
+                actions.add(alterAction);
+            }
             String defaultValue = column.getDefaultValue();
             if (!CommonUtils.isEmpty(defaultValue)) {
                 StringBuilder sql = new StringBuilder();
@@ -450,7 +459,12 @@ public class SQLServerTableColumnManager extends SQLTableColumnManager<SQLServer
                 }
                 DefaultModifier.appendModifier(monitor, column, sql, command);
                 sql.append(" FOR ").append(DBUtils.getQuotedIdentifier(column)); //$NON-NLS-1$
-                actionList.add(new SQLDatabasePersistAction("Alter default value", sql.toString())); //$NON-NLS-1$
+                actions.add(new SQLDatabasePersistAction("Alter default value", sql.toString())); //$NON-NLS-1$
+            }
+            if (defaultInTheWay && CommonUtils.getOption(options, DBPScriptObject.OPTION_STATEMENTS_COMMIT)) {
+                addWithDefaultKept(monitor, actionList, actions, column);
+            } else {
+                actionList.addAll(actions);
             }
         }
         String alterColumn = "ALTER TABLE " + column.getTable().getFullyQualifiedName(DBPEvaluationContext.DDL) //$NON-NLS-1$
@@ -539,6 +553,41 @@ public class SQLServerTableColumnManager extends SQLTableColumnManager<SQLServer
                         column.getDataSource().getSQLDialect().getQuotedObjectName(command.getOldName())) +
                     ", " + SQLUtils.quoteString(column, DBUtils.getUnQuotedIdentifier(column.getDataSource(), command.getNewName())) + ", 'COLUMN'")
         );
+    }
+
+    /**
+     * The statements as one block, which puts the DEFAULT constraint back when one of them fails. No transaction of its own: the
+     * user may have one open. The server rolls that one back whole after a failed ALTER COLUMN (XACT_STATE is -1), and the
+     * constraint with it. THROW came with SQL Server 2012; before it a comment has the statement that restores the constraint.
+     */
+    private static void addWithDefaultKept(
+        @NotNull DBRProgressMonitor monitor,
+        @NotNull List<DBEPersistAction> actionList,
+        @NotNull List<DBEPersistAction> actions,
+        @NotNull SQLServerTableColumn column
+    ) throws DBException {
+        SQLServerTableBase table = column.getTable();
+        String constraintName = CommonUtils.notEmpty(column.getDefaultConstraintName());
+        String restore = "ALTER TABLE " + table.getFullyQualifiedName(DBPEvaluationContext.DDL) //$NON-NLS-1$
+            + " ADD CONSTRAINT " + column.getDataSource().getSQLDialect().getQuotedObjectName(constraintName) //$NON-NLS-1$
+            + " DEFAULT " + column.readDefaultDefinition(monitor) + " FOR " + DBUtils.getQuotedIdentifier(column); //$NON-NLS-1$ //$NON-NLS-2$
+        if (!column.getDataSource().isServerVersionAtLeast(SQLServerConstants.SQL_SERVER_2012_VERSION_MAJOR, 0)) {
+            String comment = NLS.bind(SQLServerMessages.column_default_restore, table.getName() + "." + column.getName(), restore); //$NON-NLS-1$
+            // A default and a name can have several lines. The line breaks stay as they are: they can be in the default's value
+            actionList.add(new SQLDatabasePersistActionComment(column.getDataSource(), LINE_BREAK.matcher(comment).replaceAll("$0-- "))); //$NON-NLS-1$
+            actionList.addAll(actions);
+            return;
+        }
+        String constraint = DBUtils.getFullyQualifiedName(
+            column.getDataSource(), table.getDatabase().getName(), table.getSchema().getName(), constraintName);
+        StringBuilder sql = new StringBuilder("BEGIN TRY\n"); //$NON-NLS-1$
+        for (DBEPersistAction action : actions) {
+            sql.append("    ").append(action.getScript()).append(";\n"); //$NON-NLS-1$ //$NON-NLS-2$
+        }
+        sql.append("END TRY\nBEGIN CATCH\n    IF XACT_STATE() <> -1 AND OBJECT_ID(") //$NON-NLS-1$
+            .append(SQLUtils.quoteString(column.getDataSource(), constraint))
+            .append(", N'D') IS NULL\n        ").append(restore).append(";\n    THROW;\nEND CATCH"); //$NON-NLS-1$ //$NON-NLS-2$
+        actionList.add(new SQLDatabasePersistAction("Modify column", sql.toString())); //$NON-NLS-1$
     }
 
     private static void addDropConstraintAction(@NotNull List<DBEPersistAction> actions, @NotNull SQLServerTableColumn column) {

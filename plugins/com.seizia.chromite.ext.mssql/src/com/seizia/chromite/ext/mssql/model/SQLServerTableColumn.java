@@ -55,6 +55,7 @@ import java.util.Arrays;
 import java.util.Collection;
 import java.util.LinkedHashMap;
 import java.util.List;
+import java.util.Locale;
 import java.util.Map;
 import java.util.Set;
 
@@ -98,6 +99,8 @@ import java.util.Set;
  *   docs/chromite/model-fixes.md "따옴표로 싸인 것처럼 보이는 이름")
  * - 2026-12-29 Chromite: 계산 열의 식과 PERSISTED를 스키마 비교가 읽고 새 열에 정함 (작업 853,
  *   docs/chromite/schema-compare.md "같은 제품의 생성 열")
+ * - 2026-12-29 Chromite: ALTER COLUMN이 DEFAULT 제약 조건을 둔 채 되는지 답함({@link #isDefaultInTheWay}) (작업 1074,
+ *   docs/chromite/schema-compare.md "SQL Server 기본값 제약 조건")
  */
 public class SQLServerTableColumn extends JDBCTableColumn<SQLServerTableBase> implements
     DBSTableColumn, DBSTypedObjectEx, DBPNamedObject2, DBPOrderedObject, DBPHiddenObject,
@@ -113,6 +116,11 @@ public class SQLServerTableColumn extends JDBCTableColumn<SQLServerTableBase> im
     // Before the name of a schema collection whose column takes whole documents only
     private static final String XML_DOCUMENT = "DOCUMENT ";
 
+    private static final Set<String> TYPES_WITH_MAX = Set.of(
+        SQLServerConstants.TYPE_VARCHAR,
+        SQLServerConstants.TYPE_NVARCHAR,
+        SQLServerConstants.TYPE_VARBINARY
+    );
     private static final Set<String> TYPES_WITH_SCALE = Set.of(
         SQLServerConstants.TYPE_DECIMAL,
         SQLServerConstants.TYPE_NUMERIC,
@@ -1016,6 +1024,47 @@ public class SQLServerTableColumn extends JDBCTableColumn<SQLServerTableBase> im
                 encryptedAs == 0 ? null : getEncryptionClause(encryptedAs, algorithm, readEncryptionKey(session, keyId)));
         } catch (SQLException e) {
             throw new DBCException("Error reading the column attributes", e);
+        }
+    }
+
+    /**
+     * The default that the server has, also when another one is set here.
+     */
+    @NotNull
+    public String readDefaultDefinition(@NotNull DBRProgressMonitor monitor) throws DBException {
+        String definition = readAttribute(monitor, session -> JDBCUtils.queryString(session,
+            "SELECT definition FROM " + getSystemTableName("default_constraints") + " WHERE parent_object_id = ? AND parent_column_id = ?",
+            getTable().getObjectId(), getObjectId()));
+        if (definition == null) {
+            throw new DBException("Can't read the default of the column " + getName());
+        }
+        return definition;
+    }
+
+    /**
+     * Whether {@code ALTER COLUMN} to this column's type fails while the column has its DEFAULT constraint (5074). The server takes
+     * another length, other digits, collation and nullability with the constraint in place, but no other type and no change
+     * from or to {@code max}.
+     */
+    public boolean isDefaultInTheWay(@NotNull DBRProgressMonitor monitor) throws DBException {
+        // The model has the new type already
+        try (JDBCSession session = DBUtils.openMetaSession(monitor, this, "Read column type");
+             JDBCPreparedStatement dbStat = session.prepareStatement(
+                 "SELECT user_type_id, max_length FROM " + getSystemTableName("columns") + " WHERE object_id = ? AND column_id = ?")) {
+            dbStat.setLong(1, getTable().getObjectId());
+            dbStat.setLong(2, getObjectId());
+            try (JDBCResultSet dbResult = dbStat.executeQuery()) {
+                if (!dbResult.next()) {
+                    throw new DBException("Can't read the type of the column " + getName());
+                }
+                if (dataType == null || dataType.getObjectId() != JDBCUtils.safeGetLong(dbResult, "user_type_id")) {
+                    return true;
+                }
+                boolean max = JDBCUtils.safeGetInt(dbResult, "max_length") == -1;
+                return TYPES_WITH_MAX.contains(getTypeName()) && max != getFullTypeName().toLowerCase(Locale.ROOT).endsWith("(max)"); //$NON-NLS-1$
+            }
+        } catch (SQLException e) {
+            throw new DBCException("Error reading the column type", e);
         }
     }
 
