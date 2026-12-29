@@ -25,6 +25,7 @@ import org.jkiss.code.Nullable;
 import com.seizia.chromite.Log;
 import com.seizia.chromite.model.DBPDataSourceContainer;
 import com.seizia.chromite.model.app.DBPProject;
+import com.seizia.chromite.model.sql.SQLUtils;
 import com.seizia.chromite.runtime.DBWorkbench;
 import com.seizia.chromite.utils.GeneralUtils;
 import org.jkiss.utils.CommonUtils;
@@ -75,6 +76,8 @@ import java.util.concurrent.ExecutionException;
  * - 2026-12-27 Export…, Choose dates…, Changes only (작업 810, docs/chromite/swing-sql-editor-plus.md "기록 내보내기")
  * - 2026-12-27 쿼리 창 밖의 변경: Source와 Transaction 열(그 항목이 있는 기록이 있을 때만), 에이전트의 변경을 합침, 기록을 작업 스레드에서 읽음. 창 밖의
  *   변경은 열 수만 있고 바로 실행할 수 없다 (작업 810, docs/chromite/swing-sql-editor-plus.md "쿼리 창 밖의 변경")
+ * - 2026-12-30 Chromite: 오류 글의 CR 뒤에도 주석 기호를 붙임 (작업 1324,
+ *   docs/chromite/script-comments.md)
  */
 final class QueryHistoryDialog extends JDialog {
 
@@ -578,7 +581,7 @@ final class QueryHistoryDialog extends JDialog {
             text.append("\n\n").append(QueryHistory.Parameter.toCommentLines(entry.parameters())); //$NON-NLS-1$
         }
         if (entry.error() != null) {
-            text.append("\n\n-- ").append(entry.error().replace("\n", "\n-- ")); //$NON-NLS-1$ //$NON-NLS-2$ //$NON-NLS-3$
+            text.append("\n\n").append(SQLUtils.toCommentLines(null, entry.error())); //$NON-NLS-1$
         }
         return text.toString();
     }

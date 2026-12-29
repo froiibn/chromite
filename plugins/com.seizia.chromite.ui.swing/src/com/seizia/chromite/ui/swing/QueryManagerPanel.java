@@ -148,6 +148,8 @@ import java.util.function.ToLongFunction;
  * - 2026-12-26 쿼리 창에서 연 문장이 연결의 기본 DB 대신 돌았던 DB/스키마에서 돎 (작업 735, docs/chromite/swing-query-manager.md "열 때의 DB")
  * - 2026-12-27 답이 오지 않은 커밋을 롤백으로 보이지 않음 (작업 803,
  *   docs/chromite/transactions.md "답이 오지 않은 커밋")
+ * - 2026-12-30 Chromite: 오류 글의 CR 뒤에도 주석 기호를 붙임 (작업 1324,
+ *   docs/chromite/script-comments.md)
  */
 final class QueryManagerPanel extends JPanel implements QMMetaListener, DBPPreferenceListener {
 
@@ -1153,7 +1155,7 @@ final class QueryManagerPanel extends JPanel implements QMMetaListener, DBPPrefe
         String getPreviewText() {
             StringBuilder text = new StringBuilder(getStatementText());
             if (hasError()) {
-                text.append("\n\n-- ").append(getResult().replace("\n", "\n-- ")); //$NON-NLS-1$ //$NON-NLS-2$ //$NON-NLS-3$
+                text.append("\n\n").append(SQLUtils.toCommentLines(null, getResult())); //$NON-NLS-1$
             }
             return text.toString();
         }

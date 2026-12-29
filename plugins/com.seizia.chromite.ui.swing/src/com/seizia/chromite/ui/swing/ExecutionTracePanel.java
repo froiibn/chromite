@@ -85,6 +85,8 @@ import java.util.function.IntFunction;
  *   서버(SQL Server, PostgreSQL)가 줄로 세지 않아 바꾸면 XE의 줄 번호가 문서의 줄과 어긋난다 (docs/chromite/swing-sql-editor-plus.md "대화상자와 패널의 줄바꿈")
  * - 2026-12-26 시작 대화상자에 연결을 넘김: 연결 이름을 입력하는 줄(그런 연결 유형에서만) (작업 721, docs/chromite/production-protection.md)
  * - 2026-12-29 앱의 HTML 글을 {@link UiHtml#own}으로 표시: 표시하지 않은 글은 {@code <html>}로 시작해도 글자 그대로 보임 (작업 1157, docs/chromite/outside-text.md)
+ * - 2026-12-30 Chromite: 원본을 읽지 못한다는 주석은 이름에 줄바꿈이 있어도 한 줄 (작업 1324,
+ *   docs/chromite/script-comments.md)
  */
 final class ExecutionTracePanel extends JPanel implements ToolDocument {
 
@@ -516,7 +518,7 @@ final class ExecutionTracePanel extends JPanel implements ToolDocument {
             // CRLF becomes "\n" (the document's line break); a lone CR stays: the server does not count it as a line break,
             // and the traced line numbers are the document's lines
             sourceArea.setText(module.source() != null ? module.source().replace("\r\n", "\n") //$NON-NLS-1$ //$NON-NLS-2$
-                : NLS.bind(TraceMessages.trace_source_unavailable, module.name()));
+                : NLS.bind(TraceMessages.trace_source_unavailable, CommonUtils.getSingleLineString(module.name())));
             sourceArea.setCaretPosition(0);
             sourceArea.discardAllEdits();
             paintExecutedLines(key);

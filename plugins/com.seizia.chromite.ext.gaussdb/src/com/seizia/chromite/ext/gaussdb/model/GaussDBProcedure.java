@@ -75,6 +75,8 @@ import java.util.Map;
  * - 2026-12-20 Chromite: a definition the OID no longer finds is an error; the source (prosrc) read with the routine took its
  *   place, so the DDL tab of a routine dropped elsewhere showed its body alone with a ";" after it (defect 534,
  *   docs/chromite/postgresql-ddl-after-rename.md).
+ * - 2026-12-30 Chromite: 주석으로 쓰는 DROP 문은 이름의 줄마다 주석 기호를 붙임 (작업 1324,
+ *   docs/chromite/script-comments.md)
  */
 public class GaussDBProcedure extends PostgreProcedure {
     public long propackageid;
@@ -118,7 +120,7 @@ public class GaussDBProcedure extends PostgreProcedure {
         boolean omitHeader = CommonUtils.getOption(options, OPTION_DEBUGGER_SOURCE);
         String procDDL = omitHeader || CommonUtils.getOption(options, OPTION_SKIP_DROPS) ?
             "" :
-            "-- DROP " + getProcedureTypeName() + " " + getFullQualifiedSignature() + ";\n\n";
+            SQLUtils.toCommentLines(getDataSource(), "DROP " + getProcedureTypeName() + " " + getFullQualifiedSignature() + ";") + "\n\n";
         if (isPersisted() && (!getDataSource().getServerType().supportsFunctionDefRead() || omitHeader) && !isAggregate()) {
             procDDL = getObjectDefinitionTextWhenPersisted(monitor, omitHeader, procDDL);
         } else {

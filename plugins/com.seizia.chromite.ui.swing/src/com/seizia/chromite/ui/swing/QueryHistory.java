@@ -92,6 +92,8 @@ import javax.swing.SwingUtilities;
  *   다 읽지 못한 파일은 다시 쓰지 않음 (작업 1133, docs/chromite/swing-sql-editor-plus.md "쿼리 기록")
  * - 2026-12-28 줄바꿈 없이 끝난 파일에는 새 줄에서 시작함({@link #lineEndKnown}). 전에는 앞서 죽은 앱이 줄바꿈만 못 쓴 경우 첫 기록이
  *   마지막 줄에 붙어 둘 다 사라졌다 (작업 1137, docs/chromite/swing-sql-editor-plus.md "쿼리 기록")
+ * - 2026-12-30 Chromite: 매개변수 값의 CR도 공백으로. 주석이 그 자리에서 끝났다 (작업 1324,
+ *   docs/chromite/script-comments.md)
  */
 final class QueryHistory {
 
@@ -216,7 +218,8 @@ final class QueryHistory {
                     text.append('\n');
                 }
                 text.append("-- :").append(parameter.name()).append(" = ") //$NON-NLS-1$ //$NON-NLS-2$
-                    .append(CommonUtils.isEmpty(parameter.value()) ? "NULL" : parameter.value().replace("\n", " ")); //$NON-NLS-1$ //$NON-NLS-2$ //$NON-NLS-3$
+                    .append(CommonUtils.isEmpty(parameter.value()) ? "NULL" //$NON-NLS-1$
+                        : parameter.value().replace("\r\n", " ").replace('\r', ' ').replace('\n', ' ')); //$NON-NLS-1$ //$NON-NLS-2$
             }
             return text.toString();
         }

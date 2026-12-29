@@ -59,6 +59,8 @@ import java.util.Map;
  * - 2026-12-20 원본을 {@code SOURCE} 열의 이름으로 읽음(클래스 이름으로 찾아 이름이 다른 원본을 "없음"으로 보였다). 원본 줄이 없을 때
  *   "원본 없음" 주석을 늘 원본으로 두지 않고 카탈로그로 가름: 지운 클래스·원본도 새로 고치기 전까지 그 주석이었고 다시 만든 뒤에도 남았다
  *   (결함 537, docs/chromite/table-ddl-read-errors.md "Oracle 개체의 정의")
+ * - 2026-12-30 Chromite: 원본이 없다는 주석은 이름에 줄바꿈이 있어도 한 줄 (작업 1324,
+ *   docs/chromite/script-comments.md)
  */
 public class OracleJavaClass extends OracleSchemaObject implements OracleSourceObject, DBPRefreshableObject {
 
@@ -175,12 +177,12 @@ public class OracleJavaClass extends OracleSchemaObject implements OracleSourceO
             return sourceCode;
         }
         if (CommonUtils.isEmpty(sourceName)) {
-            return "-- Source unavailable for " + getName();
+            return "-- Source unavailable for " + CommonUtils.getSingleLineString(getName());
         }
         String source = OracleUtils.getSource(monitor, this, false, false);
         if (CommonUtils.isEmpty(source)) {
             checkNoSource(monitor);
-            source = "-- No source code found for Java class " + getName();
+            source = "-- No source code found for Java class " + CommonUtils.getSingleLineString(getName());
         }
         sourceCode = source;
         return sourceCode;
