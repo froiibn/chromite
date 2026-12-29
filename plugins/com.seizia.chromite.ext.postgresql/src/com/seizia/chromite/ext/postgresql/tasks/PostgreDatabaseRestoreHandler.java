@@ -21,6 +21,7 @@ import org.eclipse.osgi.util.NLS;
 import org.jkiss.code.NotNull;
 import org.jkiss.dbeaver.DBException;
 import com.seizia.chromite.Log;
+import com.seizia.chromite.ext.postgresql.internal.PostgreSQLMessages;
 import com.seizia.chromite.model.DBPDataSource;
 import com.seizia.chromite.model.DBUtils;
 import com.seizia.chromite.model.fs.DBFUtils;
@@ -30,7 +31,6 @@ import com.seizia.chromite.model.runtime.DBRRunnableContext;
 import com.seizia.chromite.model.struct.DBSObject;
 import com.seizia.chromite.model.task.DBTTask;
 import com.seizia.chromite.registry.task.TaskPreferenceStore;
-import com.seizia.chromite.runtime.DBWorkbench;
 
 import java.io.File;
 import java.io.IOException;
@@ -47,8 +47,12 @@ import java.util.List;
  * 변경 이력:
  * - 2026-12-29 Chromite: 백업 파일을 알려 줌({@link #getScriptFile}). 실행 중에 바뀐 파일은 실패로 끝난다 (작업 1283,
  *   docs/chromite/swing-backup-restore.md "실행 중에 바뀐 스크립트")
+ * - 2026-12-29 Chromite: 종료 코드 1은 실패로 끝남({@link RestoreErrorsException}). 저장한 작업과 예약 실행은 경고 알림만 띄우고 성공으로
+ *   끝났다 (작업 1297, docs/chromite/swing-backup-restore.md "종료 코드 1")
  */
 public class PostgreDatabaseRestoreHandler extends PostgreNativeToolHandler<PostgreDatabaseRestoreSettings, DBSObject, PostgreDatabaseRestoreInfo> {
+
+    private boolean errorsReported;
 
     @Override
     public Collection<PostgreDatabaseRestoreInfo> getRunInfo(PostgreDatabaseRestoreSettings settings) {
@@ -174,11 +178,43 @@ public class PostgreDatabaseRestoreHandler extends PostgreNativeToolHandler<Post
 
     @Override
     public void validateErrorCode(int exitCode) throws IOException {
-    if (exitCode == 1) {
-        DBWorkbench.getPlatformUI().showWarningNotification("Warning", "Database restore finished with warnings.\nPlease check the error log to see what is wrong.");
-    } else {
-        super.validateErrorCode(exitCode);
+        if (exitCode == 1) {
+            errorsReported = true;
+        } else {
+            super.validateErrorCode(exitCode);
+        }
     }
-}
+
+    @Override
+    protected boolean doExecute(
+        DBRProgressMonitor monitor,
+        DBTTask task,
+        PostgreDatabaseRestoreSettings settings,
+        Log log
+    ) throws DBException, InterruptedException {
+        boolean success = super.doExecute(monitor, task, settings, log);
+        if (errorsReported) {
+            // Only now: the objects that were restored are shown by the refresh at the end of the run
+            throw new RestoreErrorsException(settings);
+        }
+        return success;
+    }
+
+    /**
+     * The tool ended with exit code 1. psql does so for an error of its own (a file it can't open, a wrong option), pg_restore
+     * for any error: a login that failed as well as one object of many. The code doesn't tell how much was restored.
+     */
+    public static class RestoreErrorsException extends DBException {
+        private RestoreErrorsException(@NotNull PostgreDatabaseRestoreSettings settings) {
+            super(describe(settings));
+        }
+
+        @NotNull
+        private static String describe(@NotNull PostgreDatabaseRestoreSettings settings) {
+            boolean psql = settings.getFormat() == PostgreBackupRestoreSettings.ExportFormat.PLAIN;
+            String message = NLS.bind(PostgreSQLMessages.restore_errors_reported, psql ? "psql" : "pg_restore"); //$NON-NLS-1$ //$NON-NLS-2$
+            return psql || !settings.isCleanFirst() ? message : message + "\n" + PostgreSQLMessages.restore_errors_clean; //$NON-NLS-1$
+        }
+    }
 
 }

@@ -33,6 +33,7 @@ import com.seizia.chromite.ext.postgresql.model.PostgreDatabase;
 import com.seizia.chromite.ext.postgresql.model.PostgreSchema;
 import com.seizia.chromite.ext.postgresql.tasks.PostgreBackupRestoreSettings.ExportFormat;
 import com.seizia.chromite.ext.postgresql.tasks.PostgreDatabaseBackupSettings;
+import com.seizia.chromite.ext.postgresql.tasks.PostgreDatabaseRestoreHandler;
 import com.seizia.chromite.ext.postgresql.tasks.PostgreDatabaseRestoreInfo;
 import com.seizia.chromite.ext.postgresql.tasks.PostgreDatabaseRestoreSettings;
 import com.seizia.chromite.model.DBPDataSource;
@@ -112,6 +113,7 @@ import java.util.stream.Stream;
  * - 2026-12-29 취소한 복원은 일부가 이미 들어갔을 수 있다고 알림 (작업 1248, docs/chromite/swing-backup-restore.md "끝까지 보내지 못한 스크립트")
  * - 2026-12-29 실패하거나 취소한 MySQL 백업의 파일을 {@code .incomplete} 이름으로 찾음 (작업 1023, docs/chromite/swing-backup-restore.md
  *   "끝까지 쓰지 못한 백업")
+ * - 2026-12-29 psql의 종료 코드 1을 pg_restore의 오류라고 말하지 않음 (작업 1297, docs/chromite/swing-backup-restore.md "종료 코드 1")
  */
 final class NativeBackupTools {
 
@@ -530,11 +532,16 @@ final class NativeBackupTools {
             }
         }, "Chromite Agent " + job.toolName() + " progress"); //$NON-NLS-1$ //$NON-NLS-2$
         progress.setDaemon(true);
-        boolean restoreErrors;
         try (PrintStream logStream = new PrintStream(toolLog, true, StandardCharsets.UTF_8)) {
             progress.start();
-            restoreErrors = NativeBackupRestore.execute(monitor, job.settings(),
+            NativeBackupRestore.execute(monitor, job.settings(),
                 "Chromite Agent: " + job.toolName() + " " + job.database(), logStream); //$NON-NLS-1$ //$NON-NLS-2$
+        } catch (PostgreDatabaseRestoreHandler.RestoreErrorsException e) {
+            // Its own text is in the screen language
+            throw new DBException(job.toolName() + " reported errors (exit code 1), so the restore may be incomplete." +
+                (job.toolName().equals("pg_restore") //$NON-NLS-1$
+                    ? " With clean, errors about dropping objects that do not exist yet can be ignored." : "") +
+                toolLog.tail("Last output of " + job.toolName(), ERROR_LOG_LINES));
         } catch (Exception e) {
             if (CommonUtils.getRootCause(e) instanceof AbstractNativeToolHandler.BackupNotRenamedException) {
                 throw new DBException(job.toolName() + " failed: " + AIToolExecutor.describe(e), e);
@@ -555,11 +562,6 @@ final class NativeBackupTools {
                 deleteCreated(job.file());
             }
             throw new DBException(getCanceledText(job));
-        }
-        if (restoreErrors) {
-            throw new DBException("pg_restore reported errors (exit code 1), so the restore may be incomplete. With clean, " +
-                "errors about dropping objects that do not exist yet can be ignored." +
-                toolLog.tail("Last output of pg_restore", ERROR_LOG_LINES));
         }
         JsonObject json = new JsonObject();
         json.addProperty("completed", true);

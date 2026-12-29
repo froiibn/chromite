@@ -21,7 +21,7 @@ Object Explorer의 데이터베이스 노드에서 SSMS처럼 **Tasks ▸ Back U
 | `SqlServerBackupDialog` (새) | 같은 곳 | 일반 / 미디어 옵션 / 백업 옵션 |
 | `SqlServerRestoreDialog` (새) | 같은 곳 | 일반(백업 파일·대상·백업 세트) / 파일(WITH MOVE) / 옵션 |
 | `NativeBackupRestoreDialog` (새) | 같은 곳 | PostgreSQL·MySQL 백업·복원: 일반(PostgreSQL 백업 범위) / 개체(백업, 2026-11-08) / 옵션 / 로컬 클라이언트(도구 계정, 추가 인수, 명령줄 미리 보기) |
-| `NativeBackupRestore` (새, 2026-11-08) | `com.seizia.chromite.model.admin` (`.nativetool`) | PostgreSQL·MySQL 네이티브 도구 작업의 화면과 상관없는 부분: 메뉴 조건(`isSupported`), 로컬 클라이언트 목록(`findLocalClients`), 작업 형식, 명령줄(`getCommandLine`), 처리기 실행(`execute`, pg_restore 종료 코드 1). 대화상자와 Chromite Agent 도구(`dumpDatabase`, `restoreDump`, [ai-agent.md](ai-agent.md))가 함께 쓴다 |
+| `NativeBackupRestore` (새, 2026-11-08) | `com.seizia.chromite.model.admin` (`.nativetool`) | PostgreSQL·MySQL 네이티브 도구 작업의 화면과 상관없는 부분: 메뉴 조건(`isSupported`), 로컬 클라이언트 목록(`findLocalClients`), 작업 형식, 명령줄(`getCommandLine`), 처리기 실행(`execute`). 대화상자와 Chromite Agent 도구(`dumpDatabase`, `restoreDump`, [ai-agent.md](ai-agent.md))가 함께 쓴다 |
 | `BackupRestoreCommands` (새) | 같은 곳 | 메뉴를 켤 조건, DB 종류별 대화상자 열기 |
 | `internal/BackupRestoreMessages` (새) | 같은 곳 | 화면 문구(영어 기본 + `_ko`) |
 | `ObjectExplorerPanel` (변경) | 같은 곳 | Tasks 메뉴에 Back Up… / Restore… 두 항목과 켜기 조건(작은 훅) |
@@ -145,7 +145,7 @@ MANIFEST·feature·pom은 바꾸지 않았다. 2026-11-08에 `.nativetool` 패�
 - DBeaver 네이티브 도구 작업을 그대로 쓴다. 설정 객체를 화면 값으로 채우고(`loadSettingsFromInput` + setter), 임시 작업에 `saveSettings`로 저장한 뒤
   작업 형식의 처리기(`pgDatabaseBackup`, `pgDatabaseRestore`, `mysqlDatabaseBackup`, `mysqlDatabaseRestore`)의 `executeTask`를 부른다. SWT 마법사가
   작업에 설정을 저장하고 처리기가 다시 읽는 흐름과 같다. 처리기의 로그 스트림(명령줄, 도구 출력)은 메시지 페이지에 줄 단위로 보인다.
-- 2026-11-08부터 설정을 채우는 것(화면 값)만 대화상자에 있고, 클라이언트 목록·작업 형식·명령줄·처리기 실행·pg_restore 종료 코드 1 처리는 모델의
+- 2026-11-08부터 설정을 채우는 것(화면 값)만 대화상자에 있고, 클라이언트 목록·작업 형식·명령줄·처리기 실행은 모델의
   `NativeBackupRestore`에 있다. Chromite Agent의 PostgreSQL·MySQL 백업·복원 도구가 같은 경로로 실행하게 하려는 것이다(두 벌의 실행 코드가
   어긋나지 않게). 동작은 그대로다(아래 "확인 (2026-11-08)").
 - 페이지: **일반**(데이터베이스, 출력 폴더·파일 이름 패턴 또는 입력 파일, PostgreSQL 형식·압축·인코딩, MySQL 덤프 방법), **옵션**(SWT 마법사의 주요 옵션:
@@ -162,12 +162,7 @@ MANIFEST·feature·pom은 바꾸지 않았다. 2026-11-08에 `.nativetool` 패�
   찾아보기로 더한 폴더는 드라이버를 "수정됨"(`setModified(true)`)으로 표시한 뒤 저장한다. `drivers.xml`에는 수정된 드라이버만 쓰이므로
   표시하지 않으면 다시 시작한 뒤 폴더가 사라진다(확인 중에 발견). SWT `ClientHomesPanel`(:300-318)도 표시하지 않아 같은 문제가 있을 수 있다(SWT라 고치지 않음).
   로컬 클라이언트가 없으면 "로컬 클라이언트가 설치되어 있지 않습니다… 찾아보기…로 폴더를 선택하십시오."를 보이고 실행하지 않는다.
-- **pg_restore 종료 코드 1**: pg_restore는 오류가 하나라도 나면 1로 끝난다. 로그인 실패나 읽을 수 없는 파일처럼 아무것도 복원하지 못한
-  경우도 같다. 모델 처리기 `PostgreDatabaseRestoreHandler.validateErrorCode`(:162-168)는 1을 "경고와 함께 끝남" 알림으로만 보내고 정상 종료하므로,
-  그대로 쓰면 이 대화상자가 "완료 / 복원했습니다"를 보였다(실제 클라이언트로 확인하다 발견). 그래서 PostgreSQL 복원은 처리기를 상속한
-  `CheckedPostgreRestore`로 실행해 종료 코드 1을 기억하고, 실행이 끝나면 "pg_restore가 오류를 보고했습니다(종료 코드 1)… 위의 메시지를 확인하십시오"로
-  실패를 보인다. `--clean`으로 아직 없는 개체를 지우다 난 오류처럼 무시해도 되는 경우도 1이므로 문구에 그 점을 적었다.
-  모델 처리기는 SWT에서도 쓰는 DBeaver 코드라 고치지 않았다. 다른 처리기(pg_dump, psql, mysqldump, mysql)는 기본 `validateErrorCode`(0이 아니면 실패)를 쓴다.
+- **종료 코드**: 0이 아니면 실패다(`validateErrorCode`). PostgreSQL 복원의 1은 아래 "종료 코드 1".
 - **명령줄 미리 보기**: 처리기의 `getCommandLine`(보호 메서드)을 미리 보기용 하위 클래스로 불러, 실행할 명령을 그대로 보인다(MySQL은 출력·입력 리디렉션 `>`/`<`을 덧붙임).
   암호는 명령줄에 없다(`PGPASSWORD`, `MYSQL_PWD` 환경 변수). 도구가 그 폴더에 없으면 미리 보기 대신 "{도구}를 찾을 수 없습니다"를 보인다.
 
@@ -183,7 +178,7 @@ MANIFEST·feature·pom은 바꾸지 않았다. 2026-11-08에 `.nativetool` 패�
   `PostgreDatabaseRestoreHandler.getCommandLine`은 `ON_ERROR_STOP`을 넘기지 않고, 복원 처리기는 도구의 오류 출력을 작업 오류로 모으지 않는다 — `isLogInputStream() = false`).
   - 고친 것: PostgreSQL 복원 옵션에 **첫 오류에서 멈춤**(Stop at the first error)을 더했다. 일반 형식이면 `-v ON_ERROR_STOP=1`(psql은 멈추고 종료 코드 3),
     다른 형식이면 `pg_restore --exit-on-error`(종료 코드 1)를 설정의 추가 인수(`setExtraCommandArgs`, `PostgreNativeToolHandler`가 명령줄에 넣음)로 넘긴다.
-    종료 코드 3은 모델 처리기가, 1은 `CheckedPostgreRestore`가 실패로 보인다. 일반 형식 안내 문구도 이 옵션만 psql에 적용된다고 고쳤다.
+    두 코드 모두 실패다(1은 아래 "종료 코드 1"). 일반 형식 안내 문구도 이 옵션만 psql에 적용된다고 고쳤다.
   - 결정: 기본값은 끔(DBeaver와 같음). `--clean`으로 만든 일반 스크립트(`--if-exists` 없이)는 아직 없는 개체를 지우는 첫 `DROP`에서 오류가 나므로
     켜 두면 빈 데이터베이스로의 복원이 바로 멈춘다. psql의 오류 줄을 글자로 찾아 실패로 보이는 방법은 도구의 언어(한국어 OS에서는 메시지 일부가 한국어)에
     따라 달라 쓰지 않았다.
@@ -285,6 +280,27 @@ Windows에서 앱이 여는 파이프는 약 4KB이고, 가득 차면 도구가 
 - 복원의 표준 출력은 기록에 보이지 않는다. 문장마다 한 줄(`CREATE TABLE`, `COPY 3`)이라 개체가 많으면 오류를 가린다. `psql`과 `pg_restore`의 오류와 경고는 오류 출력으로 온다.
 - 도구가 백업을 직접 읽는 복원도 취소하면 앞의 문장은 이미 실행되었을 수 있다는 줄을 남기고, 앱을 보통으로 끝내면 도구도 끝난다. 전에는 보는 사람 없이 계속 돌았다. 백업 도구는 전과 같다.
 - 앱이 강제로 끝나면 복원은 끝까지 실행된다.
+
+### 종료 코드 1 (2026-12-29, 작업 1297)
+
+**증상(26.5.1까지).** 저장한 PostgreSQL 복원 작업과 그 예약 실행은 도구가 종료 코드 1로 끝나면 **성공으로 끝났다**. 경고 알림이 잠시 떴을 뿐이라, 아무도 보지 않는 예약 실행은
+로그인에 실패해 아무것도 복원하지 못해도 "성공"이었다. 대화상자와 Agent는 전부터 실패로 보였다.
+
+**원인.** `PostgreDatabaseRestoreHandler.validateErrorCode`가 1을 두 도구 모두의 경고로 보았다. 1의 뜻은 도구마다 다르다.
+
+| 도구 | 1이 뜻하는 것 |
+|---|---|
+| `psql`(일반 형식) | 도구 자신의 오류: 열 수 없는 파일, 없는 옵션, 메모리 부족. 문장의 오류는 0, 끊긴 연결은 2, 첫 오류에서 멈춤은 3 |
+| `pg_restore` | 모든 오류: 개체 하나의 오류도, 로그인 실패나 읽을 수 없는 파일도 |
+
+**고친 것.** 규칙 하나를 모든 실행(대화상자, 저장한 작업, 예약, Agent)에 쓴다. **1은 실패다**(`PostgreDatabaseRestoreHandler.RestoreErrorsException`).
+
+- 코드만으로는 얼마나 복원했는지 알 수 없고, 도구의 글은 언어마다 달라 읽지 않는다. 그래서 문구는 어느 쪽도 말하지 않는다: "pg_restore에서 오류를 보고했습니다(종료 코드 1). 일부 개체는 복원되었을 수 있습니다. 로그의 메시지를 확인하십시오."
+- 오류는 실행이 끝난 뒤에 던진다(`doExecute`). 복원된 개체가 탐색기에 보이도록 새로 고침을 먼저 한다.
+- 대화상자만 쓰던 `CheckedPostgreRestore`, 문구 `native_error_pg_restore_errors`, 경고 알림은 지웠다. Agent는 영어 답을 스스로 만든다.
+- **"다시 만들기 전에 개체 삭제(--clean)"를 켠 작업**은 없는 개체를 삭제하지 못했다는 오류뿐이어도 실패가 된다. 전에는 성공이었다. 화면에 `--if-exists` 옵션은 없다. 로컬 클라이언트 페이지의 **추가 인수**에 `--if-exists`를
+  넣으면 그 오류가 나지 않아 성공으로 끝난다. 이 옵션을 켠 실행의 오류는 둘째 줄에 그 방법을 적는다.
+- 작업에는 묶음도 재시도도 없다. 실패한 예약 실행은 실패 알림을 띄우고, 다음 실행은 제시각에 온다. 일정은 꺼지지 않는다.
 
 ### 끝까지 쓰지 못한 백업 (2026-12-29, 작업 1023)
 
@@ -442,7 +458,7 @@ ext.postgresql.ui `PostgreBackupWizardPageObjects`·`PostgreBackupWizardPageSett
   - 같은 이름의 파일이 이미 있으면 MySQL 백업은 덮어쓰지 않고 "Output file already exists"로 실패함(모델 처리기의 의도된 동작).
   - 잘못된 암호: 앱이 연결한 뒤 서버에서 시험용 로그인의 암호를 바꿔 확인. pg_dump·mysqldump·mysql은 도구의 인증 오류
     (`password authentication failed`, `Access denied … (using password: YES)`)와 "실패" 상태를 보임. pg_restore는 고치기 전에는 "완료 / 복원했습니다"를
-    보였고(위 "pg_restore 종료 코드 1"), 고친 뒤 "실패"와 안내 문구를 보임. 정상 복원은 그대로 "완료".
+    보였고(위 "종료 코드 1"), 고친 뒤 "실패"와 안내 문구를 보임. 정상 복원은 그대로 "완료".
   - 다시 시작한 뒤에도 클라이언트 폴더가 남고(`drivers.xml`의 `clientHome`, 연결의 `home`) 대화상자를 열면 바로 선택되어 있음.
   - 남은 것: 실행이 끝날 때 메시지 페이지에 "Service 'com.seizia.chromite.runtime.ui.UIServiceSystemAgent' not found" 한 줄이 나온다.
     처리기가 긴 작업 알림 서비스(SWT `core`의 `UIServiceSystemAgentImpl`, 트레이 알림)를 찾는데 Swing에는 없고, 작업 중에는 `Log`의 출력이
@@ -581,3 +597,5 @@ MariaDB는 공용 컨테이너의 `chr_native_backup_adv`(테이블 a·b·c, 뷰
   영향받을 수 있는 기능: MySQL·MariaDB의 복원과 스크립트 실행, PostgreSQL 스크립트 실행, 실행 중의 취소와 앱 종료.
 - 2026-12-29 일반 형식의 PostgreSQL 복원이 출력이 많으면 멈추던 것(작업 1290, `chromite/task-1290-unread-output`), 위 "아무도 읽지 않는 출력". 26.5.1까지 있던 결함이다. 회귀 테스트는 실행하지 않았다.
   영향받을 수 있는 기능: PostgreSQL 백업·복원과 전체 백업, 복원 중의 취소와 앱 종료.
+- 2026-12-29 종료 코드 1로 끝난 PostgreSQL 복원이 저장한 작업과 예약 실행에서 성공으로 끝나던 것(작업 1297, `chromite/task-1297-psql-exit-code`), 위 "종료 코드 1". 26.5.1까지 있던 결함이다.
+  회귀 테스트는 실행하지 않았다. 영향받을 수 있는 기능: PostgreSQL 복원(대화상자, 저장한 작업, 예약, Agent)과 복원 뒤의 탐색기 새로 고침.

@@ -39,6 +39,7 @@ import org.eclipse.osgi.util.NLS;
  *   docs/chromite/cancel-busy-connection.md "취소는 오류가 아님")
  * - 2026-12-15 MySQL 여러 데이터베이스 백업: 겹치는 파일 이름(native_objects_error_file_names), 완료 문구(native_mysql_databases_success),
  *   개체 페이지 안내(native_objects_mysql_note) (앱 변경 363)
+ * - 2026-12-29 native_error_pg_restore_errors를 지움: 작업 처리기의 오류가 말한다 (작업 1297)
  */
 public class BackupRestoreMessages extends NLS {
     private static final String BUNDLE_NAME = "com.seizia.chromite.ui.swing.internal.BackupRestoreMessages"; //$NON-NLS-1$
@@ -226,7 +227,6 @@ public class BackupRestoreMessages extends NLS {
     public static String native_error_no_output;
     public static String native_error_no_input;
     public static String native_error_input_missing;
-    public static String native_error_pg_restore_errors;
 
     // Run Script with Native Client
     public static String native_script_menu;

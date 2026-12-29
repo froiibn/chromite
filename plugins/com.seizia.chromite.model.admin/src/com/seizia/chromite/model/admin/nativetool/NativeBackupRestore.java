@@ -58,7 +58,6 @@ import com.seizia.chromite.model.runtime.VoidProgressMonitor;
 import com.seizia.chromite.model.struct.DBSObject;
 import com.seizia.chromite.model.task.DBTTask;
 import com.seizia.chromite.model.task.DBTTaskExecutionListener;
-import com.seizia.chromite.model.task.DBTTaskHandler;
 import com.seizia.chromite.model.task.DBTTaskManager;
 import com.seizia.chromite.model.task.DBTTaskType;
 import com.seizia.chromite.registry.driver.DriverDescriptor;
@@ -89,9 +88,6 @@ import java.util.Set;
  *     <li>실행: SWT 마법사처럼 설정을 임시 작업에 저장하고 작업 형식의 처리기로 {@code executeTask}를 부른다. 처리기가 설정을
  *     작업에서 다시 읽고, 연결의 클라이언트 홈({@code clientHomeId})으로 도구를 찾는다. 암호는 명령줄에 넣지 않는다
  *     (처리기가 PGPASSWORD·MYSQL_PWD 환경 변수로 넘김).</li>
- *     <li>pg_restore는 치명적인 오류(로그인 실패 등)에도 종료 코드 1로 끝나는데, 모델 처리기는 1을 경고 알림으로만 보내고 정상
- *     종료한다. 그래서 PostgreSQL 복원은 {@link CheckedPostgreRestore}로 실행해 종료 코드 1을 결과로 돌려준다. 실패 문구는
- *     호출자가 정한다(대화상자는 화면 언어, 도구는 모델이 읽는 영어). 모델 처리기는 DBeaver 코드라 고치지 않았다.</li>
  *     <li>명령줄: 처리기의 {@code getCommandLine}(보호 메서드)을 하위 클래스로 불러 실제로 실행할 명령을 만든다(미리 보기, 확인 요청).</li>
  *     <li>로컬 클라이언트: 드라이버의 클라이언트 위치와 클라이언트 관리자가 찾은 설치. Chromite는 클라이언트를 내려받지 않는다.
  *     찾아보기로 고른 폴더는 드라이버의 사용자 위치로 저장한다({@link #addLocalClient}, 대화상자와 연결 편집기가 함께 씀).</li>
@@ -117,6 +113,8 @@ import java.util.Set;
  *   docs/chromite/swing-sql-exec-safety.md "읽기 전용 연결의 작업 거절")
  * - 2026-12-25 내려받는 클라이언트를 거르던 검사를 지움: 그런 클라이언트의 정의가 없어졌다(작업 714,
  *   docs/chromite/swing-backup-restore.md "로컬 클라이언트")
+ * - 2026-12-29 PostgreSQL 복원의 종료 코드 1을 따로 받던 처리기를 지움: 모든 실행에서 작업 처리기가 실패로 끝낸다 (작업 1297,
+ *   docs/chromite/swing-backup-restore.md "종료 코드 1")
  */
 public final class NativeBackupRestore {
 
@@ -530,18 +528,15 @@ public final class NativeBackupRestore {
      * runs the task type's handler. The handler writes the command line (password masked), the tool's output and its own log
      * to {@code logStream}. The monitor's cancel stops the tool process.
      *
-     * @return true when pg_restore exited with code 1: it reports any error that way, a failed login too, and the restore
-     * may be incomplete (the model handler would only show a warning toast and report success)
      * @throws Exception the handler or the tool failed
      */
-    public static boolean execute(
+    public static void execute(
         @NotNull DBRProgressMonitor monitor,
         @NotNull AbstractNativeToolSettings<?> settings,
         @NotNull String title,
         @NotNull PrintStream logStream
     ) throws Exception {
         DBPProject project = settings.getDataSourceContainer().getProject();
-        String taskTypeId = getTaskTypeId(settings);
         DBTTaskType taskType = getTaskType(settings);
         // This path calls the handler without the task runner: the same refusal as a saved task's run
         checkReadOnly(settings);
@@ -566,32 +561,12 @@ public final class NativeBackupRestore {
             public void subTaskFinished(@Nullable DBTTask task, @Nullable Throwable e, @Nullable Object s) {
             }
         };
-        DBTTaskHandler handler = PostgreSQLTasks.TASK_DATABASE_RESTORE.equals(taskTypeId)
-            ? new CheckedPostgreRestore() : taskType.createHandler();
-        handler.executeTask(context, task, Locale.getDefault(), log, logStream, listener);
+        taskType.createHandler().executeTask(context, task, Locale.getDefault(), log, logStream, listener);
         if (error[0] != null) {
             if (error[0] instanceof Exception e) {
                 throw e;
             }
             throw new DBException("Native tool failed", error[0]); //$NON-NLS-1$
-        }
-        return handler instanceof CheckedPostgreRestore restoreHandler && restoreHandler.errorsReported;
-    }
-
-    /**
-     * The handler of the PostgreSQL restore task type that remembers an exit code 1 of pg_restore (errors occurred)
-     * instead of passing it to the model handler, which would only show a warning toast and report success.
-     */
-    private static final class CheckedPostgreRestore extends PostgreDatabaseRestoreHandler {
-        private volatile boolean errorsReported;
-
-        @Override
-        public void validateErrorCode(int exitCode) throws IOException {
-            if (exitCode == 1) {
-                errorsReported = true;
-            } else {
-                super.validateErrorCode(exitCode);
-            }
         }
     }
 
