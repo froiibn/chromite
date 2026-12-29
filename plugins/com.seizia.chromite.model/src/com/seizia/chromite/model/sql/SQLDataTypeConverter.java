@@ -25,6 +25,9 @@ import com.seizia.chromite.model.struct.DBSTypedObject;
 /**
  * SQL data type converter.
  * May be implemented by SQL dialect
+ *
+ * 변경 이력:
+ * - 2026-12-29 Chromite: {@link #getUnlimitedDecimalType} (작업 914, docs/chromite/swing-data-transfer.md "정밀도 없는 수")
  */
 public interface SQLDataTypeConverter {
 
@@ -32,5 +35,15 @@ public interface SQLDataTypeConverter {
         @NotNull SQLDialect sourceDialect,
         @NotNull DBSTypedObject sourceTypedObject,
         @Nullable DBPDataTypeProvider targetTypeProvider);
+
+    /**
+     * The type for the numbers of a source that fixes no number of decimals (Oracle NUMBER, PostgreSQL numeric), with its digits.
+     *
+     * @return null if the database has such a type itself, or nothing better than double precision
+     */
+    @Nullable
+    default String getUnlimitedDecimalType() {
+        return null;
+    }
 
 }

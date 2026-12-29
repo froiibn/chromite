@@ -76,6 +76,7 @@ import java.util.*;
  *   남았다 (작업 1128, docs/chromite/swing-data-transfer.md "대상 테이블을 만들다 취소하면")
  * - 2026-12-29 Chromite: 새 열에 원본의 자릿수를 옮기는 규칙을 스키마 비교와 함께 씀({@link DBStructUtils#copyDigits}) (작업 914)
  * - 2026-12-29 Chromite: 테이블의 열이 아닌 쿼리 결과의 열도 관리자에게 줌 (작업 1004, docs/chromite/sqlite-untyped-columns.md "쿼리 결과의 새 열")
+ * - 2026-12-29 Chromite: 정밀도 없는 수의 새 열은 형식에 자릿수가 있어도 원본의 NOT NULL을 가짐. 전에는 자릿수 없는 DOUBLE이라 가졌다 (작업 914)
 */
 public class DatabaseTransferUtils {
 
@@ -548,15 +549,16 @@ public class DatabaseTransferUtils {
                             typedAttr.setTypeName(targetAttrType);
                         }
 
-                        if (!typeModifiersSet) {
-                            DBSAttributeBase sourceAttr = attributeMapping.getSource();
-                            if (sourceAttr != null) {
-                                DBStructUtils.copyDigits(
-                                    sourceAttr,
-                                    MappedSourceColumn.of(sourceAttr, executionContext.getDataSource()).getMaxLength(),
-                                    typedAttr);
-                                typedAttr.setRequired(sourceAttr.isRequired());
-                            }
+                        DBSAttributeBase sourceAttr = attributeMapping.getSource();
+                        if (!typeModifiersSet && sourceAttr != null) {
+                            DBStructUtils.copyDigits(
+                                sourceAttr,
+                                MappedSourceColumn.of(sourceAttr, executionContext.getDataSource()).getMaxLength(),
+                                typedAttr);
+                        }
+                        if (sourceAttr != null && (!typeModifiersSet || DBStructUtils.isDecimalWithoutPrecision(sourceAttr))) {
+                            // For a number without precision whether or not its type here has digits
+                            typedAttr.setRequired(sourceAttr.isRequired());
                         }
                         if (primaryKeyColumn) {
                             // A key column must be NOT NULL (SQL Server rejects ADD PRIMARY KEY on a nullable column),

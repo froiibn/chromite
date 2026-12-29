@@ -144,6 +144,8 @@ import java.util.regex.Pattern;
  *   MySQL에서 {@code SET autocommit = 1} 뒤에도 창이 수동 커밋으로 보였다(작업 1188, docs/chromite/transactions.md "MySQL이 알리는 커밋 방식").
  * - 2026-12-29 Chromite: {@link #getJoinKinds}: MySQL과 MariaDB에는 RIGHT JOIN이 있고 FULL JOIN이 없다. MariaDB 드라이버는 FULL JOIN이 있다고
  *   답한다(docs/chromite/query-designer.md).
+ * - 2026-12-29 Chromite: {@link #getUnlimitedDecimalType}: 정밀도 없는 수(Oracle NUMBER, PostgreSQL numeric)의 새 열은 DECIMAL(65,30)이다. DOUBLE은 약
+ *   16자리만 말없이 남겼다(작업 914, docs/chromite/swing-data-transfer.md "정밀도 없는 수").
  */
 public class MySQLDialect extends JDBCSQLDialect implements SQLDialectSchemaController, SQLDialectDDLExtension, JDBCTransactionProbe,
     JDBCServerSessionIdReader {
@@ -1068,6 +1070,13 @@ public class MySQLDialect extends JDBCSQLDialect implements SQLDialectSchemaCont
             case "TEXT" -> queryColumn.getTypeName() + "(" + length + ")";
             default -> null;
         };
+    }
+
+    @Nullable
+    @Override
+    public String getUnlimitedDecimalType() {
+        // The most digits the type has: 35 before the decimal point and 30 after it
+        return TYPE_NAME_DECIMAL + "(65,30)";
     }
 
     @Nullable

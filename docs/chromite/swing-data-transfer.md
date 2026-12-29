@@ -297,7 +297,7 @@ Copy Tables와 새 테이블로 가져오기는 대상 열 형식을 모델이 �
 
 - PostgreSQL `numeric`(정밀도 없음) → SQL Server `float`, MariaDB `DOUBLE PRECISION`(Oracle `NUMBER`와 같은 규칙). 두 DB에는 정밀도 없는 소수를 손실 없이 담는 형식이 없다
   (SQL Server `decimal`은 38자리, MariaDB `DECIMAL`은 65자리이고 소수 자리를 미리 정함). 고정 소수 자리(예: `numeric(38,10)`)는 더 작은 소수를 말없이 반올림하고 정수부가
-  자리를 넘으면 실패하며, 이전 `numeric(18,0)`은 소수를 모두 잃었다. 배정밀도는 유효 숫자 15~17자리까지 보존하고 ±1e308 안의 값은 모두 들어간다.
+  자리를 넘으면 실패하며, 이전 `numeric(18,0)`은 소수를 모두 잃었다. (2026-12-29부터 고정 소수 자리를 쓴다. 아래 "정밀도 없는 수".) 배정밀도는 유효 숫자 15~17자리까지 보존하고 ±1e308 안의 값은 모두 들어간다.
   정확한 소수가 필요하면 열 탭에서 대상 형식을 `numeric(p,s)`로 바꾼다. PostgreSQL ↔ Oracle은 `numeric` ↔ `NUMBER`(38자리)로 둔다.
 - 문자 길이 단위는 `CHAR`(`VARCHAR2(n CHAR)`, `CHAR(n CHAR)`). `NVARCHAR2`/`NCHAR`는 쓰지 않는다: 데이터베이스 문자 집합(AL32UTF8, 23ai 기본)이 모든 문자를 담고,
   `NVARCHAR2`는 AL16UTF16에서 2000자까지이며 국가 문자 바인딩(`setNString`)과 `N'…'` 리터럴이 필요하다. 그래서 SQL Server `nchar(10)`도 이전 `NCHAR(10)` 대신 `CHAR(10 CHAR)`.
@@ -2648,7 +2648,7 @@ strict 모드의 서버에는 전과 똑같이 보낸다.
 - 화면에서 바뀐 것은 결과 열의 형식 글뿐이다(메타데이터 패널, 머리글 도움말, 열 필터). `NUMBER(38,-127)` 대신 `NUMBER`, `TIMESTAMP` 대신 `TIMESTAMP(9)`, `INTERVALDS` 대신
   `INTERVAL DAY(9) TO SECOND(9)`이다. 셀의 값, 복사, CSV 내보내기는 같다.
 - 테이블의 열을 그대로 고른 결과(`SELECT * FROM 테이블`)는 전처럼 테이블 열의 형식을 쓴다.
-- 그대로 둔 것: 정밀도 없는 `NUMBER`는 MySQL, MariaDB, SQL Server에서 `DOUBLE`이나 `float`이다(아래 "정밀도 없는 수"). `NUMBER(5,-2)`처럼 소수 자릿수가 음수인 열은 SQL Server와
+- 그대로 둔 것: `NUMBER(5,-2)`처럼 소수 자릿수가 음수인 열은 SQL Server와
   PostgreSQL이 받지 않아 메시지와 함께 멈춘다. SQL Server는 테이블 복사도 같다. YashanDB는 드라이버가 무엇을 말하는지 확인하지 못해서 전과 같다.
 
 ### MySQL 쿼리 결과의 소수 초
@@ -2750,12 +2750,13 @@ strict 모드의 서버에는 전과 똑같이 보낸다.
 | PostgreSQL | `numeric` | 정확 |
 | H2 | `DECFLOAT` | 정확 |
 | SQLite | `NUMERIC` | 정수는 2^63까지 정확. 나머지는 15~17자리([sqlite-type-mapping.md](sqlite-type-mapping.md)) |
-| MySQL, MariaDB | `DOUBLE` | **약 16자리만 남고 알리지 않는다** |
-| SQL Server | `float` | **약 16자리만 남고 알리지 않는다** |
+| MySQL, MariaDB, TiDB | `DECIMAL(65,30)` | 정수 부분 35자리, 소수 30자리(TiDB는 재지 않음) |
+| SQL Server | `decimal(38,18)` | 정수 부분 20자리, 소수 18자리 |
 
-- MySQL, MariaDB, SQL Server로 갈 때 모든 자리가 필요하면 매핑에서 그 열의 형식을 `DECIMAL(38,10)`처럼 고르거나 테이블을 먼저 만든다.
-- `NaN`과 무한대: H2와 PostgreSQL은 받는다. SQLite는 PostgreSQL의 `NaN`을 말없이 NULL로, H2의 `NaN`과 무한대를 글로 저장한다. MySQL, MariaDB, SQL Server, Oracle은 거절한다.
-- 스키마 비교는 전에 앱이 H2에 만든 `DOUBLE` 열을 `DECFLOAT | DOUBLE PRECISION`으로 보여 준다. 이미 만든 복사본의 값은 돌아오지 않는다.
+- MySQL, MariaDB, SQL Server의 새 열은 26.5.1까지 `DOUBLE`과 `float`이었고 약 16자리만 말없이 남았다. 이제 방언이 형식을 말한다(`SQLDataTypeConverter.getUnlimitedDecimalType`). 값에 없는 소수도
+  0으로 채워 보인다(12.34가 12.340000000000000000).
+- 원본 열의 NOT NULL은 새 열에도 있다. 자릿수가 있는 다른 형식(`VARCHAR(20)`, `NUMERIC(12,2)`)은 전처럼 옮기지 않는다.
+- 스키마 비교는 전에 앱이 만든 열을 다르다고 보여 준다: H2의 `DOUBLE` 열은 `DECFLOAT | DOUBLE PRECISION`, MySQL과 MariaDB의 `DOUBLE`, SQL Server의 `float` 열도 새 형식과 나란히 나온다. 이미 만든 복사본의 값은 돌아오지 않는다.
 - 그대로 둔 것: Agent의 `copyTable`은 자기 표를 쓴다(작업 904). DB2와 Firebird는 서버가 없어 확인하지 못했다.
 
 ### Oracle의 INTEGER
@@ -2771,7 +2772,8 @@ strict 모드의 서버에는 전과 똑같이 보낸다.
 - Oracle은 이 열에 38자리보다 긴 값도 넣게 해 준다(1E100도 들어간다). MySQL, MariaDB, SQL Server로 가는 복사는 그런 값에서 거절하고 멈춘다. 전에는 약 16자리로 줄여 넣었다.
 - 스키마 비교는 전에 앱이 만든 열을 `NUMERIC(38,0) | double`(SQL Server는 `numeric(38,0) | float`)로 보여 준다. 스크립트가 형식을 고쳐도 이미 줄어든 값은 돌아오지 않는다.
 - Oracle의 `INTEGER` 식별 열을 스키마 비교로 MySQL이나 MariaDB에 만들 때는 `BIGINT`가 된다([schema-compare.md](schema-compare.md) "소수 형식의 식별 열").
-- 그대로 둔 것: `NUMBER(*,-2)`처럼 소수 자릿수가 음수인 열은 `DOUBLE`이다. Agent의 `copyTable`은 자기 표를 쓴다(작업 904).
+- `NUMBER(*,-2)`처럼 소수 자릿수가 음수인 열은 정밀도 없는 수와 같다(위 "정밀도 없는 수").
+- 그대로 둔 것: Agent의 `copyTable`은 자기 표를 쓴다(작업 904).
 
 ### 도메인과 uuid
 
@@ -3366,3 +3368,5 @@ MySQL, MariaDB, Oracle은 사용자가 `INVISIBLE`로 선언한 열을 `SELECT *
   대상 테이블에 열을 더하면 안 된다. 옮기려면 작업을 열어 매핑에서 그 열을 고르고 다시 저장한다. MySQL과 MariaDB의 `INVISIBLE` 열은 전에도 매핑에 있었다.
 - 표와 파일 내보내기는 서버의 `SELECT *` 그대로여서 `INVISIBLE` 열이 없다.
 - 2026-12-29 작업 1246(`chromite/task-1246-invisible-columns`). 회귀 테스트는 실행하지 않았다. 영향받을 수 있는 기능: `INVISIBLE` 열이 있는 MySQL, MariaDB, Oracle 테이블과 뷰를 다른 테이블로 옮기기
+- 2026-12-29 정밀도 없는 수(Oracle `NUMBER`, PostgreSQL `numeric`, H2 `DECFLOAT`)의 새 열이 MySQL과 MariaDB에서 `DECIMAL(65,30)`, SQL Server에서 `decimal(38,18)`이 됨(작업 914,
+  `chromite/task-914-decimal-limits`, 위 "정밀도 없는 수"). 회귀 테스트는 실행하지 않았다. 영향받을 수 있는 기능: 그 세 서버가 대상인 테이블 복사, CSV가 아닌 원본의 데이터 옮기기, 스키마 비교.
