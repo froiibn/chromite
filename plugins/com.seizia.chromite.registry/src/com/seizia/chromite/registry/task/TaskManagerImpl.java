@@ -19,6 +19,8 @@ package com.seizia.chromite.registry.task;
 
 import com.google.gson.Gson;
 import com.google.gson.GsonBuilder;
+import com.google.gson.JsonElement;
+import com.google.gson.JsonObject;
 import com.google.gson.Strictness;
 import com.google.gson.stream.JsonWriter;
 import org.eclipse.core.runtime.IProgressMonitor;
@@ -63,6 +65,8 @@ import java.util.concurrent.CopyOnWriteArraySet;
  * - 2026-11-12 작업의 앱 안 예약을 tasks.json의 {@code schedule}에 읽고 씀(없으면 쓰지 않음) (앱 변경 #104, docs/chromite/task-scheduling.md "저장")
  * - 2026-12-26 같은 작업의 실행이 있으면 새 실행을 거절함. 확인과 등록이 한 잠금 안이라 손 실행과 예약 실행이 동시에 시작해도 하나만 돎(결함 725)
  * - 2026-12-29 작업을 저장하지 못하면 화면에 보임 (작업 1221, docs/chromite/settings-files.md)
+ * - 2026-12-29 작업 파일을 읽지 못했으면 저장하지 않고, 읽지 못한 작업 하나는 파일에 있던 그대로 다시 씀. 손상된 파일이 시작을 막던 것도 고침
+ *   (작업 1245, docs/chromite/settings-files.md)
  */
 public class TaskManagerImpl implements DBTTaskManager {
 
@@ -83,6 +87,10 @@ public class TaskManagerImpl implements DBTTaskManager {
     private final List<TaskFolderImpl> tasksFolders = new ArrayList<>();
     private final Path statisticsFolder;
     private final SaveErrorNotice saveError = new SaveErrorNotice();
+    // Saving would write a file without the tasks that were not read
+    private Throwable readError;
+    // Tasks of the file that can't be read, by ID, as they are there
+    private final Map<String, JsonElement> unreadTasks = new LinkedHashMap<>();
 
     public TaskManagerImpl(BaseProjectImpl projectMetadata, Path statisticsFolder) {
         this.projectMetadata = projectMetadata;
@@ -405,15 +413,19 @@ public class TaskManagerImpl implements DBTTaskManager {
             log.warn("The user has no permission to see tasks for this project: " + getProject().getDisplayName());
             return;
         }
-        String configFile = null;
         try {
-            configFile = loadConfigFile();
-        } catch (DBException e) {
+            String configFile = loadConfigFile();
+            if (!CommonUtils.isEmpty(configFile)) {
+                parseConfiguration(configFile);
+            }
+        } catch (DBException | RuntimeException e) {
             log.error("Error loading task configuration file.", e);
+            readError = e instanceof DBException
+                ? e : new DBException("Error parsing task configuration file '" + TaskConstants.CONFIG_FILE + "'", e);
         }
-        if (CommonUtils.isEmpty(configFile)) {
-            return;
-        }
+    }
+
+    private void parseConfiguration(@NotNull String configFile) {
         Map<String, Object> jsonMap = JSONUtils.parseMap(CONFIG_GSON, new StringReader(configFile));
         // First read and create folders
         for (Map.Entry<String, Map<String, Object>> folderMap : JSONUtils.getNestedObjects(jsonMap, TaskConstants.TASKS_FOLDERS_TAG)) {
@@ -437,11 +449,11 @@ public class TaskManagerImpl implements DBTTaskManager {
             }
         }
 
+        List<String> unreadIds = new ArrayList<>();
         for (Map.Entry<String, Object> taskMap : jsonMap.entrySet()) {
-            Map<String, Object> taskJSON = (Map<String, Object>) taskMap.getValue();
-
+            String id = taskMap.getKey();
             try {
-                String id = taskMap.getKey();
+                Map<String, Object> taskJSON = (Map<String, Object>) taskMap.getValue();
                 if (!id.startsWith(TaskConstants.TASKS_FOLDERS_TAG)) {
                     String task = JSONUtils.getString(taskJSON, TaskConstants.TAG_TASK);
                     String label = CommonUtils.toString(JSONUtils.getString(taskJSON, TaskConstants.TAG_LABEL), id);
@@ -455,6 +467,7 @@ public class TaskManagerImpl implements DBTTaskManager {
                     DBTTaskType taskDescriptor = getRegistry().getTaskType(task);
                     if (taskDescriptor == null) {
                         log.error("Can't find task descriptor " + task);
+                        unreadIds.add(id);
                         continue;
                     }
 
@@ -489,8 +502,15 @@ public class TaskManagerImpl implements DBTTaskManager {
 
             } catch (Exception e) {
                 log.warn("Error parsing task configuration", e);
+                unreadIds.add(id);
             }
 
+        }
+        if (!unreadIds.isEmpty()) {
+            JsonObject json = CONFIG_GSON.fromJson(configFile, JsonObject.class);
+            for (String id : unreadIds) {
+                unreadTasks.put(id, json.get(id));
+            }
         }
     }
 
@@ -540,9 +560,13 @@ public class TaskManagerImpl implements DBTTaskManager {
     }
 
     public void saveConfiguration() {
+        if (readError != null) {
+            saveError.failed(RegistryMessages.tasks_title, RegistryMessages.tasks_not_saved_unread, readError);
+            return;
+        }
         DBPProject project = getProject();
         try {
-            if (tasks.isEmpty() && CommonUtils.isEmpty(tasksFolders)) {
+            if (tasks.isEmpty() && CommonUtils.isEmpty(tasksFolders) && unreadTasks.isEmpty()) {
                 DBWorkbench.getPlatform().getTaskController().saveTaskConfigurationFile(project.getId(), TaskConstants.CONFIG_FILE, null);
                 saveError.saved();
                 return;
@@ -616,6 +640,10 @@ public class TaskManagerImpl implements DBTTaskManager {
             JSONUtils.serializeProperties(jsonWriter, TaskConstants.TAG_STATE, task.getProperties(), true);
             JSONUtils.serializeProperties(jsonWriter, TaskConstants.TAG_SCHEDULE, task.getSchedule());
             jsonWriter.endObject();
+        }
+        for (Map.Entry<String, JsonElement> task : unreadTasks.entrySet()) {
+            jsonWriter.name(task.getKey());
+            CONFIG_GSON.toJson(task.getValue(), jsonWriter);
         }
         jsonWriter.endObject();
     }
