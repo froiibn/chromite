@@ -91,6 +91,7 @@ import java.util.List;
  *   docs/chromite/task-scheduling.md)
  * - 2026-12-26 회사 정책이 끈 도구 창을 되돌릴지({@code .comesBack})도 이 PC의 상태 키 (작업 739, docs/chromite/company-policy.md)
  * - 2026-12-29 읽을 수 없어 내보내지 못한 연결을 결과에 적고, 거부되는 연결 가져오기는 백업 전에 살핌 (작업 1203, docs/chromite/connection-files.md)
+ * - 2026-12-29 내보내지 못한 네트워크 프로필을 결과에 적음 (작업 1266, docs/chromite/connection-transfer.md "네트워크 프로필")
  */
 final class SettingsTransferCommands {
 
@@ -255,7 +256,7 @@ final class SettingsTransferCommands {
                 archive.write(file);
                 return result;
             });
-            showExportResult(frame, file, sections, counts, registry);
+            showExportResult(frame, file, sections, counts, registry, connections);
         } catch (DBException e) {
             DBWorkbench.getPlatformUI().showError(SettingsTransferMessages.settings_export_title, SettingsTransferMessages.settings_export_failed, e);
         } finally {
@@ -344,7 +345,8 @@ final class SettingsTransferCommands {
         @NotNull Path file,
         @NotNull Set<Section> sections,
         @NotNull ExportCounts counts,
-        @Nullable DBPDataSourceRegistry registry
+        @Nullable DBPDataSourceRegistry registry,
+        @NotNull List<DBPDataSourceContainer> connections
     ) {
         StringBuilder message = new StringBuilder(NLS.bind(SettingsTransferMessages.settings_export_done, file));
         if (sections.contains(Section.PREFERENCES)) {
@@ -366,6 +368,7 @@ final class SettingsTransferCommands {
         }
         if (registry != null) {
             ConnectionTransferCommands.appendDamaged(message, registry);
+            ConnectionTransferCommands.appendMissingProfiles(message, registry, connections);
         }
         if (counts.secrets > 0) {
             message.append("\n\n").append(NLS.bind(SettingsTransferMessages.settings_export_secrets_skipped, counts.secrets)); //$NON-NLS-1$

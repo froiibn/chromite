@@ -174,6 +174,7 @@ import java.util.function.Supplier;
  * - 2026-12-26 회사가 주는 연결은 로그인, 개체 탐색기 보기, 로컬 클라이언트만 바꾸고 그것만 저장한다. 나머지는 보이되 잠근다
  *   (작업 740, docs/chromite/company-policy.md "회사가 주는 연결")
  * - 2026-12-29 연결이 쓰는 네트워크 프로필이 없거나 읽지 못했으면 그 이름을 보이고 저장할 때 지우지 않음 (작업 1245, docs/chromite/swing-conn-advanced.md)
+ * - 2026-12-29 네트워크 탭이 없는 드라이버도 연결에 프로필 이름이 있으면 프로필 줄을 보임 (작업 1266, docs/chromite/swing-conn-advanced.md)
  * - 2026-12-29 앱의 HTML 글을 {@link UiHtml#own}으로 표시: 표시하지 않은 글은 {@code <html>}로 시작해도 글자 그대로 보임 (작업 1157, docs/chromite/outside-text.md)
  */
 final class ConnectionSettingsPanel extends JPanel {
@@ -859,7 +860,7 @@ final class ConnectionSettingsPanel extends JPanel {
      * an unchanged connection stays equal.
      */
     private void saveNetworkProfile(@NotNull DBPConnectionConfiguration configuration) {
-        if (networkPages.isEmpty() || profileCombo.getSelectedItem() instanceof MissingProfile) {
+        if (profileCombo.getSelectedItem() instanceof MissingProfile) {
             // Without the name of the missing profile the connection would open past its tunnel
             return;
         }
@@ -1090,7 +1091,8 @@ final class ConnectionSettingsPanel extends JPanel {
         descriptionField.setToolTipText(ConnectionMessages.settings_description_tip);
         form.addRow(ConnectionMessages.settings_description, descriptionField);
         form.addRow(ConnectionMessages.settings_connection_type, connectionTypeCombo);
-        if (!networkPages.isEmpty()) {
+        if (!networkPages.isEmpty() || !CommonUtils.isEmpty(dataSource.getConnectionConfiguration().getConfigProfileName())) {
+            // Also without network pages: an imported connection may name a profile, and does not open while it is not there
             form.addRow(ConnectionMessages.profiles_connection, createNetworkProfileRow());
         }
         form.addRow(ConnectionMessages.settings_auto_commit, autoCommitCombo);
