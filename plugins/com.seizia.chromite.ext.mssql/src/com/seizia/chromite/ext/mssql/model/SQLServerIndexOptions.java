@@ -49,6 +49,7 @@ import java.util.TreeMap;
  *
  * 변경 이력:
  * - 2026-12-29 새로 만듦 (작업 1064, docs/chromite/mssql-schema-ddl.md "인덱스와 키의 옵션")
+ * - 2026-12-29 메모리 최적화 테이블의 인덱스가 갖는 옵션({@link #ofMemoryIndex}) (작업 1270, docs/chromite/mssql-schema-ddl.md "메모리 최적화 테이블")
  */
 public final class SQLServerIndexOptions {
 
@@ -61,6 +62,9 @@ public final class SQLServerIndexOptions {
     private static final String OPTIMIZE_FOR_SEQUENTIAL_KEY = "OPTIMIZE_FOR_SEQUENTIAL_KEY";
     private static final String ALLOW_ROW_LOCKS = "ALLOW_ROW_LOCKS";
     private static final String ALLOW_PAGE_LOCKS = "ALLOW_PAGE_LOCKS";
+    private static final String BUCKET_COUNT = "BUCKET_COUNT";
+    private static final String BUCKET_COUNT_COLUMN = "bucket_count";
+    private static final String COMPRESSION_DELAY = "COMPRESSION_DELAY";
     private static final String ON = " = ON";
     private static final String OFF = " = OFF";
     // Added to the options of a disabled index: no option of WITH, a statement of its own
@@ -140,6 +144,39 @@ public final class SQLServerIndexOptions {
         addByPartition(XML_COMPRESSION, xmlCompression, SQLServerConstants.SQL_SERVER_2022_VERSION_MAJOR);
     }
 
+    private SQLServerIndexOptions() {
+        ignoresDuplicates = false;
+        disabled = false;
+    }
+
+    /**
+     * The options that an index of a memory-optimized table can have. Null for its heap, which has none.
+     */
+    @Nullable
+    private static SQLServerIndexOptions ofMemoryIndex(@NotNull JDBCResultSet row) {
+        if (JDBCUtils.safeGetInt(row, "index_id") == 0) {
+            return null;
+        }
+        SQLServerIndexOptions options = new SQLServerIndexOptions();
+        // The server rounds the number up to a power of two: it is the one that the index has
+        long buckets = JDBCUtils.safeGetLong(row, BUCKET_COUNT_COLUMN);
+        if (buckets > 0) {
+            options.add(BUCKET_COUNT, " = " + buckets, SQLServerConstants.SQL_SERVER_2014_VERSION_MAJOR);
+        }
+        int delay = JDBCUtils.safeGetInt(row, "compression_delay");
+        if (delay > 0) {
+            options.add(COMPRESSION_DELAY, " = " + delay, SQLServerConstants.SQL_SERVER_2016_VERSION_MAJOR);
+        }
+        return options;
+    }
+
+    /**
+     * Whether the number of buckets of a hash index is known.
+     */
+    boolean hasBucketCount() {
+        return options.stream().anyMatch(option -> option.name().equals(BUCKET_COUNT));
+    }
+
     private void add(@NotNull String name, @NotNull String value, int version) {
         options.add(new Option(name, name + value, version));
     }
@@ -178,8 +215,8 @@ public final class SQLServerIndexOptions {
 
     /**
      * The options of the indexes and the heap of a table or view, or of all of the schema, by object id and index id. None on
-     * Babelfish and Synapse. Null for each index of a memory-optimized table: the catalog shows its locks as off, and
-     * the server takes none of these options there.
+     * Babelfish and Synapse. An index of a memory-optimized table has the options of its own only
+     * ({@link #ofMemoryIndex}): the catalog shows its locks as off, and the server takes none of the others there.
      */
     @NotNull
     static Map<Long, Map<Long, SQLServerIndexOptions>> read(
@@ -191,9 +228,15 @@ public final class SQLServerIndexOptions {
             return Map.of();
         }
         SQLServerDatabase database = schema.getDatabase();
+        boolean hashIndexes;
+        try (JDBCSession session = DBUtils.openMetaSession(monitor, schema, "Read SQL Server index options")) {
+            hashIndexes = schema.getDataSource().getTableDetailColumns(session).contains(BUCKET_COUNT_COLUMN);
+        } catch (SQLException e) {
+            throw new DBCException("Error reading index options", e);
+        }
         // All columns: the options of later server versions are not there in an earlier one. The columns that the views share
         // (object_id, index_id, type_desc, name) are read from sys.indexes, which comes first
-        String sql = "SELECT i.*, p.*, st.*, o.type AS object_type, t.*\n" +
+        String sql = "SELECT i.*, p.*, st.*, o.type AS object_type, t.*" + (hashIndexes ? ", h." + BUCKET_COUNT_COLUMN : "") + "\n" +
             "FROM " + SQLServerUtils.getSystemTableName(database, "indexes") + " i\n" +
             "JOIN " + SQLServerUtils.getSystemTableName(database, "all_objects") + " o ON o.object_id = i.object_id\n" +
             "LEFT OUTER JOIN " + SQLServerUtils.getSystemTableName(database, "tables") + " t ON t.object_id = i.object_id\n" +
@@ -201,6 +244,8 @@ public final class SQLServerIndexOptions {
             " p ON p.object_id = i.object_id AND p.index_id = i.index_id\n" +
             "LEFT OUTER JOIN " + SQLServerUtils.getSystemTableName(database, "stats") +
             " st ON st.object_id = i.object_id AND st.stats_id = i.index_id AND i.index_id > 0\n" +
+            (!hashIndexes ? "" : "LEFT OUTER JOIN " + SQLServerUtils.getSystemTableName(database, "hash_indexes") +
+                " h ON h.object_id = i.object_id AND h.index_id = i.index_id\n") +
             "WHERE " + (table == null ? "o.schema_id" : "i.object_id") + " = ?\n" +
             "ORDER BY i.object_id, i.index_id, p.partition_number DESC";
         Map<Long, Map<Long, SQLServerIndexOptions>> result = new HashMap<>();
@@ -221,7 +266,7 @@ public final class SQLServerIndexOptions {
                         result.computeIfAbsent(JDBCUtils.safeGetLong(dbResult, "object_id"), id -> new HashMap<>()).put(
                             JDBCUtils.safeGetLong(dbResult, "index_id"),
                             JDBCUtils.safeGetBoolean(dbResult, "is_memory_optimized")
-                                ? null
+                                ? ofMemoryIndex(dbResult)
                                 : new SQLServerIndexOptions(dbResult, compression, xmlCompression));
                         compression.clear();
                         xmlCompression.clear();

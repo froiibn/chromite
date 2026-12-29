@@ -159,7 +159,7 @@ public class SQLServerDataSource
     private boolean supportsColumnProperty;
     private String serverVersion;
     private volatile Boolean supportsIsExternalColumn;
-    private volatile Set<String> temporalTableColumns;
+    private volatile Set<String> tableDetailColumns;
 
     private volatile transient boolean hasStatistics;
     // SERVERPROPERTY('BabelfishVersion') is not NULL. No initializer here nor for the edition and the version: the main session
@@ -206,17 +206,19 @@ public class SQLServerDataSource
     }
 
     /**
-     * The columns of {@code sys.tables} on temporal tables that this server has: by version 2016 and 2017, but Azure tells
-     * another version. A failed read is thrown, so that no temporal table looks like an ordinary one.
+     * The columns of {@code sys.tables} on temporal and memory-optimized tables and of {@code sys.hash_indexes} that this server
+     * has: by version 2014, 2016 and 2017, but Azure tells another version. A failed read is thrown, so that no such table looks
+     * like an ordinary one.
      */
     @NotNull
-    Set<String> getTemporalTableColumns(@NotNull JDBCSession session) throws SQLException {
-        Set<String> columns = temporalTableColumns;
+    Set<String> getTableDetailColumns(@NotNull JDBCSession session) throws SQLException {
+        Set<String> columns = tableDetailColumns;
         if (columns == null) {
             columns = isBabelfish() ? Set.of() : new HashSet<>(JDBCUtils.queryStrings(session,
                 "SELECT name FROM sys.all_columns WHERE object_id = OBJECT_ID('sys.tables')"
-                    + " AND name IN ('temporal_type', 'history_retention_period')"));
-            temporalTableColumns = columns;
+                    + " AND name IN ('temporal_type', 'history_retention_period', 'is_memory_optimized', 'durability_desc')"
+                    + " OR object_id = OBJECT_ID('sys.hash_indexes') AND name = 'bucket_count'"));
+            tableDetailColumns = columns;
         }
         return columns;
     }

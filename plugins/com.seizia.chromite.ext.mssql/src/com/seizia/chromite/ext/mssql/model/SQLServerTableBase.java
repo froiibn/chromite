@@ -214,8 +214,8 @@ public abstract class SQLServerTableBase extends JDBCTable<SQLServerDataSource, 
     }
 
     /**
-     * The options of an index of the table or view, or of its heap (index id 0). Null when it has no such index, for
-     * a memory-optimized table, and on Babelfish and Synapse. An index made since the options were read is looked for once more.
+     * The options of an index of the table or view, or of its heap (index id 0). Null when it has no such index, for the
+     * heap of a memory-optimized table, and on Babelfish and Synapse. An index made since the options were read is looked for once more.
      */
     @Nullable
     public SQLServerIndexOptions getIndexOptions(@NotNull DBRProgressMonitor monitor, long indexId) throws DBException {

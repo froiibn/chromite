@@ -118,6 +118,8 @@ import java.util.concurrent.atomic.AtomicInteger;
 * - 2026-12-29 인덱스의 옵션을 여러 테이블이 물으면 한 번에 읽음({@link #readIndexOptions}) (작업 1064, docs/chromite/mssql-schema-ddl.md "인덱스와 키의 옵션")
  * - 2026-12-29 Chromite: 서버의 이름은 따옴표로 싸인 것처럼 보여도 다시 쌈. 다른 객체를 가리켰다 (작업 869 PR 2,
  *   docs/chromite/model-fixes.md "따옴표로 싸인 것처럼 보이는 이름")
+ * - 2026-12-29 Chromite: 메모리 최적화 테이블인지를 테이블 목록과 함께 읽고, 해시 인덱스의 형식을 알려 줌 (작업 1270,
+ *   docs/chromite/mssql-schema-ddl.md "메모리 최적화 테이블")
 */
 public class SQLServerSchema implements DBSSchema, DBPSaveableObject, DBPQualifiedObject, DBPRefreshableObject, DBPSystemObject, SQLServerObject, DBSProcedureContainer, DBSObjectWithScript, DBPObjectStatisticsCollector {
 
@@ -886,22 +888,28 @@ public class SQLServerSchema implements DBSSchema, DBPSaveableObject, DBPQualifi
             if (owner.getDataSource().supportsExternalTables(session)) {
                 sql.append(",t.is_external");
             }
-            Set<String> temporalColumns = dataSource.getTemporalTableColumns(session);
-            boolean temporal = temporalColumns.contains("temporal_type");
+            Set<String> detailColumns = dataSource.getTableDetailColumns(session);
+            boolean temporal = detailColumns.contains("temporal_type");
+            boolean memory = detailColumns.contains("is_memory_optimized");
             if (temporal) {
                 sql.append(",tt.temporal_type,hs.name as history_schema,h.name as history_table");
-                if (temporalColumns.contains("history_retention_period")) {
+                if (detailColumns.contains("history_retention_period")) {
                     sql.append(",tt.history_retention_period,tt.history_retention_period_unit_desc");
                 }
+            }
+            if (memory) {
+                sql.append(",tt.is_memory_optimized,tt.durability_desc");
             }
             sql.append(" FROM ").append(SQLServerUtils.getSystemTableName(owner.getDatabase(), "all_objects")).append(" o");
             sql.append("\nLEFT OUTER JOIN ").append(SQLServerUtils.getExtendedPropsTableName(owner.getDatabase())).append(" ep ON ep.class=").append(SQLServerObjectClass.OBJECT_OR_COLUMN.getClassId()).append(" AND ep.major_id=o.object_id AND ep.minor_id=0 AND ep.name='").append(SQLServerConstants.PROP_MS_DESCRIPTION).append("'");
             if (owner.getDataSource().supportsExternalTables(session)) {
                 sql.append("\nLEFT OUTER JOIN ").append(SQLServerUtils.getSystemTableName(owner.getDatabase(), "tables")).append(" t ON t.object_id=o.object_id");
             }
+            if (temporal || memory) {
+                sql.append("\nLEFT OUTER JOIN ").append(SQLServerUtils.getSystemTableName(owner.getDatabase(), "tables")).append(" tt ON tt.object_id=o.object_id");
+            }
             if (temporal) {
-                sql.append("\nLEFT OUTER JOIN ").append(SQLServerUtils.getSystemTableName(owner.getDatabase(), "tables")).append(" tt ON tt.object_id=o.object_id")
-                    .append("\nLEFT OUTER JOIN ").append(SQLServerUtils.getSystemTableName(owner.getDatabase(), "objects")).append(" h ON h.object_id=tt.history_table_id")
+                sql.append("\nLEFT OUTER JOIN ").append(SQLServerUtils.getSystemTableName(owner.getDatabase(), "objects")).append(" h ON h.object_id=tt.history_table_id")
                     .append("\nLEFT OUTER JOIN ").append(SQLServerUtils.getSystemTableName(owner.getDatabase(), "schemas")).append(" hs ON hs.schema_id=h.schema_id");
             }
             sql.append("\nWHERE o.type IN ('U','S','V','TT') AND o.schema_id = ").append(owner.getObjectId());
@@ -1110,9 +1118,11 @@ public class SQLServerSchema implements DBSSchema, DBPSaveableObject, DBPQualifi
                 case INDEX_TYPE_NONCLUSTERED_COLUMNSTORE:
                     indexType = SQLServerConstants.INDEX_TYPE_NON_CLUSTERED;
                     break;
+                case INDEX_TYPE_NONCLUSTERED_HASH:
+                    indexType = DBSIndexType.HASHED;
+                    break;
                 case INDEX_TYPE_XML:
                 case INDEX_TYPE_SPATIAL:
-                case INDEX_TYPE_NONCLUSTERED_HASH:
                 default:
                     indexType = DBSIndexType.OTHER;
                     break;

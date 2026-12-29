@@ -62,6 +62,8 @@ import java.util.Map;
  *   DDL과 새 테이블에서 보통 테이블이 되었다 (작업 1212, docs/chromite/mssql-schema-ddl.md "시스템 버전 관리 테이블")
  * - 2026-12-29 Chromite: 열 집합이 있는 테이블의 열({@link #getSeparateColumns}) (작업 1229, docs/chromite/swing-data-transfer.md
  *   "결과에 없는 원본 열")
+ * - 2026-12-29 Chromite: 메모리 최적화 테이블의 {@code DURABILITY}({@link #getMemoryDurability}) (작업 1270,
+ *   docs/chromite/mssql-schema-ddl.md "메모리 최적화 테이블")
  * - 2026-12-28 Chromite: Babelfish인지를 드라이버가 아니라 서버의 답으로 (작업 954, docs/chromite/sqlserver-server-kind.md)
  */
 public class SQLServerTable extends SQLServerTableBase
@@ -95,6 +97,7 @@ public class SQLServerTable extends SQLServerTableBase
     private String historySchema;
     private String historyTable;
     private String historyRetention;
+    private String memoryDurability;
 
     public SQLServerTable(SQLServerSchema schema) {
         super(schema);
@@ -102,6 +105,9 @@ public class SQLServerTable extends SQLServerTableBase
 
     public SQLServerTable(@NotNull SQLServerSchema catalog, @NotNull ResultSet dbResult, @NotNull String name) {
         super(catalog, dbResult, name);
+        if (JDBCUtils.safeGetBoolean(dbResult, "is_memory_optimized")) {
+            this.memoryDurability = JDBCUtils.safeGetString(dbResult, "durability_desc");
+        }
         this.temporalType = JDBCUtils.safeGetInt(dbResult, "temporal_type");
         if (temporalType == TEMPORAL_SYSTEM_VERSIONED) {
             this.historySchema = JDBCUtils.safeGetString(dbResult, "history_schema");
@@ -190,6 +196,16 @@ public class SQLServerTable extends SQLServerTableBase
     @Property(hidden = true)
     public boolean isHistoryTable() {
         return temporalType == TEMPORAL_HISTORY_TABLE;
+    }
+
+    /**
+     * What a memory-optimized table keeps when the server stops, as {@code DURABILITY} of its {@code CREATE TABLE} has it:
+     * {@code SCHEMA_AND_DATA}, or {@code SCHEMA_ONLY} for a table that comes back without rows. Null for a table on disk.
+     */
+    @Nullable
+    @Property(hidden = true)
+    public String getMemoryDurability() {
+        return memoryDurability;
     }
 
     @Override

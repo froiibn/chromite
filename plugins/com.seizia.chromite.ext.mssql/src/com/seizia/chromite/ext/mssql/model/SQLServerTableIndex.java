@@ -92,6 +92,8 @@ import java.util.function.Consumer;
  *   ({@link SQLServerIndexOptions}). 말없이 빠졌다 (작업 1064, docs/chromite/mssql-schema-ddl.md "인덱스와 키의 옵션")
  * - 2026-12-29 Chromite: 서버의 이름은 따옴표로 싸인 것처럼 보여도 다시 쌈. 다른 객체를 가리켰다 (작업 869 PR 2,
  *   docs/chromite/model-fixes.md "따옴표로 싸인 것처럼 보이는 이름")
+ * - 2026-12-29 Chromite: 메모리 최적화 테이블의 인덱스는 {@code ALTER TABLE … ADD INDEX}로 씀({@link #getTableElement}). 서버가 거절하는
+ *   {@code CREATE INDEX}가 나왔고 해시 인덱스는 보통 인덱스가 되었다 (작업 1270, docs/chromite/mssql-schema-ddl.md "메모리 최적화 테이블")
  */
 public class SQLServerTableIndex extends JDBCTableIndex<SQLServerSchema, SQLServerTableBase>
     implements SQLServerObject, DBSTableConstraint, DBPNamedObject2, DBSObjectWithScript
@@ -232,6 +234,48 @@ public class SQLServerTableIndex extends JDBCTableIndex<SQLServerSchema, SQLServ
     public List<String> getSettableOptions(@NotNull DBRProgressMonitor monitor) throws DBException {
         SQLServerIndexOptions options = getOptions(monitor);
         return options == null ? List.of() : options.getSettable();
+    }
+
+    /**
+     * Whether it is a hash index of a memory-optimized table whose number of buckets the server doesn't tell. The server doesn't
+     * make a hash index without one.
+     */
+    public boolean isBucketCountUnread(@NotNull DBRProgressMonitor monitor) throws DBException {
+        if (!DBSIndexType.HASHED.equals(getIndexType())) {
+            return false;
+        }
+        SQLServerIndexOptions options = getOptions(monitor);
+        return options == null || !options.hasBucketCount();
+    }
+
+    /**
+     * {@code INDEX ix UNIQUE NONCLUSTERED HASH (a) WITH (BUCKET_COUNT = 1024)}, as {@code CREATE TABLE} and
+     * {@code ALTER TABLE … ADD} take the index of a memory-optimized table, which can't be made with {@code CREATE INDEX}.
+     */
+    @NotNull
+    public String getTableElement(@NotNull DBRProgressMonitor monitor, @NotNull Map<String, Object> options) throws DBException {
+        StringBuilder element = new StringBuilder("INDEX ").append(DBUtils.getQuotedIdentifier(this));
+        if (isColumnStore) {
+            element.append(" CLUSTERED COLUMNSTORE");
+        } else {
+            element.append(unique ? " UNIQUE" : "").append(" NONCLUSTERED");
+            element.append(DBSIndexType.HASHED.equals(getIndexType()) ? " HASH (" : " (");
+            String separator = "";
+            for (SQLServerTableIndexColumn column : CommonUtils.safeCollection(getAttributeReferences(monitor))) {
+                if (column.getTableColumn() == null) {
+                    throw new DBException("Can't read the columns of index " + getName());
+                }
+                element.append(separator).append(DBUtils.getQuotedIdentifier(column)).append(column.isAscending() ? "" : " DESC");
+                separator = ", ";
+            }
+            if (separator.isEmpty()) {
+                throw new DBException("Can't read the columns of index " + getName());
+            }
+            element.append(")");
+        }
+        SQLServerIndexOptions indexOptions = getOptions(monitor);
+        List<String> texts = indexOptions == null ? List.of() : indexOptions.getDeclarationOptions(options);
+        return element + (texts.isEmpty() ? "" : " WITH (" + String.join(", ", texts) + ")");
     }
 
     @Nullable
@@ -413,6 +457,9 @@ public class SQLServerTableIndex extends JDBCTableIndex<SQLServerSchema, SQLServ
      */
     @Nullable
     private String readDefinition(@NotNull DBRProgressMonitor monitor, @NotNull Map<String, Object> options) throws DBException {
+        if (getTable() instanceof SQLServerTable table && table.getMemoryDurability() != null) {
+            return "ALTER TABLE " + table.getFullyQualifiedName(DBPEvaluationContext.DDL) + " ADD " + getTableElement(monitor, options);
+        }
         SQLServerIndexOptions indexOptions = getOptions(monitor);
         String definition = readIndexDefinition(monitor, indexOptions, options);
         if (CommonUtils.isEmpty(definition) || indexOptions == null || !indexOptions.isDisabled()) {
