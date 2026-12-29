@@ -40,6 +40,7 @@ import java.math.BigInteger;
 import java.sql.Array;
 import java.sql.Blob;
 import java.sql.Clob;
+import java.sql.Connection;
 import java.sql.ResultSet;
 import java.sql.ResultSetMetaData;
 import java.sql.SQLException;
@@ -48,6 +49,7 @@ import java.sql.Time;
 import java.sql.Timestamp;
 import java.sql.Types;
 import java.time.LocalDate;
+import java.time.LocalDateTime;
 import java.time.temporal.TemporalAccessor;
 import java.util.ArrayList;
 import java.util.Date;
@@ -110,6 +112,8 @@ import java.util.regex.Pattern;
  *   {@code copyTable}이 실패했다 (작업 1028, docs/chromite/offset-seconds.md)
  * - 2026-12-28 MySQL·MariaDB의 0이 든 날짜와 그 달에 없는 날을 서버의 글로 읽음({@link #readObject}): {@code 2026-00-10}이 2025-12-10으로,
  *   {@code 0000-00-00}이 NULL로 나갔다 (작업 1113, docs/chromite/mysql-zero-dates.md)
+ * - 2026-12-29 H2의 옛 날짜와 시각을 java.time으로 다시 읽음({@link #readH2Time}): 1500-01-01이 1499-12-23으로 나가, 그 값을 키로 돌려주면
+ *   행을 찾지 못했다. 배열의 요소도 같다 (작업 1214, docs/chromite/bc-dates.md "H2")
  */
 public final class AgentJson {
 
@@ -128,6 +132,8 @@ public final class AgentJson {
     private static final long YEAR_10000 = 253_402_214_400_000L;
     // The driver's object of a TIMESTAMP, whose text has no leading zeros of the year and an ISO year for the years BC (-43)
     private static final String ORACLE_TIMESTAMP_CLASS = "oracle.sql.TIMESTAMP";
+    // The driver's array, also of an element that is an array
+    private static final String H2_ARRAY_CLASS = "org.h2.jdbc.JdbcArray";
     private static final Pattern YEAR = Pattern.compile("^-?\\d+(?=-)");
     private static final int BINARY_PREVIEW_BYTES = 64;
     private static final int READ_BUFFER_CHARACTERS = 8192;
@@ -615,6 +621,7 @@ public final class AgentJson {
      *     <li>MySQL's JSON, which the driver gives as bytes;</li>
      *     <li>MySQL's dates that no calendar has: the drivers give another day, NULL or an error;</li>
      *     <li>SQL Server's datetimeoffset, whose object writes some dates of 1582 and before as other days;</li>
+     *     <li>H2's dates and timestamps that java.sql does not have ({@link #readH2Time});</li>
      *     <li>a wall time that the JVM's zone skips, in the form of the other times of its column. The driver's object is another
      *     time, and the MySQL driver fails on such a date.</li>
      * </ul>
@@ -659,6 +666,9 @@ public final class AgentJson {
                 if (value instanceof Time) {
                     return timeText(rs.getString(index));
                 }
+                if (value instanceof Date date && isH2(rs.getStatement().getConnection())) {
+                    return readH2Time(rs, index, date);
+                }
                 if (value instanceof SQLXML || value instanceof byte[] && sqlType == Types.LONGVARCHAR) {
                     return rs.getString(index);
                 }
@@ -686,6 +696,47 @@ public final class AgentJson {
                 return value != null && value.getClass().getName().equals(ORACLE_TIMESTAMP_CLASS) ? withEra(value.toString(), false) : value;
             }
         }
+    }
+
+    private static boolean isH2(@NotNull Connection connection) throws SQLException {
+        return "H2".equals(connection.getMetaData().getDatabaseProductName());
+    }
+
+    /**
+     * The driver makes java.sql values by their instant. Before 1582, and while the zone had another offset, java.sql tells
+     * another wall time of it: 1499-12-23 00:32:08 for 1500-01-01. So the value is read again as one of java.time.
+     *
+     * @return a value of java.sql with the same wall time, or its text where java.sql has none
+     */
+    @NotNull
+    private static Object readH2Time(@NotNull ResultSet rs, int index, @NotNull Date value) {
+        try {
+            if (value instanceof Timestamp) {
+                LocalDateTime time = rs.getObject(index, LocalDateTime.class);
+                return DateTimeDataFormatter.isInJavaCalendar(time) ? Timestamp.valueOf(time) : DateTimeDataFormatter.toText(time);
+            }
+            LocalDate day = rs.getObject(index, LocalDate.class);
+            return DateTimeDataFormatter.isInJavaCalendar(day) ? java.sql.Date.valueOf(day) : day.toString();
+        } catch (SQLException e) {
+            // A driver before 1.4.193 does not know java.time
+            return value;
+        }
+    }
+
+    /**
+     * The elements of an H2 array, with the dates and times as those of a column.
+     */
+    @NotNull
+    private static Object[] readH2Elements(@NotNull Array array) throws SQLException {
+        List<Object> elements = new ArrayList<>();
+        try (ResultSet rs = array.getResultSet()) {
+            while (rs.next()) {
+                // The first column is the number of the element
+                Object value = rs.getObject(2);
+                elements.add(value instanceof Time ? timeText(rs.getString(2)) : value instanceof Date date ? readH2Time(rs, 2, date) : value);
+            }
+        }
+        return elements.toArray();
     }
 
     /**
@@ -777,7 +828,7 @@ public final class AgentJson {
             return text(xml.getString(), maxChars);
         }
         if (value instanceof Array array) {
-            Object[] items = (Object[]) array.getArray();
+            Object[] items = array.getClass().getName().equals(H2_ARRAY_CLASS) ? readH2Elements(array) : (Object[]) array.getArray();
             JsonArray json = new JsonArray();
             boolean cut = false;
             for (Object item : items) {
