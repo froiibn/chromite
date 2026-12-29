@@ -2651,8 +2651,7 @@ strict 모드의 서버에는 전과 똑같이 보낸다.
   - PostgreSQL `numeric`, H2 `DECFLOAT`, SQLite `NUMERIC`은 그대로다. 38자리보다 긴 값도 받는다.
 - Oracle은 이 열에 38자리보다 긴 값도 넣게 해 준다(1E100도 들어간다). MySQL, MariaDB, SQL Server로 가는 복사는 그런 값에서 거절하고 멈춘다. 전에는 약 16자리로 줄여 넣었다.
 - 스키마 비교는 전에 앱이 만든 열을 `NUMERIC(38,0) | double`(SQL Server는 `numeric(38,0) | float`)로 보여 준다. 스크립트가 형식을 고쳐도 이미 줄어든 값은 돌아오지 않는다.
-- 알려진 한계: MySQL과 MariaDB는 소수 형식의 열에 `AUTO_INCREMENT`를 받지 않는다. Oracle의 `INTEGER` 식별 열을 스키마 비교로 만들면 키까지 만들어지고 자동 증가를 거는 문장이
-  거절된다(1063). `NUMBER(10)` 식별 열은 전부터 그랬다. MariaDB는 `DOUBLE`에는 받으므로 `INTEGER` 식별 열은 전에 만들어졌다.
+- Oracle의 `INTEGER` 식별 열을 스키마 비교로 MySQL이나 MariaDB에 만들 때는 `BIGINT`가 된다([schema-compare.md](schema-compare.md) "소수 형식의 식별 열").
 - 그대로 둔 것: `NUMBER(*,-2)`처럼 소수 자릿수가 음수인 열은 `DOUBLE`이다. Agent의 `copyTable`은 자기 표를 쓴다(작업 904).
 
 ### 도메인과 uuid

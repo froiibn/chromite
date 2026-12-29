@@ -270,6 +270,8 @@ import java.util.stream.Stream;
  *   (작업 1083, 같은 문서)
  * - 2026-12-29 서버가 다른 이름으로 저장하는 형식을 같게 봄({@link StoredTypeNames}). 스크립트를 실행한 뒤에도 같은 차이가 다시 나왔다 (작업 1134,
  *   docs/chromite/schema-compare.md "서버가 바꿔 저장하는 형식 이름")
+ * - 2026-12-29 소수 형식의 식별 열과 그것을 참조하는 열은 MySQL과 MariaDB에서 BIGINT가 됨({@link #mapType}). 서버가 소수 형식의 AUTO_INCREMENT를
+ *   거절했다 (작업 1210, docs/chromite/schema-compare.md "소수 형식의 식별 열")
  */
 public final class SchemaComparer {
 
@@ -279,6 +281,9 @@ public final class SchemaComparer {
      * Folder levels walked below the container (SQL Server: database &gt; Programmability &gt; Stored Procedures).
      */
     private static final int MAX_FOLDER_DEPTH = 3;
+    // As normalizeType gives it
+    private static final Pattern WHOLE_DECIMAL = Pattern.compile("numeric\\(\\d+(?:,0)?\\)"); //$NON-NLS-1$
+    private static final String TYPE_BIGINT = "BIGINT"; //$NON-NLS-1$
     private static final Pattern WHITESPACE = Pattern.compile("\\s+"); //$NON-NLS-1$
     /**
      * PostgreSQL casts in defaults ({@code 'a'::character varying}, {@code '{}'::integer[]}).
@@ -1643,9 +1648,78 @@ public final class SchemaComparer {
     @NotNull
     private String getTargetType(@NotNull DBSEntityAttribute sourceColumn) throws DBException {
         if (!sameDialect) {
-            return DBStructUtils.mapTargetDataType(target, sourceColumn, true);
+            return mapType(monitor, target, sourceColumn);
         }
         return isMariaDBJson(monitor, sourceColumn) ? TYPE_JSON : sourceColumn.getFullTypeName();
+    }
+
+    /**
+     * The type a column gets in another database type: the one the data transfer maps it to, but BIGINT for a decimal of MySQL or
+     * MariaDB that gets AUTO_INCREMENT, which they take on integers only (1063), and for the columns whose foreign keys lead to
+     * it, as both sides of a key must have one type.
+     */
+    @NotNull
+    static String mapType(
+        @NotNull DBRProgressMonitor monitor,
+        @NotNull DBSObjectContainer target,
+        @NotNull DBSEntityAttribute sourceColumn
+    ) throws DBException {
+        String type = DBStructUtils.mapTargetDataType(target, sourceColumn, true);
+        boolean decimal = SchemaScriptGenerator.DIALECT_MYSQL.equals(target.getDataSource().getSQLDialect().getDialectId())
+            && WHOLE_DECIMAL.matcher(normalizeType(type)).matches();
+        return decimal && holdsAutoIncrement(monitor, sourceColumn, new HashSet<>()) ? TYPE_BIGINT : type;
+    }
+
+    /**
+     * @param visited tables can reference each other
+     */
+    private static boolean holdsAutoIncrement(
+        @NotNull DBRProgressMonitor monitor,
+        @NotNull DBSEntityAttribute column,
+        @NotNull Set<DBSEntityAttribute> visited
+    ) throws DBException {
+        if (!visited.add(column)) {
+            return false;
+        }
+        DBSEntity table = column.getParentObject();
+        if (isIdentity(monitor, column) && startsKey(monitor, table, column.getName())) {
+            return true;
+        }
+        for (DBSEntityAssociation key : getForeignKeys(monitor, table)) {
+            int position = getColumnNames(monitor, key).indexOf(column.getName());
+            List<String> referencedNames = getReferencedColumnNames(monitor, key);
+            DBSEntity referencedTable = key.getAssociatedEntity();
+            if (position < 0 || position >= referencedNames.size() || referencedTable == null) {
+                continue;
+            }
+            try {
+                DBSEntityAttribute referenced = DBUtils.findObject(getColumns(monitor, referencedTable), referencedNames.get(position));
+                if (referenced != null && holdsAutoIncrement(monitor, referenced, visited)) {
+                    return true;
+                }
+            } catch (DBException e) {
+                // The column keeps its type: another table that can't be read is no reason to hold this one
+                checkRefused(monitor, e, referencedTable);
+            }
+        }
+        return false;
+    }
+
+    /**
+     * Whether a key starts with the column. Without one MySQL refuses AUTO_INCREMENT (1075), and the script leaves it out.
+     */
+    private static boolean startsKey(@NotNull DBRProgressMonitor monitor, @NotNull DBSEntity table, @NotNull String column) throws DBException {
+        List<DBSEntityConstraint> keys = new ArrayList<>(getUniqueKeys(monitor, table));
+        DBSEntityConstraint primaryKey = getPrimaryKey(monitor, table);
+        if (primaryKey != null) {
+            keys.add(primaryKey);
+        }
+        for (DBSEntityConstraint key : keys) {
+            if (getColumnNames(monitor, key).indexOf(column) == 0) {
+                return true;
+            }
+        }
+        return false;
     }
 
     /**
