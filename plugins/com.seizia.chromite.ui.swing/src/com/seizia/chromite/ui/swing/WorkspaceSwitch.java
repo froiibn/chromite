@@ -190,10 +190,17 @@ final class WorkspaceSwitch {
      */
     static boolean lock(@NotNull Location location, @NotNull Path workspace) throws IOException {
         if (!isPlain(workspace)) {
-            // Equinox makes the folder with File.mkdirs, which calls itself without end for a network folder out of reach
-            Files.createDirectories(GeneralUtils.getMetadataFolder(workspace));
+            createFolder(workspace);
         }
         return location.set(getLocation(workspace), true);
+    }
+
+    /**
+     * Makes the folder of {@code workspace} that Equinox locks. Equinox would make it with {@link File#mkdirs}, which calls
+     * itself without end for a network folder out of reach.
+     */
+    static void createFolder(@NotNull Path workspace) throws IOException {
+        Files.createDirectories(GeneralUtils.getMetadataFolder(workspace));
     }
 
     /**
