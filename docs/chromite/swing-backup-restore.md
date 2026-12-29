@@ -68,7 +68,7 @@ MANIFEST·feature·pom은 바꾸지 않았다. 2026-11-08에 `.nativetool` 패�
 - 그래서 실행하는 쪽은 취소로 멈췄으면 반드시 오류로 끝난다. `SQLServerBackupRestore.execute`는 일괄 처리 사이에서 멈추면 `DBInterruptedException`을 던진다.
 - 네이티브 도구를 취소하면 프로세스를 끝내므로 종료 코드가 0이 아니다. 그것은 도구의 오류가 아니라 중단이다(`AbstractNativeToolHandler.executeProcess`). 취소하기 전에 이미 오류로 끝난 도구는
   그 오류를 알린다.
-- 네이티브 도구가 끝난 뒤의 취소는 여전히 "취소됨"이다. 도구의 출력을 파일로 옮기는 스레드도 취소를 보고 멈추므로 파일이 덜 쓰였을 수 있다.
+- 네이티브 도구가 끝난 뒤, 그 출력을 파일로 옮기는 동안의 취소도 "취소됨"이다. 파일은 `.incomplete` 이름으로 남는다(아래 "끝까지 쓰지 못한 백업").
 
 ### SQL Server 백업
 
@@ -175,13 +175,10 @@ MANIFEST·feature·pom은 바꾸지 않았다. 2026-11-08에 `.nativetool` 패�
 
 - **빈 출력 파일**: 도구가 아무것도 출력하지 못하고 실패하면(로그인 실패, 잘못된 옵션) 0바이트 파일이 남았다. 출력을 파일로 옮기는 작업
   (`AbstractNativeToolHandler.DumpCopierJob.runDump`, DEFINER를 지우는 `MySQLDatabaseExportHandler.DumpFilterJob.runDump`)이 첫 바이트를 받기 전에
-  파일을 만들고(`Files.newOutputStream`) 실패해도 그대로 두었기 때문이다. MySQL 백업은 덮어쓰기를 막으려고 시작할 때 파일이 있으면
-  "Output file already exists"로 멈추므로(`MySQLDatabaseExportHandler.startProcessHandler`, DBeaver #11532) 같은 이름으로 다시 실행할 수 없었다.
-  - 고친 것: 두 작업이 출력을 하나도 받지 못했으면 만든 파일을 지운다(`AbstractNativeToolHandler.deleteIfEmpty`). 그 파일은 시작할 때 없던 것을
-    이 실행이 만든 것이므로(있으면 위 검사에서 멈춤) 지워도 잃는 것이 없다. 내용이 조금이라도 있는 파일(중간에 실패한 덤프)은 지우지 않는다.
-    사용자가 확인할 수 있게 두고, 지우는 판단을 "내용이 없음" 하나로만 하려는 것이다. 그런 파일이 남으면 MySQL 재실행은 지금처럼 멈춘다.
+  파일을 만들고(`Files.newOutputStream`) 실패해도 그대로 두었기 때문이다. 두 작업은 출력을 하나도 받지 못했으면 만든 파일을 지운다(`AbstractNativeToolHandler.deleteIfEmpty`).
+  내용이 있는 파일은 아래 "끝까지 쓰지 못한 백업"을 따른다.
   - pg_dump는 로컬 파일을 `--file`로 직접 쓰고(`PostgreDatabaseBackupHandler.fillProcessParameters`) 같은 이름이 있으면 덮어쓰므로 재실행이 막히지 않는다.
-    원격 파일 시스템 경로일 때만 `DumpCopierJob`을 거치고 이 수정이 같이 적용된다. SWT 백업 마법사도 같은 처리기를 쓰므로 같이 고쳐진다.
+    원격 파일 시스템 경로일 때만 `DumpCopierJob`을 거치고 이 규칙이 같이 적용된다.
 - **psql 일반 형식 복원의 오류**: psql은 스크립트를 끝까지 실행하고 SQL 오류가 있어도 종료 코드 0으로 끝나므로 복원이 성공으로 보였다(DBeaver도 같음.
   `PostgreDatabaseRestoreHandler.getCommandLine`은 `ON_ERROR_STOP`을 넘기지 않고, 복원 처리기는 도구의 오류 출력을 작업 오류로 모으지 않는다 — `isLogInputStream() = false`).
   - 고친 것: PostgreSQL 복원 옵션에 **첫 오류에서 멈춤**(Stop at the first error)을 더했다. 일반 형식이면 `-v ON_ERROR_STOP=1`(psql은 멈추고 종료 코드 3),
@@ -209,6 +206,7 @@ MANIFEST·feature·pom은 바꾸지 않았다. 2026-11-08에 `.nativetool` 패�
 - **입력은 스크립트를 다 보냈을 때만 닫는다.** 그 밖의 끝에서는 도구를 먼저 끝내고, 끝난 것을 확인한 뒤 닫는다(`endTool`). 도구가 띄운 프로세스도 같은 입력을 쓰므로 함께 끝낸다. 10초 안에 끝나지 않으면
   입력을 닫지 않는다.
 - 이 순서를 지키는 끝: 취소, 읽기 오류, 보내는 스레드의 예외, 기다리는 스레드의 중단, 도구를 시작한 뒤의 오류(파일이 없음), 스크립트를 보내는 중의 앱 종료(종료 훅).
+- 종료 훅은 스크립트를 다 보내지 못했을 때만 도구를 끝낸다. 다 받은 클라이언트는 앱이 끝난 뒤에도 남은 문장을 마저 실행한다.
 - 앱이 스크립트를 보내지 않는 도구(`pg_dump`, `pg_restore`, `psql --file`, MySQL 덤프)의 취소와 앱 종료는 전과 같다. 취소는 `destroy()`다. Linux와 macOS에서는 끝내 달라는 요청이고,
   `pg_dump`와 `pg_restore`는 그때 서버의 문장을 취소한다. 강제로 끝내면 `CREATE INDEX` 같은 문장이 서버에서 계속 돈다. 앱을 끝내도 종료 훅은 이 도구들을 끝내지 않는다.
 - 파일을 끝까지 읽지 못한 실행은 실패다. 오류는 까닭을 말하고, 이미 보낸 것이 있으면 `Statements before that place may already have been executed`, 없으면 `Nothing of it was executed`를 덧붙인다.
@@ -236,6 +234,26 @@ MANIFEST·feature·pom은 바꾸지 않았다. 2026-11-08에 `.nativetool` 패�
 
 **막지 못하는 것.** 앱이 강제로 끝나면(작업 관리자, 정전) 종료 훅이 돌지 않고 운영체제가 입력을 닫는다. 시험에서 그때는 지금도 모든 행이 지워졌다. 클라이언트가 파일을 직접 읽게 하면 없어지지만,
 그 전환은 따로 정한다.
+
+### 끝까지 쓰지 못한 백업 (2026-12-29, 작업 1023)
+
+**증상(26.5.1까지).** MySQL·MariaDB 백업 중에 파일을 더 쓸 수 없게 되면(디스크가 참, 공유 폴더가 끊김) 작업이 취소할 때까지 멈춰 있었다. "DEFINER 제거"를 켠 백업이 거의 끝에서
+그렇게 되면 **성공**으로 끝났고 파일은 잘려 있었다. 어느 때나 잘린 파일이 백업의 이름으로 남았다.
+
+**원인.** 도구의 출력을 파일로 옮기는 스레드의 오류는 로그에만 남았고, 도구는 아무도 읽지 않는 출력에 막혀 기다렸다. 실행은 도구의 종료 코드만 보고 그 스레드를 기다리지 않았다.
+
+**고친 것**(`AbstractNativeToolHandler.DumpJob`)
+
+- 앱이 쓰는 백업은 `<이름>.incomplete`에 쓰고, 도구가 성공으로 끝나고 파일을 닫은 뒤에만 백업의 이름으로 바꾼다. 그래서 백업의 이름을 가진 파일은 언제나 끝까지 쓴 것이다.
+- 쓰기 오류와 도구의 출력을 읽는 오류는 도구를 끝내고 실행을 실패로 끝낸다. 오류에 까닭과 `.incomplete` 파일의 경로가 있다.
+- 실패하거나 취소한 백업은 `.incomplete` 파일을 남기고 기록에 그 경로를 적는다. 지우지 않는 까닭은 사용자가 확인할 수 있게 하려는 것이다. 같은 이름의 다음 실행이 그 파일만 덮어쓴다. 전에는 잘린 파일이
+  백업의 이름을 갖고 있어 MySQL 재실행이 "Output file already exists"로 멈췄다.
+- 이름을 바꿀 때 그 사이에 생긴 파일을 덮어쓰지 않는다. MySQL은 시작할 때도 파일이 있으면 멈춘다(DBeaver #11532). 원격 파일로 가는 pg_dump는 전처럼 시작할 때 있던 파일을 바꾼다.
+- 이름을 바꾸지 못하면 실패다. 백업은 온전하다는 것과 어디 있는지를 알리고 아무것도 지우지 않는다.
+- 도구가 끝난 뒤 파일을 다 쓸 때까지 기다린다. 다른 프로세스가 도구의 출력을 붙잡고 있어 10초 동안 아무것도 오지 않으면 실패로 끝낸다.
+- Chromite Agent의 백업 도구는 취소하면 `.incomplete` 파일을 지우고, 실패하면 그 경로를 답한다.
+- 26.5.1까지의 실패한 실행이 백업의 이름으로 남긴 파일은 건드리지 않는다. 덤프가 잘리지 않았는지는 끝의 `-- Dump completed` 줄로 알 수 있다.
+- `pg_dump`가 직접 쓰는 로컬 파일은 바뀌지 않았다. 쓰기 오류는 pg_dump가 스스로 알린다.
 
 ### 고급 백업·복원 (2026-11-08)
 
@@ -457,3 +475,5 @@ MariaDB는 공용 컨테이너의 `chr_native_backup_adv`(테이블 a·b·c, 뷰
   영향받을 수 있는 기능: SQL Server 데이터베이스 삭제.
 - 2026-12-29 스크립트나 복원을 취소하거나 파일을 끝까지 읽지 못하면 잘린 문장이 실행되던 것(작업 1248, `chromite/task-1248-half-sent-script`), 위 "끝까지 보내지 못한 스크립트". 26.5.1까지 있던 결함이다.
   회귀 테스트는 실행하지 않았다. 영향받을 수 있는 기능: MySQL·MariaDB·PostgreSQL·Oracle의 스크립트 작업, MySQL·MariaDB 복원, 원격 파일의 PostgreSQL 복원, 네이티브 도구 작업의 취소와 앱 종료.
+- 2026-12-29 쓸 수 없는 백업이 멈춰 있거나 잘린 파일을 남기고 성공으로 끝나던 것(작업 1023, `chromite/task-1023-incomplete-backup`), 위 "끝까지 쓰지 못한 백업". 스크립트를 다 받은 클라이언트는 앱이 끝나도
+  끝내지 않는다. 26.5.1까지 있던 결함이다. 회귀 테스트는 실행하지 않았다. 영향받을 수 있는 기능: MySQL·MariaDB 백업(대화상자, 저장한 작업, Agent), 원격 파일로 가는 PostgreSQL 백업, 스크립트 실행 중의 앱 종료.

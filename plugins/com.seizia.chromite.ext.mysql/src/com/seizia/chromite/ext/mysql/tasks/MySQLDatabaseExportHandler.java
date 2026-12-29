@@ -51,6 +51,8 @@ import java.util.regex.Pattern;
  * 변경 이력:
  * - 2026-11-07 Chromite: DEFINER를 지우는 출력 복사({@link DumpFilterJob})도 아무 줄도 받지 못한 출력 파일을 지움. 실패한 백업의
  *   빈 파일 때문에 다시 실행하면 "Output file already exists"로 실패했다 (docs/chromite/swing-backup-restore.md "실패한 백업과 psql 오류")
+ * - 2026-12-29 Chromite: DEFINER를 지우는 출력 복사의 쓰기 오류도 백업을 실패로 끝냄 (작업 1023, docs/chromite/swing-backup-restore.md
+ *   "끝까지 쓰지 못한 백업")
  */
 public class MySQLDatabaseExportHandler extends MySQLNativeToolHandler<MySQLExportSettings, DBSObject, MySQLDatabaseExportInfo> {
     private static final String DISTRIB = "Distrib ";
@@ -196,7 +198,7 @@ public class MySQLDatabaseExportHandler extends MySQLNativeToolHandler<MySQLExpo
     }
 
 
-    static class DumpFilterJob extends DumpJob {
+    class DumpFilterJob extends DumpJob {
         private final Pattern DEFINER_PATTER = Pattern.compile("DEFINER\\s*=\\s*`.*?`@`.*?`", Pattern.CASE_INSENSITIVE);
 
         DumpFilterJob(DBRProgressMonitor monitor, InputStream stream, Path outFile, Log log) {
