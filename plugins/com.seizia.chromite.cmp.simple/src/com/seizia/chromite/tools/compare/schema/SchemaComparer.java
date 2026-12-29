@@ -370,6 +370,10 @@ public final class SchemaComparer {
     static final String PROP_COLUMN_SET = "columnSet"; //$NON-NLS-1$
     static final String PROP_ROW_GUID_COL = "rowGuidCol"; //$NON-NLS-1$
     static final String PROP_MASKING_FUNCTION = "maskingFunction"; //$NON-NLS-1$
+    // The ENCRYPTED clause of a SQL Server column
+    static final String PROP_ENCRYPTION = "encryption"; //$NON-NLS-1$
+    static final String PROP_MISSING_ENCRYPTION_KEY = "missingEncryptionKey"; //$NON-NLS-1$
+    static final String PROP_FILESTREAM = "filestream"; //$NON-NLS-1$
     static final String PROP_XML_SCHEMA = "xmlSchema"; //$NON-NLS-1$
     static final String PROP_MISSING_XML_SCHEMA = "missingXmlSchema"; //$NON-NLS-1$
     /**
@@ -383,6 +387,7 @@ public final class SchemaComparer {
     static final String VERSIONING_TABLE = "table"; //$NON-NLS-1$
     static final String VERSIONING_SYSTEM_NAMED = "systemNamed"; //$NON-NLS-1$
     static final String VERSIONING_RETENTION = "retention"; //$NON-NLS-1$
+    static final String CLAUSE_FILESTREAM = "FILESTREAM"; //$NON-NLS-1$
     static final String CLAUSE_SPARSE = "SPARSE"; //$NON-NLS-1$
     static final String CLAUSE_COLUMN_SET = "COLUMN_SET"; //$NON-NLS-1$
     static final String CLAUSE_ROW_GUID_COL = "ROWGUIDCOL"; //$NON-NLS-1$
@@ -1800,6 +1805,9 @@ public final class SchemaComparer {
         if (readHiddenProperty(column, PROP_PERIOD_CLAUSE) instanceof String period) {
             attributes.add(period);
         }
+        if (Boolean.TRUE.equals(readHiddenProperty(column, PROP_FILESTREAM))) {
+            attributes.add(CLAUSE_FILESTREAM);
+        }
         if (Boolean.TRUE.equals(readHiddenProperty(column, PROP_COLUMN_SET))) {
             attributes.add(CLAUSE_COLUMN_SET);
         }
@@ -1808,6 +1816,9 @@ public final class SchemaComparer {
         }
         if (readHiddenProperty(column, PROP_MASKING_FUNCTION) instanceof String function) {
             attributes.add(getMaskClause(function));
+        }
+        if (readHiddenProperty(column, PROP_ENCRYPTION) instanceof String encryption) {
+            attributes.add(encryption);
         }
         if (Boolean.TRUE.equals(readHiddenProperty(column, PROP_ROW_GUID_COL))) {
             attributes.add(CLAUSE_ROW_GUID_COL);

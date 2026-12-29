@@ -154,7 +154,27 @@ DEFAULT …`와 그 설명, 키가 만든 인덱스의 설명 포함). 그 모�
 - **읽지 못한 가림.** 가린 열인데 함수를 읽지 못하면 "가림 없음"으로 보지 않는다. DDL과 스크립트는 만들지 않고 오류를 보인다.
 - **읽지 못한 컬렉션.** 서버는 테이블만 읽을 수 있는 사용자에게 열은 보이고 컬렉션은 보이지 않는다(`sys.xml_schema_collections`는 권한이 있는 것만 보임). 컬렉션이 없어도 가려진 값이 보이지는 않으므로 DDL 탭과 새 테이블은
   `xml`로 쓰고 열마다 주석을 단다. 끊긴 연결과 취소는 오류로 멈춘다(`SQLServerTableColumn.isXmlSchemaUnread`). 있는 열을 바꾸는 `ALTER COLUMN`은 컬렉션을 지우므로 만들지 않는다.
-- **쓰지 않는 것.** `FILESTREAM`, `ENCRYPTED`와 원장(ledger) 테이블의 `GENERATED ALWAYS` 열은 DDL에 나오지 않는다. 행의 시작과 끝을 담는 열은 아래 "시스템 버전 관리 테이블"이다.
+- **쓰지 않는 것.** 원장(ledger) 테이블의 `GENERATED ALWAYS` 열은 DDL에 나오지 않는다. 행의 시작과 끝을 담는 열은 아래 "시스템 버전 관리 테이블", `ENCRYPTED`와 `FILESTREAM`은 "암호화한 열"이다.
+
+## 암호화한 열
+
+클라이언트가 값을 암호화하는 열(Always Encrypted, `ENCRYPTED WITH (…)`)과 값을 서버의 파일에 두는 열(`FILESTREAM`)이다. 26.5.0까지 DDL 탭과 새 테이블에서 말없이 보통 열이 되었고, 두 열이 이것만 다르면 같다고 나왔다.
+
+| 곳 | `ENCRYPTED` | `FILESTREAM` |
+|---|---|---|
+| DDL 탭 | 키, 종류(`DETERMINISTIC`·`RANDOMIZED`), 알고리즘을 씀 | 씀 |
+| 스키마 비교의 새 테이블·새 열 | 같은 이름의 열 암호화 키가 대상 데이터베이스에 있으면 씀. 없으면 만들지 않고 주석 | 쓰지 않고 주석 |
+| 스키마 비교의 있는 열 | 차이는 보이고 주석만 씀 | 같음 |
+| 다른 제품과의 스키마 비교 | 보통 열과 주석 | 보통 열 |
+| 데이터 전송의 새 SQL Server 테이블 | 보통 열과 주석 | 보통 열과 주석 |
+| 열 바꾸기(`ALTER COLUMN`) | 다시 씀 | 쓰지 않음 |
+
+- **키가 없을 때.** 암호화하지 않은 열로 만들면 값이 그대로 저장된다. 그래서 테이블이나 열을 만들지 않는다. 키의 이름을 읽지 못해도 같고, DDL은 오류로 멈춘다.
+- **키는 이름으로만 본다.** 두 데이터베이스의 같은 이름이 다른 키일 수 있다. 스크립트는 키와 마스터 키를 만들지 않는다.
+- **`ALTER COLUMN`.** `ENCRYPTED`를 쓰지 않으면 서버는 열의 암호를 풀려 한다. 보안 enclave를 쓰는 키가 아니면 오류이므로, 26.5.0까지 속성에서 암호화한 열의 길이나 NULL 허용을 바꿀 수 없었다. 문장은 서버에서 새로 읽은 암호화를 다시 쓴다(`SQLServerTableColumn.readRepeatedAttributes`).
+- **전송.** 새 테이블의 열은 원본의 형식을 받고 암호화하지 않는다. 다른 제품으로 보낼 때는 알리지 않는다.
+- 확인: SQL Server 2022에서 서버에 정의만 있는 키(실제 키 없음)로 테이블의 정의만 보았다. **암호화한 값의 읽기, 쓰기, 전송은 시험하지 않았다.**
+  `FILESTREAM`은 켠 서버가 없어 확인하지 못했다: 서버가 문법은 받는 것(파일 그룹이 없다는 오류)과, 모델의 값을 바꾸어 만든 글만 보았다. 있는 `FILESTREAM` 열에 `ALTER COLUMN`을 하면 어떻게 되는지도 모른다. 테이블의 `FILESTREAM_ON`은 쓰지 않는다.
 
 ## 시스템 버전 관리 테이블
 
@@ -622,6 +642,8 @@ upstream의 `CREATE`→`ALTER` 바꾸기는 정의 전체에서 처음 나오는
   `TEXTIMAGE_ON`)에 쓰고(`SQLServerTableManager.appendTableModifiers`, `SQLServerTable.getLobDataSpace`, 위 "파티션"), 보조 XML 인덱스가 기본 XML
   인덱스를 알려 비교 스크립트가 그 뒤에 만들고 그 앞에 지운다(`SQLServerTableIndex.getBaseIndex`) (결함 614, [schema-compare.md](schema-compare.md)
   "새 테이블이 놓이는 곳", "인덱스의 순서")
+- 2026-12-29 작업 1212(`chromite/task-1212-encrypted-columns`): `ENCRYPTED`와 `FILESTREAM`을 읽고 쓰고 비교함(위 "암호화한 열"). 회귀 테스트는 실행하지 않았다.
+  영향받을 수 있는 기능: SQL Server의 DDL 탭, 스키마 비교, 데이터 전송의 새 테이블, 속성에서 열 바꾸기.
 - 2026-12-29 작업 1212(`chromite/task-1212-temporal-tables`): 시스템 버전 관리 테이블을 DDL과 새 테이블에 쓰고 비교함(위 "시스템 버전 관리 테이블"). 회귀 테스트는 실행하지 않았다.
   영향받을 수 있는 기능: SQL Server의 테이블 목록 읽기, DDL 탭, 스키마 DDL, 스키마 비교.
 - 2026-12-29 작업 1076(`chromite/task-1076-column-attributes`): 열의 `MASKED`, `SPARSE`, `ROWGUIDCOL`, `COLUMN_SET`, XML 스키마 컬렉션을 테이블 DDL과 새 열에 씀(위 "열의 성질"). 회귀 테스트는 실행하지 않았다.

@@ -316,8 +316,10 @@ import java.util.regex.Pattern;
  *   대상만 가리는 열은 그대로 두고, 가리지 못하는 다른 종류의 DB에는 주석을 씀 (작업 1076, docs/chromite/schema-compare.md "SQL Server 열의 성질")
  * - 2026-12-29 읽지 못한 열·키·인덱스가 있는 테이블: 비교할 수 없는 것은 문장 대신 주석, 열을 읽지 못한 새 테이블은 만들지 않음 (작업 1083,
  *   docs/chromite/unread-table-parts.md)
- * - 2026-12-29 SQL Server 시스템 버전 관리 테이블을 기간과 기록까지 만듦({@link #addSystemVersioning}). 있는 테이블의 것은 주석으로만 알림 (작업 1212,
+ * - 2026-12-29 SQL Server 시스템 버전 관리 테이블을 기간과 이력까지 만듦({@link #addSystemVersioning}). 있는 테이블의 것은 주석으로만 알림 (작업 1212,
  *   docs/chromite/mssql-schema-ddl.md "시스템 버전 관리 테이블")
+ * - 2026-12-29 대상에 열 암호화 키가 없으면 암호화한 열을 만들지 않음({@link #getMissingEncryptionKey}) (작업 1212,
+ *   docs/chromite/mssql-schema-ddl.md "암호화한 열")
  * - 2026-12-29 저장된 값이 바뀌는 열을 볼 때 도메인을 바탕 형식으로 봄({@link #keepStoredValues}) (작업 903, docs/chromite/swing-data-transfer.md
  *   "도메인과 uuid")
  * - 2026-12-29 서버가 읽기를 거절한 객체와 설명: 문장 대신 이유를 쓴 주석 (작업 1083, 같은 문서)
@@ -1413,9 +1415,9 @@ public final class SchemaScriptGenerator {
                 return;
             }
         }
-        String unreadMask = getUnreadMask(SchemaComparer.getColumns(monitor, sourceTable, result.isSameDialect()));
-        if (unreadMask != null) {
-            createTables.add(noteRefused(sourceTable, unreadMask));
+        String unreadAttribute = getUnreadAttribute(SchemaComparer.getColumns(monitor, sourceTable, result.isSameDialect()));
+        if (unreadAttribute != null) {
+            createTables.add(noteRefused(sourceTable, unreadAttribute));
             return;
         }
         Map<String, String> versioning = null;
@@ -1463,6 +1465,12 @@ public final class SchemaScriptGenerator {
             DBSEntityAttribute column = columnManager.createNewObject(monitor, context, table, null, options);
             if (column == null) {
                 continue;
+            }
+            Object missingKey = getMissingEncryptionKey(column);
+            if (missingKey != null) {
+                createTables.add(comment(NLS.bind(SchemaCompareMessages.script_encryption_key_missing,
+                    new Object[] {getNoteName(sourceTable), missingKey, sourceColumn.getName()})));
+                return;
             }
             if (!defineColumn(context, column, sourceTable, sourceColumn, notes, pending)) {
                 missingTypes.add(comment(NLS.bind(SchemaCompareMessages.script_type_not_found_table,
@@ -1832,9 +1840,9 @@ public final class SchemaScriptGenerator {
             columns.add(comment(NLS.bind(SchemaCompareMessages.script_cannot_create, getNoteName(sourceColumn))));
             return;
         }
-        String unreadMask = getUnreadMask(List.of(sourceColumn));
-        if (unreadMask != null) {
-            columns.add(noteRefused(sourceColumn, unreadMask));
+        String unreadAttribute = getUnreadAttribute(List.of(sourceColumn));
+        if (unreadAttribute != null) {
+            columns.add(noteRefused(sourceColumn, unreadAttribute));
             return;
         }
         if (isColumnSet(sourceColumn)) {
@@ -1862,6 +1870,12 @@ public final class SchemaScriptGenerator {
         }
         List<DBEPersistAction> notes = new ArrayList<>();
         List<PendingGeneration> pending = new ArrayList<>();
+        Object missingKey = getMissingEncryptionKey(column);
+        if (missingKey != null) {
+            columns.add(comment(NLS.bind(SchemaCompareMessages.script_encryption_key_missing,
+                new Object[] {targetTable.getName() + "." + sourceColumn.getName(), missingKey, sourceColumn.getName()}))); //$NON-NLS-1$
+            return;
+        }
         if (!defineColumn(context, column, targetTable, sourceColumn, notes, pending)) {
             columns.add(comment(NLS.bind(SchemaCompareMessages.script_type_not_found,
                 targetTable.getName() + "." + sourceColumn.getName(), getTargetSchemaType(sourceColumn)))); //$NON-NLS-1$
@@ -1941,7 +1955,10 @@ public final class SchemaScriptGenerator {
             }
         }
         if (!result.isSameDialect() && DIALECT_SQLSERVER.equals(sourceColumn.getDataSource().getSQLDialect().getDialectId())) {
-            noteMask(table.getName() + "." + sourceColumn.getName(), sourceColumn, notes); //$NON-NLS-1$
+            noteNotCopied(table.getName() + "." + sourceColumn.getName(), sourceColumn, //$NON-NLS-1$
+                SchemaComparer.PROP_MASKING_FUNCTION, SchemaCompareMessages.script_mask_not_copied, notes);
+            noteNotCopied(table.getName() + "." + sourceColumn.getName(), sourceColumn, //$NON-NLS-1$
+                SchemaComparer.PROP_ENCRYPTION, SchemaCompareMessages.script_encryption_not_copied, notes);
         }
         String description = isDescribedInDeclaration(column) ? readNewDescription(sourceColumn) : null;
         if (description != null) {
@@ -1952,30 +1969,37 @@ public final class SchemaScriptGenerator {
     }
 
     /**
-     * Says that the target shows the values that the source masks (SQL Server).
+     * Says that the target shows the values that the source masks or encrypts (SQL Server).
      */
-    private void noteMask(@NotNull String name, @NotNull DBSEntityAttribute sourceColumn, @NotNull List<DBEPersistAction> notes) throws DBException {
-        Object mask;
+    private void noteNotCopied(
+        @NotNull String name,
+        @NotNull DBSEntityAttribute sourceColumn,
+        @NotNull String property,
+        @NotNull String message,
+        @NotNull List<DBEPersistAction> notes
+    ) throws DBException {
+        Object value;
         try {
-            mask = SchemaComparer.readHiddenProperty(monitor, sourceColumn, SchemaComparer.PROP_MASKING_FUNCTION);
+            value = SchemaComparer.readHiddenProperty(monitor, sourceColumn, property);
         } catch (DBException e) {
             SchemaComparer.checkRefused(monitor, e, sourceColumn);
-            mask = SchemaComparer.getReason(e);
+            value = SchemaComparer.getReason(e);
         }
-        if (mask != null) {
-            notes.add(comment(NLS.bind(SchemaCompareMessages.script_mask_not_copied, name, mask)));
+        if (value != null) {
+            notes.add(comment(NLS.bind(message, name, value)));
         }
     }
 
     /**
-     * Why a new SQL Server column can't be like the source's: made without its mask, it would show the values.
+     * Why a new SQL Server column can't be like the source's: made without its mask or its encryption, it would show the values.
      */
     @Nullable
-    private String getUnreadMask(@NotNull List<? extends DBSEntityAttribute> sourceColumns) throws DBException {
+    private String getUnreadAttribute(@NotNull List<? extends DBSEntityAttribute> sourceColumns) throws DBException {
         if (isBetweenSQLServers()) {
             for (DBSEntityAttribute sourceColumn : sourceColumns) {
                 try {
                     SchemaComparer.readHiddenProperty(monitor, sourceColumn, SchemaComparer.PROP_MASKING_FUNCTION);
+                    SchemaComparer.readHiddenProperty(monitor, sourceColumn, SchemaComparer.PROP_ENCRYPTION);
                 } catch (DBException e) {
                     SchemaComparer.checkRefused(monitor, e, sourceColumn);
                     return SchemaComparer.getReason(e);
@@ -1983,6 +2007,14 @@ public final class SchemaScriptGenerator {
             }
         }
         return null;
+    }
+
+    /**
+     * The key that a new SQL Server column needs and the target database doesn't have, or null.
+     */
+    @Nullable
+    private Object getMissingEncryptionKey(@NotNull DBSEntityAttribute column) throws DBException {
+        return isBetweenSQLServers() ? SchemaComparer.readHiddenProperty(monitor, column, SchemaComparer.PROP_MISSING_ENCRYPTION_KEY) : null;
     }
 
     private boolean isBetweenSQLServers() {
@@ -2516,10 +2548,15 @@ public final class SchemaScriptGenerator {
         @NotNull List<DBEPersistAction> notes
     ) throws DBException {
         String name = targetColumn.getParentObject().getName() + "." + targetColumn.getName(); //$NON-NLS-1$
-        Object sourcePeriod = SchemaComparer.readHiddenProperty(monitor, sourceColumn, SchemaComparer.PROP_PERIOD_CLAUSE);
-        Object targetPeriod = SchemaComparer.readHiddenProperty(monitor, targetColumn, SchemaComparer.PROP_PERIOD_CLAUSE);
-        if (!Objects.equals(sourcePeriod, targetPeriod)) {
-            notes.add(comment(NLS.bind(SchemaCompareMessages.script_cannot_change_column, name, sourcePeriod != null ? sourcePeriod : targetPeriod)));
+        for (String property : List.of(SchemaComparer.PROP_PERIOD_CLAUSE, SchemaComparer.PROP_ENCRYPTION)) {
+            Object sourceClause = SchemaComparer.readHiddenProperty(monitor, sourceColumn, property);
+            Object targetClause = SchemaComparer.readHiddenProperty(monitor, targetColumn, property);
+            if (!Objects.equals(sourceClause, targetClause)) {
+                notes.add(comment(NLS.bind(SchemaCompareMessages.script_cannot_change_column, name, sourceClause != null ? sourceClause : targetClause)));
+            }
+        }
+        if (isSet(sourceColumn, SchemaComparer.PROP_FILESTREAM) != isSet(targetColumn, SchemaComparer.PROP_FILESTREAM)) {
+            notes.add(comment(NLS.bind(SchemaCompareMessages.script_cannot_change_column, name, SchemaComparer.CLAUSE_FILESTREAM)));
         }
         if (isSet(sourceColumn, SchemaComparer.PROP_COLUMN_SET) != isSet(targetColumn, SchemaComparer.PROP_COLUMN_SET)) {
             notes.add(comment(NLS.bind(SchemaCompareMessages.script_cannot_change_column, name, SchemaComparer.CLAUSE_COLUMN_SET)));

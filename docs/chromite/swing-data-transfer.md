@@ -3260,6 +3260,7 @@ MariaDB `items`·`tags`, SQL Server `dbo.customers`에 지울 행 2개). 한국�
 ## SQL Server 열의 성질 (2026-12-29, 작업 1076)
 
 - 새 SQL Server 테이블은 원본 열의 `MASKED`, `SPARSE`, `ROWGUIDCOL`, XML 스키마 컬렉션을 받는다([mssql-schema-ddl.md](mssql-schema-ddl.md) "열의 성질"). 26.5.0까지는 말없이 빠졌다.
+- 암호화한 열(`ENCRYPTED`)에서 만든 새 SQL Server 열은 암호화하지 않고, 만드는 문장에 주석이 붙는다([mssql-schema-ddl.md](mssql-schema-ddl.md) "암호화한 열"). 암호화한 값의 전송은 시험하지 않았다.
 - 시스템 버전 관리 테이블에서 만든 새 테이블은 보통 테이블이다([mssql-schema-ddl.md](mssql-schema-ddl.md) "시스템 버전 관리 테이블"). 이력은 옮기지 않는다.
 - 다른 제품의 새 테이블은 가림이 없어, 가린 열의 값이 그대로 보인다. 마법사는 따로 알리지 않는다.
 - 열 집합(`COLUMN_SET`)은 새 테이블에 쓰지 않는다. 열 집합이 있으면 `SELECT *`가 희소 열 대신 XML 하나를 돌려주고 한 `INSERT`가 둘을 함께 쓸 수 없다. XML을 거친 값은 실수의 마지막 자리와 `xml` 안의 공백을 잃는다.
