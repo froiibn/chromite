@@ -223,6 +223,8 @@ import java.util.regex.Pattern;
  *   키 중복으로 실패했다 (작업 1275, docs/chromite/swing-data-transfer.md "번호를 매기는 카운터")
  * - 2026-12-29 저장한 작업이 모르는 원본 열은 결과에 있어도 건너뛰고 이름을 알림({@link #describeColumnsNotMapped}) (작업 1256,
  *   docs/chromite/swing-data-transfer.md "저장한 작업이 모르는 열")
+ * - 2026-12-29 저장한 작업은 첫 테이블을 쓰거나 만들기 전에 모든 원본 테이블의 열을 확인함({@link #checkSourceColumns}) (작업 1302, 같은 문서
+ *   "원본에서 사라진 열")
  */
 @DBSerializable(DatabaseTransferConsumer.NODE_ID)
 public class DatabaseTransferConsumer implements IDataTransferConsumer<DatabaseConsumerSettings, IDataTransferProcessor>,
@@ -568,12 +570,22 @@ public class DatabaseTransferConsumer implements IDataTransferConsumer<DatabaseC
 
     /**
      * Reads one row of a source table whose target will be dropped and made again, to stop before that when a mapped column is
-     * missing. Not a query: it would run twice.
+     * missing. A saved task also stops before it makes a table, or writes the first of several. Not a query: it would run twice.
      */
-    public void checkSourceColumns(@NotNull DBRProgressMonitor monitor, @NotNull DatabaseProducerSettings producerSettings) throws DBException {
-        if (containerMapping == null || containerMapping.getMappingType() != DatabaseMappingType.recreate || containerMapping.getTarget() == null
-            || !(containerMapping.getSource() instanceof DBSEntity) || containerMapping.getSource() instanceof DBSDocumentContainer
+    public void checkSourceColumns(
+        @NotNull DBRProgressMonitor monitor,
+        @NotNull DatabaseProducerSettings producerSettings,
+        boolean severalTables
+    ) throws DBException {
+        if (containerMapping == null || !(containerMapping.getSource() instanceof DBSEntity)
+            || containerMapping.getSource() instanceof DBSDocumentContainer || containerMapping.getMappingType() == DatabaseMappingType.skip
         ) {
+            return;
+        }
+        boolean isDropped = containerMapping.getMappingType() == DatabaseMappingType.recreate && containerMapping.getTarget() != null;
+        boolean isEarlier = containerMapping.isSavedTask()
+            && (severalTables || containerMapping.getMappingType() != DatabaseMappingType.existing);
+        if (!isDropped && !isEarlier) {
             return;
         }
         // Read as the transfer reads: in the same kind of session, whose transaction the producer ends

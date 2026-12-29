@@ -28,6 +28,7 @@ import com.seizia.chromite.Log;
 import com.seizia.chromite.model.DBIcon;
 import com.seizia.chromite.model.DBPEvaluationContext;
 import com.seizia.chromite.model.DBPImage;
+import com.seizia.chromite.model.DBPRefreshableObject;
 import com.seizia.chromite.model.DBUtils;
 import com.seizia.chromite.model.data.DBDAttributeBinding;
 import com.seizia.chromite.model.data.json.JSONUtils;
@@ -62,6 +63,8 @@ import java.util.*;
  * - 2026-12-29 Chromite: Oracle의 INVISIBLE 열도 이음. 저장한 매핑에 없으면 건너뜀 (작업 1246, 같은 문서 "INVISIBLE 열")
  * - 2026-12-29 Chromite: 저장한 작업이 모르는 원본 열을 이미 있는 대상 테이블에 더하지 않음({@link #skipUnknownAttributes}) (작업 1256, 같은 문서
  *   "저장한 작업이 모르는 열")
+ * - 2026-12-29 Chromite: 저장한 매핑이 옮기는데 원본에 없는 열을 앎({@link #getColumnsGone}). 그 작업은 말없이 그 열을 빼고 성공이라 했다
+ *   (작업 1302, 같은 문서 "원본에서 사라진 열")
  */
 public class DatabaseMappingContainer implements DatabaseMappingObject {
 
@@ -84,6 +87,9 @@ public class DatabaseMappingContainer implements DatabaseMappingObject {
     private final List<DatabaseMappingAttribute> unknownAttributes = new ArrayList<>();
     private final Set<String> columnsNotMapped = Collections.synchronizedSet(new LinkedHashSet<>());
     private boolean unknownSkipped;
+    // Saved as transferred, as the saved mapping names them
+    private List<String> columnsGone = List.of();
+    private boolean savedTask;
 
     public DatabaseMappingContainer(DatabaseConsumerSettings consumerSettings, DBSDataContainer source) {
         this.consumerSettings = consumerSettings;
@@ -168,6 +174,7 @@ public class DatabaseMappingContainer implements DatabaseMappingObject {
      * the task makes gets all columns.
      */
     public void skipUnknownAttributes() {
+        savedTask = true;
         unknownSkipped = mappingType == DatabaseMappingType.existing;
         for (DatabaseMappingAttribute attribute : unknownAttributes) {
             if (unknownSkipped && attribute.getMappingType() == DatabaseMappingType.create) {
@@ -177,6 +184,21 @@ public class DatabaseMappingContainer implements DatabaseMappingObject {
                 columnsNotMapped.add(describeSourceColumn(attribute.getSourceAttributeName(attribute.getSource())));
             }
         }
+    }
+
+    /**
+     * The columns that the loaded mapping transfers and the source doesn't have.
+     */
+    @NotNull
+    public List<String> getColumnsGone() {
+        return columnsGone;
+    }
+
+    /**
+     * Whether this mapping runs as it was saved, without the user.
+     */
+    boolean isSavedTask() {
+        return savedTask;
     }
 
     /**
@@ -474,35 +496,101 @@ public class DatabaseMappingContainer implements DatabaseMappingObject {
             }
         }
         unknownAttributes.clear();
+        columnsGone = List.of();
         if (!attributeMappings.isEmpty()) {
             Map<String, Object> attrsSection = JSONUtils.getObject(settings, "attributes");
             if (attrsSection.isEmpty()) {
                 unknownAttributes.addAll(attributeMappings);
             } else {
-                for (DatabaseMappingAttribute attrMapping : attributeMappings) {
-                    DBSAttributeBase sourceAttr = attrMapping.getSource();
-                    if (sourceAttr != null) {
-                        Map<String, Object> attrSettings = JSONUtils.getObject(
-                            attrsSection,
-                            attrMapping.getSourceLabelOrName(sourceAttr, false, false));
-                        if (!attrSettings.isEmpty()) {
-                            attrMapping.loadSettings(attrSettings);
-                        } else {
-                            // A skipped column is in the saved mapping too
-                            unknownAttributes.add(attrMapping);
-                            if (DBUtils.isHiddenObject(sourceAttr)) {
-                                // The user has not seen this column in the saved mapping, which had no hidden ones up to 26.5.1.
-                                // A saved task must not add it to the target
-                                attrMapping.setMappingType(DatabaseMappingType.skip);
-                            }
-                        }
-                    }
-                }
+                loadAttributes(attrsSection);
             }
         }
         readSourceKeys(new VoidProgressMonitor());
         rawChangedPropertiesMap = JSONUtils.getObject(settings, "changedProperties");
         consumerSettings.loadContainerExtraSettings(this, settings);
+    }
+
+    private void loadAttributes(@NotNull Map<String, Object> attrsSection) {
+        Set<String> savedNames = new LinkedHashSet<>(attrsSection.keySet());
+        for (DatabaseMappingAttribute attrMapping : attributeMappings) {
+            DBSAttributeBase sourceAttr = attrMapping.getSource();
+            if (sourceAttr != null) {
+                String name = attrMapping.getSourceLabelOrName(sourceAttr, false, false);
+                Map<String, Object> attrSettings = JSONUtils.getObject(attrsSection, name);
+                if (!attrSettings.isEmpty()) {
+                    savedNames.remove(name);
+                    attrMapping.loadSettings(attrSettings);
+                } else {
+                    // A skipped column is in the saved mapping too
+                    unknownAttributes.add(attrMapping);
+                }
+            }
+        }
+        for (Iterator<DatabaseMappingAttribute> attributes = unknownAttributes.iterator(); attributes.hasNext(); ) {
+            DatabaseMappingAttribute attrMapping = attributes.next();
+            String name = attrMapping.getSourceLabelOrName(attrMapping.getSource(), false, false);
+            // The case of a name follows the settings of the target connection too
+            String savedName = savedNames.stream().filter(name::equalsIgnoreCase).findFirst().orElse(null);
+            if (savedName != null) {
+                savedNames.remove(savedName);
+                attrMapping.loadSettings(JSONUtils.getObject(attrsSection, savedName));
+                attributes.remove();
+            } else if (DBUtils.isHiddenObject(attrMapping.getSource())) {
+                // The user has not seen this column in the saved mapping, which had no hidden ones up to 26.5.1.
+                // A saved task must not add it to the target
+                attrMapping.setMappingType(DatabaseMappingType.skip);
+            }
+        }
+        if (!(source instanceof DBSDocumentContainer)) {
+            savedNames.removeIf(name -> !isTransferred(JSONUtils.getObject(attrsSection, name)) || hasSourceColumn(name));
+            columnsGone = List.copyOf(savedNames);
+        }
+    }
+
+    private static boolean isTransferred(@NotNull Map<String, Object> attrSettings) {
+        String type = CommonUtils.toString(attrSettings.get("mappingType"), DatabaseMappingType.skip.name());
+        return !type.equals(DatabaseMappingType.skip.name()) && !type.equals(DatabaseMappingType.unspecified.name());
+    }
+
+    /**
+     * Also a column that the mapping leaves out by itself, as the column set of SQL Server, which older versions had saved. Not one
+     * that has its own mapping: its name can differ from a gone one only by case.
+     */
+    private boolean hasSourceColumn(@NotNull String name) {
+        try {
+            if (source instanceof DBSEntity entity) {
+                for (DBSEntityAttribute attribute : CommonUtils.safeCollection(entity.getAttributes(new VoidProgressMonitor()))) {
+                    if (attribute.getName().equalsIgnoreCase(name)
+                        && attributeMappings.stream().noneMatch(mapping -> attribute.getName().equals(mapping.getSource().getName()))
+                    ) {
+                        return true;
+                    }
+                }
+            }
+            return false;
+        } catch (DBException e) {
+            log.debug("Can't read the columns of " + source.getName(), e);
+            return true;
+        }
+    }
+
+    /**
+     * Reads the source table again when columns are gone from the list that the app has: it can be older than the table.
+     *
+     * @return true if the table has one of them after all, so that the mapping must be loaded again
+     */
+    public boolean isColumnBack(@NotNull DBRProgressMonitor monitor) throws DBException {
+        if (columnsGone.isEmpty() || !(source instanceof DBSEntity) || !(source instanceof DBPRefreshableObject table)
+            || !(table.refreshObject(monitor) instanceof DBSEntity entity)
+        ) {
+            return false;
+        }
+        for (DBSEntityAttribute attribute : CommonUtils.safeCollection(entity.getAttributes(monitor))) {
+            if (columnsGone.stream().anyMatch(attribute.getName()::equalsIgnoreCase)) {
+                return true;
+            }
+        }
+        return false;
     }
 
     public boolean isSameMapping(DatabaseMappingContainer mapping) {

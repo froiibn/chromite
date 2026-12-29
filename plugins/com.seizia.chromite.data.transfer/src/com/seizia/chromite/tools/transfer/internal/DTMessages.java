@@ -141,6 +141,7 @@ public class DTMessages extends NLS {
     public static String stream_import_unterminated_quote;
 
     public static String data_transfer_task_handler_source_not_read;
+    public static String data_transfer_task_handler_columns_gone;
     public static String data_transfer_task_handler_source_not_found;
     public static String data_transfer_task_handler_empty_tables_left;
     public static String data_transfer_task_handler_unexpected_error_title;
