@@ -89,6 +89,8 @@ import java.util.Set;
  *   ({@link #copyAttributes}). 새 테이블과 DDL에서 말없이 빠졌다 (작업 1076, docs/chromite/mssql-schema-ddl.md "열의 성질")
  * - 2026-12-29 Chromite: 시스템 버전 관리 테이블의 기간 열({@link #getPeriodClause}). 숨은 열은 새 테이블에서 빠지고 다른 하나는 보통 열이 되었다
  *   (작업 1212, docs/chromite/mssql-schema-ddl.md "시스템 버전 관리 테이블")
+ * - 2026-12-29 Chromite: ENCRYPTED({@link #getEncryption})와 FILESTREAM. 말없이 빠져서 새 테이블의 열이 암호화되지 않았고, ALTER COLUMN은 암호화를
+ *   풀려 했다 (작업 1212, docs/chromite/mssql-schema-ddl.md "암호화한 열")
  */
 public class SQLServerTableColumn extends JDBCTableColumn<SQLServerTableBase> implements
     DBSTableColumn, DBSTypedObjectEx, DBPNamedObject2, DBPOrderedObject, DBPHiddenObject,
@@ -99,6 +101,7 @@ public class SQLServerTableColumn extends JDBCTableColumn<SQLServerTableBase> im
 
     private static final int GENERATED_AS_ROW_START = 1;
     private static final int GENERATED_AS_ROW_END = 2;
+    private static final int ENCRYPTED_DETERMINISTIC = 1;
 
     // Before the name of a schema collection whose column takes whole documents only
     private static final String XML_DOCUMENT = "DOCUMENT ";
@@ -132,6 +135,15 @@ public class SQLServerTableColumn extends JDBCTableColumn<SQLServerTableBase> im
     private String xmlSchema;
     private String missingXmlSchema;
     private boolean xmlSchemaUnread;
+    // sys.columns.encryption_type
+    private int encryptionType;
+    private String encryptionAlgorithm;
+    private long encryptionKeyId;
+    private String encryptionKey;
+    private String missingEncryptionKey;
+    private boolean encryptionLeftOut;
+    private boolean filestream;
+    private boolean filestreamLeftOut;
     private String copiedTypeName;
     private String defaultConstraintName;
     private boolean defaultConstraintSystemNamed;
@@ -184,8 +196,9 @@ public class SQLServerTableColumn extends JDBCTableColumn<SQLServerTableBase> im
      *
      * @param xmlSchema       the argument of the xml type, such as {@code DOCUMENT [dbo].[orders]}
      * @param maskingFunction as the body of a string literal: the server keeps it with its quotes doubled
+     * @param encryption      like {@link #getEncryption}: without it the server tries to decrypt the column
      */
-    public record RepeatedAttributes(@Nullable String xmlSchema, boolean sparse, @Nullable String maskingFunction) {
+    public record RepeatedAttributes(@Nullable String xmlSchema, boolean sparse, @Nullable String maskingFunction, @Nullable String encryption) {
     }
 
     public static class IdentityInfoValidator implements IPropertyCacheValidator<SQLServerTableColumn> {
@@ -271,6 +284,10 @@ public class SQLServerTableColumn extends JDBCTableColumn<SQLServerTableBase> im
         this.masked = JDBCUtils.safeGetBoolean(dbResult, "is_masked");
         this.xmlCollectionId = JDBCUtils.safeGetLong(dbResult, "xml_collection_id");
         this.xmlDocument = JDBCUtils.safeGetBoolean(dbResult, "is_xml_document");
+        this.encryptionType = JDBCUtils.safeGetInt(dbResult, "encryption_type");
+        this.encryptionAlgorithm = JDBCUtils.safeGetString(dbResult, "encryption_algorithm_name");
+        this.encryptionKeyId = JDBCUtils.safeGetLong(dbResult, "column_encryption_key_id");
+        this.filestream = JDBCUtils.safeGetBoolean(dbResult, "is_filestream");
     }
 
     @NotNull
@@ -560,6 +577,69 @@ public class SQLServerTableColumn extends JDBCTableColumn<SQLServerTableBase> im
     }
 
     /**
+     * How the client encrypts the column's values (Always Encrypted), as the declaration has it, null for another column. Fails
+     * like {@link #getMaskingFunction}.
+     */
+    @Nullable
+    @Property(hidden = true)
+    public String getEncryption(@NotNull DBRProgressMonitor monitor) throws DBException {
+        if (encryptionType == 0) {
+            return null;
+        }
+        if (encryptionKey == null) {
+            encryptionKey = readAttribute(monitor, session -> readEncryptionKey(session, encryptionKeyId));
+        }
+        return getEncryptionClause(encryptionType, encryptionAlgorithm, encryptionKey);
+    }
+
+    @NotNull
+    private String getEncryptionClause(int type, @NotNull String algorithm, @NotNull String key) {
+        return "ENCRYPTED WITH (COLUMN_ENCRYPTION_KEY = " + DBUtils.getQuotedIdentifier(getDataSource(), key) + ", ENCRYPTION_TYPE = "
+            + (type == ENCRYPTED_DETERMINISTIC ? "DETERMINISTIC" : "RANDOMIZED") + ", ALGORITHM = '" + algorithm + "')";
+    }
+
+    @NotNull
+    private String readEncryptionKey(@NotNull JDBCSession session, long keyId) throws SQLException, DBException {
+        String name = JDBCUtils.queryString(session,
+            "SELECT name FROM " + getSystemTableName("column_encryption_keys") + " WHERE column_encryption_key_id = ?", keyId);
+        if (CommonUtils.isEmpty(name)) {
+            throw new DBException("Can't read the column encryption key of the column " + getName());
+        }
+        return name;
+    }
+
+    /**
+     * The column encryption key that a new column needs and its database doesn't have.
+     */
+    @Nullable
+    @Property(hidden = true)
+    public String getMissingEncryptionKey() {
+        return missingEncryptionKey;
+    }
+
+    /**
+     * Whether a new column isn't encrypted, unlike the one it is made like.
+     */
+    public boolean isEncryptionLeftOut() {
+        return encryptionLeftOut;
+    }
+
+    /**
+     * Whether the values are in files of the server.
+     */
+    @Property(hidden = true)
+    public boolean isFilestream() {
+        return filestream;
+    }
+
+    /**
+     * Whether a new column has no FILESTREAM, unlike the one it is made like: that needs a filegroup and a setting of the server.
+     */
+    public boolean isFilestreamLeftOut() {
+        return filestreamLeftOut;
+    }
+
+    /**
      * The function of the data mask as the body of a string literal, null without a mask. Fails when there is one that can't be
      * read: the column must not look like one without a mask.
      */
@@ -663,6 +743,23 @@ public class SQLServerTableColumn extends JDBCTableColumn<SQLServerTableBase> im
             this.generatedAlwaysType = source.isPeriodStart() || source.isPeriodEnd() ? source.generatedAlwaysType : 0;
             this.hidden = generatedAlwaysType != 0 && source.isHidden();
         }
+        if (source.encryptionType != 0) {
+            // A data transfer writes values that the server takes from a client with the key only
+            this.encryptionLeftOut = !likeSource;
+            if (likeSource) {
+                source.getEncryption(monitor);
+                String key = source.encryptionKey;
+                if (readAttribute(monitor, session -> JDBCUtils.queryString(session,
+                    "SELECT name FROM " + getSystemTableName("column_encryption_keys") + " WHERE name = ?", key)) == null) {
+                    this.missingEncryptionKey = key;
+                } else {
+                    this.encryptionType = source.encryptionType;
+                    this.encryptionAlgorithm = source.encryptionAlgorithm;
+                    this.encryptionKey = key;
+                }
+            }
+        }
+        this.filestreamLeftOut = source.filestream;
         setMaskingFunction(source.getMaskingFunction(monitor));
         this.xmlSchemaUnread = source.isXmlSchemaUnread(monitor);
         String collection = xmlSchemaUnread ? null : source.getXmlSchema(monitor);
@@ -852,6 +949,9 @@ public class SQLServerTableColumn extends JDBCTableColumn<SQLServerTableBase> im
             boolean masked;
             boolean document;
             long xmlCollectionId;
+            int encryptedAs;
+            String algorithm;
+            long keyId;
             // All columns: those of later server versions are not there in an earlier one
             try (JDBCPreparedStatement dbStat = session.prepareStatement(
                 "SELECT * FROM " + getSystemTableName("columns") + " WHERE object_id = ? AND column_id = ?")) {
@@ -865,10 +965,14 @@ public class SQLServerTableColumn extends JDBCTableColumn<SQLServerTableBase> im
                     masked = JDBCUtils.safeGetBoolean(dbResult, "is_masked");
                     document = JDBCUtils.safeGetBoolean(dbResult, "is_xml_document");
                     xmlCollectionId = JDBCUtils.safeGetLong(dbResult, "xml_collection_id");
+                    encryptedAs = JDBCUtils.safeGetInt(dbResult, "encryption_type");
+                    algorithm = JDBCUtils.safeGetString(dbResult, "encryption_algorithm_name");
+                    keyId = JDBCUtils.safeGetLong(dbResult, "column_encryption_key_id");
                 }
             }
             return new RepeatedAttributes(xmlCollectionId == 0 ? null : readXmlSchema(session, xmlCollectionId, document), sparse,
-                masked ? readMaskingFunction(session) : null);
+                masked ? readMaskingFunction(session) : null,
+                encryptedAs == 0 ? null : getEncryptionClause(encryptedAs, algorithm, readEncryptionKey(session, keyId)));
         } catch (SQLException e) {
             throw new DBCException("Error reading the column attributes", e);
         }

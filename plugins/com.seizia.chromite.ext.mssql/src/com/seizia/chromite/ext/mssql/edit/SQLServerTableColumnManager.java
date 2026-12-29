@@ -85,7 +85,7 @@ public class SQLServerTableColumnManager extends SQLTableColumnManager<SQLServer
 
     // What can't be read, in the error that stops the declaration (SQLObjectEditor.ColumnsReadException)
     private static final String IDENTITY = "identity"; //$NON-NLS-1$
-    private static final String ATTRIBUTES = "SPARSE, MASKED and XML schema attributes"; //$NON-NLS-1$
+    private static final String ATTRIBUTES = "SPARSE, MASKED, ENCRYPTED and XML schema attributes"; //$NON-NLS-1$
 
     // The column's properties
     private static final String SPARSE = "sparse"; //$NON-NLS-1$
@@ -131,18 +131,24 @@ public class SQLServerTableColumnManager extends SQLTableColumnManager<SQLServer
     };
 
     /**
-     * COLUMN_SET, SPARSE and the data mask. Between COLLATE and what follows here, in this order, or it is a syntax error.
-     * ALTER COLUMN of a saved column removes the last two when they aren't written, so it has them as they are on the server.
+     * FILESTREAM, COLUMN_SET, SPARSE, the data mask and the encryption. Between COLLATE and what follows here, in this order, or it is
+     * a syntax error. ALTER COLUMN of a saved column removes the last three when they aren't written (the encryption where the
+     * server can decrypt, else it fails), so it has them as they are on the server.
      */
     protected final ColumnModifier<SQLServerTableColumn> AttributesModifier = (monitor, column, sql, command) -> {
         boolean sparse;
         String maskingFunction;
+        String encryption;
         if (column.isPersisted() && command instanceof SQLObjectEditor.ObjectChangeCommand change) {
             SQLServerTableColumn.RepeatedAttributes attributes = readRepeatedAttributes(monitor, column);
             sparse = attributes.sparse();
             maskingFunction = change.hasProperty(MASKING_FUNCTION)
                 ? getAttribute(column, () -> column.getMaskingFunction(monitor)) : attributes.maskingFunction();
+            encryption = attributes.encryption();
         } else {
+            if (column.isFilestream()) {
+                sql.append(" FILESTREAM"); //$NON-NLS-1$
+            }
             if (column.isColumnSet()) {
                 sql.append(" COLUMN_SET FOR ALL_SPARSE_COLUMNS"); //$NON-NLS-1$
             }
@@ -151,12 +157,16 @@ public class SQLServerTableColumnManager extends SQLTableColumnManager<SQLServer
             if (maskingFunction != null && !column.isCopiedType()) {
                 maskingFunction = MASK_OF_ANY_TYPE;
             }
+            encryption = getAttribute(column, () -> column.getEncryption(monitor));
         }
         if (sparse) {
             sql.append(" SPARSE"); //$NON-NLS-1$
         }
         if (maskingFunction != null) {
             appendMask(sql, maskingFunction);
+        }
+        if (encryption != null) {
+            sql.append(" ").append(encryption); //$NON-NLS-1$
         }
     };
 
@@ -342,17 +352,24 @@ public class SQLServerTableColumnManager extends SQLTableColumnManager<SQLServer
     }
 
     /**
-     * Says that the declaration of a column has no XML schema collection, unlike the column itself or the one it is made like.
+     * Says what the declaration of a column doesn't have, unlike the column itself or the one it is made like: the encryption,
+     * FILESTREAM, the XML schema collection.
      */
-    static void addXmlSchemaComment(
+    static void addLeftOutComments(
         @NotNull DBRProgressMonitor monitor,
         @NotNull List<DBEPersistAction> actions,
         @NotNull SQLServerTableColumn column
     ) throws DBException {
+        String name = column.getTable().getName() + "." + column.getName(); //$NON-NLS-1$
+        if (column.isEncryptionLeftOut()) {
+            actions.add(new SQLDatabasePersistActionComment(column.getDataSource(), NLS.bind(SQLServerMessages.column_encryption_left_out, name)));
+        }
+        if (column.isFilestreamLeftOut()) {
+            actions.add(new SQLDatabasePersistActionComment(column.getDataSource(), NLS.bind(SQLServerMessages.column_filestream_left_out, name)));
+        }
         if (!SQLServerConstants.TYPE_XML.equalsIgnoreCase(column.getTypeName())) {
             return;
         }
-        String name = column.getTable().getName() + "." + column.getName(); //$NON-NLS-1$
         String missing = column.getMissingXmlSchema(monitor);
         if (missing != null) {
             actions.add(new SQLDatabasePersistActionComment(column.getDataSource(),
@@ -371,7 +388,7 @@ public class SQLServerTableColumnManager extends SQLTableColumnManager<SQLServer
         @NotNull Map<String, Object> options
     ) throws DBException {
         super.addObjectCreateActions(monitor, executionContext, actions, command, options);
-        addXmlSchemaComment(monitor, actions, command.getObject());
+        addLeftOutComments(monitor, actions, command.getObject());
         if (CommonUtils.isNotEmpty(command.getObject().getDescription())) {
             addColumnCommentAction(actions, command.getObject(), command.getObject().getDescription(), false);
         }

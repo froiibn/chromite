@@ -340,7 +340,7 @@ public class SQLServerTableManager extends SQLServerBaseTableManager<SQLServerTa
             addHistoryTableComment(actionList, table);
         }
         for (SQLServerTableColumn column : CommonUtils.safeCollection(tableBase.getAttributes(monitor))) {
-            SQLServerTableColumnManager.addXmlSchemaComment(monitor, actionList, column);
+            SQLServerTableColumnManager.addLeftOutComments(monitor, actionList, column);
         }
         if (!tableBase.isPersisted()) {
             // Column comments for the newly created table

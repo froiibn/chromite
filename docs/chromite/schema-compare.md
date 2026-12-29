@@ -1493,6 +1493,7 @@ MySQL·MariaDB의 외래 키는 키나 인덱스의 앞 열만 가리킬 수 있
 
 | 열의 성질 | 쓰지 않은 `ALTER COLUMN` 뒤 (서버에서 확인) | 앱 |
 |---|---|---|
+| `ENCRYPTED` | 서버가 암호를 풀려 하고 오류(보안 enclave의 키가 아니면) | 다시 씀(작업 1212) |
 | `MASKED`, `SPARSE` | 없어짐. 시스템 버전 테이블이면 이력 테이블에서도 없어짐 | 다시 씀 |
 | `xml`의 스키마 컬렉션과 `DOCUMENT` | 없어짐 | 새 형식도 `xml`이면 다시 씀 |
 | 정렬 규칙 | 데이터베이스의 것으로 바뀜 | 전부터 씀 |
@@ -2194,6 +2195,7 @@ SQL Server 2022(`chr_schema_compare` DB의 `cmp_ms` 스키마). 화면 문구는
   영향받을 수 있는 기능: 스키마 비교의 열 형식 차이.
 - 2026-12-29 작업 1210(`chromite/task-1210-auto-increment-type`): MySQL과 MariaDB에서 자동 증가가 걸리는 소수 형식의 열과 그것을 참조하는 열을 `BIGINT`로 만듦(위 "소수 형식의 식별 열").
   회귀 테스트는 실행하지 않았다. 영향받을 수 있는 기능: Oracle, SQL Server, PostgreSQL에서 MySQL과 MariaDB로 가는 스키마 비교.
+- 2026-12-29 작업 1212(`chromite/task-1212-encrypted-columns`): SQL Server의 `ENCRYPTED`와 `FILESTREAM`을 비교하고, 암호화한 열은 대상에 키가 있을 때만 만듦([mssql-schema-ddl.md](mssql-schema-ddl.md) "암호화한 열"). 회귀 테스트는 실행하지 않았다.
 - 2026-12-29 작업 1212(`chromite/task-1212-temporal-tables`): SQL Server의 시스템 버전 관리 테이블을 이력까지 만들고 비교함([mssql-schema-ddl.md](mssql-schema-ddl.md) "시스템 버전 관리 테이블"). 회귀 테스트는 실행하지 않았다.
 - 2026-12-29 작업 1076(`chromite/task-1076-column-attributes`): SQL Server 열의 `MASKED`, `SPARSE`, `ROWGUIDCOL`, `COLUMN_SET`, XML 스키마 컬렉션을 비교하고 씀(위 "SQL Server 열의 성질"). 회귀 테스트는 실행하지 않았다.
   영향받을 수 있는 기능: SQL Server가 원본이거나 대상인 스키마 비교.
