@@ -4464,6 +4464,11 @@ origin/command 빌드(전)와 이 변경의 빌드(후)를 각각 빈 작업 공
 - 열의 정렬 규칙은 `sys.dm_exec_describe_first_result_set`에 묻는다. 뷰, 동의어, 다른 DB의 테이블도 된다. SQL Server 2012보다 오래된 서버에는 없어 전처럼 저장한다.
 - `runSql`과 `runScript`는 모델이 쓴 문장을 그대로 보내므로 보지 않는다. 일반 드라이버로 연결한 SQL Server도 보지 않는다.
 
+## 내보내는 파일의 형식 (작업 1060, 2026-12-29)
+
+- 증상(26.5.1까지): `exportData`에 `format: "json"`을 주면 `.json` 파일에 CSV를 쓰고 성공이라고 답했다. 인수의 이름은 `fileFormat`이고, 실행기는 모르는 인수를 무시한다.
+- 고침: `fileFormat`이 없으면 파일의 확장자(`.csv`, `.json`, `.xlsx`)로 형식을 고르고, 다른 확장자면 전처럼 CSV를 쓴다. 준 형식과 이 세 확장자가 다르면 거절한다.
+
 ## 설계 결정과 이유
 
 - **확장점 하나, 레지스트리 하나**: 새 도구도 기존 `com.seizia.chromite.ai.function`에 등록해 채팅과 MCP가 같은 목록을 본다. 분류를 위해 `access`, `writes` 속성만 더했다.
@@ -5102,6 +5107,7 @@ SQL Server와 PostgreSQL의 문장은 스키마까지만 말한다. 26.5.1까지
 같은 말을 쓰는 다른 곳(권한 정책 화면의 읽기 전용 연결 설명, 읽기 전용 연결의 거절)은 그 판단이 맞는 호출에만 나와 그대로 두었다.
 
 ## 변경 이력
+- 2026-12-29 작업 1060(`chromite/task-904-agent-copy-types`): `exportData`가 파일의 확장자를 봄(위 "내보내는 파일의 형식"). `model.ai.tools`의 `TransferTools`. 회귀 테스트는 실행하지 않았다. 영향받을 수 있는 기능: `exportData`.
 - 2026-12-29 작업 1059(`chromite/task-904-agent-copy-types`): SQL Server의 `varchar` 열이 담지 못하는 글자를 쓰기 전에 거절함(위 "SQL Server의 varchar 열"). `ext.mssql`, `model.ai.tools`의 `AgentValues`. 회귀 테스트는 실행하지 않았다.
   영향받을 수 있는 기능: SQL Server에 쓰는 `insertRows`, `updateRows`, `importCsv`, `copyTable`, 그리드와 데이터 전송의 같은 확인.
 - 2026-12-29 작업 904(`chromite/task-904-agent-copy-types`): `copyTable`의 `createTarget`이 소수를 정수로 반올림하던 것(위 "copyTable이 만드는 수와 시각의 열"). `model.ai.tools`의 `CopyTypes`, `TransferTools`, `ext.oracle`, `ext.sqlite`.

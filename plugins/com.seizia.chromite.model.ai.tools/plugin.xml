@@ -427,7 +427,7 @@
             <parameter name="database" type="string" description="Database; default: current"/>
             <parameter name="sql" type="string" description="SELECT to export (or give table)"/>
             <parameter name="table" type="string" description="Table to export (or give sql)"/>
-            <parameter name="fileFormat" type="string" validValues="csv,json,xlsx" description="File format (default csv)"/>
+            <parameter name="fileFormat" type="string" validValues="csv,json,xlsx" description="File format (default: by the file extension, else csv)"/>
             <parameter name="file" type="string" required="true" description="Absolute path of the file to write on this computer"/>
             <parameter name="overwrite" type="boolean" description="Replace an existing file (default false)"/>
             <parameter name="delimiter" type="string" description="CSV delimiter (default ,)"/>
