@@ -44,6 +44,7 @@ import com.seizia.chromite.model.qm.meta.QMMStatementExecuteInfo;
 import com.seizia.chromite.model.qm.meta.QMMTransactionInfo;
 import com.seizia.chromite.model.qm.meta.QMMTransactionSavepointInfo;
 import com.seizia.chromite.model.runtime.DBRProgressMonitor;
+import com.seizia.chromite.model.sql.SQLImplicitCommit;
 import com.seizia.chromite.model.runtime.LoggingProgressMonitor;
 import com.seizia.chromite.runtime.DBWorkbench;
 import com.seizia.chromite.runtime.qm.QMRegistryImpl;
@@ -123,6 +124,8 @@ import java.util.function.Consumer;
  * - 2026-12-28 {@link #addTransactionStateListener}: 쿼리 창이 같은 세션의 다른 작업이 바꾼 상태를 곧바로 보이게 (작업 993,
  *   docs/chromite/transactions.md "다른 곳의 작업이 곧바로 보임")
  * - 2026-12-28 {@link #getTransactionState}: 문장의 글을 읽을 때마다 다시 분류하지 않고 문장이 기억한 분류를 씀(작업 1099)
+ * - 2026-12-29 COMMIT이 아닌 문장(MySQL·MariaDB의 START TRANSACTION, LOCK TABLES, DDL, Oracle의 DDL)이 이미 커밋한 문장을 열린 트랜잭션의
+ *   문장으로 세지 않음. 커밋된 INSERT가 "변경 있음"으로 보였다 (작업 1165, docs/chromite/idle-transactions.md "커밋하는 다른 문장")
  */
 public class QMUtils {
 
@@ -206,7 +209,7 @@ public class QMUtils {
                     if (sp != null) {
                         if (checkQueries) {
                             // If transaction was enabled all statements are transactional
-                            for (QMMStatementExecuteInfo ei = sp.getLastExecute(); ei != null && ei.getSavepoint() == sp; ei = ei.getPrevious()) {
+                            for (QMMStatementExecuteInfo ei = getOpen(sp.getLastExecute()); ei != null && ei.getSavepoint() == sp; ei = getPreviousOpen(ei)) {
                                 if (ei.isTransactional()) {
                                     return true;
                                 }
@@ -242,7 +245,8 @@ public class QMUtils {
      * The transaction of the context (see {@link QMTransactionState} for the rule): the database's last answer
      * ({@link QMTransactionTracker}) with the user statements run since the transaction was last seen ended. In
      * manual-commit mode statements that ran in auto-commit mode before it are not among them, unless an explicit begin
-     * there is still open: the others ended with themselves. An answer
+     * there is still open: the others ended with themselves. Nor are those that a later statement certainly committed
+     * ({@link SQLImplicitCommit}). An answer
      * that nothing is held does not count while user statements that ran after it show a change, a failed statement, a
      * locking read or an explicit begin (a script still running). When the database could not answer, the statements that
      * sessions with logging off ran in manual-commit mode ({@link #handleUnloggedWork}) count with the user's. Reads only
@@ -277,8 +281,8 @@ public class QMUtils {
         // The app's own statements (metadata reads, internal work): not counted, only looked at for "reads only"
         StatementCounts internal = new StatementCounts();
         int looked = 0;
-        for (QMMStatementExecuteInfo exec = lastExec; since > 0 && exec != null && exec.getOpenTime() >= since
-            && looked < MAX_TRANSACTION_STATEMENTS; exec = exec.getPrevious(), looked++) {
+        for (QMMStatementExecuteInfo exec = getOpen(lastExec); since > 0 && exec != null && exec.getOpenTime() >= since
+            && looked < MAX_TRANSACTION_STATEMENTS; exec = getPreviousOpen(exec), looked++) {
             boolean inMode = exec.getSavepoint() == current;
             if (!inMode && (exec.getSavepoint() != null || ended)) {
                 // Another manual-commit transaction, which the commit or the mode change after it ended, or auto-commit
@@ -325,6 +329,10 @@ public class QMUtils {
             server = null;
             kind = null;
         }
+        // The recorded changes, if any, were committed by something their text does not show (a block, a procedure). They stay
+        // counted: the count decides whether a commit is asked about, and asking once too often is the safe side. Not while a
+        // script runs: the answer is from before its statements
+        boolean noChanges = server != null && server.noChanges() && !tracked.pending();
         // Auto-commit mode that the database could not be asked about: only an explicit begin keeps a transaction
         boolean classifyAutoCommit = !txnMode && kind != DBCServerTransaction.Kind.NONE && kind != DBCServerTransaction.Kind.HOLDING
             && kind != DBCServerTransaction.Kind.EMPTY && kind != DBCServerTransaction.Kind.UNVERIFIED;
@@ -341,7 +349,9 @@ public class QMUtils {
             status = QMTransactionState.Status.OPEN;
             holds = EnumSet.noneOf(DBCServerTransaction.Hold.class);
             // The server's own list; a database that only says "there is one" (Oracle) is described by the statements
-            holds.addAll(server.holds().isEmpty() ? seen : server.holds());
+            if (!noChanges) {
+                holds.addAll(server.holds().isEmpty() ? seen : server.holds());
+            }
             if (explicit) {
                 holds.add(DBCServerTransaction.Hold.EXPLICIT);
             }
@@ -635,7 +645,7 @@ public class QMUtils {
         List<QMMStatementExecuteInfo> statements = new ArrayList<>();
         QMMTransactionSavepointInfo sp = executionContext == null || qmRegistry == null ? null : getCurrentTransaction(executionContext);
         if (sp != null) {
-            for (QMMStatementExecuteInfo exec = sp.getLastExecute(); exec != null && exec.getSavepoint() == sp; exec = exec.getPrevious()) {
+            for (QMMStatementExecuteInfo exec = getOpen(sp.getLastExecute()); exec != null && exec.getSavepoint() == sp; exec = getPreviousOpen(exec)) {
                 if (isUserStatement(exec)) {
                     statements.addFirst(exec);
                 }
@@ -678,6 +688,18 @@ public class QMUtils {
             statements.addFirst(exec);
         }
         return statements;
+    }
+
+    // The statement, or null when it left no transaction: what came before it is committed too
+    @Nullable
+    private static QMMStatementExecuteInfo getOpen(@Nullable QMMStatementExecuteInfo exec) {
+        return exec == null || exec.getImplicitCommit() == SQLImplicitCommit.ENDS ? null : exec;
+    }
+
+    // The statement before it, or null when that one was committed by this one or by itself
+    @Nullable
+    private static QMMStatementExecuteInfo getPreviousOpen(@NotNull QMMStatementExecuteInfo exec) {
+        return exec.getImplicitCommit() == SQLImplicitCommit.BEGINS ? null : getOpen(exec.getPrevious());
     }
 
     /**

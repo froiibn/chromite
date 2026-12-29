@@ -93,6 +93,9 @@ import java.util.List;
  *   데이터베이스는 그대로다 (작업 1150, docs/chromite/swing-data-transfer.md "Oracle 쿼리 결과의 형식")
  * - 2026-12-29 Chromite: {@link #isAliasBeforeColumn}과 {@link #isQuotedNameText}를 추가. 선택 목록에 쓴 이름을 테이블의 열이 아닌 것으로 읽는
  *   서버를 방언이 알린다. 기본은 끔이라 다른 데이터베이스는 그대로다 (작업 1047, docs/chromite/swing-grid-editing.md "결과 열이 어느 테이블의 열인지")
+ * - 2026-12-29 Chromite: {@link #getImplicitCommit}을 추가. COMMIT이 아닌데 열려 있던 트랜잭션을 커밋하는 문장(MySQL·MariaDB의 START TRANSACTION,
+ *   LOCK TABLES, DDL, Oracle의 DDL)을 방언이 알려, 이미 커밋된 문장을 열린 트랜잭션의 변경으로 보이지 않게 한다. 기본은 "알 수 없음"이라 다른
+ *   데이터베이스는 그대로다 (작업 1165, docs/chromite/idle-transactions.md "커밋하는 다른 문장")
  */
 public interface SQLDialect {
 
@@ -721,6 +724,18 @@ public interface SQLDialect {
      */
     default boolean isTransactionAbortedByError(@NotNull DBCExecutionContext context) {
         return false;
+    }
+
+    /**
+     * Whether the statement, which ran without an error, certainly committed the transaction that was open before it. Asks
+     * only what is known of the connected server, without a round trip.
+     *
+     * @param statement one statement as it was sent
+     * @return {@link SQLImplicitCommit#NONE} also for COMMIT itself and whenever it is not certain
+     */
+    @NotNull
+    default SQLImplicitCommit getImplicitCommit(@NotNull DBPDataSource dataSource, @NotNull String statement) {
+        return SQLImplicitCommit.NONE;
     }
 
     /**

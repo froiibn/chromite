@@ -137,6 +137,9 @@ import java.util.regex.Pattern;
  *   MEDIUMTEXT(255) 같은 틀린 글이 되고, 부호 없는 BIGINT는 BIGINT, JSON은 VARCHAR(100)이 되었다. 쿼리 결과의 식도 같은 제품 안에서 틀렸다
  *   ({@link #getTypeNameWithDigits}): DECIMAL(10,2) UNSIGNED가 DECIMAL UNSIGNED가 되어 소수가 말없이 사라졌다 (작업 1179,
  *   docs/chromite/swing-data-transfer.md "MySQL 계열 서버 사이의 형식").
+ * - 2026-12-29 Chromite: {@link #getImplicitCommit}: START TRANSACTION, LOCK TABLES, DDL은 열려 있던 것을 커밋한다.
+ *   {@link #probeTransaction}은 INNODB_TRX에 없는 열린 트랜잭션에 변경이 없다고 답한다. 이미 커밋된 INSERT가 "변경 있음"으로
+ *   보였다(작업 1165, docs/chromite/idle-transactions.md "커밋하는 다른 문장").
  */
 public class MySQLDialect extends JDBCSQLDialect implements SQLDialectSchemaController, SQLDialectDDLExtension, JDBCTransactionProbe,
     JDBCServerSessionIdReader {
@@ -199,6 +202,22 @@ public class MySQLDialect extends JDBCSQLDialect implements SQLDialectSchemaCont
     private static final String INNODB_TRX_QUERY =
         "SELECT trx_rows_modified, trx_lock_structs FROM information_schema.INNODB_TRX WHERE trx_mysql_thread_id = CONNECTION_ID()"; //$NON-NLS-1$
 
+    private static final String INNODB_ENGINE = "InnoDB"; //$NON-NLS-1$
+    private static final String SEQUENCE_ENGINE = "SEQUENCE"; //$NON-NLS-1$
+    private static final String PERFORMANCE_SCHEMA_ENGINE = "PERFORMANCE_SCHEMA"; //$NON-NLS-1$
+
+    // Spaces and comments that no version of the server runs
+    private static final String BLANK = "(?:\\s+|--\\s[^\\n]*(?:\\n|$)|#[^\\n]*(?:\\n|$)|/\\*(?!M?!).*?\\*/)*+"; //$NON-NLS-1$
+    // Nothing after the first semicolon, wherever it stands: a text may hold more statements (allowMultiQueries), and the
+    // ones after the commit are open. A routine with several statements in its body is not told apart from that
+    private static final Pattern COMMITTING_STATEMENT = Pattern.compile(
+        BLANK + "(?:(?<begins>START\\s+TRANSACTION(?:[\\s,]+(?:READ\\s+ONLY|READ\\s+WRITE|WITH\\s+CONSISTENT\\s+SNAPSHOT))*+" //$NON-NLS-1$
+            + "|BEGIN(?:\\s+WORK)?|LOCK\\s+TABLES?\\s[^;]*+)" //$NON-NLS-1$
+            + "|(?:(?:CREATE(?:\\s+OR\\s+REPLACE)?|ALTER|DROP)\\s+(?:TABLES?|(?:UNIQUE\\s+)?INDEX|VIEW|DATABASE|SCHEMA|FUNCTION|PROCEDURE|TRIGGER|EVENT)" //$NON-NLS-1$
+            + "|RENAME\\s+TABLES?|TRUNCATE|ANALYZE\\s+(?:LOCAL\\s+)?TABLES?)\\s[^;]*+)" //$NON-NLS-1$
+            + BLANK + "(?:;" + BLANK + ")?", //$NON-NLS-1$ //$NON-NLS-2$
+        Pattern.CASE_INSENSITIVE | Pattern.DOTALL);
+
     // The login may read INNODB_TRX (PROCESS privilege); false after the first refusal
     private volatile boolean innodbTrxReadable = true;
 
@@ -232,7 +251,10 @@ public class MySQLDialect extends JDBCSQLDialect implements SQLDialectSchemaCont
      * Without PROCESS that is unknown and the answer does not say so: the statements alone cannot tell, a SELECT may call
      * a function that changes data. The view is a copy refreshed at most every 0.1 s (another session may have just
      * refreshed it): before saying "reads only", or when it does not list the transaction yet, it is read again 0.11 s
-     * later, which makes InnoDB refresh it.
+     * later, which makes InnoDB refresh it. A transaction that it still does not list has changed and locked no
+     * InnoDB row ({@link DBCServerTransaction#noChanges()}): it was begun explicitly, or a MariaDB EXPLAIN keeps the metadata
+     * lock of its table. Not said when another engine of the server has transactions too, whose changes are listed nowhere
+     * ({@link #isInnodbOnly}).
      */
     @Nullable
     @Override
@@ -286,6 +308,8 @@ public class MySQLDialect extends JDBCSQLDialect implements SQLDialectSchemaCont
                         // With no row lock, the read view and the tables' metadata locks
                         holds.add(DBCServerTransaction.Hold.LOCKS);
                         readsOnly = manualCommit && trx[0] == 0 && trx[1] == 0;
+                    } else if (manualCommit && isInnodbOnly(dataSource)) {
+                        return new DBCServerTransaction(DBCServerTransaction.Kind.HOLDING, holds, false, false, true);
                     }
                     return new DBCServerTransaction(DBCServerTransaction.Kind.HOLDING, holds, readsOnly);
                 }
@@ -296,6 +320,38 @@ public class MySQLDialect extends JDBCSQLDialect implements SQLDialectSchemaCont
             holds.add(DBCServerTransaction.Hold.LOCKS);
         }
         return new DBCServerTransaction(DBCServerTransaction.Kind.HOLDING, holds);
+    }
+
+    /**
+     * Whether InnoDB is the only engine that can hold a change until the commit, from the engines read at the connect. False
+     * for servers that only speak the protocol (TiDB, Doris, StarRocks, OceanBase): they have no performance schema engine,
+     * and nothing is known of their INNODB_TRX. MariaDB's SEQUENCE engine has transactions but no table that can be changed.
+     */
+    private static boolean isInnodbOnly(@NotNull DBPDataSource dataSource) {
+        return runsMySQLCode(dataSource) && ((MySQLDataSource) dataSource).getEngines().stream()
+            .filter(MySQLEngine::isSupportsTransactions)
+            .allMatch(engine -> INNODB_ENGINE.equalsIgnoreCase(engine.getName()) || SEQUENCE_ENGINE.equalsIgnoreCase(engine.getName()));
+    }
+
+    private static boolean runsMySQLCode(@NotNull DBPDataSource dataSource) {
+        return dataSource instanceof MySQLDataSource mySQL && mySQL.getEngines() != null
+            && mySQL.getEngine(PERFORMANCE_SCHEMA_ENGINE) != null;
+    }
+
+    /**
+     * The statements that commit what was open, measured on MySQL 8.4 and MariaDB. Left out because they keep the transaction,
+     * always or in one of their forms: CREATE and DROP TEMPORARY TABLE, UNLOCK TABLES, SET autocommit (the session's commit
+     * mode tells), a comment that only some versions run ({@code /*!99999 … *}{@code /}), a block with one of them inside, a text
+     * that may hold several statements. An ALTER, DROP or TRUNCATE without the word TEMPORARY commits for a temporary table too.
+     */
+    @NotNull
+    @Override
+    public SQLImplicitCommit getImplicitCommit(@NotNull DBPDataSource dataSource, @NotNull String statement) {
+        Matcher matcher = COMMITTING_STATEMENT.matcher(statement);
+        if (!matcher.matches() || !runsMySQLCode(dataSource)) {
+            return SQLImplicitCommit.NONE;
+        }
+        return matcher.group("begins") != null ? SQLImplicitCommit.BEGINS : SQLImplicitCommit.ENDS; //$NON-NLS-1$
     }
 
     /**

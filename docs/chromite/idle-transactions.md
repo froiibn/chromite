@@ -125,6 +125,31 @@ DB가 알려 주지 않는 것에만 쓴다. 잠금·변경은 DB에 물을 수 
   (`QMMStatementExecuteInfo.getTextTraits`, 2026-12-28, 작업 1099). 트랜잭션 상태는 문장마다 여러 곳(오류 복구, 상태 줄, 유휴 감시)이 읽고, 읽을 때마다 열린 트랜잭션의 문장을 최대
   1,000개까지 훑는다. 그때마다 다시 분류하면 수동 커밋의 긴 스크립트에서 분류가 실행보다 오래 걸린다. 실패나 변경 행 수처럼 나중에 정해지는 것은 기억하지 않고 읽을 때 본다.
 
+#### 커밋하는 다른 문장
+
+`COMMIT`이 아닌데 열려 있던 트랜잭션을 커밋하는 문장이 있다. MySQL·MariaDB의 `START TRANSACTION`·`LOCK TABLES`·DDL, Oracle의 DDL이다. 서버는 그 뒤에 새로 열린
+트랜잭션만 답하므로, 앞의 문장을 계속 세면 이미 커밋된 INSERT가 "변경 있음"으로 보이고 롤백할 수 있는 것처럼 보인다(26.5.0까지).
+
+- 방언이 답한다(`SQLDialect.getImplicitCommit`, `SQLImplicitCommit`): `ENDS`(앞의 것과 자기 일까지 커밋), `BEGINS`(앞의 것을 커밋하고 새 트랜잭션을 시작), `NONE`.
+  **`NONE`은 "확실하지 않음"이다.** 앞의 문장을 잊는 쪽이 위험하므로(열린 변경이 보이지 않게 됨) 글 전체를 알아본 문장만, 오류 없이 끝났을 때만 답한다. 실패한 문장은 커밋한
+  것과 하지 않은 것이 섞여 있어(구문 오류는 커밋하지 않고, 이미 있는 이름·없는 테이블은 커밋한 뒤 실패한다) 늘 `NONE`이다.
+- MySQL·MariaDB는 한 글에 문장 여러 개를 받을 수 있다(`allowMultiQueries=true`). `ALTER TABLE …; INSERT …`의 INSERT는 열려 있으므로, 첫 `;` 뒤에 공백과 주석 말고 다른 것이 있으면
+  `NONE`이다. 따옴표나 주석 안의 `;`도 가리지 않는다(잘못 읽어도 그대로 세는 쪽이다). 그래서 본문에 문장이 여럿인 `CREATE PROCEDURE`·`FUNCTION`·`TRIGGER`·`EVENT` 뒤에도 앞의 문장을
+  그대로 센다. Oracle은 한 글에 문장 하나만 받는다.
+- 쿼리 관리자가 실행이 끝날 때 한 번 묻고 그 실행에 기억한다(`QMMStatementExecuteInfo.getImplicitCommit`). `QMUtils.getTransactionState`, `isTransactionActive`,
+  `getTransactionStatements`(트랜잭션 로그의 현재 트랜잭션)는 그 문장에서 거슬러 가기를 멈춘다. 문장 수, 변경 수, 시작 시각이 새 트랜잭션의 것이 된다.
+- 추적기는 그런 문장 뒤에 그 전의 답과 시작 시각을 버린다(스크립트 안의 커밋과 같음). 서버에는 전과 같이 작업이 끝날 때만 묻는다. 열림·닫힘은 그 답이 정한다.
+- 글에서 알 수 없는 것(블록, `CALL`, `EXECUTE IMMEDIATE` 안의 커밋)은 앞의 문장을 그대로 센다. MySQL·MariaDB에서는 아래 "변경 없음" 답이 있으면 "변경 있음"으로 보이지
+  않지만 문장 수, 변경 수, 시작 시각은 앞의 것이 남는다. 변경 수는 커밋 전에 물을지를 정하므로 한 번 더 묻는 쪽에 둔다.
+
+| | 커밋함(그래서 셈을 멈춤) | 커밋하지 않거나 확실하지 않음(그대로 셈) |
+|---|---|---|
+| MySQL 8.4, MariaDB 11.8 | `START TRANSACTION`(`READ ONLY`, `WITH CONSISTENT SNAPSHOT` 포함), `BEGIN [WORK]`, `LOCK TABLES`, `CREATE`·`ALTER`·`DROP`·`RENAME`·`TRUNCATE`(`ALTER TABLE`, `DROP TABLE`은 임시 테이블에도), `ANALYZE TABLE` | `CREATE`·`DROP TEMPORARY TABLE`, `UNLOCK TABLES`, `ANALYZE SELECT`, `SAVEPOINT`, `XA`, 버전 주석 안의 문장(`/*!99999 … */`은 실행되지 않음). 커밋하지만 넣지 않음: `FLUSH TABLES`, `CHECK TABLE`, `SET autocommit = 1`(커밋 방식으로 따로 앎) |
+| Oracle 23ai | `CREATE`, `ALTER TABLE`·`INDEX`·`VIEW`·`SEQUENCE`·`PROCEDURE` 등, `DROP`, `TRUNCATE`, `RENAME`, `COMMENT`, `GRANT`, `REVOKE`, `ANALYZE`, `PURGE` | `ALTER SESSION`, `CREATE PRIVATE TEMPORARY TABLE`(`ON COMMIT PRESERVE DEFINITION`이면 커밋함), `LOCK TABLE`, `SET ROLE`, `EXPLAIN PLAN`, `SAVEPOINT`. 재지 않음: `ALTER SYSTEM` |
+
+2026-12-29에 앱과 따로 한 세션에서 재었다: `INSERT` → 그 문장 → 롤백 → 행이 남았는지. MySQL 프로토콜만 쓰는 서버(TiDB, Doris, StarRocks, OceanBase: performance schema 엔진이 없음)와
+YashanDB는 재지 못해 늘 `NONE`이다.
+
 #### SQL Server
 
 한 배치로 묻는다(트랜잭션 수를 먼저 읽어야 한다: 수동 커밋(`IMPLICIT_TRANSACTIONS ON`)에서는 DMV를 읽는 SELECT도 트랜잭션을 시작한다, 2026-11-08 확인).
@@ -168,6 +193,9 @@ DB가 알려 주지 않는 것에만 쓴다. 잠금·변경은 DB에 물을 수 
   맞는 답이다. 자동 커밋에서 트랜잭션이 있으면 명시적이다.
 - 쥔 것의 설명: 로그인이 `INNODB_TRX`를 읽을 수 있으면 변경 = `trx_rows_modified` > 0, 잠금 = 그 행이 있음(행 잠금이 없어도 읽기 뷰와 MDL). 읽을 수 없으면(처음 거절 뒤
   다시 묻지 않음) 수동 커밋은 잠금(MDL). 이 뷰는 0.1초마다만 새로 고쳐지므로 설명일 뿐 열림·닫힘은 정하지 않는다.
+- 수동 커밋에서 트랜잭션은 있는데 0.11초 뒤 다시 읽어도 행이 없으면 **변경 없음**으로 답한다(`DBCServerTransaction.noChanges`): 빈 `START TRANSACTION`이거나 MariaDB 실행 계획이
+  남긴 메타데이터 잠금이다. 기록된 문장이 변경을 보여도 "변경 있음"으로 보이지 않는다. InnoDB 말고 트랜잭션이 있는 엔진(MyRocks 등)이 있는 서버에서는 그 변경이 뷰에 없으므로 이렇게 답하지
+  않고 문장이 설명한다. 엔진 목록은 연결할 때 이미 읽은 것이다.
 - 보이지 않는 것: 수동 커밋에서 MyISAM(트랜잭션이 없는 엔진) 테이블만 읽은 경우. MySQL은 그 MDL을 트랜잭션 끝까지 쥐지만 트랜잭션으로 알리지 않는다
   (2026-11-08 확인: `metadata_locks`에 `SHARED_READ`/`TRANSACTION`, 플래그·`events_transactions_current`는 없음). 아래 "남은 일".
 
@@ -880,3 +908,6 @@ Swing은 처리기를 등록하지 않아 기본 처리기가 `System.out`에만
   모든 곳(상태 줄, 열린 트랜잭션 목록, 닫기·끊기·끝내기 질문, 유휴 알림, 오류 복구)
 - 2026-12-29 "문장 분류": MariaDB의 `BEGIN NOT ATOMIC`을 명시적 시작으로 보지 않음(작업 978, `chromite/task-978b-block-ends`). 회귀 테스트는 실행하지 않았다. 영향받을 수 있는 기능: MariaDB
   연결의 트랜잭션 상태(상태 줄, 닫기·끊기 질문, 유휴 알림).
+- 2026-12-29 "커밋하는 다른 문장": MySQL·MariaDB의 `START TRANSACTION`·`LOCK TABLES`·DDL과 Oracle의 DDL이 이미 커밋한 문장을 열린 트랜잭션의 문장으로 세지 않음(작업 1165,
+  `chromite/task-1165-implicit-commit-state`). 회귀 테스트는 실행하지 않았다. 영향받을 수 있는 기능: 트랜잭션 상태를 보는 모든 곳(상태 줄, 열린 트랜잭션 목록, 트랜잭션 로그,
+  닫기·끊기·커밋 전 질문, 유휴 알림, 오류 복구)

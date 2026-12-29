@@ -41,6 +41,8 @@ import java.util.Set;
  *   (docs/chromite/idle-transactions.md "조회만 한 트랜잭션 끝내기")
  * - 2026-12-27 {@link Hold#CURSOR}, {@link #mayHoldMore()}: 앱이 자기 읽기 뒤에 트랜잭션을 통째로 롤백해 사용자가 연 커서와 설정이
  *   없어지던 것 (작업 769, docs/chromite/transactions.md "앱이 통째로 롤백해도 되는 트랜잭션")
+ * - 2026-12-29 {@link #noChanges()}: 무엇을 쥐었는지는 말하지 못해도 변경이 없다는 것은 확인한 답. 목록이 빈 답은 기록된 문장이 설명하므로,
+ *   이미 커밋된 INSERT가 "변경 있음"으로 보였다 (작업 1165, docs/chromite/idle-transactions.md "커밋하는 다른 문장")
  *
  * @param readsOnly   the database confirmed that the transaction holds nothing but read locks, a snapshot and open cursors
  *                    (no data change, no row lock, no lock of another kind): a rollback discards no change. Only for
@@ -48,8 +50,11 @@ import java.util.Set;
  *                    false otherwise.
  * @param mayHoldMore a rollback may also end things of the transaction that the database does not list in {@link #holds()},
  *                    also when it holds nothing ({@link Kind#EMPTY})
+ * @param noChanges   the database confirmed that the transaction has changed nothing and locked no row, although it can't say what
+ *                    it holds ({@link Kind#HOLDING} without holds): it was begun explicitly, or it only keeps the definition of a
+ *                    table. What the user's statements show says no more than that.
  */
-public record DBCServerTransaction(@NotNull Kind kind, @NotNull Set<Hold> holds, boolean readsOnly, boolean mayHoldMore) {
+public record DBCServerTransaction(@NotNull Kind kind, @NotNull Set<Hold> holds, boolean readsOnly, boolean mayHoldMore, boolean noChanges) {
 
     public enum Kind {
         /** No transaction on the server. */
@@ -90,6 +95,13 @@ public record DBCServerTransaction(@NotNull Kind kind, @NotNull Set<Hold> holds,
     public DBCServerTransaction {
         holds = holds.isEmpty() ? Set.of() : Collections.unmodifiableSet(EnumSet.copyOf(holds));
         readsOnly = readsOnly && kind == Kind.HOLDING && !holds.isEmpty() && READ_HOLDS.containsAll(holds);
+    }
+
+    /**
+     * An answer that lists what the transaction holds, or leaves it to the statements.
+     */
+    public DBCServerTransaction(@NotNull Kind kind, @NotNull Set<Hold> holds, boolean readsOnly, boolean mayHoldMore) {
+        this(kind, holds, readsOnly, mayHoldMore, false);
     }
 
     /**
