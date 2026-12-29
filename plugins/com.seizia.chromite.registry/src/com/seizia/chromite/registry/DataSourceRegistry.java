@@ -48,6 +48,7 @@ import com.seizia.chromite.model.struct.DBSObject;
 import com.seizia.chromite.model.struct.DBSObjectFilter;
 import com.seizia.chromite.model.virtual.DBVModel;
 import com.seizia.chromite.registry.internal.RegistryMessages;
+import com.seizia.chromite.runtime.DBServiceConnections;
 import com.seizia.chromite.runtime.DBWorkbench;
 import com.seizia.chromite.utils.DataSourceUtils;
 import com.seizia.chromite.utils.RuntimeUtils;
@@ -76,6 +77,8 @@ import java.util.stream.Collectors;
  *   그 비밀번호를 지웠다 (작업 1203, docs/chromite/connection-files.md)
  * - 2026-12-29 연결 파일이 없는데 비밀번호가 저장되어 있으면 저장하기 전에 물음({@link #askAboutMissingFile}): 다음 저장이 비밀번호를 지웠다.
  *   기본 파일이 없다고 빈 파일을 만들지 않음 (작업 1217, docs/chromite/connection-files.md)
+ * - 2026-12-29 실행 중에 밖에서 바뀐 연결 파일을 덮어쓰지 않고 다시 읽을지 물음({@link #reloadChangedFiles}): 전에는 읽지 못한 연결이 있는
+ *   파일만 보았다. 새로 고침도 열린 연결이 달라지면 다시 읽지 않음 (작업 1218, docs/chromite/connection-files.md "밖에서 바뀐 파일")
  */
 public class DataSourceRegistry<T extends DataSourceDescriptor> implements DBPDataSourceRegistry,
     DataSourcePersistentRegistry, DBPDataSourceRegistryCache {
@@ -121,7 +124,10 @@ public class DataSourceRegistry<T extends DataSourceDescriptor> implements DBPDa
     private volatile boolean saveRefused;
     // By storage ID, like in DataSourceParseResults
     private volatile Map<String, List<DamagedConnection>> damagedConnections = Map.of();
-    private final Map<String, String> damagedContents = new ConcurrentHashMap<>();
+    private final ConnectionFileContents fileContents = new ConnectionFileContents(this);
+    // The question about files changed outside: open now, and when the last one was answered
+    private final AtomicBoolean changedFilesAsked = new AtomicBoolean();
+    private volatile long changedFilesAnswered = System.nanoTime();
     private final Set<String> shownDamagedIds = ConcurrentHashMap.newKeySet();
     private volatile Throwable saveError;
     private volatile boolean saveErrorShown;
@@ -712,16 +718,45 @@ public class DataSourceRegistry<T extends DataSourceDescriptor> implements DBPDa
         if (configSaver == null) {
             configSaver = new ConfigSaver();
         }
+        if (isUserAction()) {
+            configSaver.userRequest.set(true);
+        }
         configSaver.schedule(100);
     }
 
     @Override
     public void refreshConfig() {
-        if (!isSaving()) {
-            this.loadDataSources(true);
-            showDamagedConnections();
-            askAboutMissingFile();
+        if (isSaving()) {
+            return;
         }
+        String changedFile;
+        try {
+            changedFile = fileContents.findChangedFile(configurationManager.getConfigurationStorages(), true);
+            if (changedFile == null) {
+                changedFile = fileContents.findChangedFile(getStorages(), true);
+            }
+        } catch (DBException e) {
+            // Reading the files again tells it
+            log.debug("Can't compare the connection files", e);
+            changedFile = null;
+        }
+        // Changes that are only here: reading would drop them. Those refused because of an unread file go when it can be read
+        boolean unsaved = saveRefused && (changedFile != null || readError == null);
+        if (!unsaved && (changedFile == null || fileContents.isEmpty())) {
+            readFilesAgain();
+        } else if (!isUserAction()) {
+            log.warn("Connections of " + project.getName() + " were not read again: a file was changed outside Chromite");
+        } else if (unsaved) {
+            askAboutChangedFiles(null);
+        } else {
+            reloadChangedFiles();
+        }
+    }
+
+    private void readFilesAgain() {
+        this.loadDataSources(true);
+        showDamagedConnections();
+        askAboutMissingFile();
     }
 
     public void refreshConfig(@Nullable Collection<String> dataSourceIds) {
@@ -976,8 +1011,10 @@ public class DataSourceRegistry<T extends DataSourceDescriptor> implements DBPDa
         readError = missingFile;
         saveErrorShown = false;
         damagedConnections = Map.copyOf(parseResults.damagedConnections);
-        damagedContents.clear();
-        damagedContents.putAll(parseResults.damagedContents);
+        if (dataSourceIds == null && manager == configurationManager) {
+            // Reading some of the connections again leaves the others as they were
+            fileContents.rememberAll(parseResults.contents);
+        }
 
         updateProjectNature();
 
@@ -1023,6 +1060,19 @@ public class DataSourceRegistry<T extends DataSourceDescriptor> implements DBPDa
             showSaveError(createNotSavedError());
             return;
         }
+        try {
+            checkFilesUnchanged();
+        } catch (ConnectionsChangedException e) {
+            log.warn("Connections of " + project.getName() + " were not saved: " + e.getMessage());
+            saveRefused = true;
+            lastError = e;
+            askAboutChangedFiles(e);
+            return;
+        } catch (DBException e) {
+            saveRefused = true;
+            showSaveError(e);
+            return;
+        }
 
         updateProjectNature();
         saveInProgress = true;
@@ -1061,6 +1111,7 @@ public class DataSourceRegistry<T extends DataSourceDescriptor> implements DBPDa
             saveInProgress = false;
         }
         if (firstError == null) {
+            saveRefused = false;
             saveErrorShown = false;
         } else {
             showSaveError(firstError);
@@ -1214,35 +1265,135 @@ public class DataSourceRegistry<T extends DataSourceDescriptor> implements DBPDa
         if (readError != null) {
             throw createNotSavedError();
         }
-        for (DBPDataSourceConfigurationStorage storage : configurationManager.getConfigurationStorages()) {
-            if (!getDamagedConnections(storage).isEmpty()) {
-                checkUnchanged(storage);
-            }
+        try {
+            checkFilesUnchanged();
+        } catch (ConnectionsChangedException e) {
+            askAboutChangedFiles(e);
+            throw e;
+        }
+    }
+
+    @NotNull
+    ConnectionFileContents getFileContents() {
+        return fileContents;
+    }
+
+    @NotNull
+    private List<DBPDataSourceConfigurationStorage> getStorages() {
+        synchronized (dataSources) {
+            return List.copyOf(storages);
         }
     }
 
     /**
-     * A file with a damaged connection is likely to be repaired by hand: that must not be overwritten.
+     * A save writes the whole files: what was changed in them outside must not be overwritten.
      */
-    void checkUnchanged(@NotNull DBPDataSourceConfigurationStorage storage) throws DBException {
-        // The part of the user of the company's connections is merged with the policy when it is read
-        if (!CompanyPolicyConnections.isPolicyStorage(storage)
-            && !Objects.equals(damagedContents.get(storage.getStorageId()), readContent(storage))) {
-            throw new ConnectionsNotSavedException(
-                NLS.bind(RegistryMessages.connections_not_saved_changed, storage.getStorageName()), null);
+    private void checkFilesUnchanged() throws DBException {
+        String changedFile = fileContents.findChangedFile(getStorages(), false);
+        if (changedFile != null) {
+            throw new ConnectionsChangedException(NLS.bind(RegistryMessages.connections_not_saved_changed, changedFile));
         }
     }
 
-    void rememberContent(@NotNull DBPDataSourceConfigurationStorage storage) throws DBException {
-        damagedContents.put(storage.getStorageId(), CommonUtils.notEmpty(readContent(storage)));
+    /**
+     * Whether the user waits for what this thread does: not a scheduled run and not a call of the Agent.
+     */
+    private boolean isUserAction() {
+        ConfigSaver saver = configSaver;
+        if (saver != null && Job.getJobManager().currentJob() == saver) {
+            return saver.userAction;
+        }
+        DBServiceConnections service = DBWorkbench.findService(DBServiceConnections.class);
+        return service == null || service.isUserAction();
     }
 
-    @Nullable
-    private String readContent(@NotNull DBPDataSourceConfigurationStorage storage) throws DBException {
+    /**
+     * Asks whether to read files again that were changed outside. Asked in a job of its own: whoever saves does not wait, and
+     * holds no lock meanwhile. Asked after every refused save of the user, because the changes stay in memory only; the ones
+     * that come while the question is open, or before it, share it.
+     *
+     * @param error the error of the refused save, which nobody else has to show
+     */
+    private void askAboutChangedFiles(@Nullable ConnectionsChangedException error) {
+        boolean userAction = isUserAction();
+        long refused = System.nanoTime();
+        new AbstractJob("Ask about changed connection files") {
+            {
+                setSystem(true);
+            }
+
+            @NotNull
+            @Override
+            protected IStatus run(@NotNull DBRProgressMonitor monitor) {
+                if (error != null && lastError == error) {
+                    lastError = null;
+                }
+                if (!userAction || refused - changedFilesAnswered < 0 || !changedFilesAsked.compareAndSet(false, true)) {
+                    return Status.OK_STATUS;
+                }
+                try {
+                    String changedFile = fileContents.findChangedFile(getStorages(), false);
+                    if (changedFile == null && saveRefused) {
+                        // Put back or deleted meanwhile
+                        flushConfig();
+                    } else if (changedFile != null && DBWorkbench.getPlatformUI().showUserChoice(
+                        RegistryMessages.connections_title,
+                        NLS.bind(RegistryMessages.connections_changed, changedFile),
+                        List.of(RegistryMessages.connections_changed_reload, RegistryMessages.connections_changed_later),
+                        List.of(),
+                        1,
+                        1).choiceIndex == 0) {
+                        reloadChangedFiles();
+                    }
+                } catch (DBException e) {
+                    DBWorkbench.getPlatformUI().showError(RegistryMessages.connections_title, RegistryMessages.connections_not_saved, e);
+                } finally {
+                    changedFilesAnswered = System.nanoTime();
+                    changedFilesAsked.set(false);
+                }
+                return Status.OK_STATUS;
+            }
+        }.schedule(SAVE_ERROR_DELAY);
+    }
+
+    /**
+     * Reads files again that were changed outside, or nothing at all: not while an open connection would lose its entry or
+     * get other settings than its session has, and not when a file can't be read.
+     */
+    private void reloadChangedFiles() {
+        while (isSaving()) {
+            RuntimeUtils.pause(100);
+        }
+        List<String> openConnections;
         try {
-            return DataSourceSerializerModern.readConfigurationText(project, storage, configurationManager, null);
-        } catch (IOException e) {
-            throw new DBException("Can't read " + storage.getStorageName(), e);
+            openConnections = fileContents.findOpenConnections();
+            if (openConnections.isEmpty()) {
+                checkFilesReadable();
+            }
+        } catch (DBException e) {
+            // What is read stays, and saving stays refused: the file is still another one than was read
+            DBWorkbench.getPlatformUI().showError(RegistryMessages.connections_title, RegistryMessages.connections_changed_unread, e);
+            return;
+        }
+        if (openConnections.isEmpty()) {
+            readFilesAgain();
+        } else {
+            DBWorkbench.getPlatformUI().showWarningMessageBox(RegistryMessages.connections_title,
+                NLS.bind(RegistryMessages.connections_changed_open, joinNames(openConnections)));
+        }
+    }
+
+    /**
+     * Reads the files into a registry that is thrown away: an error in the middle would leave this one half changed.
+     */
+    private void checkFilesReadable() throws DBException {
+        DataSourceRegistry<DataSourceDescriptor> trial = new DataSourceRegistry<>(project, configurationManager, preferenceStore);
+        DataSourceParseResults results = trial.loadDataSources(
+            configurationManager.getConfigurationStorages(), configurationManager, null, false, false);
+        if (results != null) {
+            results.addedDataSources.forEach(DBPDataSourceContainer::dispose);
+        } else if (trial.readError != null) {
+            throw trial.readError instanceof DBException e ? e : new DBException(trial.readError.getMessage(), trial.readError);
         }
     }
 
@@ -1253,6 +1404,22 @@ public class DataSourceRegistry<T extends DataSourceDescriptor> implements DBPDa
         ConnectionsNotSavedException(@NotNull String message, @Nullable Throwable cause) {
             super(message, cause);
         }
+    }
+
+    /**
+     * A file was changed outside. The registry asks the user about it ({@link #askAboutChangedFiles}).
+     */
+    private static final class ConnectionsChangedException extends ConnectionsNotSavedException {
+        ConnectionsChangedException(@NotNull String message) {
+            super(message, null);
+        }
+    }
+
+    /**
+     * Whether the registry itself asks the user about this error of a save, so that the one who saved need not show it.
+     */
+    public static boolean isAsked(@Nullable Throwable saveError) {
+        return saveError instanceof ConnectionsChangedException;
     }
 
     @NotNull
@@ -1439,6 +1606,10 @@ public class DataSourceRegistry<T extends DataSourceDescriptor> implements DBPDa
     }
 
     private class ConfigSaver extends AbstractJob {
+        // Whether one of the changes it saves is the user's
+        private final AtomicBoolean userRequest = new AtomicBoolean();
+        private volatile boolean userAction;
+
         ConfigSaver() {
             super("Datasource configuration save");
         }
@@ -1447,6 +1618,7 @@ public class DataSourceRegistry<T extends DataSourceDescriptor> implements DBPDa
         protected IStatus run(@NotNull DBRProgressMonitor monitor) {
             synchronized (DataSourceRegistry.this) {
                 //log.debug("Save column config " + System.currentTimeMillis());
+                userAction = userRequest.getAndSet(false);
                 saveDataSources(monitor);
             }
             return Status.OK_STATUS;

@@ -83,6 +83,7 @@ import java.util.*;
  *   건드리지 않음. 전에는 둘 다 묻지 않고 롤백했다(Swing에 절전 감지가 생겨 닫기 경로가 열림) (docs/chromite/connection-lifecycle.md "절전")
  * - 2026-12-27 점검 때마다 서버 알림({@link DBServiceServerAlerts})을 부름. 알림의 세션은 유휴 연결 닫기와 "쓰는 중" 판단에서 뺌: 알림이 켜져
  *   있다고 유휴 연결이 열린 채 남으면 안 된다 (작업 816, docs/chromite/server-alerts.md "유휴 연결 닫기")
+ * - 2026-12-29 {@link #isInUse}를 공개: 밖에서 바뀐 연결 파일을 다시 읽을 때도 쓰는 중인 연결을 가린다 (작업 1218)
  */
 public class DataSourceMonitorJob extends AbstractJob {
     private static final int MONITOR_INTERVAL = 3000; // once per 3 seconds
@@ -376,7 +377,7 @@ public class DataSourceMonitorJob extends AbstractJob {
      * does not see ({@link DBServiceUnrecordedSessions}, the AI agent) use it. Idle close, close on sleep and the
      * reinitialization after sleep leave such a connection alone.
      */
-    private static boolean isInUse(@NotNull DBPDataSourceContainer container) {
+    public static boolean isInUse(@NotNull DBPDataSourceContainer container) {
         DBPDataSource dataSource = container.getDataSource();
         if (dataSource != null) {
             for (DBSInstance instance : dataSource.getAvailableInstances()) {

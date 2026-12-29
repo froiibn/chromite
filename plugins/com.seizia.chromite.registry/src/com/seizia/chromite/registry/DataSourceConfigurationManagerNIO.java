@@ -51,6 +51,7 @@ import java.util.stream.Stream;
  * - 2026-12-29 쓰다가 끊겨도 옛 파일이나 새 파일이 온전하게 {@link WholeFileWriter}로 씀 (작업 1207, docs/chromite/settings-files.md)
  * - 2026-12-29 연결 파일 없이 남은 비밀번호({@link #getPasswordsWithoutFile}). 프로젝트 폴더가 없으면 연결이 없는 것이 아니라 읽지 못한 것으로 봄
  *   (작업 1217, docs/chromite/connection-files.md)
+ * - 2026-12-29 옆에 다시 놓인 예전 자격 증명 파일을 알아봄 (작업 1218, docs/chromite/connection-files.md "밖에서 바뀐 파일")
  */
 public class DataSourceConfigurationManagerNIO implements DataSourceConfigurationManager {
 
@@ -176,8 +177,25 @@ public class DataSourceConfigurationManagerNIO implements DataSourceConfiguratio
         ProjectCredentialsStorage.save(project.getMetadataFolder(false), getCredentialsName(storage), credentials);
     }
 
+    /**
+     * Whether an old credentials file was put next to the connection file since the credentials were read.
+     */
+    boolean isCredentialsFileChanged(@NotNull DBPDataSourceConfigurationStorage storage) throws DBException {
+        return ProjectCredentialsStorage.isFileChanged(project.getMetadataFolder(false), getCredentialsName(storage));
+    }
+
+    /**
+     * The data source and profile IDs that get a login from an old credentials file when it is read.
+     *
+     * @throws DBException if the file can't be read
+     */
     @NotNull
-    private static String getCredentialsName(@NotNull DBPDataSourceConfigurationStorage storage) {
+    Set<String> findNewLogins(@NotNull DBPDataSourceConfigurationStorage storage) throws DBException {
+        return ProjectCredentialsStorage.findNewLogins(project.getMetadataFolder(false), getCredentialsName(storage));
+    }
+
+    @NotNull
+    static String getCredentialsName(@NotNull DBPDataSourceConfigurationStorage storage) {
         return DBPDataSourceRegistry.CREDENTIALS_CONFIG_FILE_PREFIX + storage.getStorageSubId() + DBPDataSourceRegistry.CREDENTIALS_CONFIG_FILE_EXT;
     }
 }

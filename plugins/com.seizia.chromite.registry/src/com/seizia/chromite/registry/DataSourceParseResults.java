@@ -36,7 +36,7 @@ public class DataSourceParseResults {
     public final Set<DBPDataSourceFolder> removedFolders = new LinkedHashSet<>();
     public final Set<DBWNetworkProfile> updatedProfiles = new LinkedHashSet<>();
     public final Set<DBWNetworkProfile> removedProfiles = new LinkedHashSet<>();
-    // By storage ID: the connections that can't be read, and the content of the file they are in
+    // By storage ID: the connections that can't be read, and the content of the files that are there
     final Map<String, List<DamagedConnection>> damagedConnections = new HashMap<>();
-    final Map<String, String> damagedContents = new HashMap<>();
+    final Map<String, String> contents = new HashMap<>();
 }

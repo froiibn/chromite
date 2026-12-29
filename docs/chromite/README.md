@@ -174,7 +174,7 @@ upstream의 전체 구조는 [AGENTS.md](../../AGENTS.md)와 [AGENTS-Architectur
 | [exit-process.md](exit-process.md) | 창을 닫은 뒤 남는 프로세스(앱 변경 #96): 재현 결과(연결·업데이트 확인·말없는 서버·두 번째 시작), 끝날 때 업데이트 확인을 기다리지 않음, 두 번째 시작의 안내 창, 설치 프로그램의 "아직 실행 중" 안내 |
 | [workspace-switch.md](workspace-switch.md) | 작업 영역 전환(File > Switch Workspace, 런처의 다시 실행, 끝내기 경로의 질문), 최근 작업 영역 `.workspaces`와 마지막에 쓴 작업 영역으로 시작, 잠긴 작업 영역의 다른 작업 영역 / 끝내기(잠금 무시 없음) |
 | [single-instance.md](single-instance.md) | 시작 인수의 파일 열기(`Chromite.exe <파일>`), 같은 작업 영역의 두 번째 실행이 떠 있는 Chromite를 앞으로 가져오고 파일을 넘김(루프백 통로, 비밀, 크기 제한, 대화상자·끝내는 중일 때), 설치 프로그램의 `.sql` "연결 프로그램" 선택 항목 |
-| [connection-files.md](connection-files.md) | 읽을 수 없는 연결과 연결 파일: 손상된 연결은 알리고 파일과 비밀번호를 그대로 둠, 파일을 읽지 못했거나 밖에서 고쳤으면 저장하지 않음, 겹치는 ID |
+| [connection-files.md](connection-files.md) | 읽을 수 없는 연결과 연결 파일: 손상된 연결은 알리고 파일과 비밀번호를 그대로 둠, 파일을 읽지 못했으면 저장하지 않음, 실행 중에 밖에서 바뀐 파일은 덮어쓰지 않고 다시 읽을지 물음, 겹치는 ID |
 | [settings-files.md](settings-files.md) | 설정 파일 쓰기: 임시 파일에 쓰고 한 번에 바꿔, 끊겨도 옛 파일이나 새 파일이 온전함. 다른 프로그램이 파일을 잡고 있을 때, 남은 임시 파일, 권한, 한계 |
 | [connection-transfer.md](connection-transfer.md) | 연결 내보내기·가져오기: 비밀번호를 사용자 암호로 암호화한 파일(AES-256-GCM, PBKDF2 600,000번, 형식 버전 1), 내보내는 것, 충돌(건너뛰기·바꾸기·사본), 연결 중인 연결 보호, OS 보안 저장소 이전과의 관계, 다른 도구(Oracle SQL Developer, SQL Server Management Studio, HeidiSQL 등, `data-sources.json`, CSV)에서 가져오기와 드라이버 고르기 |
 | [regression-tests.md](regression-tests.md) | 회귀 테스트: 실행 방법(`mvn verify`, 시험 데이터 폴더), PR #95–#133의 모델 기능 JUnit 테스트 목록(트랜잭션 안전, SQL 실행 안전, 자격 증명·연결 파일, 드라이버 묶음, 데이터, 자동완성, Chromite Agent, Query Library), 화면 확인 목록, 실행 결과 |

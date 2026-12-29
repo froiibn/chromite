@@ -88,6 +88,7 @@ import java.util.stream.Collectors;
  *   빈 목록으로 보지 않고 오류를 냄 (작업 1203, docs/chromite/connection-files.md)
  * - 2026-12-29 쓸 내용을 만들다 난 오류를 로그에만 남기고 덜 만든 내용을 쓰던 것을 저장 실패로 냄
  *   (작업 1207, docs/chromite/settings-files.md)
+ * - 2026-12-29 읽고 쓴 내용을 파일마다 기억함. 밖에서 바뀌었는지의 확인은 쓰기 전에 모든 파일을 함께 보는 레지스트리로 옮김 (작업 1218, docs/chromite/connection-files.md "밖에서 바뀐 파일")
  */
 public class DataSourceSerializerModern<T extends DataSourceDescriptor> implements DataSourceSerializer<T> {
 
@@ -145,9 +146,6 @@ public class DataSourceSerializerModern<T extends DataSourceDescriptor> implemen
         // An export has only what was chosen for it
         List<DamagedConnection> damagedConnections = configurationManager == registry.getConfigurationManager()
             ? registry.getDamagedConnections(configurationStorage) : List.of();
-        if (!damagedConnections.isEmpty()) {
-            registry.checkUnchanged(configurationStorage);
-        }
 
         DataSourceParser.ContextParameters contextParameters = new DataSourceParser.ContextParameters(
             registry.getProject(),
@@ -325,8 +323,8 @@ public class DataSourceSerializerModern<T extends DataSourceDescriptor> implemen
             registry.getProject().isEncryptedProject() && !configurationManager.isReadOnly()
         );
 
-        if (!damagedConnections.isEmpty()) {
-            registry.rememberContent(configurationStorage);
+        if (configurationManager == registry.getConfigurationManager()) {
+            registry.getFileContents().remember(configurationStorage, jsonString);
         }
 
         if (!configurationManager.isSecure()) {
@@ -469,6 +467,9 @@ public class DataSourceSerializerModern<T extends DataSourceDescriptor> implemen
             throw new DBInterruptedException("Project secure credentials read canceled by user.");
         }
         String configurationText = readConfigurationText(registry.getProject(), configurationStorage, configurationManager, dataSourceIds);
+        if (configurationText != null) {
+            parseResults.contents.put(configurationStorage.getStorageId(), configurationText);
+        }
         // process project credential
         if (!DBWorkbench.getPlatform().getApplication().isHeadlessMode()
             && DBWorkbench.getPlatform().getApplication().isCommunity() &&
@@ -673,9 +674,6 @@ public class DataSourceSerializerModern<T extends DataSourceDescriptor> implemen
 
             // Connections
             Set<String> damagedIds = findDamagedConnections(configurationStorage, uniqueText, configurationMap, parseResults);
-            if (!damagedIds.isEmpty()) {
-                parseResults.damagedContents.put(configurationStorage.getStorageId(), configurationText);
-            }
             for (Map.Entry<String, Map<String, Object>> conMap : JSONUtils.getNestedObjects(configurationMap, "connections")) {
                 String id = conMap.getKey();
                 if (damagedIds.contains(id)) {
