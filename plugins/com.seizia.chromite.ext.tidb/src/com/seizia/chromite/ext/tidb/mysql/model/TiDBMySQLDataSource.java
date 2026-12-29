@@ -23,16 +23,20 @@ import org.jkiss.code.Nullable;
 import org.jkiss.dbeaver.DBException;
 import com.seizia.chromite.Log;
 import com.seizia.chromite.ext.mysql.MySQLConstants;
+import com.seizia.chromite.ext.mysql.data.MySQLDateTimeValueHandler;
 import com.seizia.chromite.ext.mysql.model.MySQLCatalog;
 import com.seizia.chromite.ext.mysql.model.MySQLDataSource;
 import com.seizia.chromite.ext.mysql.model.MySQLEngine;
 import com.seizia.chromite.ext.mysql.model.MySQLPrivilege;
 import com.seizia.chromite.ext.tidb.model.plan.TiDBPlanAnalyzer;
+import com.seizia.chromite.model.DBPDataSource;
 import com.seizia.chromite.model.DBPDataSourceContainer;
 import com.seizia.chromite.model.DBPDataSourceInfo;
 import com.seizia.chromite.model.DBUtils;
 import com.seizia.chromite.model.connection.DBPConnectionConfiguration;
 import com.seizia.chromite.model.connection.DBPDriver;
+import com.seizia.chromite.model.data.DBDFormatSettings;
+import com.seizia.chromite.model.data.DBDValueHandler;
 import com.seizia.chromite.model.data.DBDValueHandlerProvider;
 import com.seizia.chromite.model.exec.DBCException;
 import com.seizia.chromite.model.exec.jdbc.JDBCDatabaseMetaData;
@@ -44,6 +48,7 @@ import com.seizia.chromite.model.impl.jdbc.JDBCExecutionContext;
 import com.seizia.chromite.model.impl.jdbc.JDBCUtils;
 import com.seizia.chromite.model.impl.jdbc.data.handlers.JDBCStandardValueHandlerProvider;
 import com.seizia.chromite.model.runtime.DBRProgressMonitor;
+import com.seizia.chromite.model.struct.DBSTypedObject;
 import org.jkiss.utils.CommonUtils;
 import org.osgi.framework.Version;
 
@@ -51,6 +56,13 @@ import java.sql.SQLException;
 import java.util.Collection;
 import java.util.Map;
 
+/**
+ * TiDB data source
+ *
+ * 변경 이력:
+ * - 2026-12-29 Chromite: YEAR를 MySQL처럼 수로 읽고 씀({@link TiDBValueHandlerProvider}). 날짜(2024-01-01)로 보였고, MySQL에서 옮긴 수 2024는
+ *   거절되었다 (작업 1179, docs/chromite/swing-data-transfer.md "MySQL 계열 서버 사이의 형식")
+ */
 public class TiDBMySQLDataSource extends MySQLDataSource {
     private static final Log log = Log.getLog(MySQLDataSource.class);
     private static final String CONN_ATTR_NAME = "connectionAttributes";
@@ -88,9 +100,24 @@ public class TiDBMySQLDataSource extends MySQLDataSource {
         if (adapter == DBCQueryPlanner.class) {
             return adapter.cast(new TiDBPlanAnalyzer(this));
         } else if (adapter == DBDValueHandlerProvider.class) {
-            return adapter.cast(new JDBCStandardValueHandlerProvider());
+            return adapter.cast(new TiDBValueHandlerProvider());
         } else {
             return super.getAdapter(adapter);
+        }
+    }
+
+    /**
+     * The driver gives a YEAR as a date. Everything else is read the standard way.
+     */
+    private static class TiDBValueHandlerProvider extends JDBCStandardValueHandlerProvider {
+        @Override
+        public DBDValueHandler getValueHandler(
+            @NotNull DBPDataSource dataSource,
+            @NotNull DBDFormatSettings preferences,
+            @NotNull DBSTypedObject typedObject
+        ) {
+            return MySQLConstants.TYPE_YEAR.equalsIgnoreCase(typedObject.getTypeName()) ?
+                new MySQLDateTimeValueHandler(preferences) : super.getValueHandler(dataSource, preferences, typedObject);
         }
     }
 

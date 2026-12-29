@@ -2528,10 +2528,31 @@ strict 모드의 서버에는 전과 똑같이 보낸다.
   - MySQL과 TiDB 사이는 `convertExternalDataType`이 원본의 형식 글을 그대로 쓴다.
 - 화면에서 바뀐 것은 결과 열의 형식 글뿐이다(`DATETIME` 대신 `DATETIME(6)`). 셀의 값과 복사는 같다.
 - 자릿수를 적은 형식의 새 열은 식이 NOT NULL이어도 NULL을 받는다. 자릿수가 있는 다른 형식도 전부터 그렇다.
-- MySQL에서 TiDB로 만드는 `ENUM`, `SET`, `MEDIUMTEXT`, `YEAR` 열은 그대로 두었다. 문장이나 행이 메시지와 함께 거절된다.
+- MySQL에서 TiDB로 만드는 `ENUM`, `SET`, `MEDIUMTEXT`, `YEAR` 열은 아래 "MySQL 계열 서버 사이의 형식"에서 고쳤다.
 - Oracle, SQL Server, PostgreSQL, H2에서 오는 시각은 전부터 `DATETIME(6)`과 `TIME(6)`이다(작업 903). 7~9자리 값은 6자리가 된다.
 - **26.4.4까지 만든 복사본은 소수 초를 이미 잃었다.** 그 버전에서는 테이블 복사(MySQL과 MariaDB 사이)를 쓰거나, 매핑에서 형식을 `DATETIME(6)`으로 적거나, 테이블을 먼저 만든다.
 - 확인: MySQL 8.4와 MariaDB 11.8을 MariaDB 드라이버와 Connector/J 8.2로. TiDB는 서버가 없어 TiDB 드라이버로 MySQL 서버에 연결해 문장과 값을 봤다. OceanBase는 확인하지 못했다.
+
+### MySQL 계열 서버 사이의 형식
+
+- 증상(2026-12-29, 작업 1179)
+  - **MySQL이나 MariaDB의 쿼리 결과를 새 테이블로 복사하면 `DECIMAL(10,2) UNSIGNED`인 식(`MAX(d)`)이 `DECIMAL UNSIGNED`, 곧 `DECIMAL(10,0)`이 되었다. 12345678.25가 오류 없이
+    12345678이 되었다.** 같은 연결 안에서도 그랬다. 테이블의 열을 그대로 고른 결과와 부호 있는 `DECIMAL`은 맞았다.
+  - 같은 자리의 `MEDIUMTEXT`, `TINYTEXT` 식은 `MEDIUMTEXT(65535)`처럼 길이가 붙어 서버가 문장을 거절했다. 다른 연결로 옮기면 `YEAR` 식이 `TIMESTAMP`가 되어 행이 거절되고,
+    MySQL의 `JSON` 식은 `VARCHAR(100)`이 되었다.
+  - MySQL이나 MariaDB와 TiDB 사이는 테이블 복사도 이름으로 형식을 찾았다. `ENUM(3)`, `SET(3)`, `MEDIUMTEXT(255)`는 거절되고, `BIGINT UNSIGNED`는 `BIGINT`, `VARCHAR(1000)`은
+    `TEXT(255)`, `JSON`은 `VARCHAR(100)`, `GEOMETRY`는 `BINARY`가 되었다. TiDB의 `YEAR`는 그리드에 2024-01-01로 보였고 MySQL에서 옮긴 값 2024를 거절했다.
+- 고침
+  - MySQL, MariaDB, TiDB, OceanBase는 형식을 같은 글로 쓴다. 테이블의 열은 서버가 준 형식의 글(`COLUMN_TYPE`)을 그대로 쓴다(`MySQLDialect.getFamilyTypeName`). MySQL과 MariaDB
+    사이는 전부터 그랬다.
+  - 결과의 식은 드라이버의 이름에 자릿수를 붙인다(`getTypeNameWithDigits`): `DECIMAL(p,s) UNSIGNED`, 길이 없는 `MEDIUMTEXT`, 그대로인 `YEAR`, `JSON`, 기하.
+  - MariaDB의 `UUID`, `INET4`, `INET6`은 TiDB에 없어 전처럼 글자 열이 된다.
+  - TiDB에는 공간 형식이 없다(TiDB 문서 "MySQL Compatibility"). 기하는 WKT를 담는 `LONGTEXT`가 된다(`TiDBDialect`). 좌표계 번호(SRID)는 남지 않는다.
+  - TiDB의 `YEAR`를 MySQL처럼 수로 읽고 쓴다(`TiDBMySQLDataSource`).
+- **26.5.0까지 만든 복사본은 소수를 이미 잃었다.** 그 버전에서는 매핑에서 형식을 `DECIMAL(10,2) UNSIGNED`로 적거나 테이블을 먼저 만든다.
+- 스키마 비교는 MariaDB와 TiDB 사이에서도 `int(11) | int`처럼 표시 너비만 다른 열을 다르다고 보여 준다. MySQL과 MariaDB 사이는 전부터 그렇다.
+- 확인: 형식 41개의 테이블과 식을 MySQL 8.4와 MariaDB 11.8 사이에서 옮기고 값을 비교했다. TiDB는 서버가 없어 TiDB 드라이버로 MySQL 서버에 연결해 봤다. 실제 TiDB와 OceanBase에서는
+  확인하지 못했다.
 
 ### H2의 DECIMAL
 
@@ -3030,3 +3051,6 @@ MariaDB `items`·`tags`, SQL Server `dbo.customers`에 지울 행 2개). 한국�
   전송 결과의 글
 - 2026-12-29 작업 1086(`chromite/task-1086-dbunit-timetz`): DbUnit 내보내기가 시간대가 있는 시각을 DbUnit이 읽는 글로 씀(위 "DbUnit 내보내기의 시간대가 있는 시각").
   회귀 테스트는 실행하지 않았다. 영향받을 수 있는 기능: DbUnit 내보내기
+- 2026-12-29 MySQL 계열 서버 사이의 새 열이 원본의 형식을 그대로 갖게 하고, 쿼리 결과의 부호 없는 `DECIMAL`이 소수를 잃지 않게 함. TiDB의 `YEAR`는 수(작업 1179,
+  `chromite/task-1179-mysql-family-types`, 위 "MySQL 계열 서버 사이의 형식"). 회귀 테스트는 실행하지 않았다. 영향받을 수 있는 기능: MySQL 계열 쿼리 결과의 복사, TiDB·OceanBase와 주고받는
+  테이블 복사와 스키마 비교, TiDB 그리드의 `YEAR` 열

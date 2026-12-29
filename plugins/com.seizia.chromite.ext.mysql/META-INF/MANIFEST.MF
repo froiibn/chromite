@@ -13,6 +13,7 @@ Bundle-ActivationPolicy: lazy
 Bundle-RequiredExecutionEnvironment: JavaSE-21
 Bundle-Vendor: Chromite contributors
 Export-Package: com.seizia.chromite.ext.mysql,
+ com.seizia.chromite.ext.mysql.data,
  com.seizia.chromite.ext.mysql.model,
  com.seizia.chromite.ext.mysql.model.plan,
  com.seizia.chromite.ext.mysql.model.scheduler,
