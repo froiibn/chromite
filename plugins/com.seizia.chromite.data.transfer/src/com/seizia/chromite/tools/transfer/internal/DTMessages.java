@@ -54,6 +54,8 @@ import org.eclipse.osgi.util.NLS;
  *   (data_transfer_task_handler_empty_tables_left) 추가 (작업 1128, 같은 문서 "대상 테이블을 만들다 취소하면")
  * - 2026-12-28 XLSX의 SQL 시트에 적는 정보의 이름(data_exporter_xlsx_info_*) 추가
  *   (로드맵 8, docs/chromite/swing-data-transfer.md "읽기 좋은 Excel 파일")
+ * - 2026-12-29 세션이 어느 DB에도 있지 않을 때 거절 문구에 넣는 글(sql_script_task_no_database) 추가
+ *   (작업 1219, docs/chromite/swing-database-tasks.md "스크립트가 도는 세션과 DB")
  */
 public class DTMessages extends NLS {
     static final String BUNDLE_NAME = "com.seizia.chromite.tools.transfer.internal.DTMessages"; //$NON-NLS-1$
@@ -166,6 +168,7 @@ public class DTMessages extends NLS {
     public static String sql_script_task_errors_ignored;
     public static String sql_script_task_not_run;
     public static String sql_script_task_single_session;
+    public static String sql_script_task_no_database;
 
     public static String database_transfer_consumer_duplicates_skipped;
     public static String database_transfer_consumer_left_out;
