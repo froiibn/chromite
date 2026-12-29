@@ -111,6 +111,7 @@ import java.util.concurrent.ConcurrentHashMap;
 * - 2026-12-28 Chromite: Babelfish인지를 드라이버가 아니라 서버의 답으로 (작업 954, docs/chromite/sqlserver-server-kind.md)
 * - 2026-12-29 외래 키의 참조 테이블이 읽어 둔 목록에 없으면 그 이름을 서버에서 읽음({@link #findTable}). 다른 스키마의 새 테이블을 가리키는 키가 열 없이 남아
 *   Schema Compare가 대상의 키를 지웠다 (작업 1146, docs/chromite/schema-compare.md "다른 스키마의 테이블을 가리키는 외래 키")
+* - 2026-12-29 스키마 DDL이 이력 테이블을 먼저 씀({@link #arrangeHistoryTables}) (작업 1212, docs/chromite/mssql-schema-ddl.md "시스템 버전 관리 테이블")
 * - 2026-12-29 {@link #isObjectNameUsed} (작업 1122, docs/chromite/swing-table-designer.md "테이블의 새 이름은 저장까지 디자이너에만")
 * - 2026-12-29 모델에 없는 열이나 인덱스를 쓰는 키와 인덱스를 테이블에 적음 (작업 1083, docs/chromite/unread-table-parts.md)
 */
@@ -478,6 +479,7 @@ public class SQLServerSchema implements DBSSchema, DBPSaveableObject, DBPQualifi
             for (SQLServerTableBase tableOrView : tableCache.getAllObjects(monitor, this)) {
                 (tableOrView.isView() ? views : tables).add(tableOrView);
             }
+            arrangeHistoryTables(tables);
             StringBuilder tablesDDL = new StringBuilder();
             DBStructUtils.generateTableListDDL(monitor, tablesDDL, tables, options, false);
             batches.add(tablesDDL.toString());
@@ -614,6 +616,27 @@ public class SQLServerSchema implements DBSSchema, DBPSaveableObject, DBPQualifi
         } catch (SQLException e) {
             throw new DBDatabaseException(e, getDataSource());
         }
+    }
+
+    /**
+     * The history tables first: their temporal tables take them as they are, with their indexes. One that the server named is left
+     * out, the temporal table gets another.
+     */
+    private void arrangeHistoryTables(@NotNull List<SQLServerTableBase> tables) {
+        Set<String> systemNamed = new HashSet<>();
+        for (SQLServerTableBase table : tables) {
+            try {
+                SQLServerTable.SystemVersioning versioning = table instanceof SQLServerTable serverTable ? serverTable.getSystemVersioning() : null;
+                if (versioning != null && versioning.systemNamed() && versioning.schema().equals(getName())) {
+                    systemNamed.add(versioning.table());
+                }
+            } catch (DBException e) {
+                // The table's own DDL has the error
+                log.debug(e);
+            }
+        }
+        tables.removeIf(table -> systemNamed.contains(table.getName()));
+        tables.sort(Comparator.comparing(table -> !(table instanceof SQLServerTable serverTable && serverTable.isHistoryTable())));
     }
 
     /**
@@ -835,10 +858,23 @@ public class SQLServerSchema implements DBSSchema, DBPSaveableObject, DBPQualifi
             if (owner.getDataSource().supportsExternalTables(session)) {
                 sql.append(",t.is_external");
             }
+            Set<String> temporalColumns = dataSource.getTemporalTableColumns(session);
+            boolean temporal = temporalColumns.contains("temporal_type");
+            if (temporal) {
+                sql.append(",tt.temporal_type,hs.name as history_schema,h.name as history_table");
+                if (temporalColumns.contains("history_retention_period")) {
+                    sql.append(",tt.history_retention_period,tt.history_retention_period_unit_desc");
+                }
+            }
             sql.append(" FROM ").append(SQLServerUtils.getSystemTableName(owner.getDatabase(), "all_objects")).append(" o");
             sql.append("\nLEFT OUTER JOIN ").append(SQLServerUtils.getExtendedPropsTableName(owner.getDatabase())).append(" ep ON ep.class=").append(SQLServerObjectClass.OBJECT_OR_COLUMN.getClassId()).append(" AND ep.major_id=o.object_id AND ep.minor_id=0 AND ep.name='").append(SQLServerConstants.PROP_MS_DESCRIPTION).append("'");
             if (owner.getDataSource().supportsExternalTables(session)) {
                 sql.append("\nLEFT OUTER JOIN ").append(SQLServerUtils.getSystemTableName(owner.getDatabase(), "tables")).append(" t ON t.object_id=o.object_id");
+            }
+            if (temporal) {
+                sql.append("\nLEFT OUTER JOIN ").append(SQLServerUtils.getSystemTableName(owner.getDatabase(), "tables")).append(" tt ON tt.object_id=o.object_id")
+                    .append("\nLEFT OUTER JOIN ").append(SQLServerUtils.getSystemTableName(owner.getDatabase(), "objects")).append(" h ON h.object_id=tt.history_table_id")
+                    .append("\nLEFT OUTER JOIN ").append(SQLServerUtils.getSystemTableName(owner.getDatabase(), "schemas")).append(" hs ON hs.schema_id=h.schema_id");
             }
             sql.append("\nWHERE o.type IN ('U','S','V','TT') AND o.schema_id = ").append(owner.getObjectId());
             if (object != null || objectName != null) {

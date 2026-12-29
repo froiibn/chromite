@@ -18,6 +18,7 @@
 package com.seizia.chromite.model.impl.sql.edit.struct;
 
 import org.jkiss.code.NotNull;
+import org.jkiss.code.Nullable;
 import org.jkiss.dbeaver.DBException;
 import com.seizia.chromite.model.DBPDataSource;
 import com.seizia.chromite.model.DBPScriptObject;
@@ -61,6 +62,8 @@ import java.util.*;
  *   "새 테이블이 놓이는 곳").
  * - 2026-12-29 Chromite: a comment for each column, key and index that the table knows it is missing ({@link DBSPartiallyRead})
  *   (task 1083, docs/chromite/unread-table-parts.md).
+ * - 2026-12-29 Chromite: {@link #getTableElement} and {@link #isIncludeColumnInDDL}: the period of a SQL Server temporal table and its
+ *   hidden columns (task 1212, docs/chromite/mssql-schema-ddl.md "시스템 버전 관리 테이블").
  */
 public abstract class SQLTableManager<OBJECT_TYPE extends DBSEntity, CONTAINER_TYPE extends DBSObjectContainer>
     extends SQLStructEditor<OBJECT_TYPE, CONTAINER_TYPE>
@@ -193,6 +196,18 @@ public abstract class SQLTableManager<OBJECT_TYPE extends DBSEntity, CONTAINER_T
                 }
             }
         }
+        if (hasNestedDeclarations) {
+            String element = getTableElement(monitor, table);
+            if (element != null) {
+                if (isCompact) {
+                    createQuery.append(", "); //$NON-NLS-1$
+                } else {
+                    appendCommaBeforeLastComment(createQuery, sqlDialect, lastComment);
+                    createQuery.append(lineSeparator).append('\t');
+                }
+                createQuery.append(element);
+            }
+        }
         if (hasAttrDeclarations(table) || hasNestedDeclarations) {
             if (!isCompact) {
                 createQuery.append(lineSeparator);
@@ -201,6 +216,14 @@ public abstract class SQLTableManager<OBJECT_TYPE extends DBSEntity, CONTAINER_T
         }
         appendTableModifiers(monitor, table, tableProps, createQuery, false, options);
         actions.add(0, new SQLDatabasePersistAction(ModelMessages.model_jdbc_create_new_table, createQuery.toString()));
+    }
+
+    /**
+     * What CREATE TABLE has among the columns and keys that is no object of its own (the period of a SQL Server temporal table).
+     */
+    @Nullable
+    protected String getTableElement(@NotNull DBRProgressMonitor monitor, @NotNull OBJECT_TYPE table) throws DBException {
+        return null;
     }
 
     @Override
@@ -342,7 +365,7 @@ public abstract class SQLTableManager<OBJECT_TYPE extends DBSEntity, CONTAINER_T
         if (tcm != null) {
             // Aggregate nested column, constraint and index commands
             for (DBSEntityAttribute column : CommonUtils.safeCollection(table.getAttributes(monitor))) {
-                if (skipObject(column)) {
+                if (!isIncludeColumnInDDL(column)) {
                     // Do not include hidden (pseudo?) and inherited columns in DDL
                     continue;
                 }
@@ -454,6 +477,10 @@ public abstract class SQLTableManager<OBJECT_TYPE extends DBSEntity, CONTAINER_T
 
     private boolean skipObject(Object object) {
         return DBUtils.isHiddenObject(object) || DBUtils.isInheritedObject(object);
+    }
+
+    protected boolean isIncludeColumnInDDL(@NotNull DBSEntityAttribute column) {
+        return !skipObject(column);
     }
 
     protected void addExtraDDLCommands(DBRProgressMonitor monitor, OBJECT_TYPE table, Map<String, Object> options, StructCreateCommand createCommand) {

@@ -71,9 +71,11 @@ import java.sql.PreparedStatement;
 import java.sql.ResultSet;
 import java.sql.SQLException;
 import java.util.Collection;
+import java.util.HashSet;
 import java.util.List;
 import java.util.Locale;
 import java.util.Properties;
+import java.util.Set;
 import java.util.regex.Pattern;
 
 /**
@@ -152,6 +154,7 @@ public class SQLServerDataSource
     private boolean supportsColumnProperty;
     private String serverVersion;
     private volatile Boolean supportsIsExternalColumn;
+    private volatile Set<String> temporalTableColumns;
 
     private volatile transient boolean hasStatistics;
     // SERVERPROPERTY('BabelfishVersion') is not NULL. No initializer here nor for the edition and the version: the main session
@@ -195,6 +198,22 @@ public class SQLServerDataSource
         } catch (DBCException ignored) {
             return false;
         }
+    }
+
+    /**
+     * The columns of {@code sys.tables} on temporal tables that this server has: by version 2016 and 2017, but Azure tells
+     * another version. A failed read is thrown, so that no temporal table looks like an ordinary one.
+     */
+    @NotNull
+    Set<String> getTemporalTableColumns(@NotNull JDBCSession session) throws SQLException {
+        Set<String> columns = temporalTableColumns;
+        if (columns == null) {
+            columns = isBabelfish() ? Set.of() : new HashSet<>(JDBCUtils.queryStrings(session,
+                "SELECT name FROM sys.all_columns WHERE object_id = OBJECT_ID('sys.tables')"
+                    + " AND name IN ('temporal_type', 'history_retention_period')"));
+            temporalTableColumns = columns;
+        }
+        return columns;
     }
 
     public boolean supportsExternalTables(JDBCSession session) {

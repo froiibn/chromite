@@ -78,6 +78,8 @@ import java.util.Map;
  *   "SQL Server 열이 지키는 성질")
  * - 2026-12-29 Chromite: CREATE TABLE, ADD, DDL 보기에도 SPARSE, MASKED, XML 스키마 컬렉션, ROWGUIDCOL, COLUMN_SET을 씀. 말없이 빠져서 새 테이블의
  *   값이 가려지지 않았다. SPARSE, MASKED, ROWGUIDCOL만 바꾸는 문장도 만든다 (작업 1076, docs/chromite/mssql-schema-ddl.md "열의 성질")
+ * - 2026-12-29 Chromite: 시스템 버전 관리 테이블의 기간 열을 {@code GENERATED ALWAYS AS ROW START|END [HIDDEN]}으로 씀 (작업 1212,
+ *   docs/chromite/mssql-schema-ddl.md "시스템 버전 관리 테이블")
  */
 public class SQLServerTableColumnManager extends SQLTableColumnManager<SQLServerTableColumn, SQLServerTableBase> implements DBEStructEditor<SQLServerTableColumn>, DBEObjectRenamer<SQLServerTableColumn> {
 
@@ -164,6 +166,16 @@ public class SQLServerTableColumnManager extends SQLTableColumnManager<SQLServer
     protected final ColumnModifier<SQLServerTableColumn> RowGuidColModifier = (monitor, column, sql, command) -> {
         if (!(command instanceof SQLObjectEditor.ObjectChangeCommand) && column.isRowGuidCol() && column.isCopiedType()) {
             sql.append(" ROWGUIDCOL"); //$NON-NLS-1$
+        }
+    };
+
+    /**
+     * The start or the end of a temporal table's period. No change of a column has it.
+     */
+    protected final ColumnModifier<SQLServerTableColumn> PeriodModifier = (monitor, column, sql, command) -> {
+        String period = column.getPeriodClause();
+        if (period != null && !(command instanceof SQLObjectEditor.ObjectChangeCommand)) {
+            sql.append(" ").append(period); //$NON-NLS-1$
         }
     };
 
@@ -259,7 +271,7 @@ public class SQLServerTableColumnManager extends SQLTableColumnManager<SQLServer
             return new ColumnModifier[]{ComputedModifier, NotNullModifier};
         }
         return new ColumnModifier[] {DataTypeModifier, XmlSchemaModifier, CollateModifier, AttributesModifier, IdentityModifier,
-            RowGuidColModifier, SQLServerDefaultModifier, NullNotNullModifier};
+            RowGuidColModifier, PeriodModifier, SQLServerDefaultModifier, NullNotNullModifier};
     }
 
     @Override

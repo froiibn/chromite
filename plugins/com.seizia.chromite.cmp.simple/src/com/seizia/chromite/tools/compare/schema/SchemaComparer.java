@@ -277,6 +277,8 @@ import java.util.stream.Stream;
  *   달라도 같다고 나왔다 (작업 1076, docs/chromite/schema-compare.md "SQL Server 열의 성질")
  * - 2026-12-29 정의가 다른 뷰의 설명을 읽지 못하면 뷰를 보류함({@link #checkLazyDescriptions}): Oracle 뷰의 정의에는 설명이 들어 있어, 읽지 못한 설명
  *   때문에 뷰를 다시 만들었다 (작업 1211, docs/chromite/unread-table-parts.md "설명을 읽지 못하면")
+ * - 2026-12-29 SQL Server 시스템 버전 관리 테이블의 기간 열과 시스템 버전 관리를 비교함. 이력 테이블은 테이블과 함께 만들어지므로 따로 나오지 않음
+ *   ({@link #withoutHistoryTables}). 보통 테이블이 되고도 같다고 나왔다 (작업 1212, docs/chromite/mssql-schema-ddl.md "시스템 버전 관리 테이블")
  */
 public final class SchemaComparer {
 
@@ -370,9 +372,21 @@ public final class SchemaComparer {
     static final String PROP_MASKING_FUNCTION = "maskingFunction"; //$NON-NLS-1$
     static final String PROP_XML_SCHEMA = "xmlSchema"; //$NON-NLS-1$
     static final String PROP_MISSING_XML_SCHEMA = "missingXmlSchema"; //$NON-NLS-1$
+    /**
+     * What a period column of a SQL Server temporal table has in its declaration, and of the table: what its history is, by the
+     * {@code VERSIONING_*} keys, and whether it is the history of another.
+     */
+    static final String PROP_PERIOD_CLAUSE = "periodClause"; //$NON-NLS-1$
+    private static final String PROP_SYSTEM_VERSIONING = "systemVersioningOptions"; //$NON-NLS-1$
+    private static final String PROP_HISTORY_TABLE = "historyTable"; //$NON-NLS-1$
+    static final String VERSIONING_SCHEMA = "schema"; //$NON-NLS-1$
+    static final String VERSIONING_TABLE = "table"; //$NON-NLS-1$
+    static final String VERSIONING_SYSTEM_NAMED = "systemNamed"; //$NON-NLS-1$
+    static final String VERSIONING_RETENTION = "retention"; //$NON-NLS-1$
     static final String CLAUSE_SPARSE = "SPARSE"; //$NON-NLS-1$
     static final String CLAUSE_COLUMN_SET = "COLUMN_SET"; //$NON-NLS-1$
     static final String CLAUSE_ROW_GUID_COL = "ROWGUIDCOL"; //$NON-NLS-1$
+    static final String CLAUSE_SYSTEM_VERSIONING = "SYSTEM_VERSIONING"; //$NON-NLS-1$
     /**
      * Hidden table property of the drivers that says a table is an internal one of another table (SQLite).
      */
@@ -519,6 +533,7 @@ public final class SchemaComparer {
             List<Pair<DBSObject>> pairs = match(sourceObjects.get(kind), targetObjects.get(kind),
                 List.of(key, o -> key.apply(o).toLowerCase(Locale.ROOT), o -> stripQuotes(key.apply(o).toLowerCase(Locale.ROOT))));
             if (kind == SchemaCompareItem.Kind.TABLE) {
+                pairs = withoutHistoryTables(pairs);
                 // Before the tables are compared: a foreign key can refer to any of them
                 pairs.stream().filter(pair -> isLeftOut(kind, pair)).forEach(this::addFilteredTable);
                 // Also before that: a key or an index can bring a new column into the list of its table or of the referenced one
@@ -567,6 +582,102 @@ public final class SchemaComparer {
         filteredBySource |= bySource;
         filteredByTarget |= byTarget;
         return bySource || byTarget;
+    }
+
+    /**
+     * The pairs without the history tables that only one side has, if their temporal tables are compared: the server makes, changes
+     * and drops a history table with its temporal table, whose difference says what is missing.
+     */
+    @NotNull
+    private List<Pair<DBSObject>> withoutHistoryTables(@NotNull List<Pair<DBSObject>> pairs) throws DBException {
+        if (!sameDialect) {
+            return pairs;
+        }
+        Set<String> sourceHistory = new HashSet<>();
+        Set<String> targetHistory = new HashSet<>();
+        for (Pair<DBSObject> pair : pairs) {
+            if (pair.source() != null && !isLeftOut(SchemaCompareItem.Kind.TABLE, pair)) {
+                addHistoryTable(pair.source(), source, sourceHistory);
+                if (pair.target() != null) {
+                    addHistoryTable(pair.target(), target, targetHistory);
+                }
+            }
+        }
+        return pairs.stream().filter(pair -> pair.source() == null ? !targetHistory.contains(Objects.requireNonNull(pair.target()).getName())
+            : pair.target() != null || !sourceHistory.contains(pair.source().getName())).toList();
+    }
+
+    private void addHistoryTable(@NotNull DBSObject table, @NotNull DBSObjectContainer schema, @NotNull Set<String> names) throws DBException {
+        try {
+            Map<String, String> versioning = toVersioning(readHiddenProperty(table, PROP_SYSTEM_VERSIONING));
+            if (versioning != null && schema.getName().equals(versioning.get(VERSIONING_SCHEMA))) {
+                names.add(versioning.get(VERSIONING_TABLE));
+            }
+        } catch (DBException e) {
+            // The comparison of the table reads it again and holds it
+            checkRefused(e);
+        }
+    }
+
+    @Nullable
+    @SuppressWarnings("unchecked")
+    private static Map<String, String> toVersioning(@Nullable Object value) {
+        return (Map<String, String>) value;
+    }
+
+    /**
+     * The history of a SQL Server temporal table ({@code VERSIONING_*}), null for another table. Fails when it can't be read.
+     */
+    @Nullable
+    static Map<String, String> readSystemVersioning(@NotNull DBRProgressMonitor monitor, @NotNull DBSEntity table) throws DBException {
+        return toVersioning(readHiddenProperty(monitor, table, PROP_SYSTEM_VERSIONING));
+    }
+
+    /**
+     * Whether a SQL Server table holds the old rows of a temporal table.
+     */
+    static boolean isHistoryTable(@NotNull DBRProgressMonitor monitor, @NotNull DBSEntity table) throws DBException {
+        return Boolean.TRUE.equals(readHiddenProperty(monitor, table, PROP_HISTORY_TABLE));
+    }
+
+    /**
+     * The option that a temporal table is made with.
+     *
+     * @param historyTable the name to write, null for one that the server makes up
+     */
+    @NotNull
+    static String getVersioningClause(@NotNull Map<String, String> versioning, @Nullable String historyTable) {
+        List<String> arguments = new ArrayList<>();
+        if (historyTable != null) {
+            arguments.add("HISTORY_TABLE = " + historyTable); //$NON-NLS-1$
+        }
+        if (versioning.get(VERSIONING_RETENTION) != null) {
+            arguments.add("HISTORY_RETENTION_PERIOD = " + versioning.get(VERSIONING_RETENTION)); //$NON-NLS-1$
+        }
+        return CLAUSE_SYSTEM_VERSIONING + " = ON" + (arguments.isEmpty() ? "" : " (" + String.join(", ", arguments) + ")"); //$NON-NLS-1$ //$NON-NLS-2$ //$NON-NLS-3$ //$NON-NLS-4$ //$NON-NLS-5$
+    }
+
+    private void compareSystemVersioning(@NotNull SchemaCompareItem item, @NotNull DBSEntity sourceTable, @NotNull DBSEntity targetTable) throws DBException {
+        String sourceVersioning = describeVersioning(sourceTable, source);
+        String targetVersioning = describeVersioning(targetTable, target);
+        if (!sourceVersioning.equals(targetVersioning)) {
+            item.addDifference(SchemaCompareItem.Property.OPTIONS, sourceVersioning, targetVersioning);
+        }
+    }
+
+    /**
+     * The history table without its schema if that is the compared one, and without a name that the server made up.
+     */
+    @NotNull
+    private String describeVersioning(@NotNull DBSEntity table, @NotNull DBSObjectContainer schema) throws DBException {
+        Map<String, String> versioning = toVersioning(readHiddenProperty(table, PROP_SYSTEM_VERSIONING));
+        if (versioning == null) {
+            return ""; //$NON-NLS-1$
+        }
+        String name = versioning.get(VERSIONING_TABLE);
+        boolean sameSchema = schema.getName().equals(versioning.get(VERSIONING_SCHEMA));
+        return getVersioningClause(versioning, !sameSchema ? versioning.get(VERSIONING_SCHEMA) + "." + name //$NON-NLS-1$
+            : versioning.containsKey(VERSIONING_SYSTEM_NAMED) ? null : name);
     }
 
     private void addFilteredTable(@NotNull Pair<DBSObject> pair) {
@@ -1171,6 +1282,7 @@ public final class SchemaComparer {
         compareDescription(item, sourceTable, targetTable);
         compareColumns(item, sourceTable, targetTable);
         if (sameDialect) {
+            compareSystemVersioning(item, sourceTable, targetTable);
             compareStoredDefinitions(item, sourceTable, targetTable);
         }
         compareCheckConstraints(item, sourceTable, targetTable);
@@ -1293,8 +1405,29 @@ public final class SchemaComparer {
         return columns;
     }
 
+    /**
+     * The columns that a table of the same database type gets: also the hidden period columns of a SQL Server temporal table.
+     */
+    @NotNull
+    static List<DBSEntityAttribute> getColumns(
+        @NotNull DBRProgressMonitor monitor,
+        @NotNull DBSEntity table,
+        boolean sameDialect
+    ) throws DBException {
+        if (!sameDialect) {
+            return getColumns(monitor, table);
+        }
+        List<DBSEntityAttribute> columns = new ArrayList<>();
+        for (DBSEntityAttribute attribute : CommonUtils.safeCollection(table.getAttributes(monitor))) {
+            if (!DBUtils.isHiddenObject(attribute) || readHiddenProperty(monitor, attribute, PROP_PERIOD_CLAUSE) != null) {
+                columns.add(attribute);
+            }
+        }
+        return columns;
+    }
+
     private void compareColumns(@NotNull SchemaCompareItem item, @NotNull DBSEntity sourceTable, @NotNull DBSEntity targetTable) throws DBException {
-        List<Pair<DBSEntityAttribute>> pairs = match(getColumns(monitor, sourceTable), getColumns(monitor, targetTable),
+        List<Pair<DBSEntityAttribute>> pairs = match(getColumns(monitor, sourceTable, sameDialect), getColumns(monitor, targetTable, sameDialect),
             List.of(DBSObject::getName, a -> a.getName().toLowerCase(Locale.ROOT)));
         for (Pair<DBSEntityAttribute> pair : pairs) {
             DBSEntityAttribute sourceColumn = pair.source();
@@ -1664,6 +1797,9 @@ public final class SchemaComparer {
     @Nullable
     private String readAttributes(@NotNull DBSEntityAttribute column) throws DBException {
         List<String> attributes = new ArrayList<>();
+        if (readHiddenProperty(column, PROP_PERIOD_CLAUSE) instanceof String period) {
+            attributes.add(period);
+        }
         if (Boolean.TRUE.equals(readHiddenProperty(column, PROP_COLUMN_SET))) {
             attributes.add(CLAUSE_COLUMN_SET);
         }
