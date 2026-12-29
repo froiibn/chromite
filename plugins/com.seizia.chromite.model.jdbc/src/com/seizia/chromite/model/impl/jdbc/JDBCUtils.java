@@ -57,6 +57,8 @@ import java.util.function.Predicate;
  * - 2026-12-21 Chromite: {@code limitQueryLength}가 두 반쪽 문자(UTF-16 서로게이트 쌍) 사이에서 자르지 않음(결함 658, docs/chromite/model-fixes.md "다른 번들의 글 자르기와 두 반쪽 문자")
  * - 2026-12-21 Chromite: 부르는 곳이 없던 {@code limitQueryLength}를 지움 (작업 667, docs/chromite/model-fixes.md
  *   "작업 중 찾은 죽은 코드와 틀린 주석")
+ * - 2026-12-29 Chromite: {@link #getTypeIdFromValue}가 LOB와 바이트도 앎: 형식을 읽지 못한 구조체 안의 LOB는 읽을 수 없었다 (작업 1224,
+ *   docs/chromite/oracle-new-types.md)
  */
 public class JDBCUtils {
     public static boolean LOG_JDBC_WARNINGS = CommonUtils.toBoolean(System.getProperty("chromite.jdbc.log.warnings"));
@@ -897,6 +899,12 @@ public class JDBCUtils {
     public static int getTypeIdFromValue(@Nullable Object value) {
         if (value instanceof Struct) {
             return Types.STRUCT;
+        } else if (value instanceof byte[]) {
+            return Types.BINARY;
+        } else if (value instanceof Clob) {
+            return Types.CLOB;
+        } else if (value instanceof Blob) {
+            return Types.BLOB;
         } else if (value instanceof Array || ArrayUtils.isArray(value)) {
             return Types.ARRAY;
         } else if (value instanceof Byte) {

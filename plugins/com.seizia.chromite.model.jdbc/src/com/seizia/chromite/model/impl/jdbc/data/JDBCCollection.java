@@ -36,6 +36,7 @@ import com.seizia.chromite.model.impl.jdbc.exec.JDBCColumnMetaData;
 import com.seizia.chromite.model.impl.jdbc.exec.JDBCResultSetImpl;
 import com.seizia.chromite.model.impl.jdbc.struct.JDBCDataType;
 import com.seizia.chromite.model.runtime.DBRProgressMonitor;
+import com.seizia.chromite.model.runtime.MissingObjectReadMonitor;
 import com.seizia.chromite.model.runtime.VoidProgressMonitor;
 import com.seizia.chromite.model.sql.SQLConstants;
 import com.seizia.chromite.model.sql.SQLUtils;
@@ -68,6 +69,9 @@ import java.util.regex.Pattern;
  * - 2026-12-29 Chromite: bytes that are one element (VARBINARY ARRAY, JSON ARRAY of H2, a VARRAY of RAW) are one binary value,
  *   not an array of numbers ({[1, 2]} in the grid); the inner arrays of VARCHAR(20) ARRAY ARRAY are arrays, not the text of
  *   the driver's object. Bytes are written as a binary literal (작업 1204, docs/chromite/swing-result-generate-sql.md "H2의 배열").
+ * - 2026-12-29 Chromite: the type of a value is read when it was made after the types were read: the objects in a VARRAY were
+ *   written as {@code [STRUCT]}. {@link #getArrayValue} fails instead of sending a LOB that was read as NULL (작업 1224,
+ *   docs/chromite/oracle-new-types.md).
  */
 public class JDBCCollection extends AbstractDatabaseList implements DBDValueCloneable {
 
@@ -224,11 +228,7 @@ public class JDBCCollection extends AbstractDatabaseList implements DBDValueClon
         }
         Object[] attrs = new Object[contents.length];
         for (int i = 0; i < contents.length; i++) {
-            Object attr = contents[i];
-            if (attr instanceof DBDValue) {
-                attr = ((DBDValue) attr).getRawValue();
-            }
-            attrs[i] = attr;
+            attrs[i] = JDBCComplexValueHandler.getDriverValue(contents[i]);
         }
         final DBSDataType dataType = getComponentType();
         try (DBCSession session = DBUtils.openUtilSession(new VoidProgressMonitor(), dataType, "Create JDBC array")) {
@@ -248,7 +248,8 @@ public class JDBCCollection extends AbstractDatabaseList implements DBDValueClon
 
     @NotNull
     public static JDBCCollection makeCollectionFromArray(@NotNull JDBCSession session, @NotNull DBSTypedObject column, Array array) throws DBCException {
-        DBRProgressMonitor monitor = session.getProgressMonitor();
+        // The types of a value are in the database, also when they were made after the types were read
+        DBRProgressMonitor monitor = array == null ? session.getProgressMonitor() : new MissingObjectReadMonitor(session.getProgressMonitor());
 
         DBSDataType arrayType = null, elementType = null;
         JDBCDataSource dataSource = session.getDataSource();
@@ -270,7 +271,7 @@ public class JDBCCollection extends AbstractDatabaseList implements DBDValueClon
                     }
                 }
                 if (arrayType == null) {
-                    arrayType = dataSource.resolveDataType(session.getProgressMonitor(), column.getFullTypeName());
+                    arrayType = dataSource.resolveDataType(monitor, column.getFullTypeName());
                 }
             }
             if (arrayType != null) {

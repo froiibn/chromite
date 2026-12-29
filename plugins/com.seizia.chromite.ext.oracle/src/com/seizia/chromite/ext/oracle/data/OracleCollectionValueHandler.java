@@ -20,20 +20,24 @@ import org.jkiss.code.NotNull;
 import org.jkiss.code.Nullable;
 import com.seizia.chromite.model.DBUtils;
 import com.seizia.chromite.model.data.DBDComplexValue;
-import com.seizia.chromite.model.data.DBDValue;
+import com.seizia.chromite.model.data.DBDContent;
 import com.seizia.chromite.model.exec.DBCException;
 import com.seizia.chromite.model.exec.DBCSession;
 import com.seizia.chromite.model.exec.jdbc.JDBCPreparedStatement;
 import com.seizia.chromite.model.exec.jdbc.JDBCSession;
 import com.seizia.chromite.model.impl.jdbc.data.JDBCCollection;
 import com.seizia.chromite.model.impl.jdbc.data.JDBCComposite;
+import com.seizia.chromite.model.impl.jdbc.data.JDBCCompositeDynamic;
 import com.seizia.chromite.model.impl.jdbc.data.handlers.JDBCArrayValueHandler;
 import com.seizia.chromite.model.struct.DBSAttributeBase;
 import com.seizia.chromite.model.struct.DBSTypedObject;
+import com.seizia.chromite.utils.ContentUtils;
 import org.jkiss.utils.CommonUtils;
 
 import java.lang.reflect.InvocationTargetException;
 import java.sql.Array;
+import java.sql.Blob;
+import java.sql.Clob;
 import java.sql.Connection;
 import java.sql.SQLException;
 import java.sql.Struct;
@@ -53,6 +57,8 @@ import java.sql.Types;
  * 변경 이력:
  * - 2026-12-17 최초 작성: Oracle 컬렉션 값을 저장하지 못했다(ORA-17023, ORA-17068, 새 행 추가 실패) (결함 432,
  *   docs/chromite/swing-value-editors.md)
+ * - 2026-12-29 안에 객체와 이미 읽은 CLOB가 있는 객체는 읽은 구조체 그대로 보냄: 속성 값으로 다시 만들어 CLOB가 NULL이 되었다. 형식을 읽지 못한
+ *   객체도 같음. 고친 객체의 LOB는 임시 LOB로 보냄({@link #toLob}) (작업 1224, docs/chromite/oracle-new-types.md "객체 안의 LOB")
  */
 public class OracleCollectionValueHandler extends JDBCArrayValueHandler {
 
@@ -126,28 +132,67 @@ public class OracleCollectionValueHandler extends JDBCArrayValueHandler {
     }
 
     /**
-     * An Oracle object value as the driver binds it. A value without collections or objects inside is made as the generic
-     * JDBC structure makes it (the fetched structure, or one created of its attribute values); one with them is created of
-     * its attribute values, each converted by {@link #toBindValue} (the driver can't convert the value objects).
+     * An Oracle object value as the driver binds it: the fetched structure, or one created of the attribute values, each
+     * converted by {@link #toBindValue} (the driver can't convert the value objects). A fetched one with collections or
+     * objects inside is created again too, except when that is not possible: its type is not known, or a LOB in it was read.
      */
     @NotNull
     static Struct makeStruct(@NotNull JDBCSession session, @NotNull JDBCComposite composite) throws DBCException, SQLException {
+        Struct fetched = composite.getFetchedStruct();
         Object[] values = composite.getValues();
         boolean nested = false;
+        boolean readLob = false;
         for (Object value : values) {
             nested |= value instanceof DBDComplexValue && !DBUtils.isNullValue(value);
+            readLob |= value instanceof DBDContent content && !content.isNull() && content.getRawValue() == null;
         }
-        if (!nested) {
-            return composite.getStructValue();
+        if (fetched != null && (!nested || readLob || composite instanceof JDBCCompositeDynamic)) {
+            return fetched;
         }
         Object[] attributes = new Object[values.length];
         for (DBSAttributeBase attribute : composite.getAttributes()) {
             int position = attribute.getOrdinalPosition();
             if (position >= 0 && position < values.length) {
-                attributes[position] = toBindValue(session, attribute, values[position]);
+                attributes[position] = switch (attribute.getTypeID()) {
+                    case Types.CLOB, Types.NCLOB, Types.BLOB -> toLob(session, attribute, values[position]);
+                    default -> toBindValue(session, attribute, values[position]);
+                };
             }
         }
         return session.getOriginal().createStruct(composite.getDataType().getTypeName(), attributes);
+    }
+
+    /**
+     * A new LOB with the contents of an attribute: the driver takes no text or bytes for it, and the LOB it gave was given back
+     * when it was read. It is in the temporary space of the session until the session ends, so only the objects that were
+     * edited have one.
+     */
+    @Nullable
+    private static Object toLob(@NotNull JDBCSession session, @NotNull DBSTypedObject type, @Nullable Object value)
+        throws DBCException, SQLException {
+        if (DBUtils.isNullValue(value)) {
+            return null;
+        }
+        if (value instanceof DBDContent content) {
+            if (content.getRawValue() instanceof Clob || content.getRawValue() instanceof Blob) {
+                return content.getRawValue();
+            }
+            value = type.getTypeID() == Types.BLOB
+                ? ContentUtils.getContentBinaryValue(session.getProgressMonitor(), content)
+                : ContentUtils.getContentStringValue(session.getProgressMonitor(), content);
+        }
+        Connection connection = session.getOriginal();
+        if (type.getTypeID() == Types.BLOB) {
+            if (!(value instanceof byte[] bytes)) {
+                throw new DBCException("The value of a BLOB has no bytes");
+            }
+            Blob blob = connection.createBlob();
+            blob.setBytes(1, bytes);
+            return blob;
+        }
+        Clob clob = type.getTypeID() == Types.NCLOB ? connection.createNClob() : connection.createClob();
+        clob.setString(1, String.valueOf(value));
+        return clob;
     }
 
     @Nullable
@@ -159,9 +204,7 @@ public class OracleCollectionValueHandler extends JDBCArrayValueHandler {
             return makeArray(session, type.getTypeName(), collection);
         } else if (value instanceof JDBCComposite composite) {
             return makeStruct(session, composite);
-        } else if (value instanceof DBDValue dbValue) {
-            return dbValue.getRawValue();
         }
-        return value;
+        return getDriverValue(value);
     }
 }

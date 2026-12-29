@@ -37,6 +37,7 @@ import com.seizia.chromite.model.impl.jdbc.cache.JDBCObjectCache;
 import com.seizia.chromite.model.meta.Association;
 import com.seizia.chromite.model.meta.Property;
 import com.seizia.chromite.model.runtime.DBRProgressMonitor;
+import com.seizia.chromite.model.runtime.MissingObjectReadMonitor;
 import com.seizia.chromite.model.struct.*;
 import org.jkiss.utils.CommonUtils;
 
@@ -62,6 +63,8 @@ import java.util.Map;
  *   (결함 546, docs/chromite/table-ddl-read-errors.md "새로 읽기", "Oracle 형식 본문")
  * - 2026-12-28 Chromite: LONG을 이진이 아니라 글로 봄: 화면에서 고치거나 전송으로 넣은 글이 16진수로 저장되고, 다른 DB에는 이진 열이
  *   만들어졌다. LONG과 LONG RAW에는 비교 조건을 주지 않음 (작업 976, docs/chromite/oracle-long.md)
+ * - 2026-12-29 Chromite: 연결한 뒤에 만든 형식을 이름으로 읽고({@link #resolveDataType}), 읽지 못한 형식을 스키마의 목록에 넣지 않음. 물려받은
+ *   속성만 있는 형식도 속성을 가짐. 그런 형식의 값이 {@code []}으로 쓰였다 (작업 1224, docs/chromite/oracle-new-types.md)
  */
 public class OracleDataType extends OracleObject<DBSObject>
     implements DBSDataType, DBSEntity, DBPQualifiedObject, OracleSourceObject, DBPScriptObjectExt, DBPImageProvider {
@@ -203,18 +206,16 @@ public class OracleDataType extends OracleObject<DBSObject>
         this.flagFinal = JDBCUtils.safeGetBoolean(dbResult, "FINAL", OracleConstants.YES);
         this.flagInstantiable = JDBCUtils.safeGetBoolean(dbResult, "INSTANTIABLE", OracleConstants.YES);
         String superTypeOwner = JDBCUtils.safeGetString(dbResult, "SUPERTYPE_OWNER");
-        boolean hasAttributes;
         if (!CommonUtils.isEmpty(superTypeOwner)) {
             this.superType = new OracleLazyReference(
                 superTypeOwner,
                 JDBCUtils.safeGetString(dbResult, "SUPERTYPE_NAME"));
-            hasAttributes = JDBCUtils.safeGetInt(dbResult, "LOCAL_ATTRIBUTES") > 0;
             hasMethods = JDBCUtils.safeGetInt(dbResult, "LOCAL_METHODS") > 0;
         } else {
-            hasAttributes = JDBCUtils.safeGetInt(dbResult, "ATTRIBUTES") > 0;
             hasMethods = JDBCUtils.safeGetInt(dbResult, "METHODS") > 0;
         }
-        attributeCache = hasAttributes ? new AttributeCache() : null;
+        // Inherited attributes too: the values have them
+        attributeCache = JDBCUtils.safeGetInt(dbResult, "ATTRIBUTES") > 0 ? new AttributeCache() : null;
         methodCache = hasMethods ? new MethodCache() : null;
         
         if (owner instanceof OracleDataSource && flagPredefined) {
@@ -608,6 +609,10 @@ public class OracleDataType extends OracleObject<DBSObject>
         return getFullyQualifiedName(DBPEvaluationContext.UI);
     }
 
+    /**
+     * The type that a dictionary view names: it is in the database, also when it was made after the types were read. A type
+     * that can't be read gets a type without attributes.
+     */
     public static OracleDataType resolveDataType(DBRProgressMonitor monitor, OracleDataSource dataSource, String typeOwner, String typeName)
     {
         typeName = normalizeTypeName(typeName);
@@ -619,7 +624,7 @@ public class OracleDataType extends OracleObject<DBSObject>
                 if (typeSchema == null) {
                     log.error("Type attr schema '" + typeOwner + "' not found");
                 } else {
-                    type = typeSchema.getDataType(monitor, typeName);
+                    type = typeSchema.getDataType(new MissingObjectReadMonitor(monitor), typeName);
                 }
             } catch (DBException e) {
                 log.error(e);
@@ -633,9 +638,8 @@ public class OracleDataType extends OracleObject<DBSObject>
             type.flagPredefined = true;
             if (typeSchema == null) {
                 dataSource.getDataTypeCache().cacheObject(type);
-            } else {
-                typeSchema.getDataTypeCache().cacheObject(type);
             }
+            // Not in the list of a schema: the type would not be read again when it can be
         }
         return type;
     }

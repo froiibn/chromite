@@ -25,12 +25,12 @@ import com.seizia.chromite.model.DBPDataKind;
 import com.seizia.chromite.model.DBPDataSource;
 import com.seizia.chromite.model.DBUtils;
 import com.seizia.chromite.model.data.DBDComposite;
-import com.seizia.chromite.model.data.DBDValue;
 import com.seizia.chromite.model.data.DBDValueCloneable;
 import com.seizia.chromite.model.exec.DBCException;
 import com.seizia.chromite.model.exec.DBCSession;
 import com.seizia.chromite.model.impl.jdbc.JDBCStructImpl;
 import com.seizia.chromite.model.impl.jdbc.JDBCUtils;
+import com.seizia.chromite.model.impl.jdbc.data.handlers.JDBCComplexValueHandler;
 import com.seizia.chromite.model.impl.struct.AbstractAttribute;
 import com.seizia.chromite.model.impl.struct.AbstractStructDataType;
 import com.seizia.chromite.model.runtime.DBRProgressMonitor;
@@ -55,6 +55,8 @@ import java.util.StringJoiner;
  * - 2026-12-19 Chromite: the text of a value ({@link #getStringRepresentation}, what the generic structure handler shows in
  *   the grid) shows a NULL nested structure or collection as null like any NULL attribute; a NULL nested structure showed
  *   its empty attributes, [null, null], at every depth (defect 434, docs/chromite/swing-value-editors.md).
+ * - 2026-12-29 Chromite: {@link #getStructValue} fails instead of sending a LOB that was read as NULL
+ *   (작업 1224, docs/chromite/oracle-new-types.md "객체 안의 LOB").
  */
 public abstract class JDBCComposite implements DBDComposite, DBDValueCloneable {
 
@@ -136,17 +138,21 @@ public abstract class JDBCComposite implements DBDComposite, DBDValueCloneable {
         return values;
     }
 
+    /**
+     * The structure as the driver gave it, null for a value that was made here.
+     */
+    @Nullable
+    public Struct getFetchedStruct() {
+        return rawStruct;
+    }
+
     public Struct getStructValue() throws DBCException {
         if (rawStruct != null) {
             return rawStruct;
         }
         Object[] attrs = new Object[values.length];
         for (int i = 0; i < values.length; i++) {
-            Object attr = values[i];
-            if (attr instanceof DBDValue) {
-                attr = ((DBDValue) attr).getRawValue();
-            }
-            attrs[i] = attr;
+            attrs[i] = JDBCComplexValueHandler.getDriverValue(values[i]);
         }
         final DBSDataType dataType = getDataType();
         try (DBCSession session = DBUtils.openUtilSession(new VoidProgressMonitor(), dataType, "Create JDBC struct")) {

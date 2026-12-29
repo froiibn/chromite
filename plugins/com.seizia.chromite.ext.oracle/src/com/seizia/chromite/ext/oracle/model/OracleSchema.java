@@ -114,6 +114,7 @@ import java.util.stream.Collectors;
  *   docs/chromite/swing-explorer-object-actions.md "바꿀 테이블을 서버에 묻기")
  * - 2026-12-29 외래 키가 가리키는데 목록에 없는 테이블을 서버에서 읽고({@link TableCache#readReferencedTable}), 모델에 없는 열이나 키를 쓰는
  *   키와 인덱스를 테이블에 적음 (작업 1083, docs/chromite/unread-table-parts.md)
+ * - 2026-12-29 형식 캐시가 목록에 없는 형식 하나를 이름으로 읽을 수 있음({@link DataTypeCache}) (작업 1224, docs/chromite/oracle-new-types.md)
  */
 public class OracleSchema extends OracleGlobalObject implements
     DBSSchema,
@@ -1988,18 +1989,34 @@ public class OracleSchema extends OracleGlobalObject implements
     }
 
     /**
-     * DataType cache implementation
+     * DataType cache implementation. The first type asked for reads the whole list: a statement for each type of a table's
+     * columns would be slower. One type is read only when the list doesn't have it.
      */
-    public static class DataTypeCache extends JDBCObjectCache<OracleSchema, OracleDataType> {
+    public static class DataTypeCache extends JDBCObjectLookupCache<OracleSchema, OracleDataType> {
+        @Override
+        public OracleDataType getObject(@NotNull DBRProgressMonitor monitor, @NotNull OracleSchema owner, @NotNull String name) throws DBException {
+            if (!monitor.isForceCacheUsage()) {
+                getAllObjects(monitor, owner);
+            }
+            return isFullyCached() ? super.getObject(monitor, owner, name) : getCachedObject(name);
+        }
+
         @NotNull
         @Override
-        protected JDBCStatement prepareObjectsStatement(@NotNull JDBCSession session, @NotNull OracleSchema owner) throws SQLException
-        {
+        public JDBCStatement prepareLookupStatement(
+            @NotNull JDBCSession session,
+            @NotNull OracleSchema owner,
+            @Nullable OracleDataType object,
+            @Nullable String objectName
+        ) throws SQLException {
             JDBCPreparedStatement dbStat = session.prepareStatement(
                 "SELECT " + OracleUtils.getSysCatalogHint(owner.getDataSource()) + " * " +
                     "FROM " + OracleUtils.getAdminAllViewPrefix(session.getProgressMonitor(), owner.getDataSource(), "TYPES") + " " +
-                    "WHERE OWNER=? ORDER BY TYPE_NAME");
+                    "WHERE OWNER=? " + (object == null && objectName == null ? "" : "AND TYPE_NAME=? ") + "ORDER BY TYPE_NAME");
             dbStat.setString(1, owner.getName());
+            if (object != null || objectName != null) {
+                dbStat.setString(2, object != null ? object.getName() : objectName);
+            }
             return dbStat;
         }
 
