@@ -45,6 +45,12 @@ import java.util.HashMap;
 import java.util.List;
 import java.util.Map;
 
+/**
+ * The data formatters and the user's profiles of them.
+ *
+ * 변경 이력:
+ * - 2026-12-29 {@link #isCustomProfilesUnread}: 설정 가져오기가 읽지 못한 파일을 백업하지 않음 (작업 1292, docs/chromite/settings-files.md)
+ */
 public class DataFormatterRegistry implements DBPDataFormatterRegistry {
     private static final Log log = Log.getLog(DataFormatterRegistry.class);
 
@@ -64,6 +70,7 @@ public class DataFormatterRegistry implements DBPDataFormatterRegistry {
     private final Map<String, DataFormatterDescriptor> dataFormatterMap = new HashMap<>();
     private DBDDataFormatterProfile globalProfile;
     private List<DBDDataFormatterProfile> customProfiles = null;
+    private boolean customProfilesUnread;
 
     private DataFormatterRegistry(IExtensionRegistry registry)
     {
@@ -140,6 +147,7 @@ public class DataFormatterRegistry implements DBPDataFormatterRegistry {
 
     private synchronized void loadProfiles() {
         customProfiles = new ArrayList<>();
+        customProfilesUnread = false;
         try {
             String content = DBWorkbench.getPlatform().getProductConfigurationController().loadConfigurationFile(CONFIG_FILE_NAME);
             if (CommonUtils.isEmpty(content)) {
@@ -155,7 +163,16 @@ public class DataFormatterRegistry implements DBPDataFormatterRegistry {
             }
         } catch (DBException ex) {
             log.warn("Can't load profiles config from " + CONFIG_FILE_NAME, ex);
+            customProfilesUnread = true;
         }
+    }
+
+    /**
+     * Whether the file of the custom profiles could not be read.
+     */
+    public synchronized boolean isCustomProfilesUnread() {
+        getCustomProfilesInternal();
+        return customProfilesUnread;
     }
 
 

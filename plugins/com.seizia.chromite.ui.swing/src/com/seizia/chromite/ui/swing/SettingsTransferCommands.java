@@ -30,6 +30,7 @@ import com.seizia.chromite.model.impl.app.BaseProjectImpl;
 import com.seizia.chromite.model.qm.QMConstants;
 import com.seizia.chromite.model.runtime.VoidProgressMonitor;
 import com.seizia.chromite.registry.ConnectionTransfer;
+import com.seizia.chromite.registry.DataSourceProviderRegistry;
 import com.seizia.chromite.registry.DataSourceRegistry;
 import com.seizia.chromite.registry.RegistryConstants;
 import com.seizia.chromite.registry.SettingsBackup;
@@ -97,6 +98,7 @@ import java.util.List;
  * - 2026-12-29 내보내지 못한 네트워크 프로필을 결과에 적음 (작업 1266, docs/chromite/connection-transfer.md "네트워크 프로필")
  * - 2026-12-29 파일이 밖에서 바뀌어 저장하지 않은 오류는 레지스트리가 물으므로 보이지 않음
  *   (작업 1218, docs/chromite/connection-files.md "밖에서 바뀐 파일")
+ * - 2026-12-29 파일마다 읽지 못했는지를 함께 넘김 (작업 1292, docs/chromite/settings-files.md "하루 한 번의 백업")
  */
 final class SettingsTransferCommands {
 
@@ -170,10 +172,12 @@ final class SettingsTransferCommands {
     @NotNull
     static List<SettingsTransfer.ConfigFile> getConfigFiles() {
         return List.of(
-            new SettingsTransfer.ConfigFile(SqlTemplates.CONFIG_FILE, true, SqlTemplates::reload),
+            new SettingsTransfer.ConfigFile(SqlTemplates.CONFIG_FILE, true, SqlTemplates::isUnread, SqlTemplates::reload),
             new SettingsTransfer.ConfigFile(RegistryConstants.CONNECTION_TYPES_FILE_NAME, false,
+                () -> DataSourceProviderRegistry.getInstance().isConnectionTypesUnread(),
                 () -> WorkspaceConfigEventManager.fireConfigChangedEvent(RegistryConstants.CONNECTION_TYPES_FILE_NAME)),
             new SettingsTransfer.ConfigFile(DataFormatterRegistry.CONFIG_FILE_NAME, true,
+                () -> DataFormatterRegistry.getInstance().isCustomProfilesUnread(),
                 () -> WorkspaceConfigEventManager.fireConfigChangedEvent(DataFormatterRegistry.CONFIG_FILE_NAME))
         );
     }

@@ -78,6 +78,7 @@ import java.util.regex.Pattern;
  *   있을 때의 Esc가 세션을 끝냄({@link Session#isAtPosition()}):
  *   SWT linked mode처럼. Shift+Tab은 편집기의 내어쓰기라 줄을 고쳐 세션이 끝났고, scgb는 테이블을 고른 뒤 열 변수로 돌아갈 수 없었다 (작업 422)
  * - 2026-12-29 템플릿 파일을 읽지 못했으면 저장하지 않음: 기본 템플릿만으로 사용자의 템플릿을 덮어썼다 (작업 1261, docs/chromite/settings-files.md)
+ * - 2026-12-29 {@link #isUnread}: 설정 가져오기가 읽지 못한 파일을 백업하지 않음 (작업 1292, docs/chromite/settings-files.md)
  */
 final class SqlTemplates {
 
@@ -193,6 +194,14 @@ final class SqlTemplates {
      */
     static synchronized void reload() {
         templates = null;
+    }
+
+    /**
+     * Whether the user's templates could not be read.
+     */
+    static synchronized boolean isUnread() {
+        getTemplates();
+        return readError != null;
     }
 
     /**
