@@ -373,6 +373,7 @@ public class CoreMessages extends NLS {
     public static String workspace_menu_switch;
     public static String workspace_menu_other;
     public static String workspace_choose_title;
+    public static String workspace_path_hash;
 
     public static String platform_stop;
     public static String platform_retry;
