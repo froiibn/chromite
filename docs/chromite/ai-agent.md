@@ -1781,6 +1781,17 @@ aborted it at the error"라고 적어, 커밋할 수 있는 트랜잭션을 롤�
   - PostgreSQL의 배열을 H2의 배열 열로 복사하면 거절된다. PostgreSQL의 배열은 `{1,2}`로 읽힌다.
   - 다른 DB의 배열 열(DuckDB의 `LIST`, ClickHouse의 `Array`)은 전처럼 JSON 글을 보내고 서버가 읽는다. DuckDB 드라이버가 없어 확인하지 못했다.
 
+### SQLite의 기하 열에 넣는 값 (2026-12-29, 작업 1295)
+
+- 증상(26.5.1까지, 26.5.1은 코드로 확인): GeoPackage의 기하 열에 `insertRows`나 `updateRows`로 `POINT (1 2)`를 넣으면 글로 저장되어 다른 프로그램이 읽지 못했다. `sampleRows`가 보인 `0x4750…`을 그대로 넣어도 글로 저장되었다.
+- 고침(`AgentValues.getGeometry`): SQLite에서 기하 형식으로 선언한 열(`SQLiteGeometryValueHandler.GEOMETRY_TYPES`)은
+  - `0x`로 시작하는 글을 바이트로 넣는다. `sampleRows`가 보인 값은 같은 값으로 돌아간다.
+  - 열이 GeoPackage 값을 담으면 WKT를 GeoPackage 값으로 바꾼다. SRID가 없는 글은 열의 SRID를 받고, `SRID=5186;POINT (1 2)`는 자기 SRID를 갖는다. WKT가 아닌 값은 거절한다.
+  - 글자(WKT)를 담거나 아직 값이 없는 열에는 전처럼 글로 넣는다.
+- 열이 무엇을 담는지는 데이터 전송과 그리드가 쓰는 것과 같은 곳에서 읽는다(`SQLiteGeometryValueHandler.getGeoPackageSRID`, [swing-data-transfer.md](swing-data-transfer.md) "기하 값").
+- `importCsv`도 같다. SQLite끼리의 `copyTable`은 읽은 값을 그대로 넣는다. 키로 준 WKT는 바꾸지 않는다: 읽는 도구가 보이는 `0x…`로 준다.
+- 확인하지 못한 것: 다른 DB의 기하를 `copyTable`로 SQLite의 기하 열에 옮기기, Z와 M이 있는 WKT.
+
 ### 감사 기록
 
 모든 도구 호출(거부·막힘 포함)을 작업 공간 `.metadata/chromite-ai/audit.jsonl`에 JSON 한 줄씩 덧붙인다.
@@ -5148,6 +5159,7 @@ SQL Server와 PostgreSQL의 문장은 스키마까지만 말한다. 26.5.1까지
 - 2026-12-29 작업 1059(`chromite/task-904-agent-copy-types`): SQL Server의 `varchar` 열이 담지 못하는 글자를 쓰기 전에 거절함(위 "SQL Server의 varchar 열"). `ext.mssql`, `model.ai.tools`의 `AgentValues`. 회귀 테스트는 실행하지 않았다.
   영향받을 수 있는 기능: SQL Server에 쓰는 `insertRows`, `updateRows`, `importCsv`, `copyTable`, 그리드와 데이터 전송의 같은 확인.
 - 2026-12-29 작업 1294, 1306(`chromite/task-1294-array-columns`): 행을 쓰는 도구가 PostgreSQL과 H2의 배열 열에 JSON 배열을 원소마다 넣음(위 "배열 열에 넣는 값"). `AgentValues`, `AgentJson`, `TransferTools`. 회귀 테스트는 실행하지 않았다.
+- 2026-12-29 작업 1295(`chromite/task-1295-geopackage-wkt`): 행을 쓰는 도구가 GeoPackage의 기하 열에 WKT를 GeoPackage 값으로, `0x…`을 바이트로 넣음(위 "SQLite의 기하 열에 넣는 값"). `AgentValues`, `ext.sqlite`의 `SQLiteGeometryValueHandler`. 회귀 테스트는 실행하지 않았다.
 - 2026-12-29 작업 1299(`chromite/task-1299-fraction-everywhere`): `insertRows`, `updateRows`, `importCsv`, `copyTable`이 `DECIMAL(10,0)` 열에 넣는 소수를 거절함(위 "서버가 바꿔 저장한 값"). `AgentValues`, `DataTools`, `TransferTools`. 회귀 테스트는 실행하지 않았다.
 - 2026-12-29 작업 904(`chromite/task-904-agent-copy-types`): `copyTable`의 `createTarget`이 소수를 정수로 반올림하던 것(위 "copyTable이 만드는 수와 시각의 열"). `model.ai.tools`의 `CopyTypes`, `TransferTools`, `ext.oracle`, `ext.sqlite`.
   회귀 테스트는 실행하지 않았다. 영향받을 수 있는 기능: `copyTable`의 `createTarget`(채팅과 MCP).
