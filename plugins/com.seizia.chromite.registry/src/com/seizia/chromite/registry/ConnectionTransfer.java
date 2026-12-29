@@ -115,6 +115,7 @@ import java.util.regex.Pattern;
  * - 2026-12-29 연결이 쓰는 전역 네트워크 프로필도 내보냄. 같은 이름의 프로필이 있으면 설정을 비교하고({@link NetworkProfileImport}), 없는 프로필을
  *   결과에 적음. 비밀번호를 뺀 파일에 처리기 속성에 있는 비밀도 넣지 않음 (작업 1266, docs/chromite/connection-transfer.md "네트워크 프로필")
  * - 2026-12-29 기존 연결에서 바뀌는 것({@link ImportEntry#getChanges}). 고르지 않은 연결도 같은 이름의 기존 연결을 찾는다 (작업 1164, docs/chromite/connection-transfer.md "기존 연결과 비교")
+ * - 2026-12-29 새 드라이버를 저장하지 못하면 메모리에도 남기지 않음: 다시 가져올 때 이미 있는 것으로 보여 저장되지 않았다 (작업 1261)
  */
 public final class ConnectionTransfer {
 
@@ -1476,7 +1477,12 @@ public final class ConnectionTransfer {
             manager.setData(null);
         }
         if (driversAdded) {
-            DataSourceProviderRegistry.getInstance().saveDrivers();
+            try {
+                DataSourceProviderRegistry.getInstance().saveDrivers();
+            } catch (DBException e) {
+                removeNew(newDrivers, newConnectionTypes);
+                throw e;
+            }
         }
 
         try (DataSourceRegistry<?>.CombinedSave ignored = registry.saveTogether()) {

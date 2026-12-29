@@ -296,6 +296,7 @@ public class EditorMessages extends NLS {
     public static String editor_templates_default_ins;
     public static String editor_templates_default_upd;
     public static String editor_templates_default_del;
+    public static String editor_templates_not_saved_unread;
 
     // Bind Parameters (QueryParameterDialog script mode)
     public static String editor_param_title;

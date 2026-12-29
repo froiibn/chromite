@@ -77,6 +77,7 @@ import java.util.regex.Pattern;
  * - 2026-12-16 Shift+Tab이 앞 변수로 감({@link Session#backTab()}, 첫 변수에서는 끝 자리, 끝 자리에서는 마지막 변수), 캐럿이 변수나 끝 자리에
  *   있을 때의 Esc가 세션을 끝냄({@link Session#isAtPosition()}):
  *   SWT linked mode처럼. Shift+Tab은 편집기의 내어쓰기라 줄을 고쳐 세션이 끝났고, scgb는 테이블을 고른 뒤 열 변수로 돌아갈 수 없었다 (작업 422)
+ * - 2026-12-29 템플릿 파일을 읽지 못했으면 저장하지 않음: 기본 템플릿만으로 사용자의 템플릿을 덮어썼다 (작업 1261, docs/chromite/settings-files.md)
  */
 final class SqlTemplates {
 
@@ -124,6 +125,9 @@ final class SqlTemplates {
     // EDT only
     @Nullable
     private static List<Template> templates;
+    // Saving would write only the built-in templates
+    @Nullable
+    private static Throwable readError;
 
     private SqlTemplates() {
     }
@@ -146,6 +150,7 @@ final class SqlTemplates {
             byId.put(template.id(), template);
         }
         List<Template> custom = new ArrayList<>();
+        readError = null;
         try {
             String content = DBWorkbench.getPlatform().getProductConfigurationController().loadConfigurationFile(CONFIG_FILE);
             if (!CommonUtils.isEmpty(content)) {
@@ -176,6 +181,7 @@ final class SqlTemplates {
             }
         } catch (DBException | XMLException e) {
             log.warn("Can't read the SQL templates", e);
+            readError = e;
         }
         List<Template> result = new ArrayList<>(byId.values());
         result.addAll(custom);
@@ -193,6 +199,9 @@ final class SqlTemplates {
      * Saves the templates: built-in ones that were changed or removed, and the user's own.
      */
     static synchronized void save(@NotNull List<Template> newTemplates) throws DBException {
+        if (readError != null) {
+            throw new DBException(EditorMessages.editor_templates_not_saved_unread, readError);
+        }
         StringBuilder xml = new StringBuilder("<?xml version=\"1.0\" encoding=\"UTF-8\" standalone=\"no\"?><templates>"); //$NON-NLS-1$
         for (Template builtIn : DEFAULTS) {
             Template current = newTemplates.stream().filter(t -> builtIn.id().equals(t.id())).findFirst().orElse(null);
