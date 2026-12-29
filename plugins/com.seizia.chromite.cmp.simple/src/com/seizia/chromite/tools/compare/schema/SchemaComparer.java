@@ -299,6 +299,8 @@ import java.util.stream.Stream;
  *   만드는 문장이 비교할 때마다 나왔다 (작업 1270, docs/chromite/schema-compare.md "메모리 최적화 테이블")
  * - 2026-12-29 같은 종류의 DB(PostgreSQL, MySQL, MariaDB, Oracle, H2)의 CHECK를 테이블 아래의 항목으로 비교함({@link #compareCheckItems}): 스크립트가
  *   주석만 써서 직접 옮겨야 했다 (작업 1154, docs/chromite/schema-compare.md "CHECK 제약 조건")
+ * - 2026-12-29 SQL Server의 CHECK도 비교함. 스키마마다 질의 하나로 읽고({@link #readConstraints}), 식을 볼 수 없는 것({@link Check#isUnread})은
+ *   차이로 보지 않음 (작업 1154, 같은 문서의 "SQL Server의 CHECK")
  */
 public final class SchemaComparer {
 
@@ -441,9 +443,22 @@ public final class SchemaComparer {
     /**
      * The databases whose CHECK constraints are items of their own, which the script makes, changes and drops: on each of them it
      * was measured that a constraint made from the server's text reads back as the same text.
+     *
+     * @see #isCheckScripted
      */
     private static final Set<String> DIALECTS_OF_SCRIPTED_CHECKS = Set.of(SchemaScriptGenerator.DIALECT_POSTGRESQL,
-        SchemaScriptGenerator.DIALECT_MYSQL, SchemaScriptGenerator.DIALECT_ORACLE, SchemaScriptGenerator.DIALECT_H2);
+        SchemaScriptGenerator.DIALECT_MYSQL, SchemaScriptGenerator.DIALECT_ORACLE, SchemaScriptGenerator.DIALECT_H2,
+        SchemaScriptGenerator.DIALECT_SQLSERVER);
+    /**
+     * Hidden property of the SQL Server driver's tables: their CHECK constraints, read with one query for the whole schema.
+     */
+    private static final String PROP_SCHEMA_CHECKS = "schemaCheckConstraints"; //$NON-NLS-1$
+    // The states of a SQL Server CHECK: the first is one that is off, the second one whose table can have rows it never checked
+    static final String CHECK_STATE_NOCHECK = "NOCHECK CONSTRAINT"; //$NON-NLS-1$
+    static final String CHECK_STATE_WITH_NOCHECK = "WITH NOCHECK"; //$NON-NLS-1$
+    static final String CHECK_STATE_NOT_FOR_REPLICATION = "NOT FOR REPLICATION"; //$NON-NLS-1$
+    // A name with a qualifier in a SQL Server definition, where the server puts every name in brackets
+    private static final Pattern QUALIFIED_NAME = Pattern.compile("\\[((?:[^]]|]])+)]\\s*\\.\\s*\\["); //$NON-NLS-1$
     private static final String PROP_DECLARED_TYPE = "declaredType"; //$NON-NLS-1$
     /**
      * Sequence property of the drivers that names the column whose definition makes the sequence (Oracle, PostgreSQL).
@@ -751,6 +766,7 @@ public final class SchemaComparer {
                     case DIFFERENT -> !child.getDifferences().stream().allMatch(SchemaScriptGenerator::isKeptWith);
                 };
                 case COLUMN -> !same && child.getStatus() == SchemaCompareItem.Status.ONLY_IN_TARGET;
+                case CHECK -> true;
                 default -> false;
             };
             if (held) {
@@ -1413,12 +1429,16 @@ public final class SchemaComparer {
     /**
      * What a side could not read of the table is not missing there: neither a DROP nor a CREATE may come of it. Of the columns
      * those on one side only are held; of the keys and indexes all, since an index without its key looks like one of its own. When
-     * columns are unread, the keys and indexes are only made, never dropped or made again.
+     * columns are unread, the keys and indexes are only made, never dropped or made again. A CHECK constraint without its condition
+     * (SQL Server doesn't show it to every login) may be any of the other side's.
      */
     private void holdUnread(@NotNull SchemaCompareItem item, @NotNull DBSEntity sourceTable, @NotNull DBSEntity targetTable) throws DBException {
         List<DBSPartiallyRead.UnreadPart> sourceParts = readUnreadParts(monitor, sourceTable);
         List<DBSPartiallyRead.UnreadPart> targetParts = readUnreadParts(monitor, targetTable);
-        if (sourceParts.isEmpty() && targetParts.isEmpty()) {
+        List<String> sourceChecks = getUnreadChecks(sourceTable, targetTable);
+        List<String> targetChecks = getUnreadChecks(targetTable, sourceTable);
+        boolean checksUnread = !sourceChecks.isEmpty() || !targetChecks.isEmpty();
+        if (sourceParts.isEmpty() && targetParts.isEmpty() && !checksUnread) {
             return;
         }
         Set<DBSPartiallyRead.Part> sourceUnread = getParts(sourceParts);
@@ -1434,7 +1454,7 @@ public final class SchemaComparer {
                 };
                 case PRIMARY_KEY, UNIQUE_KEY, INDEX -> unread.contains(DBSPartiallyRead.Part.CONSTRAINT)
                     || unread.contains(DBSPartiallyRead.Part.INDEX) || isHeldByColumns(child, unread);
-                case CHECK -> unread.contains(DBSPartiallyRead.Part.CONSTRAINT) || isHeldByColumns(child, unread);
+                case CHECK -> checksUnread || unread.contains(DBSPartiallyRead.Part.CONSTRAINT) || isHeldByColumns(child, unread);
                 case FOREIGN_KEY -> unread.contains(DBSPartiallyRead.Part.FOREIGN_KEY) || isHeldByColumns(child, unread);
                 default -> false;
             };
@@ -1442,7 +1462,18 @@ public final class SchemaComparer {
                 child.setUnread();
             }
         }
-        item.addDifference(SchemaCompareItem.Property.UNREAD, getNames(sourceParts), getNames(targetParts));
+        item.addDifference(SchemaCompareItem.Property.UNREAD, joinNames(getNames(sourceParts), sourceChecks), joinNames(getNames(targetParts), targetChecks));
+    }
+
+    @Nullable
+    private static String joinNames(@Nullable String names, @NotNull List<String> checks) {
+        return checks.isEmpty() ? names : (names == null ? "" : names + ", ") + String.join(", ", checks); //$NON-NLS-1$ //$NON-NLS-2$ //$NON-NLS-3$
+    }
+
+    @NotNull
+    private List<String> getUnreadChecks(@NotNull DBSEntity table, @NotNull DBSEntity otherTable) throws DBException {
+        return hasCheckConstraints(table) && hasCheckConstraints(otherTable)
+            ? readCheckConstraints(monitor, table).stream().filter(Check::isUnread).map(Check::name).toList() : List.of();
     }
 
     /**
@@ -1697,8 +1728,7 @@ public final class SchemaComparer {
     }
 
     /**
-     * Compares the CHECK constraints of drivers that read them with the keys. SQL Server's take a query for each table, so its
-     * tables are left out here. Different databases, MySQL and MariaDB too, write the same condition in different ways: between
+     * Compares the CHECK constraints of drivers that read them for a whole schema. Different databases, MySQL and MariaDB too, write the same condition in different ways: between
      * them the only difference is that one side has none. Where the script can write them they are items of their own
      * ({@link #compareCheckItems}).
      */
@@ -1714,8 +1744,8 @@ public final class SchemaComparer {
             compareCheckItems(item, sourceTable, targetTable);
             return;
         }
-        List<String> sourceChecks = getSharedChecks(sourceTable, targetTable, readCheckConstraints(monitor, sourceTable, false));
-        List<String> targetChecks = getSharedChecks(targetTable, sourceTable, readCheckConstraints(monitor, targetTable, false));
+        List<String> sourceChecks = getSharedChecks(sourceTable, targetTable, readComparedChecks(sourceTable));
+        List<String> targetChecks = getSharedChecks(targetTable, sourceTable, readComparedChecks(targetTable));
         boolean sameText = sameDialect
             && SchemaScriptGenerator.isMariaDB(sourceTable.getDataSource()) == SchemaScriptGenerator.isMariaDB(targetTable.getDataSource());
         if (sameText || sourceChecks.isEmpty() != targetChecks.isEmpty()) {
@@ -1725,7 +1755,7 @@ public final class SchemaComparer {
 
     /**
      * Whether the script writes the CHECK constraints of the source: only between two databases of one kind, which MySQL and
-     * MariaDB are not.
+     * MariaDB are not, nor SQL Server and one that only its dialect is used for (Sybase ASE).
      */
     static boolean isCheckScripted(@Nullable DBPDataSource source, @Nullable DBPDataSource target) {
         if (source == null || target == null) {
@@ -1733,7 +1763,8 @@ public final class SchemaComparer {
         }
         String dialect = source.getSQLDialect().getDialectId();
         return dialect.equals(target.getSQLDialect().getDialectId()) && DIALECTS_OF_SCRIPTED_CHECKS.contains(dialect)
-            && SchemaScriptGenerator.isMariaDB(source) == SchemaScriptGenerator.isMariaDB(target);
+            && SchemaScriptGenerator.isMariaDB(source) == SchemaScriptGenerator.isMariaDB(target)
+            && (!SchemaScriptGenerator.DIALECT_SQLSERVER.equals(dialect) || source.getClass() == target.getClass());
     }
 
     /**
@@ -1747,8 +1778,8 @@ public final class SchemaComparer {
         @NotNull DBSEntity sourceTable,
         @NotNull DBSEntity targetTable
     ) throws DBException {
-        List<Check> sourceChecks = readCheckConstraints(monitor, sourceTable, false);
-        List<Check> targetChecks = readCheckConstraints(monitor, targetTable, false);
+        List<Check> sourceChecks = readComparedChecks(sourceTable);
+        List<Check> targetChecks = readComparedChecks(targetTable);
         Map<Check, String> conditions = new IdentityHashMap<>();
         for (Check check : sourceChecks) {
             conditions.put(check, normalizeExpression(nameMapper.unqualify(nameMapper.remap(check.condition()))));
@@ -1759,7 +1790,7 @@ public final class SchemaComparer {
         List<Check> sourceLeft = new ArrayList<>();
         List<Check> targetLeft = new ArrayList<>();
         List<Pair<Check>> pairs = match(sourceChecks, targetChecks, List.of(
-            check -> conditions.get(check) + '\n' + check.state(), conditions::get, check -> check.name().toLowerCase(Locale.ROOT)));
+            check -> conditions.get(check) + '\n' + check.getComparedState(), conditions::get, check -> check.name().toLowerCase(Locale.ROOT)));
         for (Pair<Check> pair : pairs) {
             Check sourceCheck = pair.source();
             Check targetCheck = pair.target();
@@ -1783,7 +1814,7 @@ public final class SchemaComparer {
                     : sourceCheck == null ? SchemaCompareItem.Status.ONLY_IN_TARGET : SchemaCompareItem.Status.DIFFERENT,
                 sourceCheck == null ? null : sourceCheck.constraint(), targetCheck == null ? null : targetCheck.constraint());
             if (sourceCheck != null && targetCheck != null) {
-                if (!sameCondition || !Objects.equals(sourceCheck.state(), targetCheck.state())) {
+                if (!sameCondition || !Objects.equals(sourceCheck.getComparedState(), targetCheck.getComparedState())) {
                     child.addDifference(SchemaCompareItem.Property.CONDITION, sourceCheck.getText(), targetCheck.getText());
                 }
                 compareDescription(child, Objects.requireNonNull(sourceCheck.constraint()), Objects.requireNonNull(targetCheck.constraint()));
@@ -1801,11 +1832,18 @@ public final class SchemaComparer {
     }
 
     /**
-     * Whether the driver has the CHECK constraints among the table's constraints: a table of another one looks as if it had none.
+     * Whether the driver has the CHECK constraints of the table: a table of another one looks as if it had none.
      */
     private static boolean hasCheckConstraints(@NotNull DBSEntity table) {
-        return table instanceof DBSEntityConstrainable constrainable
+        return table instanceof DBSCheckConstraintContainer || table instanceof DBSEntityConstrainable constrainable
             && constrainable.getSupportedConstraints().stream().anyMatch(info -> info.getType() == DBSEntityConstraintType.CHECK);
+    }
+
+    @NotNull
+    private List<Check> readComparedChecks(@NotNull DBSEntity table) throws DBException {
+        List<Check> checks = readCheckConstraints(monitor, table);
+        checks.removeIf(Check::isUnread);
+        return checks;
     }
 
     private boolean isInheriting(@NotNull DBSEntity table) throws DBException {
@@ -1853,7 +1891,7 @@ public final class SchemaComparer {
         @Nullable DBSEntityAttribute column,
         boolean scripted
     ) throws DBException {
-        List<Check> checks = readCheckConstraints(monitor, table, true);
+        List<Check> checks = readCheckConstraints(monitor, table);
         if (scripted) {
             checks.removeIf(Check::isWritable);
         }
@@ -1875,25 +1913,16 @@ public final class SchemaComparer {
      */
     @NotNull
     static List<Check> getWritableChecks(@NotNull DBRProgressMonitor monitor, @NotNull DBSEntity table) throws DBException {
-        return readCheckConstraints(monitor, table, false).stream().filter(Check::isWritable).toList();
+        return readCheckConstraints(monitor, table).stream().filter(Check::isWritable).toList();
     }
 
     /**
      * The CHECK constraints of a table that somebody wrote, not the ones the database makes for NOT NULL (Oracle) and for the
      * type JSON (MariaDB).
-     *
-     * @param queried also those that the driver reads with a query of their own for each table (SQL Server)
      */
     @NotNull
-    private static List<Check> readCheckConstraints(
-        @NotNull DBRProgressMonitor monitor,
-        @NotNull DBSEntity table,
-        boolean queried
-    ) throws DBException {
-        List<DBSEntityConstraint> constraints = new ArrayList<>(CommonUtils.safeCollection(table.getConstraints(monitor)));
-        if (queried && table instanceof DBSCheckConstraintContainer container) {
-            constraints.addAll(CommonUtils.safeCollection(container.getCheckConstraints(monitor)));
-        }
+    private static List<Check> readCheckConstraints(@NotNull DBRProgressMonitor monitor, @NotNull DBSEntity table) throws DBException {
+        List<DBSEntityConstraint> constraints = readConstraints(monitor, table);
         String dialect = table.getDataSource().getSQLDialect().getDialectId();
         List<Check> checks = new ArrayList<>();
         for (DBSEntityConstraint constraint : constraints) {
@@ -1908,6 +1937,43 @@ public final class SchemaComparer {
             checks.add(check);
         }
         return checks;
+    }
+
+    /**
+     * The table's constraints that are no foreign keys, also the CHECK constraints that the driver has apart (SQL Server).
+     */
+    @NotNull
+    static List<DBSEntityConstraint> readConstraints(@NotNull DBRProgressMonitor monitor, @NotNull DBSEntity table) throws DBException {
+        List<DBSEntityConstraint> constraints = new ArrayList<>(CommonUtils.safeCollection(table.getConstraints(monitor)));
+        if (table instanceof DBSCheckConstraintContainer container) {
+            ObjectPropertyDescriptor property = findHiddenProperty(null, table, PROP_SCHEMA_CHECKS);
+            if (property == null) {
+                constraints.addAll(CommonUtils.safeCollection(container.getCheckConstraints(monitor)));
+            } else if (readHiddenValue(monitor, table, property) instanceof Collection<?> checks) {
+                checks.forEach(check -> constraints.add((DBSEntityConstraint) check));
+            }
+        }
+        return constraints;
+    }
+
+    /**
+     * Whether a SQL Server condition has a name of something else than the table's columns: a function or a type. The target may have
+     * none or another one of that name.
+     */
+    private static boolean isOtherObjectUsed(
+        @NotNull DBRProgressMonitor monitor,
+        @NotNull DBSEntity table,
+        @NotNull String condition
+    ) throws DBException {
+        Matcher names = QUALIFIED_NAME.matcher(STANDARD_TEXT.matcher(condition).replaceAll("''")); //$NON-NLS-1$
+        while (names.find()) {
+            // Not the method of a column: [place].[STIsValid]()
+            String name = names.group(1).replace("]]", "]"); //$NON-NLS-1$ //$NON-NLS-2$
+            if (getColumns(monitor, table).stream().noneMatch(column -> column.getName().equalsIgnoreCase(name))) {
+                return true;
+            }
+        }
+        return false;
     }
 
     @NotNull
@@ -1928,6 +1994,11 @@ public final class SchemaComparer {
             Matcher matcher = POSTGRESQL_CHECK.matcher(text);
             return matcher.matches() ? new Check(constraint, constraint.getName(), matcher.group(1), matcher.group(2).strip())
                 : new Check(constraint, constraint.getName(), text, ""); //$NON-NLS-1$
+        }
+        if (SchemaScriptGenerator.DIALECT_SQLSERVER.equals(dialect)
+            // Babelfish has the whole clause of PostgreSQL there
+            && (!text.startsWith("(") || isOtherObjectUsed(monitor, constraint.getParentObject(), text))) { //$NON-NLS-1$
+            return new Check(constraint, constraint.getName(), text, null);
         }
         ObjectPropertyDescriptor state = findHiddenProperty(null, constraint, PROP_CHECK_STATE);
         return new Check(constraint, constraint.getName(), text, state == null ? "" : (String) readHiddenValue(monitor, constraint, state)); //$NON-NLS-1$
@@ -1985,6 +2056,21 @@ public final class SchemaComparer {
          */
         boolean isWritable() {
             return state != null && !isInherited();
+        }
+
+        /**
+         * Whether the login doesn't see the condition (SQL Server). Other drivers without a condition have none for any constraint.
+         */
+        boolean isUnread() {
+            return condition.isEmpty() && constraint != null && constraint.getParentObject() instanceof DBSCheckConstraintContainer;
+        }
+
+        /**
+         * The state without what only says that the server didn't check the rows when it made the constraint (SQL Server).
+         */
+        @Nullable
+        String getComparedState() {
+            return state == null ? null : state.replace(CHECK_STATE_WITH_NOCHECK, "").strip(); //$NON-NLS-1$
         }
 
         @NotNull

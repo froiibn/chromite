@@ -1762,18 +1762,17 @@ MySQL이 원본이면 이 인덱스를 전처럼 대상에 만든다. 다른 DB�
 ### CHECK 제약 조건 (2026-12-29, 작업 1154)
 
 - 증상(26.4.4까지): 새 테이블과 새 열이 원본의 CHECK 없이 만들어졌고, 두 쪽에 있는 테이블의 CHECK가 달라도 같다고 나왔다. 그 말이 어디에도 없었다. SQLite 파일끼리만 비교하고 옮겼다.
-- 같은 종류의 DB끼리(PostgreSQL, MySQL, MariaDB, Oracle, H2)는 CHECK를 키나 인덱스처럼 테이블 아래의 항목으로 비교하고 스크립트가 만들고 바꾸고 지운다. MySQL과 MariaDB는 다른 종류다. 아래 "스크립트가 쓰는 CHECK"를 본다.
-- 스크립트가 쓰지 못하는 CHECK는 알리기만 한다. 다른 종류의 DB 사이, SQL Server, SQLite, MariaDB의 열에 붙은 CHECK(`a int CHECK (a > 0)`), 상태를 읽을 수 없는 CHECK가 그렇다.
+- 같은 종류의 DB끼리(PostgreSQL, MySQL, MariaDB, Oracle, H2, SQL Server)는 CHECK를 키나 인덱스처럼 테이블 아래의 항목으로 비교하고 스크립트가 만들고 바꾸고 지운다. MySQL과 MariaDB는 다른 종류다. 아래 "스크립트가 쓰는 CHECK"를 본다.
+- 스크립트가 쓰지 못하는 CHECK는 알리기만 한다. 다른 종류의 DB 사이, SQLite, MariaDB의 열에 붙은 CHECK(`a int CHECK (a > 0)`), 상태를 읽을 수 없는 CHECK가 그렇다.
   - **새 테이블과 새 열:** 스크립트에 주석을 하나씩 쓴다. "orders.qty: CHECK를 복사하지 않았습니다: ck_qty (qty > 0). 필요하면 직접 더하세요." 새 열의 주석에는 그 열을 읽는 CHECK가 든다. 모든 DB 사이에서 같다.
   - **두 쪽에 있는 테이블:** 결과의 테이블에 차이 "CHECK"가 보이고, 고르면 스크립트에 주석이 들어간다. 이름은 비교하지 않는다. 한쪽에만 있는 열을 읽는 CHECK는 그 열의 것으로 본다.
 
 | 두 쪽의 DB | 두 쪽에 있는 테이블의 CHECK |
 |---|---|
-| PostgreSQL끼리, MySQL끼리, MariaDB끼리, Oracle끼리, H2끼리 | 서버가 알려 주는 식과 상태를 비교한다 |
+| PostgreSQL끼리, MySQL끼리, MariaDB끼리, Oracle끼리, H2끼리, SQL Server끼리 | 서버가 알려 주는 식과 상태를 비교한다 |
 | 이 DB들 사이(MySQL과 MariaDB 포함) | 한쪽에만 CHECK가 있을 때 알린다. 같은 식을 서버마다 다르게 적어서 식은 비교하지 않는다 |
-| SQL Server | 비교하지 않는다. 드라이버가 CHECK를 테이블마다 질의 하나로 읽는다 |
 
-- 원본의 CHECK는 비교가 키를 읽을 때 함께 읽은 것이다. 질의가 늘지 않는다. SQL Server에서는 새 테이블과 새 열이 있는 테이블마다 질의 하나가 늘어난다.
+- 원본의 CHECK는 비교가 키를 읽을 때 함께 읽은 것이다. 질의가 늘지 않는다. SQL Server에서는 스키마마다 질의 하나가 늘어난다(`SQLServerTable.getSchemaCheckConstraints`).
 - 데이터베이스가 스스로 만든 CHECK는 비교하지 않는다: Oracle의 `"C" IS NOT NULL`, MariaDB JSON 열의 `json_valid`(위 "MariaDB의 JSON 열"). PostgreSQL 도메인의 CHECK는 테이블의 것이 아니라 도메인의 것이다.
 - 주석은 한 줄이다. 식의 줄바꿈은 빈칸이 되고 200자가 넘으면 줄인다(`SchemaComparer.Check.describe`). 그래서 식의 어떤 부분도 문장이 되지 않는다.
 - PostgreSQL은 `varchar` 열의 `IN ('a', 'b')`를 두 가지로 적는다. 처음 만든 것은 `ANY ((ARRAY['a'::character varying, …])::text[])`이고, 그 글로 다시 만들면(덤프를 복원하면) `ANY (ARRAY[('a'::character varying)::text, …])`이다.
@@ -1793,16 +1792,27 @@ MySQL이 원본이면 이 인덱스를 전처럼 대상에 만든다. 다른 DB�
 | PostgreSQL | `NO INHERIT`, `NOT VALID`, `NOT ENFORCED` | `pg_get_constraintdef`의 끝. 18보다 낮은 대상에는 `NOT ENFORCED`를 쓸 수 없어서 주석으로 남긴다 |
 | MySQL | `NOT ENFORCED` | `TABLE_CONSTRAINTS.ENFORCED` (`MySQLTableConstraint.getCheckState`) |
 | Oracle | `DEFERRABLE`, `INITIALLY DEFERRED`, `RELY`, `DISABLE`, `VALIDATE`, `NOVALIDATE` | `ALL_CONSTRAINTS` (`OracleTableConstraint.getCheckState`) |
+| SQL Server | `NOT FOR REPLICATION`, `NOCHECK CONSTRAINT`, `WITH NOCHECK` | `sys.check_constraints` (`SQLServerTableCheckConstraint.getCheckState`) |
 | MariaDB, H2 | 없음 | |
 
 - **식이나 상태가 바뀐 CHECK:** 새 CHECK가 거절돼도(맞지 않는 행이 있으면) 이전 CHECK가 남아야 한다.
   - PostgreSQL, MySQL, MariaDB: `ALTER TABLE t DROP …, ADD …` 한 문장이다. ADD가 거절되면 DROP도 되지 않는다.
-  - Oracle, H2: 한 문장에 둘을 쓸 수 없다. 임시 이름(`CHROMITE_CHECK_1`)으로 새 CHECK를 더하고, 이전 것을 지우고, 이름을 바꾼다. 임시 이름의 ADD가 거절되면 스크립트가 거기서 멈춰서(기본값) 이전 CHECK가 남는다. 설정에서 오류가 나도 계속 실행하도록 바꿨으면 이전 CHECK가 지워진다.
+  - Oracle, H2, SQL Server: 한 문장에 둘을 쓸 수 없다. 임시 이름(`CHROMITE_CHECK_1`)으로 새 CHECK를 더하고, 이전 것을 지우고, 이름을 바꾼다(SQL Server는 `sp_rename`). 임시 이름의 ADD가 거절되면 스크립트가 거기서 멈춰서(기본값) 이전 CHECK가 남는다. 설정에서 오류가 나도 계속 실행하도록 바꿨으면 이전 CHECK가 지워진다.
   - 스크립트가 지우는 열을 이전 CHECK가 읽으면 먼저 지울 수밖에 없다. 새 CHECK가 거절되면 CHECK가 남지 않는다는 주석을 쓴다.
 - **이미 쓰는 이름:** 이름이 겹치면 스크립트가 중간에 멈춘다. 겹치면 이름 없이 만들고 주석으로 알린다(`getFreeCheckName`).
-  이름이 겹치는 범위는 PostgreSQL과 MariaDB가 테이블, MySQL이 스키마의 CHECK, Oracle과 H2가 스키마의 모든 제약 조건이다.
+  이름이 겹치는 범위는 PostgreSQL과 MariaDB가 테이블, MySQL이 스키마의 CHECK, Oracle과 H2가 스키마의 모든 제약 조건, SQL Server가 스키마의 모든 객체다. SQL Server에서는 제약 조건, 테이블, 뷰의 이름만 확인하므로 프로시저나 기본값 제약 조건과 이름이 같으면 서버가 거절한다.
 - **상속(PostgreSQL):** 부모에게서 받은 CHECK는 부모 테이블의 항목이다. 자식 테이블을 보통 테이블로 만들면 그 CHECK가 없으므로 알린다.
 - H2는 식을 고쳐 적는다(`NOT (A = 7 OR A = 8)` → `("A" <> 7) AND ("A" <> 8)`). 그 글로 다시 만든 CHECK는 같은 글로 읽힌다.
+
+#### SQL Server의 CHECK
+
+- **꺼진 CHECK(`NOCHECK CONSTRAINT`)** 는 켜진 것과 다르다. `WITH NOCHECK`로 만들고 바로 끈다. 만드는 문장에는 끄는 말이 없다. 끄려면 이름이 있어야 하므로 이름이 겹치면 만들지 않고 주석으로 남긴다.
+- **신뢰하지 않는 CHECK(`is_not_trusted`)** 만의 차이는 차이가 아니다. 서버가 이전 행을 확인하지 않았다는 표시일 뿐이다. 만들 때는 원본처럼 `WITH NOCHECK`를 쓴다. `NOT FOR REPLICATION`은 언제나 신뢰하지 않는 것이 된다.
+- **서버가 지은 이름(`is_system_named`)** 은 쓰지 않는다. 짝은 식으로 짓고, 새 CHECK는 이름 없이 만든다. 꺼진 것만 이름을 옮긴다.
+- **식을 볼 수 없는 CHECK:** 정의를 볼 권한이 없는 로그인에게 서버는 식 대신 NULL을 준다. 차이로 보지 않고 읽지 못했다고 알리며, 그 테이블의 다른 CHECK도 바꾸지 않는다. 식을 모르는 것이 그중 하나일 수 있기 때문이다.
+- **함수나 다른 객체를 쓰는 CHECK**는 만들지 않고 주석으로 남긴다. 대상에 그 함수가 없거나 다른 함수일 수 있다. 열의 메서드(`[g].[STIsValid]()`)는 함수로 보지 않는다.
+- **메모리 최적화 테이블의 CHECK**는 바꾸지 않고 알린다(위 "메모리 최적화 테이블").
+- Sybase ASE처럼 SQL Server의 방언만 쓰는 DB의 CHECK는 드라이버가 읽지 않아서 비교하지 않는다.
 - 남은 것
   - MariaDB는 이름을 바꾼 열의 CHECK를 옛 열 이름으로 알려 준다. 주석의 이름도 그렇다. 식은 맞다.
   - SQLite와 다른 종류의 DB 사이에서는 두 쪽에 있는 테이블의 CHECK를 알리지 않는다.
@@ -2038,7 +2048,7 @@ MySQL이 원본이면 이 인덱스를 전처럼 대상에 만든다. 다른 DB�
   들어 있어 그것은 다시 만들지만 대상에만 있던 권한은 잃는다. 스크립트가 읽는 테이블을 바꾸는 Oracle 뷰는 지우지 않는다(위 "뷰 바꾸기").
 - Oracle 뷰를 그 자리에서 바꾸면 대상에만 있는 권한이 남는다. 스크립트는 권한을 거두지 않는다. Oracle 뷰의 정의 글(DDL 형식 FULL)에는 권한이 들어 있어 다시
   비교하면 그 뷰가 다르다고 나온다. DDL 형식이 COMPACT면 정의에 주석이 없어, 바꾼 뷰의 주석은 다시 만들어지지 않는다(Oracle이 지운다).
-- 비교하지 않는 것: SQL Server 테이블의 CHECK(위 "CHECK 제약 조건"), Oracle의 열 정렬 규칙(위 "PostgreSQL과 SQLite의 열 정렬 규칙"), 테이블의 기본 문자 집합, 테이블 저장 옵션(테이블스페이스, 파티션. 같은 종류 SQL Server의 새 테이블은 원본이 놓인 곳에
+- 비교하지 않는 것: Oracle의 열 정렬 규칙(위 "PostgreSQL과 SQLite의 열 정렬 규칙"), 테이블의 기본 문자 집합, 테이블 저장 옵션(테이블스페이스, 파티션. 같은 종류 SQL Server의 새 테이블은 원본이 놓인 곳에
   만든다, 위 "새 테이블이 놓이는 곳"), 권한, 열 순서, 동의어·패키지·사용자 정의 형식 객체
   (열이 쓰는 형식은 스키마까지 비교한다). 대상에 없는 사용자 정의 형식은 만들지 않고, 그 형식을 쓰는 열·새 테이블·시퀀스·루틴을 스크립트에서 빼고 주석을 남긴다.
   루틴은 매개변수·반환 형식만 본다. 본문에서만 쓰는 형식(변수, 형 변환)과 Oracle 인자의 형식(드라이버가 형식 객체로 알려 주지 않는다)은 찾지 않아 실행할 때 실패할 수 있다.
@@ -2100,7 +2110,7 @@ SQL Server 2022(`chr_schema_compare` DB의 `cmp_ms` 스키마). 화면 문구는
 ## 남은 것
 
 - SWT Simple compare(여러 객체의 속성 비교 보고서, HTML 파일 출력)는 옮기지 않았다. 구조 비교와 스크립트는 이 기능이 덮는다.
-- CHECK 제약 조건을 만들고 바꾸는 스크립트, SQL Server 테이블의 CHECK 비교(위 "CHECK 제약 조건").
+- 다른 종류의 DB 사이의 CHECK와 MariaDB의 열에 붙은 CHECK를 만들고 바꾸는 스크립트(위 "CHECK 제약 조건").
 - 비교 결과 저장·다시 열기, 비교 설정(무시할 종류·이름 규칙).
 
 ## 변경 이력
@@ -2366,3 +2376,4 @@ SQL Server 2022(`chr_schema_compare` DB의 `cmp_ms` 스키마). 화면 문구는
 - 2026-12-29 작업 1289(`chromite/task-1289-names`): 메모리 최적화 테이블의 키 설명이 옮겨지지 않는다는 주석을 더하고, 스크립트의 주석에서 인덱스를 테이블과 함께 적음(`스키마.테이블.인덱스`). 이름이 같은 두 인덱스의 주석이 같아 보였다.
   회귀 테스트는 실행하지 않았다. 영향받을 수 있는 기능: 모든 DB의 스키마 비교 스크립트에서 인덱스에 관한 주석.
 - 2026-12-29 작업 1154(`chromite/task-1154-check-items`): 같은 종류의 DB끼리(PostgreSQL, MySQL, MariaDB, Oracle, H2) CHECK를 테이블 아래의 항목으로 비교하고 스크립트가 만들고 바꾸고 지운다("CHECK 제약 조건"). 26.5.1까지는 주석만 썼다. 회귀 테스트는 실행하지 않았다. 영향받을 수 있는 기능: 스키마 비교와 동기화 스크립트, MySQL·Oracle의 제약 조건 목록.
+- 2026-12-29 작업 1154(`chromite/task-1154-mssql-checks`): SQL Server끼리도 CHECK를 항목으로 비교하고 스크립트가 만들고 바꾸고 지운다("SQL Server의 CHECK"). SQL Server와 다른 종류의 DB 사이에서는 한쪽에만 CHECK가 있으면 알린다. 회귀 테스트는 실행하지 않았다. 영향받을 수 있는 기능: SQL Server의 스키마 비교와 동기화 스크립트, 테이블의 CHECK 목록.

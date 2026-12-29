@@ -20,6 +20,7 @@ package com.seizia.chromite.ext.mssql.model;
 import org.jkiss.code.NotNull;
 import org.jkiss.code.Nullable;
 import org.jkiss.dbeaver.DBException;
+import com.seizia.chromite.DBDatabaseException;
 import com.seizia.chromite.Log;
 import com.seizia.chromite.ext.mssql.SQLServerConstants;
 import com.seizia.chromite.ext.mssql.SQLServerUtils;
@@ -65,6 +66,8 @@ import java.util.Map;
  * - 2026-12-29 Chromite: 메모리 최적화 테이블의 {@code DURABILITY}({@link #getMemoryDurability}) (작업 1270,
  *   docs/chromite/mssql-schema-ddl.md "메모리 최적화 테이블")
  * - 2026-12-28 Chromite: Babelfish인지를 드라이버가 아니라 서버의 답으로 (작업 954, docs/chromite/sqlserver-server-kind.md)
+ * - 2026-12-29 Chromite: 스키마의 모든 CHECK를 질의 하나로 읽음({@link #getSchemaCheckConstraints}): 스키마 비교가 테이블마다 질의하지 않는다
+ *   (작업 1154, docs/chromite/schema-compare.md "SQL Server의 CHECK")
  */
 public class SQLServerTable extends SQLServerTableBase
         implements DBPObjectStatistics, DBSCheckConstraintContainer, DBPReferentialIntegrityController, DBSEntityConstrainable,
@@ -248,6 +251,18 @@ public class SQLServerTable extends SQLServerTableBase
         throws DBException
     {
         return checkConstraintCache.getAllObjects(monitor, this);
+    }
+
+    /**
+     * The table's CHECK constraints, read with those of all tables of the schema: for who needs them of many tables.
+     */
+    @Nullable
+    @Property(hidden = true)
+    public Collection<SQLServerTableCheckConstraint> getSchemaCheckConstraints(@NotNull DBRProgressMonitor monitor) throws DBException {
+        if (!checkConstraintCache.isFullyCached() && isPersisted()) {
+            CheckConstraintCache.readSchema(monitor, getSchema());
+        }
+        return getCheckConstraints(monitor);
     }
 
     public CheckConstraintCache getCheckConstraintCache() {
@@ -547,15 +562,49 @@ public class SQLServerTable extends SQLServerTableBase
         @NotNull
         @Override
         protected JDBCStatement prepareObjectsStatement(@NotNull JDBCSession session, @NotNull SQLServerTable table) throws SQLException {
+            return prepareStatement(session, table.getDatabase(), "c.parent_object_id", table.getObjectId());
+        }
+
+        @NotNull
+        private static JDBCPreparedStatement prepareStatement(
+            @NotNull JDBCSession session,
+            @NotNull SQLServerDatabase database,
+            @NotNull String idColumn,
+            long id
+        ) throws SQLException {
             // The description of each constraint (the MS_Description extended property, as tables and routines read theirs)
             JDBCPreparedStatement dbStat = session.prepareStatement("SELECT c.*,ep.value as description FROM " +
-                SQLServerUtils.getSystemTableName(table.getDatabase(), "check_constraints") + " c" +
-                "\nLEFT OUTER JOIN " + SQLServerUtils.getExtendedPropsTableName(table.getDatabase()) + " ep ON ep.class=" +
+                SQLServerUtils.getSystemTableName(database, "check_constraints") + " c" +
+                "\nLEFT OUTER JOIN " + SQLServerUtils.getExtendedPropsTableName(database) + " ep ON ep.class=" +
                 SQLServerObjectClass.OBJECT_OR_COLUMN.getClassId() + " AND ep.major_id=c.object_id AND ep.minor_id=0 AND ep.name='" +
                 SQLServerConstants.PROP_MS_DESCRIPTION + "'" +
-                "\nWHERE c.parent_object_id=?");
-            dbStat.setLong(1, table.getObjectId());
+                "\nWHERE " + idColumn + "=?");
+            dbStat.setLong(1, id);
             return dbStat;
+        }
+
+        private static void readSchema(@NotNull DBRProgressMonitor monitor, @NotNull SQLServerSchema schema) throws DBException {
+            Map<Long, SQLServerTable> tables = new HashMap<>();
+            Map<SQLServerTable, List<SQLServerTableCheckConstraint>> constraints = new HashMap<>();
+            for (SQLServerTableBase object : schema.getTableCache().getAllObjects(monitor, schema)) {
+                if (object instanceof SQLServerTable table && !table.checkConstraintCache.isFullyCached()) {
+                    tables.put(table.getObjectId(), table);
+                    constraints.put(table, new ArrayList<>());
+                }
+            }
+            try (JDBCSession session = DBUtils.openMetaSession(monitor, schema, "Read check constraints of the schema");
+                 JDBCPreparedStatement dbStat = prepareStatement(session, schema.getDatabase(), "c.schema_id", schema.getObjectId());
+                 JDBCResultSet dbResult = dbStat.executeQuery()) {
+                while (dbResult.next()) {
+                    SQLServerTable table = tables.get(JDBCUtils.safeGetLong(dbResult, "parent_object_id"));
+                    if (table != null) {
+                        constraints.get(table).add(new SQLServerTableCheckConstraint(table, dbResult));
+                    }
+                }
+            } catch (SQLException e) {
+                throw new DBDatabaseException(e, schema.getDataSource());
+            }
+            constraints.forEach((table, tableConstraints) -> table.checkConstraintCache.setCache(tableConstraints));
         }
 
         @Override

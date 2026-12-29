@@ -342,6 +342,8 @@ import java.util.regex.Pattern;
  *   (작업 1289, 같은 절)
  * - 2026-12-29 같은 종류의 DB의 CHECK를 만들고 바꾸고 지움({@link #addCheck}, {@link #changeCheck}). 새 조건을 서버가 거절해도 옛 CHECK가 남게
  *   한 문장으로, 또는 더한 뒤에 지움 (작업 1154, docs/chromite/schema-compare.md "CHECK 제약 조건")
+ * - 2026-12-29 SQL Server의 CHECK도 그렇게 함. 꺼진 것은 만든 뒤에 끄고({@link #addDisabling}), 메모리 최적화 테이블의 것은 주석으로 남김
+ *   (작업 1154, 같은 문서의 "SQL Server의 CHECK")
  */
 public final class SchemaScriptGenerator {
 
@@ -449,6 +451,9 @@ public final class SchemaScriptGenerator {
     static final String CLAUSE_INVISIBLE = "INVISIBLE"; //$NON-NLS-1$
     private static final String CLAUSE_DEFAULT = "DEFAULT"; //$NON-NLS-1$
     private static final String CLAUSE_CHECK = "CHECK"; //$NON-NLS-1$
+    private static final String CLAUSE_NOCHECK = "NOCHECK"; //$NON-NLS-1$
+    // Hidden property of the SQL Server driver's CHECK constraints
+    private static final String PROP_SYSTEM_NAMED = "systemNamed"; //$NON-NLS-1$
     // PostgreSQL knows it for a CHECK since version 18
     private static final String STATE_NOT_ENFORCED = "NOT ENFORCED"; //$NON-NLS-1$
     /**
@@ -1806,6 +1811,7 @@ public final class SchemaScriptGenerator {
     /**
      * Says which CHECK constraints a new table or column doesn't get. Between SQLite files it gets them. Where the script writes
      * CHECK constraints ({@link #checksScripted}) a new table gets those it can, and those of a new column are items of its table.
+     * A memory-optimized table gets none.
      */
     private void noteChecks(
         @NotNull DBSEntity sourceTable,
@@ -1816,7 +1822,8 @@ public final class SchemaScriptGenerator {
         if (result.isSameDialect() && isSQLite()) {
             return;
         }
-        List<String> checks = SchemaComparer.describeChecks(monitor, sourceTable, sourceColumn, checksScripted);
+        List<String> checks = SchemaComparer.describeChecks(monitor, sourceTable, sourceColumn,
+            checksScripted && (sourceColumn != null || SchemaComparer.getMemoryDurability(monitor, sourceTable) == null));
         if (!checks.isEmpty()) {
             notes.add(comment(NLS.bind(SchemaCompareMessages.script_check_not_copied, name, String.join(", ", checks)))); //$NON-NLS-1$
         }
@@ -4210,13 +4217,41 @@ public final class SchemaScriptGenerator {
             addKeys.add(comment(NLS.bind(SchemaCompareMessages.script_check_not_copied, tableName, check.describe())));
             return;
         }
-        String name = isDeclaredName(sourceTable, constraint.getName()) ? constraint.getName() : null;
+        // One that is off is turned off by its name
+        String name = isCheckOff(check) || isDeclaredCheckName(sourceTable, constraint) ? constraint.getName() : null;
         if (name != null && isConstraintNameTaken(targetTable, name)) {
+            if (isCheckOff(check)) {
+                addKeys.add(comment(NLS.bind(SchemaCompareMessages.script_check_not_copied, tableName, check.describe())));
+                return;
+            }
             addKeys.add(comment(NLS.bind(SchemaCompareMessages.script_check_name_taken, tableName, name)));
             name = null;
         }
         addNew(constraint, addKeys, new SQLDatabasePersistAction("Add CHECK", //$NON-NLS-1$
             "ALTER TABLE " + tableName + getAddCheckClause(name, check))); //$NON-NLS-1$
+        addDisabling(tableName, name, check);
+    }
+
+    private static boolean isCheckOff(@NotNull SchemaComparer.Check check) {
+        return check.state() != null && check.state().contains(SchemaComparer.CHECK_STATE_NOCHECK);
+    }
+
+    /**
+     * Turns the new CHECK of a SQL Server table off, which its declaration can't.
+     */
+    private void addDisabling(@NotNull String tableName, @Nullable String name, @NotNull SchemaComparer.Check check) {
+        if (isCheckOff(check)) {
+            addKeys.add(new SQLDatabasePersistAction("Disable CHECK", "ALTER TABLE " + tableName + " " + SchemaComparer.CHECK_STATE_NOCHECK //$NON-NLS-1$ //$NON-NLS-2$ //$NON-NLS-3$
+                + " " + targetDataSource.getSQLDialect().getQuotedObjectName(Objects.requireNonNull(name)))); //$NON-NLS-1$
+        }
+    }
+
+    /**
+     * Whether somebody named the constraint: the driver knows it (SQL Server), or the table's definition has the name.
+     */
+    private boolean isDeclaredCheckName(@NotNull DBSEntity table, @NotNull DBSObject constraint) throws DBException {
+        Object systemNamed = SchemaComparer.readHiddenProperty(monitor, constraint, PROP_SYSTEM_NAMED);
+        return systemNamed == null ? isDeclaredName(table, constraint.getName()) : !Boolean.TRUE.equals(systemNamed);
     }
 
     /**
@@ -4245,19 +4280,30 @@ public final class SchemaScriptGenerator {
             dropKeys.add(comment(NLS.bind(SchemaCompareMessages.script_check_dropped_first, table, name)));
             dropKeys.add(new SQLDatabasePersistAction("Drop CHECK", alter + drop)); //$NON-NLS-1$
             addKeys.add(new SQLDatabasePersistAction("Add CHECK", alter + add)); //$NON-NLS-1$
+            addDisabling(table, name, check);
         } else if (DIALECT_POSTGRESQL.equals(dialect) || DIALECT_MYSQL.equals(dialect)) {
             addKeys.add(new SQLDatabasePersistAction("Change CHECK", alter + drop + "," + add)); //$NON-NLS-1$ //$NON-NLS-2$
         } else {
             // A name that the server made up is not worth keeping
-            String temporaryName = isDeclaredName(getTargetTable(item), name) ? getFreeCheckName() : null;
+            String temporaryName = isCheckOff(check) || isDeclaredCheckName(getTargetTable(item), target) ? getFreeCheckName() : null;
             addKeys.add(new SQLDatabasePersistAction("Add CHECK", alter + getAddCheckClause(temporaryName, check))); //$NON-NLS-1$
+            addDisabling(table, temporaryName, check);
             addKeys.add(new SQLDatabasePersistAction("Drop CHECK", alter + drop)); //$NON-NLS-1$
             if (temporaryName != null) {
-                addKeys.add(new SQLDatabasePersistAction("Rename CHECK", alter + " RENAME CONSTRAINT " + temporaryName //$NON-NLS-1$ //$NON-NLS-2$
-                    + " TO " + DBUtils.getQuotedIdentifier(target))); //$NON-NLS-1$
+                addKeys.add(new SQLDatabasePersistAction("Rename CHECK", DIALECT_SQLSERVER.equals(dialect) //$NON-NLS-1$
+                    // Of the target's database, as the names of the tables: the script can run in another one
+                    ? "EXEC " + DBUtils.getQuotedIdentifier(Objects.requireNonNull(result.getTarget().getParentObject())) + ".sys.sp_rename " //$NON-NLS-1$ //$NON-NLS-2$
+                        + quoteText(DBUtils.getQuotedIdentifier(result.getTarget()) + "." + temporaryName) + ", " //$NON-NLS-1$ //$NON-NLS-2$
+                        + quoteText(name) + ", N'OBJECT'" //$NON-NLS-1$
+                    : alter + " RENAME CONSTRAINT " + temporaryName + " TO " + DBUtils.getQuotedIdentifier(target))); //$NON-NLS-1$ //$NON-NLS-2$
             }
         }
         changeDescription(item, new Replacement(add, true));
+    }
+
+    @NotNull
+    private static String quoteText(@NotNull String text) {
+        return "N'" + text.replace("'", "''") + "'"; //$NON-NLS-1$ //$NON-NLS-2$ //$NON-NLS-3$ //$NON-NLS-4$
     }
 
     /**
@@ -4280,11 +4326,21 @@ public final class SchemaScriptGenerator {
     @NotNull
     private String getAddCheckClause(@Nullable String name, @NotNull SchemaComparer.Check check) {
         String condition = names.remap(check.condition());
-        StringBuilder sql = new StringBuilder(" ADD "); //$NON-NLS-1$
+        boolean sqlServer = DIALECT_SQLSERVER.equals(targetDataSource.getSQLDialect().getDialectId());
+        String state = CommonUtils.notEmpty(check.state());
+        StringBuilder sql = new StringBuilder();
+        if (sqlServer && state.contains(CLAUSE_NOCHECK)) {
+            // Also for one that is off: its rows are not checked in the source either
+            sql.append(' ').append(SchemaComparer.CHECK_STATE_WITH_NOCHECK);
+        }
+        sql.append(" ADD "); //$NON-NLS-1$
         if (name != null) {
             sql.append("CONSTRAINT ").append(targetDataSource.getSQLDialect().getQuotedObjectName(name)).append(' '); //$NON-NLS-1$
         }
         sql.append(CLAUSE_CHECK).append(' ');
+        if (sqlServer && state.contains(SchemaComparer.CHECK_STATE_NOT_FOR_REPLICATION)) {
+            sql.append(SchemaComparer.CHECK_STATE_NOT_FOR_REPLICATION).append(' ');
+        }
         if (DIALECT_POSTGRESQL.equals(targetDataSource.getSQLDialect().getDialectId())) {
             // Its text has the parentheses of the clause
             sql.append(condition);
@@ -4296,8 +4352,8 @@ public final class SchemaScriptGenerator {
             }
             sql.append(')');
         }
-        if (!CommonUtils.isEmpty(check.state())) {
-            sql.append(' ').append(check.state());
+        if (!sqlServer && !state.isEmpty()) {
+            sql.append(' ').append(state);
         }
         return sql.toString();
     }
@@ -4322,7 +4378,8 @@ public final class SchemaScriptGenerator {
 
     /**
      * Whether a constraint that the script leaves in the target has this name. PostgreSQL and MariaDB have a name once in a table,
-     * MySQL once among the CHECK constraints of the schema, the others once among all constraints of the schema.
+     * MySQL once among the CHECK constraints of the schema, the others once among all constraints of the schema, SQL Server also
+     * among its tables and views.
      *
      * @param table null for a new table
      */
@@ -4343,6 +4400,9 @@ public final class SchemaScriptGenerator {
                     }
                 }
                 schemaConstraintNames = getConstraintNames(tables, DIALECT_MYSQL.equals(dialect));
+                if (DIALECT_SQLSERVER.equals(dialect)) {
+                    tables.forEach(entity -> schemaConstraintNames.add(entity.getName().toLowerCase(Locale.ROOT)));
+                }
             }
             taken = schemaConstraintNames;
         }
@@ -4369,7 +4429,7 @@ public final class SchemaScriptGenerator {
             if (dropped.contains(table)) {
                 continue;
             }
-            List<DBSEntityConstraint> constraints = new ArrayList<>(CommonUtils.safeCollection(table.getConstraints(monitor)));
+            List<DBSEntityConstraint> constraints = SchemaComparer.readConstraints(monitor, table);
             if (!checksOnly) {
                 constraints.addAll(CommonUtils.safeCollection(table.getAssociations(monitor)));
             }
