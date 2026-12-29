@@ -11,6 +11,7 @@ Bundle-Activator: com.seizia.chromite.model.sql.internal.SQLModelActivator
 Export-Package: com.seizia.chromite.model.sql.exec,
  com.seizia.chromite.model.sql,
  com.seizia.chromite.model.sql.analyzer,
+ com.seizia.chromite.model.sql.builder,
  com.seizia.chromite.model.sql.commands,
  com.seizia.chromite.model.sql.completion,
  com.seizia.chromite.model.sql.data,

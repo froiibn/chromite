@@ -465,6 +465,7 @@ import java.util.stream.Collectors;
  * - 2026-12-27 데이터 비교 항목({@link DataComparePanel}) (작업 833, docs/chromite/data-compare.md)
  * - 2026-12-28 디스크 공간 알림이 공간 사용량 탭을 새로 읽어 엶({@link #showCurrentDiskUsage}) (작업 816, docs/chromite/server-alerts.md)
  * - 2026-12-29 File 메뉴에서 가져온 연결을 Registered Servers에 보임 (작업 1162, docs/chromite/connection-transfer.md)
+ * - 2026-12-29 쿼리 디자이너 문서 탭({@link QueryDesignerPanel}) (docs/chromite/query-designer.md)
  */
 final class MainFrame extends JFrame implements SqlEditorPanel.Host, ObjectExplorerPanel.QueryWindows, TableDesignerPanel.Host, QueryLibraryPanel.Host,
     QueryWindowRecovery.Host, DocumentTabMenu.Host, QueryWindowFrame.Host {
@@ -1701,6 +1702,11 @@ final class MainFrame extends JFrame implements SqlEditorPanel.Host, ObjectExplo
             toolWindows.get(0).setShown(true);
             explorerPanel.revealNode(node);
         }));
+    }
+
+    @Override
+    public void designQuery(@NotNull List<DBSEntity> tables) {
+        addToolDocument(new QueryDesignerPanel(tables, this));
     }
 
     @NotNull

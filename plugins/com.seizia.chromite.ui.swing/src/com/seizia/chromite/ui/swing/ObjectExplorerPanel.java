@@ -34,6 +34,7 @@ import com.seizia.chromite.ui.swing.internal.ErdMessages;
 import com.seizia.chromite.ui.swing.internal.LifecycleMessages;
 import com.seizia.chromite.ui.swing.internal.NavigatorMessages;
 import com.seizia.chromite.ui.swing.internal.ObjectExplorerMessages;
+import com.seizia.chromite.ui.swing.internal.QueryDesignerMessages;
 import com.seizia.chromite.ui.swing.internal.SchedulerMessages;
 import com.seizia.chromite.ui.swing.internal.ScriptsMessages;
 import com.seizia.chromite.ui.swing.internal.SecurityMessages;
@@ -370,6 +371,7 @@ import java.util.regex.Pattern;
  * - 2026-12-26 회사가 주는 연결은 이름 바꾸기, 삭제, 읽기 전용 항목을 끔 (작업 740, docs/chromite/company-policy.md "회사가 주는 연결")
  * - 2026-12-27 데이터 비교 항목({@link DataComparePanel}). 한 테이블, 한 부모의 여러 테이블, 스키마와 테이블 폴더에 보임 (작업 833,
  *   docs/chromite/data-compare.md)
+ * - 2026-12-29 쿼리 디자이너 항목({@link QueryDesignerPanel}). 고른 테이블과 뷰에 보임 (docs/chromite/query-designer.md)
  */
 final class ObjectExplorerPanel extends JPanel {
 
@@ -489,6 +491,11 @@ final class ObjectExplorerPanel extends JPanel {
         void viewDiagram(@NotNull DBSObject root);
 
         /**
+         * Opens a query designer with tables and views ({@link QueryDesignerModel#canDesign}).
+         */
+        void designQuery(@NotNull List<DBSEntity> tables);
+
+        /**
          * Opens a query window with an object's ALTER script or a new object's template ("Modify", "New View"). The script
          * moves its session to the object's database/schema, so every run of the window happens there, as
          * {@link #openPlacedScript}.
@@ -586,6 +593,7 @@ final class ObjectExplorerPanel extends JPanel {
     private final Action designAction;
     private final Action newTableAction;
     private final Action viewDiagramAction;
+    private final Action designQueryAction;
     private final Action descriptionColumnsAction;
     private final Action debugAction;
     private final Action traceAction;
@@ -848,6 +856,12 @@ final class ObjectExplorerPanel extends JPanel {
             }
         });
         viewDiagramAction.putValue(Action.SHORT_DESCRIPTION, ErdMessages.erd_view_diagram_tip);
+        designQueryAction = createAction(QueryDesignerMessages.qd_title, () -> {
+            List<DBSObject> objects = getSelectedObjects();
+            if (QueryDesignerModel.canDesign(objects)) {
+                queryWindows.designQuery(objects.stream().map(DBSEntity.class::cast).toList());
+            }
+        });
         descriptionColumnsAction = createAction(DictionaryMessages.dict_command, () -> {
             if (getSelectedObject() instanceof DBSEntity table && DictionaryColumnsDialog.canEdit(table)) {
                 DictionaryColumnsDialog.edit(tree, table);
@@ -1114,6 +1128,7 @@ final class ObjectExplorerPanel extends JPanel {
         popupMenu.add(objectCommands.getGenerateSqlMenu());
         popupMenu.add(viewDdlAction);
         popupMenu.add(viewDiagramAction);
+        popupMenu.add(designQueryAction);
         popupMenu.add(descriptionColumnsAction);
         popupMenu.add(detailsAction);
         popupMenu.add(tasksMenu);
@@ -1631,6 +1646,11 @@ final class ObjectExplorerPanel extends JPanel {
         ContextMenus.set(selectToMenu, canSelect, true);
         ContextMenus.set(viewDdlAction, canScript, true);
         ContextMenus.set(viewDiagramAction, ErdDiagramModel.canShow(object), true);
+        List<DBSObject> queryTables = getSelectedObjects();
+        boolean fewTables = queryTables.size() <= QueryDesignerModel.MAX_TABLES;
+        ContextMenus.set(designQueryAction, QueryDesignerModel.canDesign(queryTables), fewTables);
+        designQueryAction.putValue(Action.SHORT_DESCRIPTION,
+            fewTables ? null : NLS.bind(QueryDesignerMessages.qd_too_many_tables, QueryDesignerModel.MAX_TABLES));
         ContextMenus.set(descriptionColumnsAction, DictionaryColumnsDialog.canEdit(object), true);
         // On a connection node the tasks act on its only database, known once it is connected and read (DataTransferObjects)
         DBSObject transferObject = getTransferObject();
@@ -2424,6 +2444,22 @@ final class ObjectExplorerPanel extends JPanel {
             }
         }
         return nodes;
+    }
+
+    /**
+     * The objects of the selected nodes, or nothing when one of the nodes has none.
+     */
+    @NotNull
+    private List<DBSObject> getSelectedObjects() {
+        List<DBSObject> objects = new ArrayList<>();
+        for (DBNNode node : getSelectedNavigatorNodes()) {
+            DBSObject object = getNodeObject(node);
+            if (object == null) {
+                return List.of();
+            }
+            objects.add(object);
+        }
+        return objects;
     }
 
     private void refreshSelection() {

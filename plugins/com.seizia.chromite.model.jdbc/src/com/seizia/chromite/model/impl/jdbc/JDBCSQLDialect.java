@@ -43,6 +43,10 @@ import java.util.*;
 
 /**
  * SQL Dialect JDBC API implementation
+ *
+ * 변경 이력:
+ * - 2026-12-29 Chromite: {@link #getJoinKinds}: 드라이버가 FULL JOIN이 있다고 하면 모든 조인을 알린다. RIGHT JOIN이 있는지는 드라이버에 물을 수
+ *   없다 (docs/chromite/query-designer.md)
  */
 public class JDBCSQLDialect extends BasicSQLDialect implements SQLDataTypeConverter {
 
@@ -73,6 +77,7 @@ public class JDBCSQLDialect extends BasicSQLDialect implements SQLDataTypeConver
     @NotNull
     private DBPIdentifierCase quotedIdentCase = getDefaultIdentifiersCase();
     private boolean supportsSubqueries = false;
+    private boolean supportsFullJoin;
 
     private transient boolean typesLoaded = false;
 
@@ -129,6 +134,12 @@ public class JDBCSQLDialect extends BasicSQLDialect implements SQLDataTypeConver
                 metaData.supportsSubqueriesInQuantifieds();
         } catch (Throwable e) {
             log.debug("Error getting supportsSubqueries: " + e.getMessage());
+        }
+
+        try {
+            supportsFullJoin = metaData.supportsFullOuterJoins();
+        } catch (Throwable e) {
+            log.debug("Error getting supportsFullOuterJoins: " + e.getMessage());
         }
 
         try {
@@ -338,6 +349,12 @@ public class JDBCSQLDialect extends BasicSQLDialect implements SQLDataTypeConver
     @Override
     public DBPIdentifierCase storesQuotedCase() {
         return quotedIdentCase;
+    }
+
+    @NotNull
+    @Override
+    public Set<SQLJoinKind> getJoinKinds() {
+        return supportsFullJoin ? EnumSet.allOf(SQLJoinKind.class) : super.getJoinKinds();
     }
 
     @Override

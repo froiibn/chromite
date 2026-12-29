@@ -40,7 +40,9 @@ import org.jkiss.utils.Pair;
 import java.util.ArrayList;
 import java.util.Collection;
 import java.util.Collections;
+import java.util.EnumSet;
 import java.util.List;
+import java.util.Set;
 
 /**
  * SQL dialect
@@ -96,6 +98,8 @@ import java.util.List;
  * - 2026-12-29 Chromite: {@link #getImplicitCommit}을 추가. COMMIT이 아닌데 열려 있던 트랜잭션을 커밋하는 문장(MySQL·MariaDB의 START TRANSACTION,
  *   LOCK TABLES, DDL, Oracle의 DDL)을 방언이 알려, 이미 커밋된 문장을 열린 트랜잭션의 변경으로 보이지 않게 한다. 기본은 "알 수 없음"이라 다른
  *   데이터베이스는 그대로다 (작업 1165, docs/chromite/idle-transactions.md "커밋하는 다른 문장")
+ * - 2026-12-29 Chromite: {@link #getJoinKinds}를 추가. 쿼리 디자이너가 서버에 있는 조인만 제안하도록 방언이 알린다
+ *   (docs/chromite/query-designer.md)
  */
 public interface SQLDialect {
 
@@ -797,6 +801,15 @@ public interface SQLDialect {
      */
     default boolean supportsMergeStatement() {
         return false;
+    }
+
+    /**
+     * The joins the database has. By default only those that every database with the JOIN syntax has: a server that lacks
+     * FULL JOIN often lacks RIGHT JOIN too (SQLite before 3.39).
+     */
+    @NotNull
+    default Set<SQLJoinKind> getJoinKinds() {
+        return EnumSet.of(SQLJoinKind.INNER, SQLJoinKind.LEFT, SQLJoinKind.CROSS);
     }
 
     /**

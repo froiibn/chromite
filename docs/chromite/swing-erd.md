@@ -35,6 +35,8 @@ Swing 제품에 넣을 수 없으므로, SWT 의존이 없는 모델 번들 `com
 | `ErdDiagramState` | .erd XML(버전 1) 읽기·쓰기, 가상 모델 속성에 저장 |
 | `internal/ErdMessages` | 화면 문구(영어 기본, `_ko` 한국어) |
 
+캔버스, 그리기, 테이블 읽기는 [쿼리 디자이너](query-designer.md)도 쓴다.
+
 - 연결 고리: `ObjectExplorerPanel`의 View Diagram 동작(활성 조건 `ErdDiagramModel.canShow`)과 `QueryWindows.viewDiagram`,
   `MainFrame.viewDiagram`(같은 객체 탭 재사용, 개체 탐색기 표시 콜백). 탭 닫기는 기존 `ToolDocument` 처리를 그대로 쓴다.
 - `MANIFEST.MF`: `com.seizia.chromite.model.erd`를 `Require-Bundle`에 더했다. 이 번들은 `model`, `model.sql`만 요구하고
