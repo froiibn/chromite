@@ -4686,8 +4686,7 @@ Oracle 진단 결과의 대문자 열 이름(소문자로 맞춤), PostgreSQL에
   실패했다. WKT 글은 전에도 되었다.
 - 원인: 드라이버는 이 두 형식에 자기 번호(-157, -158)를 말하면서 그 번호로는 NULL을 받지 않는다. Agent는 그 번호로 NULL을 묶고, 이진 형식이 아니라고 보아 바이트를 16진수 글로 보냈다.
 - 고침(`AgentValues`): 두 형식을 `hierarchyid`처럼 다룬다. NULL과 바이트는 이진 값으로, 글은 글로 보낸다. SQL Server끼리의 복사는 SRID, Z와 M, 곡선을 지킨다.
-- MySQL과 MariaDB의 기하는 바이트의 형식이 달라 `copyTable`이 WKT로 바꾼다. SRID가 바뀔 값은 거절한다(`SQLServerSpatialValueHandler.checkSRID`. 데이터 전송은 작업 1100부터 SRID와 함께 저장한다, [swing-data-transfer.md](swing-data-transfer.md)
-  "SQL Server의 기하 열"). 한 행이라도 거절하면 아무 행도 쓰지 않는다: `Row 2: Value [POINT (1 2)] of the SRID 4269 can't be stored in column 'g' (geography): it would get the SRID 4326. No row was written.`
+- MySQL과 MariaDB의 기하는 바이트의 형식이 달라 대상 열의 값 처리기가 SRID와 함께 저장한다(작업 1329, 아래 "copyTable의 기하와 객체". 26.5.1까지는 SRID가 바뀔 값을 거절했다).
 - `hierarchyid` 열에 빈 글을 넣으면 루트(`/`)로 저장되었다. 이제 서버가 거절한다.
 - 확인: SQL Server 2022에서 `insertRows`, `updateRows`, `importCsv`, `copyTable`(있는 테이블, 새 테이블). 원본은 SQL Server, MariaDB(SRID 0, 4326, 4269), MySQL(SRID 4326, `point`와 `geometrycollection` 열).
 - 남은 것
@@ -5165,7 +5164,70 @@ SQL Server와 PostgreSQL의 문장은 스키마까지만 말한다. 26.5.1까지
 "읽는 도구"라고 하지 않은 것은 분류가 READ인 도구가 모두 데이터를 읽지는 않고(`cancelQuery`), 사용자가 알고 싶은 것은 바뀌는지이기 때문이다. 바꾸는지는 실행기가 읽기 전용 연결에 쓰는 판단 그대로다(`AIToolConfirmationRequest.changesDatabase`).
 같은 말을 쓰는 다른 곳(권한 정책 화면의 읽기 전용 연결 설명, 읽기 전용 연결의 거절)은 그 판단이 맞는 호출에만 나와 그대로 두었다.
 
+## copyTable의 기하와 객체 (작업 1329, 2026-12-30)
+
+26.5.1까지 `copyTable`은 드라이버의 객체를 그 객체의 `toString()`으로 옮겼다. 데이터 전송은 원본 열과 대상 열의 값 처리기를 쓰므로 같은 테이블을 옮겨도 결과가 달랐다.
+
+| 원본의 값 | 대상 | 26.5.1까지 `copyTable` | 지금(데이터 전송과 같음) |
+|---|---|---|---|
+| Oracle `SDO_GEOMETRY`, 객체, VARRAY | 글자 열 | `oracle.sql.STRUCT@4f2b…`이 저장되고 성공이라고 답함 | `[2001, 4326, [1, 2, null], null, null]` |
+| Oracle `SDO_GEOMETRY` | `SDO_GEOMETRY` | ORA-17068 | 같은 값 |
+| MySQL·MariaDB의 기하, WKT 글, NULL | Oracle `SDO_GEOMETRY` | ORA-17068 | 저장 |
+| MySQL·MariaDB의 기하 | 글자 열 | 서버 안의 바이트 `0xe6100000…` | `POINT (1 2)` |
+| MySQL·MariaDB의 기하(SRID 4326) | SQL Server `geometry` | SRID가 바뀐다고 거절 | SRID와 함께 저장 |
+| MySQL·MariaDB의 기하 | SQLite의 기하 열 | 서버 안의 바이트가 그대로 저장됨 | 그 열의 형식(GeoPackage나 WKT) |
+| H2 `GEOMETRY` `SRID=4326;POINT Z (1 2 3)` | H2의 기하 열, 글자 열 | `POINT (1 2)`: SRID, Z, M이 말없이 빠짐 | 그대로 |
+| H2 `JSON` | H2의 `JSON` 열, 글자 열 | `"0x7b2261…"` | JSON |
+
+- 도구가 자기 바인딩(`AgentValues`)을 쓰는 까닭: 행 도구가 받는 값은 모델이 쓴 JSON과 CSV의 글이고, 그 글의 뜻(시각의 오프셋, `0x…` 바이트, 배열)을 도구가 정한다. `copyTable`도 읽은 값을 같은 글로 바꿔 그 바인딩에 넘겼다.
+  수, 글, 시각, 바이트는 그렇게 옮겨도 맞지만 드라이버의 객체에는 맞는 글이 없다.
+- 고침(`CopiedObjects`): 도구가 글로 나타낼 수 없는 값만 데이터 전송처럼 옮긴다. 원본 열의 처리기가 읽고(`getValueFromObject`), 대상 열의 처리기가 받아 묶는다(`bindValueObject`). 글자 열에 넣을 글은 데이터 전송의
+  `DatabaseTransferConsumer.getDriverObjectText`가 정한다. 형식마다의 규칙은 도구에 없다. MySQL의 기하를 WKT로 바꾸던 `AgentValues.getSpatialText`는 지웠다.
+  - 처리기는 묶기만 한다. 문장은 전처럼 도구가 드라이버로 실행하므로 취소, 서버 메시지, MySQL의 경고 확인(`MySQLWriteCheck`)이 그대로다.
+  - 대상 열은 모델에서 찾는다. SQLite의 기하 열이 WKT를 담는지 GeoPackage 값을 담는지는 모델의 열만 안다. 호출이 방금 만든 테이블은 드라이버가 말하는 열을 쓴다.
+  - Oracle의 객체와 VARRAY 열은 원본 값이 무엇이든 처리기로 간다. 드라이버가 NULL도 형식의 이름과 함께만 받는다.
+  - 같은 DB의 기하 열끼리는 읽은 바이트를, 이진 열에는 전처럼 원본의 바이트를 넣는다.
+  - 처리기가 받지 못하는 값은 행과 열을 말하며 멈추고 아무 행도 쓰지 않는다: `Row 1, column v: Unsupported geometry value: …`. MySQL과 MariaDB의 기하 열은 Z나 M이 있는 값과 `POINT EMPTY` 같은 빈 도형을,
+    Oracle은 빈 도형을 이렇게 거절한다([swing-data-transfer.md](swing-data-transfer.md) "MySQL과 MariaDB의 기하 열").
+- 그대로 둔 차이: 원인이 다르고 도구의 규칙(위 "복사하고 내보내는 값")이거나 데이터 전송 쪽의 일이다.
+
+| 값 | `copyTable` | 데이터 전송 |
+|---|---|---|
+| 이진 값을 글자 열에 | `0x00ff41` | UTF-8이 아니면 거절. SQLite에는 바이트 |
+| 참거짓과 `BIT(1)`을 글자 열에 | `true` | MySQL·MariaDB의 `BIT(1)`, SQL Server의 `bit`, SQLite의 글자 열이면 `1` |
+| MySQL·MariaDB `BIT(8)`을 글자 열에 | `0x0a` | `00001010` |
+| MySQL·MariaDB `BIT(8)`을 PostgreSQL의 `bit(8)` 열에 | 서버가 거절 | 저장 |
+| SQL Server `hierarchyid`, `rowversion`, `geometry`, `geography`를 글자 열에 | `0x5b40` | 거절. SQLite에는 바이트 |
+| 0시, 소수 초를 글자 열에 | `2024-01-01 00:00:00`, `10:20:30.5` | `2024-01-01 00:00:00.0`, `10:20:30.500000` |
+| 시간대가 있는 시각을 글자 열에(Oracle, SQL Server) | 드라이버의 글 `2024-02-29 10:20:30.5 +5:30` | `2024-02-29T10:20:30.500+05:30` |
+| Oracle `TIMESTAMP WITH LOCAL TIME ZONE`을 글자 열에 | 시간대까지 `2024-02-29 13:50:30.5 Asia/Seoul` | `2024-02-29 13:50:30.5` |
+| 시각을 Oracle의 `DATE`, `TIMESTAMP` 열에 | 거절 | 1970-01-01의 시각. MySQL·MariaDB의 `TIME`은 거절 |
+| SQL Server `time(7)`을 PostgreSQL의 `time` 열에 | 일곱째 자리를 반올림 `10:20:30.123457` | 버림 `10:20:30.123456` |
+| `infinity` 날짜, `24:00:00`, `100:20:30`, `-01:02:03`을 SQLite의 날짜, 시각 열에 | 거절 | 글 그대로 저장 |
+| SQL Server `sql_variant` 안의 날짜를 `sql_variant` 열에 | `nvarchar`가 됨 | `date` |
+| Oracle `TIMESTAMP WITH TIME ZONE`, SQL Server `datetimeoffset`, H2 `TIMESTAMP WITH TIME ZONE`을 MySQL·MariaDB의 `DATETIME`에 | 적힌 시각 `10:20:30.5` | 세션 시간대의 시각 `13:50:30.5` |
+| Oracle의 두 시간대 형식을 SQL Server `datetimeoffset`에 | 서버가 거절(`+5:30`, 지역 이름) | 저장 |
+| 30자리 수를 SQLite의 `NUMERIC` 열에 | 가까운 실수가 저장됨 | 거절 |
+| 단정밀도의 `1.1`(SQL Server·PostgreSQL `real`, Oracle `BINARY_FLOAT`)을 더 정밀한 열에, SQLite면 글자 열에도 | `1.1` | `1.1000000238418579` |
+| H2 `DECFLOAT`의 `1E+100`을 글자 열에 | `1E+100` | 0을 모두 적음 |
+| `NaN`을 `numeric`이나 SQLite의 숫자 열에 | 거절 | PostgreSQL에는 `NaN`, SQLite에는 NULL(전송이 만든 `NUMERIC` 열이면 거절) |
+| `NaN`을 SQLite의 글자 열에 | `NaN` | NULL |
+| MySQL·MariaDB, SQLite의 기하 열의 NULL을 SQLite의 글자 열에 | NULL | `com.seizia.chromite.model.gis.DBGeometry@…` |
+| MySQL·MariaDB의 `geometry`를 PostgreSQL, SQL Server의 새 테이블에 | 이진 열에 서버의 바이트 | 이진 열을 만들고 넣을 때 거절 |
+| H2의 배열을 글자 열에 | `[1,2]` | `{1,2}` |
+| PostgreSQL `interval`을 글자 열에 | `1 days 2 hours 3 mins 4.5 secs` | `1 day 02:03:04.5` |
+| PostgreSQL `money`를 다른 DB의 소수 열에 | 거절 | 저장 |
+
+- 남은 것
+  - Oracle의 기하를 SQL Server, MySQL, MariaDB의 기하 열에 넣으면 둘 다 거절한다. 원본 쿼리에서 `SDO_UTIL.TO_WKTGEOMETRY`로 읽는다.
+  - `exportData`의 CSV와 XLSX는 Oracle의 객체와 VARRAY를 전처럼 드라이버 객체의 이름으로 쓴다(위 "배열과 객체").
+  - SQL Server의 기하는 서버의 이진 형식이라 다른 DB의 기하 열은 둘 다 거절한다.
+  - `createTarget`은 다른 종류의 DB에 기하 열을 만들지 않는다. 기하로 옮기려면 테이블을 먼저 만든다.
+  - 확인하지 못한 것: PostGIS(시험 서버에 확장이 없다), Oracle의 `XMLTYPE`과 `JSON`(시험한 테이블스페이스에 만들 수 없었다).
+
 ## 변경 이력
+- 2026-12-30 작업 1329(`chromite/task-1329-agent-copy-table`): `copyTable`이 기하와 드라이버의 객체를 값 처리기로 옮김(위 "copyTable의 기하와 객체"). `model.ai.tools`의 `CopiedObjects`(새로 만듦), `TransferTools`,
+  `AgentValues`, `data.transfer`의 `DatabaseTransferConsumer`. 있던 자동 테스트는 모두 통과했고 새로 쓰지 않았다. 영향받을 수 있는 기능: `copyTable`, `importCsv`.
 - 2026-12-29 작업 1081(`chromite/task-904-agent-copy-types`): SQLite 기본 키의 열을 DB에서 읽음(위 "SQLite의 기본 키"). `model.ai.tools`의 `AgentValues`, `DataTools`, `MetadataTools`. 회귀 테스트는 실행하지 않았다.
   영향받을 수 있는 기능: SQLite의 `describeTable`, `updateRows`, `deleteRows`.
 - 2026-12-29 작업 1062(`chromite/task-904-agent-copy-types`): JSON의 참과 거짓을 수의 열에 1과 0으로 넣음(위 "수로 담는 참과 거짓"). `model.ai.tools`의 `AgentValues`. 회귀 테스트는 실행하지 않았다. 영향받을 수 있는 기능: `insertRows`, `updateRows`, `deleteRows`.

@@ -230,7 +230,7 @@ import java.util.regex.Pattern;
  * - 2026-12-29 대상이 한 이름으로 보는 두 열(a와 A)도 대상을 건드리기 전에 거절함({@link #checkTargetColumns}): "다시 만들기"가 기존 테이블을 지운 뒤
  *   CREATE TABLE이 거절되어 테이블이 없어졌다 (작업 1282, docs/chromite/swing-data-transfer.md "대상이 같은 이름으로 보는 두 열")
  * - 2026-12-30 글을 받는 열에 드라이버의 객체를 넣을 때 원본 처리기의 글을 씀({@link #getDriverObjectText}). H2 기하의 SRID, Z, M이 말없이 빠졌다
- *   (작업 1322, docs/chromite/swing-data-transfer.md "드라이버 객체의 글")
+ *   (작업 1322, docs/chromite/swing-data-transfer.md "드라이버 객체의 글"). Agent의 {@code copyTable}도 씀 (작업 1329, docs/chromite/ai-agent.md "copyTable의 기하와 객체")
  * - 2026-12-30 읽지 못하거나 대상의 값으로 바꾸지 못한 값, 식의 오류도 넣을 때 거절함({@link #refuseValue}). 행을 읽다가 오류를 내어 건너뛰기를 묻지 않고
  *   옮기기가 끝났다 (작업 1264, docs/chromite/swing-data-transfer.md "행을 읽을 때 거절하는 값")
  * - 2026-12-30 바이트가 글이 아닌 형식(hierarchyid, rowversion, 기하, VECTOR)의 값을 글자 열에 넣지 않음({@link #getBinaryForm}). 바이트가 우연히
@@ -724,7 +724,8 @@ public class DatabaseTransferConsumer implements IDataTransferConsumer<DatabaseC
                     // Else the column refuses the text
                     attrValue = number == null ? text : number;
                 }
-                attrValue = getDriverObjectText(column, targetType, attrValue);
+                attrValue = getDriverObjectText(
+                    column.sourceAttr, column.sourceValueHandler, targetType, column.targetValueHandler, attrValue);
                 attrValue = checkDateText(column, targetType, attrValue);
                 if (column.textZone != null) {
                     attrValue = getInstant(column, targetType, attrValue, session.getDataSource() instanceof StreamDataSource);
@@ -908,19 +909,21 @@ public class DatabaseTransferConsumer implements IDataTransferConsumer<DatabaseC
      * @return the value itself if the handler has no text of its own for it
      */
     @Nullable
-    private static Object getDriverObjectText(
-        @NotNull ColumnMapping column,
+    public static Object getDriverObjectText(
+        @NotNull DBSTypedObject sourceType,
+        @Nullable DBDValueHandler sourceValueHandler,
         @NotNull DBSTypedObject targetType,
+        @NotNull DBDValueHandler targetValueHandler,
         @Nullable Object value
     ) {
         if (value == null || value instanceof RefusedValue || value instanceof DBDValue || value.getClass().isArray()
             || value.getClass().getName().startsWith("java.")
-            || column.sourceValueHandler == null || isPlainValue(column.sourceAttr) || !takesTexts(targetType, column.targetValueHandler)
+            || sourceValueHandler == null || isPlainValue(sourceType) || !takesTexts(targetType, targetValueHandler)
         ) {
             return value;
         }
         // The text that is typed into a cell: NATIVE may have quotes, and UI follows the formats of the grid
-        String text = column.sourceValueHandler.getValueDisplayString(column.sourceAttr, value, DBDDisplayFormat.EDIT);
+        String text = sourceValueHandler.getValueDisplayString(sourceType, value, DBDDisplayFormat.EDIT);
         return text.equals(DBValueFormatting.getDefaultValueDisplayString(value, DBDDisplayFormat.EDIT)) ? value : text;
     }
 

@@ -1,0 +1,267 @@
+/*
+ * Chromite - Database Workbench
+ * Copyright (C) 2026 Chromite contributors
+ *
+ * Licensed under the Apache License, Version 2.0 (the "License");
+ * you may not use this file except in compliance with the License.
+ * You may obtain a copy of the License at
+ *
+ *     http://www.apache.org/licenses/LICENSE-2.0
+ *
+ * Unless required by applicable law or agreed to in writing, software
+ * distributed under the License is distributed on an "AS IS" BASIS,
+ * WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
+ * See the License for the specific language governing permissions and
+ * limitations under the License.
+ */
+package com.seizia.chromite.model.ai.tools;
+
+import org.jkiss.code.NotNull;
+import org.jkiss.code.Nullable;
+import org.jkiss.dbeaver.DBException;
+import com.seizia.chromite.model.DBPDataKind;
+import com.seizia.chromite.model.DBPDataSource;
+import com.seizia.chromite.model.DBUtils;
+import com.seizia.chromite.model.ai.agent.AIToolExecutor;
+import com.seizia.chromite.model.data.DBDContent;
+import com.seizia.chromite.model.data.DBDDisplayFormat;
+import com.seizia.chromite.model.data.DBDValueBinder;
+import com.seizia.chromite.model.data.DBDValueHandler;
+import com.seizia.chromite.model.exec.DBCException;
+import com.seizia.chromite.model.exec.DBCExecutionContext;
+import com.seizia.chromite.model.exec.jdbc.JDBCPreparedStatement;
+import com.seizia.chromite.model.exec.jdbc.JDBCSession;
+import com.seizia.chromite.model.gis.DBGeometry;
+import com.seizia.chromite.model.impl.jdbc.exec.JDBCColumnMetaData;
+import com.seizia.chromite.model.struct.DBSAttributeBase;
+import com.seizia.chromite.model.struct.DBSEntity;
+import com.seizia.chromite.model.struct.DBSObjectContainer;
+import com.seizia.chromite.tools.transfer.database.DatabaseTransferConsumer;
+import com.seizia.chromite.utils.ContentUtils;
+import org.locationtech.jts.geom.Geometry;
+
+import java.sql.Connection;
+import java.sql.ResultSet;
+import java.sql.ResultSetMetaData;
+import java.sql.SQLException;
+import java.sql.Statement;
+import java.sql.Types;
+import java.util.HashMap;
+import java.util.List;
+import java.util.Map;
+
+/**
+ * The geometries and other objects of a driver that {@code copyTable} copies.
+ *
+ * 설계: 도구의 바인딩({@link AgentValues})은 모델이 준 JSON과 CSV의 글을 위한 것이라 수, 글, 시각, 바이트만 안다. 드라이버의 객체는 글이 되어야 했고,
+ * 그 글은 {@code oracle.sql.STRUCT@…}이거나 SRID가 빠진 것, H2의 JSON이면 16진수였다. 그래서 이런 값만 데이터 전송처럼 원본 열과 대상 열의 값 처리기에 맡긴다.
+ * 도구는 여전히 드라이버의 문장을 직접 실행한다: 처리기는 값을 묶기만 한다. 나머지 값의 규칙은 행 도구와 같아야 하므로 바꾸지 않는다.
+ *
+ * 변경 이력:
+ * - 2026-12-30 최초 작성 (작업 1329, docs/chromite/ai-agent.md "copyTable의 기하와 객체")
+ */
+final class CopiedObjects {
+
+    /**
+     * What a point can take in a statement: two coordinates in bytes, twice for escapes, and its part of the headers.
+     */
+    private static final long POINT_SIZE = 64;
+
+    private final Map<Integer, SourceColumn> sourceColumns = new HashMap<>();
+
+    /**
+     * @param objects whether every value of the column is an object, otherwise only one whose own text is not that of the handler
+     */
+    private record SourceColumn(@NotNull JDBCColumnMetaData attribute, @NotNull DBDValueHandler handler, boolean objects) {
+    }
+
+    /**
+     * @param read  the value as the tools read it
+     * @param value the value as the handler of its column reads it
+     */
+    private record SourceValue(@NotNull Object read, @NotNull Object value) {
+    }
+
+    /**
+     * A value that the handler of the target column binds.
+     *
+     * @param place its row and column for an error: some handlers refuse a value only when they bind it
+     */
+    record TargetValue(@NotNull DBSAttributeBase attribute, @NotNull DBDValueHandler handler, @Nullable Object value, @NotNull String place) {
+
+        void bind(@NotNull JDBCSession session, @NotNull JDBCPreparedStatement statement, int index) throws DBCException {
+            try {
+                handler.bindValueObject(session, statement, attribute, index, value);
+            } catch (DBCException e) {
+                throw new DBCException(place + ": " + AIToolExecutor.getMessage(e), e);
+            }
+        }
+
+        /**
+         * What stands for the value in the statement: a question mark, which the handler may put into an expression.
+         */
+        @NotNull
+        String getParameterText() throws DBCException {
+            if (!(handler instanceof DBDValueBinder binder)) {
+                return "?";
+            }
+            return DBUtils.isNullValue(value) ? binder.makeNullBind(attribute) : binder.makeQueryBind(attribute, value);
+        }
+
+        long getSize() {
+            return value instanceof DBGeometry geometry && geometry.getGeometry() != null
+                ? POINT_SIZE * geometry.getGeometry().getNumPoints() : 4L * String.valueOf(value).length();
+        }
+    }
+
+    void addSourceColumn(@NotNull DBPDataSource dataSource, @NotNull ResultSetMetaData meta, int column) throws SQLException {
+        JDBCColumnMetaData attribute = new JDBCColumnMetaData(dataSource, meta, column);
+        DBDValueHandler handler = DBUtils.findValueHandler(dataSource, attribute);
+        sourceColumns.put(column, new SourceColumn(attribute, handler, attribute.getDataKind() == DBPDataKind.STRUCT || isGeometry(attribute, handler)));
+    }
+
+    /**
+     * @param value the value as the tools read it
+     * @return null for a value that the tool copies by its own rules
+     */
+    @Nullable
+    Object getSourceValue(@NotNull JDBCSession session, int column, @Nullable Object value) throws DBCException {
+        if (value == null) {
+            return null;
+        }
+        SourceColumn source = sourceColumns.get(column);
+        // H2 gives its geometries as such objects, and its JSON as bytes
+        boolean object = source.objects() || value instanceof Geometry
+            || value instanceof byte[] && source.attribute().getDataKind() == DBPDataKind.OBJECT;
+        if (!object && (value.getClass().isArray() || value.getClass().getName().startsWith("java.")
+            || value.toString().equals(source.handler().getValueDisplayString(source.attribute(), value, DBDDisplayFormat.EDIT)))
+        ) {
+            return null;
+        }
+        Object handled = source.handler().getValueFromObject(session, source.attribute(), value, false, false);
+        return DBUtils.isNullValue(handled) ? null : new SourceValue(value, handled);
+    }
+
+    /**
+     * Replaces the read objects by what the target columns take.
+     *
+     * @param modelTable whether the columns are looked up in the model, which knows more of a geometry column than the driver.
+     *                   It doesn't have a table that the call just made
+     */
+    void convert(
+        @NotNull Connection connection,
+        @NotNull AgentSql.Runner runner,
+        @NotNull DBPDataSource dataSource,
+        @NotNull AgentNames.QName table,
+        boolean modelTable,
+        @NotNull AgentValues.TableColumns columns,
+        @NotNull List<String> targetColumns,
+        @NotNull List<List<Object>> rows
+    ) throws SQLException, DBException {
+        Map<String, DBSAttributeBase> attributes = null;
+        for (int i = 0; i < targetColumns.size(); i++) {
+            int column = i;
+            AgentValues.ColumnType type = columns.type(targetColumns.get(i));
+            // The driver of Oracle takes even a NULL only with the name of the type
+            boolean named = type.oracle() && (type.jdbcType() == Types.STRUCT || type.jdbcType() == Types.ARRAY);
+            if (!named && rows.stream().noneMatch(row -> row.get(column) instanceof SourceValue)) {
+                continue;
+            }
+            if (attributes == null) {
+                attributes = readAttributes(connection, runner, dataSource, table, modelTable, targetColumns);
+            }
+            DBSAttributeBase attribute = attributes.get(targetColumns.get(i));
+            DBDValueHandler handler = DBUtils.findValueHandler(dataSource, attribute);
+            for (int r = 0; r < rows.size(); r++) {
+                Object value = rows.get(r).get(i);
+                if (named || value instanceof SourceValue) {
+                    String place = "Row " + (r + 1) + ", column " + targetColumns.get(i);
+                    try {
+                        rows.get(r).set(i, getTargetValue(runner.getSession(), sourceColumns.get(i), attribute, handler, type, value, place));
+                    } catch (DBException e) {
+                        throw new DBException(place + ": " + AIToolExecutor.getMessage(e), e);
+                    }
+                }
+            }
+        }
+    }
+
+    @Nullable
+    private static Object getTargetValue(
+        @NotNull JDBCSession session,
+        @NotNull SourceColumn source,
+        @NotNull DBSAttributeBase attribute,
+        @NotNull DBDValueHandler handler,
+        @NotNull AgentValues.ColumnType type,
+        @Nullable Object value,
+        @NotNull String place
+    ) throws DBException {
+        Object given = value;
+        if (value instanceof SourceValue(Object read, Object handled)) {
+            boolean geometry = isGeometry(attribute, handler);
+            boolean sameForm = geometry && handler.getClass() == source.handler().getClass() && (read instanceof byte[] || read instanceof String);
+            boolean bytes = read instanceof byte[] && !geometry && !(handler instanceof DBDValueBinder) && AgentValues.holdsBytes(type);
+            if (sameForm || bytes) {
+                // The bytes themselves, as those of any other column
+                return read;
+            }
+            given = DatabaseTransferConsumer.getDriverObjectText(source.attribute(), source.handler(), attribute, handler, handled);
+        }
+        Object result = handler.getValueFromObject(session, attribute, given, false, false);
+        if (attribute.getDataKind() != DBPDataKind.OBJECT && attribute.getDataKind() != DBPDataKind.STRUCT && !(handler instanceof DBDValueBinder)) {
+            // A text column: the text is checked and bound as every other text
+            if (result instanceof DBDContent content && !content.isNull() && ContentUtils.isTextContent(content)) {
+                return ContentUtils.getContentStringValue(session.getProgressMonitor(), content);
+            }
+            if (result instanceof String) {
+                return result;
+            }
+        }
+        return new TargetValue(attribute, handler, result, place);
+    }
+
+    @NotNull
+    private static Map<String, DBSAttributeBase> readAttributes(
+        @NotNull Connection connection,
+        @NotNull AgentSql.Runner runner,
+        @NotNull DBPDataSource dataSource,
+        @NotNull AgentNames.QName table,
+        boolean modelTable,
+        @NotNull List<String> targetColumns
+    ) throws SQLException, DBException {
+        Map<String, DBSAttributeBase> attributes = new HashMap<>();
+        DBSObjectContainer root = modelTable ? DBUtils.getAdapter(DBSObjectContainer.class, dataSource) : null;
+        DBCExecutionContext context = runner.getSession().getExecutionContext();
+        DBSEntity entity = root == null ? null : AgentModelLookup.find(runner.getMonitor(), dataSource, table.catalog(), table.schema(), () -> {
+            if (!(DBUtils.getObjectByPath(runner.getMonitor(), context, root, table.catalog(), table.schema(), table.name())
+                instanceof DBSEntity found)
+            ) {
+                return null;
+            }
+            for (String column : targetColumns) {
+                if (found.getAttribute(runner.getMonitor(), column) == null) {
+                    return null;
+                }
+            }
+            return found;
+        });
+        if (entity != null) {
+            for (String column : targetColumns) {
+                attributes.put(column, entity.getAttribute(runner.getMonitor(), column));
+            }
+            return attributes;
+        }
+        try (Statement statement = connection.createStatement();
+             ResultSet rs = statement.executeQuery("SELECT * FROM " + table.quoted(dataSource) + " WHERE 1 = 0")) { //$NON-NLS-1$ //$NON-NLS-2$
+            ResultSetMetaData meta = rs.getMetaData();
+            for (int i = 0; i < meta.getColumnCount(); i++) {
+                attributes.put(meta.getColumnName(i + 1), new JDBCColumnMetaData(dataSource, meta, i));
+            }
+        }
+        return attributes;
+    }
+
+    private static boolean isGeometry(@NotNull DBSAttributeBase attribute, @NotNull DBDValueHandler handler) {
+        return DBGeometry.class.isAssignableFrom(handler.getValueObjectType(attribute));
+    }
+}
