@@ -47,6 +47,8 @@ import java.util.List;
  *   (결함 466, docs/chromite/swing-explorer-object-actions.md "SQL 생성 MERGE의 별칭")
  * - 2026-12-19 Chromite: 바꿀 열이 없으면 WHEN MATCHED 절을 뺌. 빈 UPDATE SET으로 실행되지 않았다
  *   (결함 469, docs/chromite/swing-explorer-object-actions.md "SQL 생성 틀이 실행되도록")
+ * - 2026-12-29 Chromite: 서버의 이름은 따옴표로 싸인 것처럼 보여도 다시 쌈. 다른 객체를 가리켰다 (작업 869 PR 2,
+ *   docs/chromite/model-fixes.md "따옴표로 싸인 것처럼 보이는 이름")
  */
 public class SQLGeneratorMerge extends SQLGeneratorTable {
 
@@ -82,8 +84,8 @@ public class SQLGeneratorMerge extends SQLGeneratorTable {
             hasAttr = false;
             for (DBSAttributeBase attr : updated) {
                 if (hasAttr) sql.append(", ");
-                sql.append(DBUtils.getQuotedIdentifier(object.getDataSource(), attr.getName()))
-                    .append("=src.").append(DBUtils.getQuotedIdentifier(object.getDataSource(), attr.getName()));
+                sql.append(DBUtils.getQuotedIdentifier(object.getDataSource(), attr))
+                    .append("=src.").append(DBUtils.getQuotedIdentifier(object.getDataSource(), attr));
                 hasAttr = true;
             }
             sql.append(getLineSeparator());

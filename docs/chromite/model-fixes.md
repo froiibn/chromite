@@ -3953,12 +3953,20 @@ SQL Server 세션의 문맥(`SQLServerExecutionContext`)은 현재 데이터베�
     로그인의 암호와 사용 여부, `USE`와 기본 스키마. 연결 설정에 친 기본 데이터베이스는 따옴표를 벗긴 뒤에 싼다.
   - MySQL·MariaDB: 테이블·열·인덱스의 이름 바꾸기, 이벤트를 고치고 켜고 끄고 지우는 문장, 계정 이름, `USE`, 객체 찾기의 열 이름. 연결 설정에 친 기본 데이터베이스는 따옴표를 벗긴 뒤에 싼다.
   - SQLite: 테이블·열의 이름 바꾸기, 외래 키를 바꿀 때 테이블을 다시 만드는 문장의 열. 26.5.1까지는 다시 만든 테이블에서 열 `"v"`의 값이 NULL이 되었다.
+- 공통 코드가 이름을 글로 넘기던 문장(2026-12-29, 작업 869 PR 2)도 같다.
+  - SQL 만들기의 MERGE, 자동 완성이 넣는 이름, 바뀔 행 미리 보기의 열 목록, 결과를 묶을 때의 열, 내보내기의 테이블 이름, SQL INSERT로 복사의 열 이름.
+  - Schema Compare의 스크립트: 열 목록, 키, 인덱스, 이력 테이블. 새 테이블과 열은 사용자가 만드는 객체와 같은 길로 만들므로, 따옴표로 시작하고 끝나는 이름은 싸서 넘긴다(`getTypedName`).
+    26.5.1까지는 테이블 `"a"`를 만드는 문장이 테이블 `a`를 만들었다.
+  - Schema Compare가 정의 안에서 스키마 이름을 바꿀 때 이름의 닫는 따옴표를 두 번 쓴 글을 찾는다. 이름이 따옴표로 시작하고 끝나면 싸지 않은 글에서는 찾지 않는다: `"s".t`는 스키마 `s`의 테이블이다.
+  - 서버 관리: 권한 문장의 역할·계정·객체, 유지 관리(VACUUM, ANALYZE, REINDEX, CLUSTER, OPTIMIZE 등)의 테이블과 인덱스, 루틴을 부르는 스크립트의 매개 변수.
+    PostgreSQL 역할을 만들거나 이름을 바꿀 때의 새 이름은 사용자가 친 글이라 전처럼 싼다.
 - 예라고 답하는 방언: MySQL과 MariaDB, PostgreSQL, SQL Server, SQLite. 실제 서버로 확인한 것만이다.
 - 그대로인 것: Oracle과 다른 모든 방언. 위 방언을 함께 쓰지만 확인할 서버가 없는 것도 그대로다: TiDB, OceanBase, PostgreSQL 드라이버의 다른 서버(Timescale, Google Cloud SQL, EDB, Greenplum, Redshift,
   CockroachDB, YugabyteDB, CrateDB, Materialize, RisingWave, Yellowbrick, GaussDB, Kingbase), Babelfish, Sybase, Cloudflare D1.
 - 남은 것(고치지 않음)
-  - SQL 내보내기가 쓰는 열 이름, MERGE 만들기, 결과를 감싸는 열 목록.
+  - 데이터 옮기기의 새 대상 이름(`DatabaseTransferUtils`): 사용자가 고칠 수 있는 칸의 글이라 친 이름으로 본다. 원본 테이블 `"a"`의 새 대상은 `a`가 된다.
   - 쿼리에 열 이름을 쓰면(``SELECT ```v``` ``, `SELECT [[v]]]`) MySQL·MariaDB·SQL Server의 결과는 읽기 전용이다. `SELECT *`는 고칠 수 있다.
+    앱의 분석기가 두 번 쓴 따옴표로 시작하는 이름을 읽지 못하기 때문이다. 같은 까닭으로 PostgreSQL의 테이블 `"""a"""`에 대한 `DELETE`는 바뀔 행 미리 보기가 행을 세지 못한다.
 - 확인: MySQL 8.4, MariaDB 11.8, PostgreSQL, SQL Server, SQLite에서 `x`와 `"x"`(서버마다 역따옴표, 대괄호도), 열 `v`와 `"v"`를 함께 두고 삭제, DDL, 외래 키, 그리드 편집, 필터, 정렬, 새로 고침, 내보내기를
   고치기 전과 뒤에 돌렸다. 고친 뒤에는 가리킨 객체만 바뀌었다. 따옴표로 싸서 친 이름으로 테이블과 열을 만들고, 이름을 바꾸고, 지웠다. Oracle의 문장은 전과 같다.
 
@@ -4637,6 +4645,8 @@ SQL Server 세션의 문맥(`SQLServerExecutionContext`)은 현재 데이터베�
   있는 기능: MySQL 계열의 이름 바꾸기, 이벤트, 계정의 문장, 데이터베이스 고르기, 객체 찾기.
 - 2026-12-29 "따옴표로 싸인 것처럼 보이는 이름"(작업 869 PR 2, `chromite/task-869-object-names-2`): SQLite가 이름을 글로 넘기던 문장. 회귀 테스트는 실행하지 않았다. 영향받을 수
   있는 기능: SQLite의 이름 바꾸기와 외래 키 바꾸기.
+- 2026-12-29 "따옴표로 싸인 것처럼 보이는 이름"(작업 869 PR 2, `chromite/task-869-object-names-3`): 공통 코드, Schema Compare, 서버 관리가 이름을 글로 넘기던 문장. 회귀 테스트는 실행하지
+  않았다. 영향받을 수 있는 기능: SQL 만들기, 자동 완성, 바뀔 행 미리 보기, 내보내기, SQL로 복사, Schema Compare, 보안과 유지 관리 대화상자.
 - 2026-12-28 "따옴표로 싸인 것처럼 보이는 이름"(작업 869, `chromite/task-869-quoted-looking-name`): 서버에 있는 객체의 이름이 따옴표로 시작하고 끝나도 그 객체를 가리킴. 회귀 테스트는 실행하지 않았다. 영향받을 수
   있는 기능: MySQL, MariaDB, PostgreSQL, SQL Server, SQLite에서 객체 이름이 든 모든 문장, 따옴표로 싸서 친 이름으로 만들기와 이름 바꾸기
 - 2026-12-28 "SQLite의 행 수"(작업 1090, `chromite/task-1090-sqlite-counts`): 행을 바꾸지 않는 문장이 앞 문장의 행 수를 말하지 않게 함. 회귀 테스트는 실행하지 않았다.

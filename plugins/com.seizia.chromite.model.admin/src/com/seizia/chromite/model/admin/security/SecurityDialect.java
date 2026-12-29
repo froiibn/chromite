@@ -88,6 +88,8 @@ import java.util.Set;
  * - 2026-12-27 {@link #execute}: 실행 중인 문장을 취소해 드라이버가 낸 오류도 취소로 알림 (작업 844, docs/chromite/swing-security.md "실행 중 취소")
  * - 2026-12-27 {@link #execute}: 취소된 문장이 적용되었는지 모르면 그렇다고 알림. 전에는 적용된 문장도 적용하지 않은 것으로 알렸다
  *   (작업 894, docs/chromite/transactions.md "드라이버가 만든 취소")
+ * - 2026-12-29 Chromite: 서버의 이름은 따옴표로 싸인 것처럼 보여도 다시 쌈. 다른 객체를 가리켰다 (작업 869 PR 2,
+ *   docs/chromite/model-fixes.md "따옴표로 싸인 것처럼 보이는 이름")
  */
 public abstract class SecurityDialect {
 
@@ -522,7 +524,7 @@ public abstract class SecurityDialect {
      */
     @NotNull
     protected String formatUse(@NotNull String database) {
-        return "USE " + DBUtils.getQuotedIdentifier(getDataSource(), database); //$NON-NLS-1$
+        return "USE " + getDataSource().getSQLDialect().getQuotedObjectName(database); //$NON-NLS-1$
     }
 
     /**
@@ -538,7 +540,7 @@ public abstract class SecurityDialect {
      */
     @NotNull
     protected String formatGrantee(@NotNull String grantee) {
-        return DBUtils.getQuotedIdentifier(getDataSource(), grantee);
+        return getDataSource().getSQLDialect().getQuotedObjectName(grantee);
     }
 
     /**
@@ -547,9 +549,12 @@ public abstract class SecurityDialect {
     @NotNull
     protected abstract String formatTarget(@NotNull Securable securable);
 
+    /**
+     * @param identifier the name on the server, not what the user typed
+     */
     @NotNull
     protected String quote(@NotNull String identifier) {
-        return DBUtils.getQuotedIdentifier(getDataSource(), identifier);
+        return getDataSource().getSQLDialect().getQuotedObjectName(identifier);
     }
 
     @NotNull

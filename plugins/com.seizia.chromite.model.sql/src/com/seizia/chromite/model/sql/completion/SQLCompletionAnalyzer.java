@@ -68,6 +68,8 @@ import java.util.Map.Entry;
  *   docs/chromite/swing-explorer-object-actions.md "조인 생성")
  * - 2026-12-29 Chromite: 읽지 못한 큰 값은 제안하지 않음 (작업 1020,
  *   docs/chromite/swing-data-transfer.md "읽지 못한 큰 값")
+ * - 2026-12-29 Chromite: 서버의 이름은 따옴표로 싸인 것처럼 보여도 다시 쌈. 다른 객체를 가리켰다 (작업 869 PR 2,
+ *   docs/chromite/model-fixes.md "따옴표로 싸인 것처럼 보이는 이름")
  */
 public class SQLCompletionAnalyzer implements DBRRunnableParametrized<DBRProgressMonitor> {
 
@@ -1386,7 +1388,7 @@ public class SQLCompletionAnalyzer implements DBRRunnableParametrized<DBRProgres
                     replaceString = qo.getFullyQualifiedName(DBPEvaluationContext.DML);
                     isFQName = true;
                 } else {
-                    replaceString = DBUtils.getQuotedIdentifier(dataSource, object.getName());
+                    replaceString = DBUtils.getQuotedIdentifier(dataSource, object);
                 }
             }
         }

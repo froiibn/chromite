@@ -68,6 +68,8 @@ import java.util.*;
  * - 2026-12-29 Chromite: 그 글({@link #describeUnreadCells})을 표 메뉴의 CSV·Excel 내보내기도 씀 (작업 1197, docs/chromite/swing-data-transfer.md "읽지 않은 값")
  * - 2026-12-29 Chromite: {@link #getAttributes}는 첫 행의 값이 다른 형식이어도 테이블 열에 이음 (작업 1004, docs/chromite/sqlite-untyped-columns.md "쿼리 결과의 새 열")
  * - 2026-12-29 Chromite: {@link #getAttributes}는 저장된 쿼리의 열을 저장된 DB에서 읽음 (작업 1241, docs/chromite/swing-data-transfer.md "저장된 쿼리가 읽는 DB")
+ * - 2026-12-29 Chromite: 서버의 이름은 따옴표로 싸인 것처럼 보여도 다시 쌈. 다른 객체를 가리켰다 (작업 869 PR 2,
+ *   docs/chromite/model-fixes.md "따옴표로 싸인 것처럼 보이는 이름")
  */
 public class DTUtils {
 
@@ -111,7 +113,7 @@ public class DTUtils {
     ) {
         return getTableName(dataSource, source, useShortName,
             useShortName ?
-                DBUtils.getQuotedIdentifier(dataSource, source.getName()) :
+                DBUtils.getQuotedIdentifier(dataSource, source) :
                 DBUtils.getObjectFullName(source, DBPEvaluationContext.DML));
     }
 

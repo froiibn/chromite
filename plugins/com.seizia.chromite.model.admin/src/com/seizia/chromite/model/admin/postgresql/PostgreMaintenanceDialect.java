@@ -25,7 +25,6 @@ import com.seizia.chromite.ext.postgresql.model.PostgreSchema;
 import com.seizia.chromite.ext.postgresql.model.PostgreTable;
 import com.seizia.chromite.ext.postgresql.model.PostgreTableBase;
 import com.seizia.chromite.ext.postgresql.model.PostgreTableForeign;
-import com.seizia.chromite.model.DBUtils;
 import com.seizia.chromite.model.admin.AdminGrid;
 import com.seizia.chromite.model.admin.AdminSql;
 import com.seizia.chromite.model.admin.maintenance.MaintenanceAction;
@@ -72,6 +71,8 @@ import java.util.Map;
  * - 2026-12-02 명령이 데이터베이스를 바꾸는지 알림({@link MaintenanceCommand#changesDatabase}, 읽기 전용 연결의 거절. 앱 변경 226,
  *   docs/chromite/swing-sql-exec-safety.md "읽기 전용 연결의 작업 거절")
  * - 2026-12-27 잠긴 테이블의 대화상자가 크기를 기다리지 않음 (작업 900, docs/chromite/swing-admin-tools.md "DDL 잠금 뒤의 읽기")
+ * - 2026-12-29 Chromite: 서버의 이름은 따옴표로 싸인 것처럼 보여도 다시 쌈. 다른 객체를 가리켰다 (작업 869 PR 2,
+ *   docs/chromite/model-fixes.md "따옴표로 싸인 것처럼 보이는 이름")
  */
 public class PostgreMaintenanceDialect extends MaintenanceDialect {
 
@@ -510,7 +511,7 @@ public class PostgreMaintenanceDialect extends MaintenanceDialect {
 
     @NotNull
     private String quote(@Nullable String name) {
-        return DBUtils.getQuotedIdentifier(dataSource, name == null ? "" : name); //$NON-NLS-1$
+        return dataSource.getSQLDialect().getQuotedObjectName(name == null ? "" : name); //$NON-NLS-1$
     }
 
     @NotNull
