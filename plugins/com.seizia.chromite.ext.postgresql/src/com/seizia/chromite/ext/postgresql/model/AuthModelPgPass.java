@@ -43,11 +43,28 @@ import java.nio.file.Files;
 import java.nio.file.Path;
 import java.util.Properties;
 
+/**
+ * PostgreSQL login with the password of the pgpass file.
+ *
+ * 설계: 비밀번호를 연결에 저장하지 않는다. 그래서 저장되지 않았어도 묻지 않고, 예약 실행도 거절하지 않는다.
+ *
+ * 변경 이력:
+ * - 2026-12-29 {@link #isCredentialsPromptRequired}: 비밀번호 저장이 꺼진 연결에 쓰이지 않을 로그인을 묻던 것 (작업 1252,
+ *   docs/chromite/task-scheduling.md "무인 실행")
+ */
 public class AuthModelPgPass extends AuthModelDatabaseNative<AuthModelPgPassCredentials> {
     private static final Log log = Log.getLog(AuthModelPgPass.class);
 
     public static final String ID = "postgres_pgpass";
     public static final String PGPASSFILE_ENV_VARIABLE = "PGPASSFILE";
+
+    /**
+     * The password comes from the file. A prompt could only take the user name, which is in the settings.
+     */
+    @Override
+    public boolean isCredentialsPromptRequired() {
+        return false;
+    }
 
     @NotNull
     @Override

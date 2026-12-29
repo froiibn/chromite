@@ -8,7 +8,7 @@ SWT 대조 감사의 2순위 항목이다([swt-parity-audit.md](swt-parity-audit
 
 1. **인증 방식 자격 증명 질문.** 비밀번호를 저장하지 않은 연결이 기본 방식(`AuthModelDatabaseNative` 자체)이 아닌 인증 방식을 쓰면
    연결 시도가 아무 메시지 없이 끝났다. SQL Server 기본 "SQL Server Authentication", Oracle 기본 "Username/password",
-   pgpass 등 `AuthModelDatabaseNative` 하위 클래스가 모두 해당한다.
+   NTLM 등 `AuthModelDatabaseNative` 하위 클래스가 모두 해당한다.
 2. **JSch SSH 질문.** SSH 구현으로 JSch를 고른 연결은 새 호스트 키에 묻지 않고 거절했고, 키보드 대화형(OTP) 질문에는 저장된 비밀번호를 답했다.
 
 ## 원인
@@ -56,7 +56,7 @@ SWT 대조 감사의 2순위 항목이다([swt-parity-audit.md](swt-parity-audit
 - **"Save password".** 비밀번호 칸이 있고 임시 연결(Test Connection)이 아닐 때만 보인다. 기존 질문(`askForPassword`의 `canSavePassword = !isTemporary()`)과 같다.
   임시 연결은 SWT처럼 저장한 것으로 둔다.
 - **Oracle Role, pgpass 이름 재정의.** 질문하지 않는다. 자격 증명이 아니라 연결 설정이므로 연결 대화상자에서 저장한 값을 그대로 쓴다.
-  pgpass는 Swing 연결 대화상자가 비밀번호 저장을 켜 두므로(`ConnectionAuthExtras`) 이 질문에 오지 않는다.
+  pgpass는 비밀번호가 파일에 있으므로 "Save password"가 꺼져 있어도 이 질문에 오지 않는다(`AuthModelPgPass.isCredentialsPromptRequired`).
 - **칸이 없는 인증 방식.** 범용 칸으로 설정할 수 없는 인증 방식(셸 명령, 브라우저 로그인 등, Swing 연결 대화상자의 Authentication 목록에서
   빠지는 것)은 물을 것이 없으므로 질문 없이 연결을 계속한다(`true`). SWT는 그 인증 방식 고유의 설정 화면을 띄웠는데 Swing에는 그 화면이 없다.
   자격 증명이 정말 빠졌으면 드라이버 오류로 보인다. 조용히 취소하는 것보다 낫다고 판단했다.
@@ -127,3 +127,4 @@ SWT 대조 감사의 2순위 항목이다([swt-parity-audit.md](swt-parity-audit
 - 2026-11-07 최초 작성: 인증 방식 자격 증명 질문(`SwingPlatformUI.promptAuthModelCredentials`)과 JSch SSH 질문(`JschUserInfoPrompter`, `JschPromptAdapterFactory`)
 - 2026-11-08 후속 29 a: JSch 호스트 키 별칭을 점프 서버 뒤 서버의 이름으로, SSHJ의 localhost 예외 삭제([swing-conn-advanced.md](swing-conn-advanced.md) "SSH 호스트 키 확인")
 - 2026-11-12 JSch 예/아니요 질문(호스트 키, known_hosts 만들기)의 본문을 화면 언어로(앱 변경 #81, `chromite/conn-dblist-loop`). 위 "JSch 질문"
+- 2026-12-29 비밀번호 저장이 꺼진 pgpass 연결에 묻지 않음(작업 1252). 회귀 테스트는 실행하지 않았다.
