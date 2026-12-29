@@ -150,6 +150,8 @@ import java.util.regex.Pattern;
  * - 2026-12-29 {@link #implicitCommit}이 방언의 답({@code SQLDialect.getImplicitCommit})도 봄. Oracle의 {@code CREATE PRIVATE TEMPORARY TABLE …
  *   ON COMMIT PRESERVE DEFINITION}은 커밋하는데 묻지 않았고, {@code DROP PREPARE}와 MariaDB의 {@code LOAD INDEX}는 커밋하지 않는데 물었다
  *   (작업 1175, docs/chromite/ai-agent.md "암묵적 커밋 앞의 질문")
+ * - 2026-12-29 {@link #runsUnseenCode}: 글에 보이지 않는 코드를 실행하는지 (작업 1208,
+ *   docs/chromite/ai-agent.md "열린 트랜잭션을 커밋할 수 있는 호출")
  */
 public final class AgentSqlClassifier {
 
@@ -218,6 +220,24 @@ public final class AgentSqlClassifier {
      */
     private static final Set<String> MYSQL_COMMITTING_COMMANDS = Set.of("START", "STOP", "CHECK", "OPTIMIZE", "REPAIR", "FLUSH", "CACHE",
         "RESET", "CHANGE");
+
+    /**
+     * The first words of the statements whose text says what they do to the transaction ({@link #runsUnseenCode}). One that is
+     * missing here only leads to a question while a transaction is open, so a doubtful one must be missing.
+     */
+    private static final Set<String> PLAIN_STATEMENTS = Set.of(
+        "SELECT", "WITH", "VALUES", "TABLE", "INSERT", "UPDATE", "DELETE", "MERGE", "REPLACE", "UPSERT", "CREATE", "ALTER", "DROP",
+        "TRUNCATE", "RENAME", "COMMENT", "GRANT", "REVOKE", "DENY", "SET", "RESET", "USE", "SHOW", "DESCRIBE", "DESC", "EXPLAIN",
+        "COMMIT", "ROLLBACK", "SAVEPOINT", "SAVE", "RELEASE", "START", "STOP", "LOCK", "UNLOCK", "LOAD", "ANALYZE", "CHECK",
+        "CHECKSUM", "OPTIMIZE", "REPAIR", "FLUSH", "CACHE", "CHANGE", "PURGE", "FLASHBACK", "AUDIT", "NOAUDIT", "ASSOCIATE",
+        "DISASSOCIATE", "INSTALL", "UNINSTALL", "KILL", "PREPARE", "DEALLOCATE", "HANDLER", "DO", "PRINT", "RAISERROR", "THROW",
+        "WAITFOR", "DBCC", "BACKUP", "RESTORE", "BULK", "OPEN", "FETCH", "CLOSE", "RETURN", "GOTO", "RECONFIGURE", "CHECKPOINT",
+        "ENABLE", "DISABLE", "REVERT", "SETUSER", "SHUTDOWN", "PRAGMA", "ATTACH", "DETACH", "VACUUM", "REINDEX", "COPY");
+    /**
+     * The words after BEGIN that begin a transaction and not a block.
+     */
+    private static final Set<String> TRANSACTION_WORDS = Set.of(
+        "TRANSACTION", "TRAN", "WORK", "DEFERRED", "IMMEDIATE", "EXCLUSIVE", "CONCURRENT");
 
     private static final Pattern WORD_OR_SIGN = Pattern.compile("[\\p{L}\\p{N}_@#$]+|[(),;]");
 
@@ -603,7 +623,7 @@ public final class AgentSqlClassifier {
      * Whether the server commits the open transaction at the statement or at one inside it ({@link #withInnerStatements}), told
      * from its first words as the server reads them: comments and a statement prefix are skipped, the content of a comment the
      * server runs is read. A statement that only the dialect knows counts too. What a procedure, a PL/SQL block or dynamic SQL
-     * does is not looked into.
+     * does is not looked into: {@link #runsUnseenCode} tells that there is one.
      *
      * @param family MySQL, MariaDB or Oracle
      */
@@ -620,6 +640,65 @@ public final class AgentSqlClassifier {
             }
         }
         return result;
+    }
+
+    /**
+     * Whether the text runs code that it does not show, which can commit the open transaction: a routine, dynamic SQL or a
+     * PL/SQL block. Told by what is known to show itself ({@link #PLAIN_STATEMENTS}), so a statement that nothing here can
+     * read counts too. A trigger that commits is not told. PostgreSQL refuses a COMMIT in code that runs in a transaction.
+     *
+     * @param text what the call sends: one statement, a script or a whole T-SQL batch
+     */
+    static boolean runsUnseenCode(@NotNull DBPDataSource dataSource, @NotNull DbFamily family, @NotNull String text) {
+        if (family == DbFamily.POSTGRESQL) {
+            return false;
+        }
+        if (family == DbFamily.SQLSERVER) {
+            // A batch may begin with a procedure's name; a quoted one is no word (scan)
+            String start = SQLUtils.stripComments(dataSource.getSQLDialect(), text).stripLeading();
+            // T-SQL needs no ';' between statements: the batch as a whole
+            return start.startsWith("[") || start.startsWith("\"") || runsUnseenCode(family, scanExecuted(dataSource, text))
+                || otherReadings(dataSource, text).stream().anyMatch(reading -> runsUnseenCode(family, scanExecuted(dataSource, reading)));
+        }
+        return readings(dataSource, text).stream().flatMap(List::stream)
+            .filter(statement -> !SQLUtils.stripComments(dataSource.getSQLDialect(), statement).isBlank())
+            .flatMap(statement -> withInnerStatements(dataSource, statement).stream())
+            .anyMatch(statement -> runsUnseenCode(family, scanExecuted(dataSource, statement)));
+    }
+
+    private static boolean runsUnseenCode(@NotNull DbFamily family, @NotNull List<Word> words) {
+        String first = words.isEmpty() ? "" : words.getFirst().text();
+        if (family == DbFamily.MARIADB && first.equals("SET") && words.size() > 1 && words.get(1).text().equals("STATEMENT")) {
+            // SET STATEMENT variable = value FOR statement
+            int statement = words.stream().map(Word::text).toList().indexOf("FOR") + 1;
+            return statement > 0 && runsUnseenCode(family, words.subList(statement, words.size()));
+        }
+        if (PLAIN_STATEMENTS.contains(first)) {
+            return family == DbFamily.SQLSERVER && !isRoutineDefinition(words) && runsProcedure(words);
+        }
+        if (!SharedSessionRules.BLOCK_WORDS.contains(first)) {
+            return true;
+        }
+        return switch (family) {
+            case SQLSERVER -> runsProcedure(words);
+            case MYSQL, MARIADB -> words.stream().anyMatch(word -> word.text().equals("CALL") || word.text().equals("EXECUTE"));
+            default -> !first.equals("END") && !(first.equals("BEGIN")
+                && (words.size() == 1 || TRANSACTION_WORDS.contains(words.get(1).text())));
+        };
+    }
+
+    // EXEC anywhere in a batch, not the permission (GRANT EXECUTE) and not EXECUTE AS, which only changes the user
+    private static boolean runsProcedure(@NotNull List<Word> words) {
+        for (int i = 0; i < words.size(); i++) {
+            Word word = words.get(i);
+            if ((word.text().equals("EXEC") || word.text().equals("EXECUTE")) && word.separator() != ','
+                && (i == 0 || !Set.of("GRANT", "DENY", "REVOKE").contains(words.get(i - 1).text()))
+                && (i + 1 == words.size() || !words.get(i + 1).text().equals("AS") || words.get(i + 1).afterClose())
+            ) {
+                return true;
+            }
+        }
+        return false;
     }
 
     /**

@@ -46,20 +46,22 @@ import java.util.Set;
  * 트랜잭션이 없어도 거절한다: 사용자의 세션은 사용자만 바꾼다. 글은 스크립트 분할기와 쿼리 창의 토큰으로 읽어 문자열·주석·따옴표 이름 속의 낱말은 세지
  * 않는다. T-SQL은 문장 사이에 ';'이 없어도 되므로 배치의 어느 자리에서나 보고, 프로시저 등의 정의는 실행이 아니므로 보지 않는다. 한 글이 스스로 둔
  * 저장점까지의 롤백은 막지 않는다. 짝이 맞는 BEGIN TRAN … COMMIT도 막는다: 짝이 실행 때 맞는지는 글로 알 수 없다. 프로시저가 안에서 하는 커밋과
- * 동적 SQL은 글에 없어 알지 못한다. 트랜잭션이 열렸는지는 DB에 묻고, 알 수 없으면 열린 것으로 본다.
+ * 동적 SQL은 글에 없어 거절하지 않고 묻는다({@link QueryTools#transactionRisk}). 트랜잭션이 열렸는지는 DB에 묻고, 알 수 없으면 열린 것으로 본다.
  *
- * 실패한 문장({@link #isTransactionAtRisk}, {@link #isGuardable}): PostgreSQL은 오류 하나로 트랜잭션을 중단시키고 SQL Server는 XACT_ABORT가 꺼져
+ * 실패한 문장({@link #isTransactionLostByError}, {@link #isGuardable}): PostgreSQL은 오류 하나로 트랜잭션을 중단시키고 SQL Server는 XACT_ABORT가 꺼져
  * 있어도 형 변환 오류에서 트랜잭션을 통째로 롤백한다. PostgreSQL은 앱의 저장점으로 지킬 수 있지만({@link AgentSql.Runner#execute}), 저장점이나
  * 트랜잭션의 성질을 스스로 다루는 글은 그 안에서 달라지거나 실패하므로 지키지 않는다. 지킬 수 없는 호출은 허용 규칙이어도 묻는다.
  *
  * 변경 이력:
  * - 2026-12-28 최초 작성 (작업 1010, docs/chromite/ai-agent.md "공유 세션의 트랜잭션을 끝내는 글")
- * - 2026-12-28 {@link #isTransactionAtRisk}, {@link #isGuardable} (작업 1010, docs/chromite/ai-agent.md "공유 세션에서 실패한 문장")
+ * - 2026-12-28 {@link #isTransactionLostByError}, {@link #isGuardable} (작업 1010, docs/chromite/ai-agent.md "공유 세션에서 실패한 문장")
  * - 2026-12-28 서버가 달리 읽을 수 있는 글에 숨은 문장도 봄 (작업 1129, docs/chromite/ai-agent.md "숨은 문장")
  * - 2026-12-29 MariaDB 블록의 처리기({@code DECLARE … HANDLER FOR})가 실행하는 DDL과 SET도 봄 (작업 978, docs/chromite/ai-agent.md
  *   "공유 세션의 트랜잭션을 끝내는 글")
  * - 2026-12-29 방언이 커밋한다고 답한 문장도 거절함({@link #findInText}). 낱말 목록과 방언의 답 가운데 하나라도 커밋이라고 하면 된다
  *   (작업 1175, docs/chromite/ai-agent.md "암묵적 커밋 앞의 질문")
+ * - 2026-12-29 트랜잭션이 열렸는지는 {@link QueryTools#transactionRisk}가 한 번만 물음 (작업 1208,
+ *   docs/chromite/ai-agent.md "열린 트랜잭션을 커밋할 수 있는 호출")
  */
 final class SharedSessionRules {
 
@@ -84,7 +86,7 @@ final class SharedSessionRules {
     /**
      * The first word of a block or compound statement, or of a piece of one that the script parser split at its ';'.
      */
-    private static final Set<String> BLOCK_WORDS = Set.of(
+    static final Set<String> BLOCK_WORDS = Set.of(
         "BEGIN", "DECLARE", "IF", "WHILE", "LOOP", "REPEAT", "FOR", "CASE", "ELSE", "ELSEIF", "ELSIF", "WHEN", "UNTIL", "END", "EXCEPTION");
     /**
      * The words after which a statement starts inside a compound statement of MySQL and MariaDB.
@@ -119,31 +121,15 @@ final class SharedSessionRules {
     }
 
     /**
-     * Whether an error of the call can undo the user's transaction, which is open in the shared session or may be: SQL Server
-     * rolls the whole transaction back at some errors, a conversion error for one, and no savepoint prevents it.
+     * Whether an error of the call would undo a transaction that is open in the shared session: SQL Server rolls the whole
+     * transaction back at some errors, a conversion error for one, and no savepoint prevents it. Does not ask whether one is.
      *
-     * @param database the call's database argument
-     * @param texts    as in {@link #refuse}
+     * @param texts as in {@link #refuse}
      */
-    static boolean isTransactionAtRisk(
-        @NotNull DBRProgressMonitor monitor,
-        @NotNull DBPDataSourceContainer container,
-        @Nullable String database,
-        @NotNull List<String> texts
-    ) throws DBException {
-        DBPDataSource dataSource = container.getDataSource();
-        DbFamily family = DbFamily.of(container);
-        if (dataSource == null || !AgentSql.isSharedSession(container)
-            || family != DbFamily.SQLSERVER && family != DbFamily.POSTGRESQL
-        ) {
-            return false;
-        }
-        DBCExecutionContext context = AgentSql.findSharedContext(monitor, container, dataSource, database);
+    static boolean isTransactionLostByError(@NotNull DBCExecutionContext context, @NotNull DbFamily family, @NotNull List<String> texts) {
         // Another server of the PostgreSQL family: SessionStatementGuard sets no savepoint there
-        return context != null
-            && (family == DbFamily.SQLSERVER || !dataSource.getSQLDialect().isTransactionAbortedByError(context)
-                || !isGuardable(context, family, texts))
-            && QMUtils.refreshTransactionState(context).isOpen();
+        return family == DbFamily.SQLSERVER || family == DbFamily.POSTGRESQL
+            && (!context.getDataSource().getSQLDialect().isTransactionAbortedByError(context) || !isGuardable(context, family, texts));
     }
 
     /**

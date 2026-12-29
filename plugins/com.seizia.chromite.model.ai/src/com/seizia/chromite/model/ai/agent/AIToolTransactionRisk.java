@@ -17,29 +17,64 @@
 package com.seizia.chromite.model.ai.agent;
 
 import org.jkiss.code.NotNull;
+import org.jkiss.code.Nullable;
 import org.jkiss.dbeaver.DBException;
 
 import java.util.Map;
 
 /**
- * Optional interface of a tool implementation whose call may run in a session where the user has a transaction open, so that an
- * error of the call can undo the user's work.
+ * Optional interface of a tool implementation whose call may run in a session with an open transaction, so that the call can
+ * end that transaction in a way its text does not show.
  *
- * 설계: {@link AIToolTransactionGuard}는 호출이 트랜잭션을 끝내는 경우이고 Commit / Roll back / Cancel을 묻는다. 여기서는 호출이 실패할 때만 트랜잭션을
- * 잃으므로 평소의 허용 질문에 한 줄을 더한다. 허용 규칙(AUTO)에서도 매번 묻고, 답할 사람이 없으면 거절한다.
+ * 설계: {@link AIToolTransactionGuard}는 호출이 트랜잭션을 끝내는 경우이고 Commit / Roll back / Cancel을 묻는다. 여기서는 끝낼지 글로 알 수
+ * 없으므로(실패하거나, 부른 코드가 커밋하면) 평소의 허용 질문에 한 줄을 더한다. 허용 규칙(AUTO)에서도 매번 묻고, 답할 사람이 없으면 거절한다.
  *
  * 변경 이력:
  * - 2026-12-28 최초 작성 (작업 1010, docs/chromite/ai-agent.md "공유 세션에서 실패한 문장")
+ * - 2026-12-29 {@link Risk}: 부른 코드가 트랜잭션을 커밋할 수 있는 호출도 (작업 1208, docs/chromite/ai-agent.md "열린 트랜잭션을 커밋할 수 있는 호출")
  */
 public interface AIToolTransactionRisk {
 
-    /**
-     * The reason of the question when no rule asks for one.
-     */
-    String REASON = "an error of this call can undo the transaction that is open in the user's session"; //$NON-NLS-1$
+    enum Risk {
+        /** An error of the call can undo the transaction */
+        LOSS("an error of this call can undo the transaction that is open in the user's session"), //$NON-NLS-1$
+        /** The call runs code that can commit the transaction */
+        COMMIT("this call runs code that may commit the open transaction"), //$NON-NLS-1$
+        /** Both */
+        COMMIT_OR_LOSS("this call runs code that may commit the open transaction, and an error of it can undo that transaction"); //$NON-NLS-1$
+
+        private final String reason;
+
+        Risk(@NotNull String reason) {
+            this.reason = reason;
+        }
+
+        /**
+         * The reason of the question when no rule asks for one.
+         */
+        @NotNull
+        public String getReason() {
+            return reason;
+        }
+
+        /**
+         * Whether the text is the reason of a question that no rule asks for.
+         */
+        public static boolean isReason(@NotNull String reason) {
+            for (Risk risk : values()) {
+                if (risk.reason.equals(reason)) {
+                    return true;
+                }
+            }
+            return false;
+        }
+    }
 
     /**
      * Called before a call that changes the database.
+     *
+     * @return null when no transaction is open in the session the call runs in, or the call does not put it at risk
      */
-    boolean isTransactionAtRisk(@NotNull AIToolCallContext context, @NotNull Map<String, Object> arguments) throws DBException;
+    @Nullable
+    Risk findTransactionRisk(@NotNull AIToolCallContext context, @NotNull Map<String, Object> arguments) throws DBException;
 }
