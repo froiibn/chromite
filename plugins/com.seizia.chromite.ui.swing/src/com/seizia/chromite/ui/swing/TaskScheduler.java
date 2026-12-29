@@ -25,6 +25,7 @@ import com.seizia.chromite.model.app.DBPProject;
 import com.seizia.chromite.model.data.json.JSONUtils;
 import com.seizia.chromite.model.exec.DBCExecutionContext;
 import com.seizia.chromite.model.exec.DBCTransactionManager;
+import com.seizia.chromite.model.impl.auth.AuthModelDatabaseNative;
 import com.seizia.chromite.model.preferences.DBPPreferenceStore;
 import com.seizia.chromite.model.qm.QMUtils;
 import com.seizia.chromite.model.runtime.AbstractJob;
@@ -108,6 +109,8 @@ import java.util.Map;
  * - 2026-12-27 취소를 누른 예약 실행도 취소가 아닌 까닭으로 실패했으면 알림 (작업 852,
  *   docs/chromite/swing-database-tasks.md "실행을 취소했을 때의 결과")
  * - 2026-12-29 저장할 비밀번호가 없는 인증 방식의 연결을 거절하지 않음 (작업 1252, {@link UnattendedRuns#isPasswordMissing})
+ * - 2026-12-29 가져오기와 복사의 대상을 처리기보다 먼저 연결함: 비밀번호가 저장되지 않은 대상의 실패가 "대상이 없음"으로만 나왔다. 일정을 켤 때도
+ *   알림 (작업 1252, docs/chromite/task-scheduling.md "저장되지 않은 비밀번호")
  */
 final class TaskScheduler implements DBTTaskListener {
 
@@ -502,14 +505,22 @@ final class TaskScheduler implements DBTTaskListener {
     static String describeTarget(@NotNull DBTTask task) {
         Map<String, Object> consumer = getDatabaseConsumer(task);
         String entityId = CommonUtils.toString(consumer.get(PROP_ENTITY_ID));
-        // Not the task's connection of the list: that one is the source
-        DBPDataSourceContainer container = entityId.isEmpty() ? null : DBUtils.findDataSourceByObjectId(task.getProject(), entityId);
+        DBPDataSourceContainer container = findTarget(task);
         if (container == null) {
             // Tasks saved by DBeaver may have the navigator path only
             return entityId.isEmpty() ? CommonUtils.toString(consumer.get(PROP_NODE_PATH)) : entityId;
         }
         int separator = entityId.indexOf('/');
         return container.getName() + (separator < 0 ? "" : " / " + entityId.substring(separator + 1).replace("/", " / ")); //$NON-NLS-1$ //$NON-NLS-2$ //$NON-NLS-3$ //$NON-NLS-4$
+    }
+
+    /**
+     * The connection a transfer task loads into (the task's connection of the list is the source), or null.
+     */
+    @Nullable
+    private static DBPDataSourceContainer findTarget(@NotNull DBTTask task) {
+        String entityId = CommonUtils.toString(getDatabaseConsumer(task).get(PROP_ENTITY_ID));
+        return entityId.isEmpty() ? null : DBUtils.findDataSourceByObjectId(task.getProject(), entityId);
     }
 
     @NotNull
@@ -600,6 +611,10 @@ final class TaskScheduler implements DBTTaskListener {
                 : hasOpenTransaction(container) && isDatabaseTarget(task)) {
                 result.add(NLS.bind(DatabaseTasksMessages.tasks_schedule_open_transaction, container.getName()));
             }
+        }
+        DBPDataSourceContainer target = isDatabaseTarget(task) ? findTarget(task) : null;
+        if (target != null && !connections.contains(target) && UnattendedRuns.isPasswordMissing(target)) {
+            result.add(NLS.bind(DatabaseTasksMessages.tasks_schedule_no_password, target.getName()));
         }
         Map<String, Object> stream = JSONUtils.getObject(JSONUtils.getObject(task.getProperties(), PROP_CONFIGURATION), STREAM_CONSUMER);
         if (!stream.isEmpty() && !CommonUtils.toBoolean(stream.get("outputClipboard")) //$NON-NLS-1$
@@ -705,6 +720,9 @@ final class TaskScheduler implements DBTTaskListener {
                     // A scheduled run does not ask for the task variables either (D45): the log names those it takes
                     DatabaseTasksPanel.logStoredVariables(t);
                     TaskScheduler.checkBeforeRun(t);
+                    if (isDatabaseTarget(t)) {
+                        connectTarget(t, monitor);
+                    }
                 }
 
                 @Override
@@ -771,6 +789,24 @@ final class TaskScheduler implements DBTTaskListener {
                 throw new DBException(NLS.bind(DatabaseTasksMessages.tasks_schedule_open_transaction, container.getName()));
             }
         }
+    }
+
+    /**
+     * Connects the target of a transfer before the handler does. The handler reports a failed connect only as a missing target.
+     * A password that is not saved does not stop the run here: some servers need none, and the connection does not try again
+     * after a refused login ({@code DataSourceDescriptor}).
+     */
+    private static void connectTarget(@NotNull DBTTask task, @NotNull DBRProgressMonitor monitor) throws DBException {
+        DBPDataSourceContainer target = findTarget(task);
+        if (target == null || target.isConnected()) {
+            return;
+        }
+        if (UnattendedRuns.isPasswordMissing(target)
+            && target.getConnectionConfiguration().getAuthModel().getClass() != AuthModelDatabaseNative.class) {
+            // The connect would end at the question
+            throw new DBException(NLS.bind(DatabaseTasksMessages.tasks_schedule_no_password, target.getName()));
+        }
+        target.connect(monitor, true, true);
     }
 
     /**

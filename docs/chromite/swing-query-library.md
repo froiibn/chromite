@@ -589,7 +589,7 @@ Parameters는 실행할 때와 같은 입력 폼("입력 폼")이고, 매개변�
   - 실행마다 **격리된 실행 문맥**(`DBSInstance.openIsolatedContext`, 연결 하나)을 열고 끝나면 닫는다. 처음에는 쿼리 창과 같은 기본 문맥을 썼는데,
     80초 걸리는 예약 쿼리 뒤에 다른 예약 쿼리가 줄을 서서 다음 분에 건너뛰어졌다(2026-11-06 확인). 기본 문맥을 같이 쓰면 쿼리 창도 막히고,
     쿼리의 기본 DB/스키마 설정이 쿼리 창의 것을 바꾸므로 분리했다.
-  - 대상 연결이 끊겨 있으면 **저장된 자격 증명이 있을 때만** 연결한다(`UnattendedRuns.isPasswordMissing`, Windows 인증처럼 저장할 비밀번호가 없는 방식은 그대로 연결한다). 백그라운드에서 비밀번호 대화상자를 띄우지 않기 위해서다. 없으면 `SKIPPED`("password is not saved").
+  - 대상 연결이 끊겨 있으면 **저장된 자격 증명이 있을 때만** 연결한다(`UnattendedRuns.isPasswordMissing`, Windows 인증처럼 저장할 비밀번호가 없는 방식은 그대로 연결한다). 백그라운드에서 비밀번호 대화상자를 띄우지 않기 위해서다. 없으면 `SKIPPED`("password is not saved"). SSH 터널의 비밀번호만 없으면 한 번 거절될 때까지 연결한다([task-scheduling.md](task-scheduling.md) "저장되지 않은 비밀번호").
   - 실행 Job은 작업 예약처럼 무인 실행이다([task-scheduling.md](task-scheduling.md) "무인 실행"): 연결 오류는 창 없이 그 까닭이 기록에 남고, 드라이버 내려받기·
     연결 초기화 SQL·SQLite 확장처럼 물어야 하는 것은 거절되어 오류로 기록된다. Run Now도 같다(예약 실행이 어떻게 될지를 보는 것이다).
   - **커밋하지 않은 변경**(`SQLUncommittedChanges`): 예약 실행은 커밋할지 물을 수 없고 대신 커밋하지도 않으므로, 쿼리가 스스로 커밋하지 않은 변경은 연결을 닫을 때

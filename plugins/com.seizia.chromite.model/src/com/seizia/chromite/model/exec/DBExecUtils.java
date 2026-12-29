@@ -138,6 +138,7 @@ import java.util.function.UnaryOperator;
  *   테이블을 알리지 않는 열도 이을지 정함. SQL 내보내기만 잇는다 (작업 1169, docs/chromite/swing-data-transfer.md "SQL 내보내기가 빼는 열")
  * - 2026-12-29 같은 메서드: 새 테이블의 열을 정하는 쪽은 첫 행의 값이 다른 형식이어도 테이블 열에 이음. SQLite의 형식 없는 열이 첫 행의
  *   형식으로 만들어졌다 (작업 1004, docs/chromite/sqlite-untyped-columns.md "쿼리 결과의 새 열")
+ * - 2026-12-29 {@link #isLoginRefused}: 여러 연결의 테스트가 쓰던 판단을 화면 번들에서 옮김. 연결도 쓴다 (작업 1252)
  */
 public class DBExecUtils {
 
@@ -146,6 +147,7 @@ public class DBExecUtils {
     private static final Log log = Log.getLog(DBExecUtils.class);
 
     private static final String SQL_STATE_CONNECTION = "08";
+    private static final String SQL_STATE_AUTHORIZATION = "28";
 
     /**
      * Current execution context. Used by global authenticators and network handlers
@@ -252,6 +254,22 @@ public class DBExecUtils {
         }
 
         return DBPErrorAssistant.ErrorType.NORMAL;
+    }
+
+    /**
+     * The server refused the login: the driver's error assistant or an SQLState of class 28 (invalid authorization
+     * specification). A network error or a timeout is not one.
+     */
+    public static boolean isLoginRefused(@NotNull Throwable error) {
+        if (discoverErrorType(null, error) == DBPErrorAssistant.ErrorType.AUTHENTICATION_FAILED) {
+            return true;
+        }
+        for (Throwable cause = error; cause != null; cause = cause.getCause()) {
+            if (cause instanceof SQLException sql && sql.getSQLState() != null && sql.getSQLState().startsWith(SQL_STATE_AUTHORIZATION)) {
+                return true;
+            }
+        }
+        return false;
     }
 
     /**

@@ -58,6 +58,7 @@ import java.util.regex.Pattern;
  * 변경 이력:
  * - 2026-11-07 최초 작성: JSch 호스트 키 확인·OTP 입력 (docs/chromite/swing-auth-prompts.md)
  * - 2026-11-12 호스트 키·known_hosts 질문의 본문을 화면 언어로(한국어 화면에 영어로 나오던 것, 앱 변경 #81)
+ * - 2026-12-29 무인 실행({@link UnattendedRuns})에서는 묻지 않고 거절함: 예약 실행이 대화상자를 띄우고 답을 기다렸다 (작업 1252)
  */
 final class JschUserInfoPrompter implements UserInfo, UIKeyboardInteractive {
 
@@ -143,6 +144,7 @@ final class JschUserInfoPrompter implements UserInfo, UIKeyboardInteractive {
         String yes = UIManager.getString("OptionPane.yesButtonText"); //$NON-NLS-1$
         String no = UIManager.getString("OptionPane.noButtonText"); //$NON-NLS-1$
         String question = translateQuestion(message);
+        UnattendedRuns.refuseQuestion(ConnectionMessages.ssh_prompt_host_key_title, question);
         Integer result = runOnEdt(() -> JOptionPane.showOptionDialog(
             SwingPlatformUI.getDialogParent(),
             SwingPlatformUI.createMessageComponent(question),
@@ -202,6 +204,8 @@ final class JschUserInfoPrompter implements UserInfo, UIKeyboardInteractive {
             savedPassword = null;
             return new String[]{value};
         }
+        UnattendedRuns.refuseQuestion(NLS.bind(ConnectionMessages.ssh_prompt_title, configuration.toDisplayString()),
+            String.join(" ", prompt)); //$NON-NLS-1$
         return runOnEdt(() -> {
             JPanel form = new JPanel(new GridBagLayout());
             GridBagConstraints constraints = new GridBagConstraints();
@@ -255,6 +259,7 @@ final class JschUserInfoPrompter implements UserInfo, UIKeyboardInteractive {
      */
     @Nullable
     private String promptSecret(@NotNull String description, @NotNull String label) {
+        UnattendedRuns.refuseQuestion(NLS.bind(ConnectionMessages.ssh_prompt_title, configuration.toDisplayString()), description);
         return runOnEdt(() -> {
             JPanel form = new JPanel(new BorderLayout(0, 6));
             form.add(SwingPlatformUI.createMessageComponent(description), BorderLayout.NORTH);
