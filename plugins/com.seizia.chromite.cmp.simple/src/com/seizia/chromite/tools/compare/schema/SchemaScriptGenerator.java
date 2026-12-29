@@ -39,9 +39,12 @@ import com.seizia.chromite.model.edit.DBEPersistAction;
 import com.seizia.chromite.model.edit.DBERegistry;
 import com.seizia.chromite.model.edit.DBEStructEditor;
 import com.seizia.chromite.model.exec.DBCExecutionContext;
+import com.seizia.chromite.model.exec.DBCExecutionPurpose;
+import com.seizia.chromite.model.exec.jdbc.JDBCSession;
 import com.seizia.chromite.model.impl.edit.AbstractCommandContext;
 import com.seizia.chromite.model.impl.edit.AbstractObjectManager;
 import com.seizia.chromite.model.impl.edit.SQLDatabasePersistAction;
+import com.seizia.chromite.model.impl.jdbc.JDBCUtils;
 import com.seizia.chromite.model.impl.sql.edit.SQLObjectEditor;
 import com.seizia.chromite.model.impl.sql.edit.struct.SQLCreateTableKeys;
 import com.seizia.chromite.model.impl.sql.edit.struct.SQLTableColumnManager;
@@ -88,6 +91,7 @@ import org.jkiss.dbeaver.DBException;
 import org.jkiss.utils.BeanUtils;
 import org.jkiss.utils.CommonUtils;
 
+import java.sql.SQLException;
 import java.util.ArrayList;
 import java.util.Collections;
 import java.util.HashMap;
@@ -350,6 +354,8 @@ import java.util.regex.Pattern;
  *   "SQL Server의 CHECK")
  * - 2026-12-29 H2가 지은 이름의 키와 인덱스는 이름 없이 만듦({@link #isDeclaredName}): 대상에 그 이름이 있으면 스크립트가 멈췄다 (작업 1300,
  *   docs/chromite/schema-compare.md "H2가 지은 이름")
+ * - 2026-12-29 대상 세션이 NO_BACKSLASH_ESCAPES면 역슬래시가 든 CHECK를 쓰지 않고 주석을 남김({@link #isBackslashMisread}): 서버가 다른 조건으로
+ *   만들었다 (작업 1307, docs/chromite/schema-compare.md)
  */
 public final class SchemaScriptGenerator {
 
@@ -694,6 +700,8 @@ public final class SchemaScriptGenerator {
     private final Map<DBSEntityAttribute, DBSEntityAttribute> addedColumns = new IdentityHashMap<>();
     // The CHECK constraints of columns that are gone before the columns are changed (dropColumnCheck)
     private final Set<DBSObject> droppedColumnChecks = Collections.newSetFromMap(new IdentityHashMap<>());
+    // Of the target's session; null until a condition has a backslash (isBackslashMisread)
+    private Boolean backslashEscapes;
 
     private SchemaScriptGenerator(@NotNull DBRProgressMonitor monitor, @NotNull SchemaCompareResult result) throws DBException {
         this.monitor = monitor;
@@ -1655,8 +1663,13 @@ public final class SchemaScriptGenerator {
             }
             DBSEntityConstraint columnCheck = checksScripted ? getColumnCheck(sourceTable, sourceColumn) : null;
             if (columnCheck != null) {
-                setHiddenProperty(new PropertySourceEditable(context, column, column), column, PROP_CHECK_CONDITION,
-                    names.remap(SchemaComparer.readCheck(monitor, columnCheck).condition()));
+                SchemaComparer.Check check = SchemaComparer.readCheck(monitor, columnCheck);
+                if (isBackslashMisread(check)) {
+                    notes.add(comment(NLS.bind(SchemaCompareMessages.script_check_backslash, tableName, check.describe())));
+                } else {
+                    setHiddenProperty(new PropertySourceEditable(context, column, column), column, PROP_CHECK_CONDITION,
+                        names.remap(check.condition()));
+                }
             }
             // Not cached by its command (see newContext); the table's managers read its columns from the cache
             DBSObjectCache<? extends DBSObject, DBSEntityAttribute> cache = columnManager.getObjectsCache(column);
@@ -4252,6 +4265,10 @@ public final class SchemaScriptGenerator {
             addKeys.add(comment(NLS.bind(SchemaCompareMessages.script_check_not_copied, tableName, check.describe())));
             return;
         }
+        if (isBackslashMisread(check)) {
+            addKeys.add(comment(NLS.bind(SchemaCompareMessages.script_check_backslash, tableName, check.describe())));
+            return;
+        }
         DBSEntityAttribute sourceColumn = SchemaComparer.getCheckColumn(monitor, constraint);
         if (sourceColumn != null) {
             addColumnCheck(tableName, Objects.requireNonNull(targetTable), sourceColumn, check);
@@ -4414,6 +4431,10 @@ public final class SchemaScriptGenerator {
             changeDescription(item, null);
             return;
         }
+        if (isBackslashMisread(check)) {
+            addKeys.add(comment(NLS.bind(SchemaCompareMessages.script_check_backslash, table, check.describe())));
+            return;
+        }
         DBSEntityAttribute column = SchemaComparer.getCheckColumn(monitor, target);
         if (column != null) {
             if (droppedColumnChecks.contains(target) || isColumnCheck(column, SchemaComparer.readCheck(monitor, target).condition())) {
@@ -4456,6 +4477,26 @@ public final class SchemaScriptGenerator {
     @NotNull
     private static String quoteText(@NotNull String text) {
         return "N'" + text.replace("'", "''") + "'"; //$NON-NLS-1$ //$NON-NLS-2$ //$NON-NLS-3$ //$NON-NLS-4$
+    }
+
+    /**
+     * Whether the target's session would read the condition as another one. MySQL and MariaDB give it with backslash escapes in every
+     * sql_mode, but read them in the mode of the session: with NO_BACKSLASH_ESCAPES the CHECK is made without an error, and refuses
+     * other rows.
+     */
+    private boolean isBackslashMisread(@NotNull SchemaComparer.Check check) throws DBException {
+        if (!DIALECT_MYSQL.equals(targetDataSource.getSQLDialect().getDialectId()) || check.condition().indexOf('\\') < 0) {
+            return false;
+        }
+        if (backslashEscapes == null) {
+            try (JDBCSession session = (JDBCSession) executionContext.openSession(monitor, DBCExecutionPurpose.UTIL, "Read sql_mode")) {
+                String mode = JDBCUtils.queryString(session, "SELECT @@sql_mode"); //$NON-NLS-1$
+                backslashEscapes = mode == null || !mode.contains("NO_BACKSLASH_ESCAPES"); //$NON-NLS-1$
+            } catch (SQLException e) {
+                throw new DBDatabaseException(e, targetDataSource);
+            }
+        }
+        return !backslashEscapes;
     }
 
     /**

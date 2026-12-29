@@ -54,6 +54,7 @@ import org.eclipse.osgi.util.NLS;
  * - 2026-12-29 {@code script_check_not_copied} (작업 1154, 같은 문서)
  * - 2026-12-29 {@code script_checks_unread} (작업 1154, 같은 문서)
  * - 2026-12-29 {@code script_check_name_taken}, {@code script_check_dropped_first} (작업 1154, 같은 문서)
+ * - 2026-12-29 {@code script_check_backslash} (작업 1307, 같은 문서)
  * - 2026-12-29 {@code script_table_*unread}, {@code script_object_held}, {@code script_object_unread}, {@code script_description_unread}
  *   (작업 1083, docs/chromite/unread-table-parts.md)
  * - 2026-12-29 {@code script_routine_unread} (작업 1187, docs/chromite/postgresql-unlisted-types.md)
@@ -99,6 +100,7 @@ public class SchemaCompareMessages extends NLS {
     public static String script_cannot_change_sequence_type;
     public static String script_other_database;
     public static String script_no_definition;
+    public static String script_check_backslash;
     public static String script_check_not_copied;
     public static String script_checks_unread;
     public static String script_check_name_taken;
