@@ -120,6 +120,8 @@ import java.util.concurrent.TimeUnit;
  * - 2026-12-29 {@link #persistConfiguration}: 저장 오류의 제목과 글을 번역되는 글로 바꿈 (작업 1207, docs/chromite/settings-files.md)
  * - 2026-12-29 {@link #askForPassword}: 여러 연결의 테스트에서 질문이 거절되면 그 연결을 끝냄
  *   (작업 1164, docs/chromite/connection-transfer.md "연결 테스트")
+ * - 2026-12-29 {@link #findNetworkProfile}: 네트워크 프로필이 없거나 읽지 못했으면 프로필의 터널, 프록시, SSL 없이 연결하지 않고 끝냄
+ *   (작업 1245, docs/chromite/swing-conn-advanced.md "네트워크 프로필")
  */
 public class DataSourceDescriptor
     implements
@@ -1355,6 +1357,8 @@ public class DataSourceDescriptor
         // Update auth properties if possible
         lastConnectionError = null;
         try {
+            // Before anything runs or is sent
+            DBWNetworkProfile networkProfile = findNetworkProfile();
             processEvents(monitor, DBPConnectionEventType.BEFORE_CONNECT);
 
             // 1. Get credentials from origin
@@ -1373,7 +1377,7 @@ public class DataSourceDescriptor
                     monitor.done();
                 }
             }
-            resolvePropertiesFromProfile();
+            resolvePropertiesFromProfile(networkProfile);
 
             // 2. Get credentials from global provider
             if (!authProvidedFromOrigin) {
@@ -1598,26 +1602,46 @@ public class DataSourceDescriptor
         }
     }
 
-    private void resolvePropertiesFromProfile() throws DBException {
+    /**
+     * The network profile this connection uses. Without it the login would go out past the profile's tunnel, proxy or SSL
+     * settings, so a connection whose profile is not there does not open.
+     *
+     * @return null if the connection uses no profile
+     */
+    @Nullable
+    private DBWNetworkProfile findNetworkProfile() throws DBException {
+        String profileName = connectionInfo.getConfigProfileName();
+        if (CommonUtils.isEmpty(profileName)) {
+            return null;
+        }
+        DBWNetworkProfile profile = DBWUtils.getNetworkProfile(this);
+        if (profile == null) {
+            Throwable readError = registry.getNetworkProfiles().getReadError();
+            if (readError != null) {
+                DBException error = new DBException(NLS.bind(RegistryMessages.connection_network_profile_unread, profileName));
+                // Not the cause: a scheduled run shows only the last cause, which does not name the profile
+                error.addSuppressed(readError);
+                throw error;
+            }
+            throw new DBException(NLS.bind(RegistryMessages.connection_network_profile_missing, profileName));
+        }
+        return profile;
+    }
+
+    private void resolvePropertiesFromProfile(@Nullable DBWNetworkProfile profile) throws DBException {
         DBSSecretController secretController = getProject().isUseSecretStorage() ?
             DBSSecretController.getProjectSecretController(getProject()) : null;
         // Update config from profile
-        if (!CommonUtils.isEmpty(resolvedConnectionInfo.getConfigProfileName())) {
-            // Update config from profile
-            DBWNetworkProfile profile = registry.getNetworkProfiles().getProfile(
-                resolvedConnectionInfo.getConfigProfileSource(),
-                resolvedConnectionInfo.getConfigProfileName());
-            if (profile != null) {
-                if (secretController != null) {
-                    profile.resolveSecrets(secretController);
-                } else if (profile.isGlobal() && !DBWorkbench.isMultiuserOrDistributed()) {
-                    // Global profile secrets are stored in global secret controller for desktop apps
-                    profile.resolveSecrets(DBSSecretController.getGlobalSecretController());
-                }
-                for (DBWHandlerConfiguration handlerCfg : profile.getConfigurations()) {
-                    if (handlerCfg.isEnabled()) {
-                        resolvedConnectionInfo.updateHandler(new DBWHandlerConfiguration(handlerCfg));
-                    }
+        if (profile != null) {
+            if (secretController != null) {
+                profile.resolveSecrets(secretController);
+            } else if (profile.isGlobal() && !DBWorkbench.isMultiuserOrDistributed()) {
+                // Global profile secrets are stored in global secret controller for desktop apps
+                profile.resolveSecrets(DBSSecretController.getGlobalSecretController());
+            }
+            for (DBWHandlerConfiguration handlerCfg : profile.getConfigurations()) {
+                if (handlerCfg.isEnabled()) {
+                    resolvedConnectionInfo.updateHandler(new DBWHandlerConfiguration(handlerCfg));
                 }
             }
         }

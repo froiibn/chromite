@@ -60,6 +60,7 @@ import java.util.stream.Collectors;
  * - 2026-12-29 저장하지 못한 것과 비밀을 읽지 못해 저장하지 않은 것을 화면에 보임 (작업 1221, docs/chromite/settings-files.md)
  * - 2026-12-29 파일을 읽지 못했으면 저장하지 않음. 손상된 파일이 프로필을 쓰는 모든 곳에서 예외를 내던 것도 고침
  *   (작업 1245, docs/chromite/settings-files.md)
+ * - 2026-12-29 {@link #getReadError}: 읽지 못한 프로필을 쓰는 연결이 열리지 않게 함 (작업 1245, docs/chromite/swing-conn-advanced.md)
  */
 public final class GlobalNetworkProfileManager extends DBWNetworkProfileManager implements DBWNetworkProfileUsageProvider {
     public static final String CONFIG_FILE_NAME = "network-profiles.json";
@@ -128,6 +129,13 @@ public final class GlobalNetworkProfileManager extends DBWNetworkProfileManager 
                 ? e : new DBException("Error parsing configuration file '" + CONFIG_FILE_NAME + "'", e);
         }
         return super.loadProfiles();
+    }
+
+    @Nullable
+    @Override
+    public Throwable getReadError() {
+        getProfiles();
+        return readError;
     }
 
     /**

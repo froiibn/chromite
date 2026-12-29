@@ -608,6 +608,8 @@ public class ConnectionMessages extends NLS {
     public static String profiles_save_error;
     public static String profiles_none;
     public static String profiles_global_item;
+    public static String profiles_missing_item;
+    public static String profiles_unread_item;
     public static String profiles_connection;
     public static String profiles_connection_tip;
     public static String profiles_manage;
