@@ -75,6 +75,8 @@ import javax.crypto.spec.SecretKeySpec;
  *   (작업 1281, docs/chromite/settings-files.md "읽지 못했을 때")
  * - 2026-12-29 메타데이터 파일을 쓰기 전에 다시 읽어 실행 중에 밖에서 바뀐 것을 이어받음. 그때 읽지 못하면 잠시 뒤 다시 저장함
  *   (작업 1286, docs/chromite/settings-files.md "실행 중에 밖에서 바뀌었을 때")
+ * - 2026-12-29 프로젝트 ID가 UUID가 아니면 읽지 못한 설정처럼 다룸: 이번 실행에만 쓰는 ID를 만들고 파일은 그대로 둔다. 전에는 ID를 쓰는 곳마다
+ *   오류가 났다 (작업 1286, docs/chromite/settings-files.md "읽지 못했을 때")
  */
 public abstract class BaseProjectImpl implements DBPProject, DBSSecretSubject {
 
@@ -190,11 +192,11 @@ public abstract class BaseProjectImpl implements DBPProject, DBSSecretSubject {
                 return projectID;
             }
             String idStr = CommonUtils.toString(this.getProjectProperty(PROP_PROJECT_ID), null);
-            if (CommonUtils.isEmpty(idStr)) {
+            if (isSettingsUnread()) {
                 projectID = UUID.randomUUID();
-                if (!isSettingsUnread()) {
-                    this.setProjectProperty(PROP_PROJECT_ID, projectID.toString());
-                }
+            } else if (CommonUtils.isEmpty(idStr)) {
+                projectID = UUID.randomUUID();
+                this.setProjectProperty(PROP_PROJECT_ID, projectID.toString());
             } else {
                 projectID = UUID.fromString(idStr);
             }
@@ -351,8 +353,8 @@ public abstract class BaseProjectImpl implements DBPProject, DBSSecretSubject {
     }
 
     /**
-     * Whether the project settings are there but could not be read: what they say (the project's ID, whether the project is
-     * protected with a password) is not known then.
+     * Whether the project settings are there but could not be read, or have an ID that is none: what they say (the project's
+     * ID, whether the project is protected with a password) is not known then.
      */
     public boolean isSettingsUnread() {
         synchronized (propertiesSync) {
@@ -384,6 +386,11 @@ public abstract class BaseProjectImpl implements DBPProject, DBSSecretSubject {
                 // Parse metadata
                 try (Reader settingsReader = Files.newBufferedReader(settingsFile, StandardCharsets.UTF_8)) {
                     properties = JSONUtils.parseMap(METADATA_GSON, settingsReader);
+                    String idStr = CommonUtils.toString(properties.get(PROP_PROJECT_ID), null);
+                    if (!CommonUtils.isEmpty(idStr)) {
+                        // Another ID can't be guessed, and a new one in the file would hide that this one is damaged
+                        UUID.fromString(idStr);
+                    }
                 } catch (Throwable e) {
                     UnreadFiles.add(settingsFile.toString(), ModelMessages.settings_unread_project, e);
                 }
