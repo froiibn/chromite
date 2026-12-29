@@ -4475,6 +4475,11 @@ origin/command 빌드(전)와 이 변경의 빌드(후)를 각각 빈 작업 공
 - 원인: 드라이버가 enum의 JDBC 형식을 `VARCHAR`라고 하여 글을 `varchar`로 보냈고, 서버는 그것을 enum으로 바꾸지 않는다.
 - 고침(`AgentValues.getPostgreType`): 드라이버가 `VARCHAR`라고 하는 형식 가운데 `varchar`, `text`, `name`이 아닌 것은 형식 없는 글로 보내 서버가 읽게 한다. 없는 값은 서버가 거절한다.
 
+## 수로 담는 참과 거짓 (작업 1062, 2026-12-29)
+
+- 증상: `insertRows`와 `updateRows`가 JSON의 `true`와 `false`를 MySQL·MariaDB의 `BOOLEAN` 열에 넣지 못했다("Value 'true' does not fit column type -6"). 그 열은 `TINYINT(1)`, 곧 수의 열이다.
+- 고침(`AgentValues.bind`): `copyTable`이 읽은 참·거짓처럼, 수의 열에는 1과 0으로 넣는다. 따옴표로 묶은 글 `"true"`는 전처럼 거절한다.
+
 ## 설계 결정과 이유
 
 - **확장점 하나, 레지스트리 하나**: 새 도구도 기존 `com.seizia.chromite.ai.function`에 등록해 채팅과 MCP가 같은 목록을 본다. 분류를 위해 `access`, `writes` 속성만 더했다.
@@ -5113,6 +5118,7 @@ SQL Server와 PostgreSQL의 문장은 스키마까지만 말한다. 26.5.1까지
 같은 말을 쓰는 다른 곳(권한 정책 화면의 읽기 전용 연결 설명, 읽기 전용 연결의 거절)은 그 판단이 맞는 호출에만 나와 그대로 두었다.
 
 ## 변경 이력
+- 2026-12-29 작업 1062(`chromite/task-904-agent-copy-types`): JSON의 참과 거짓을 수의 열에 1과 0으로 넣음(위 "수로 담는 참과 거짓"). `model.ai.tools`의 `AgentValues`. 회귀 테스트는 실행하지 않았다. 영향받을 수 있는 기능: `insertRows`, `updateRows`, `deleteRows`.
 - 2026-12-29 작업 1061(`chromite/task-904-agent-copy-types`): PostgreSQL enum 열에 값을 넣음(위 "PostgreSQL의 enum 열"). `model.ai.tools`의 `AgentValues`. 회귀 테스트는 실행하지 않았다. 영향받을 수 있는 기능: PostgreSQL에 쓰는 행 도구.
 - 2026-12-29 작업 1060(`chromite/task-904-agent-copy-types`): `exportData`가 파일의 확장자를 봄(위 "내보내는 파일의 형식"). `model.ai.tools`의 `TransferTools`. 회귀 테스트는 실행하지 않았다. 영향받을 수 있는 기능: `exportData`.
 - 2026-12-29 작업 1059(`chromite/task-904-agent-copy-types`): SQL Server의 `varchar` 열이 담지 못하는 글자를 쓰기 전에 거절함(위 "SQL Server의 varchar 열"). `ext.mssql`, `model.ai.tools`의 `AgentValues`. 회귀 테스트는 실행하지 않았다.
