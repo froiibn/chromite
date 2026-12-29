@@ -21,10 +21,11 @@ import org.jkiss.code.Nullable;
 import org.jkiss.dbeaver.DBException;
 import com.seizia.chromite.Log;
 import com.seizia.chromite.model.impl.preferences.BundlePreferenceStore;
+import com.seizia.chromite.model.sql.SQLFileText;
 import com.seizia.chromite.runtime.DBWorkbench;
+import com.seizia.chromite.utils.GeneralUtils;
 
 import java.io.IOException;
-import java.nio.charset.StandardCharsets;
 import java.nio.file.Files;
 import java.nio.file.Path;
 import java.util.ArrayList;
@@ -47,6 +48,8 @@ import java.util.stream.Stream;
  * - 2026-11-07 최초 작성
  * - 2026-12-26 머리말 값의 {@code \\}, {@code \n}, {@code \s}를 되돌림: 역슬래시나 앞뒤 빈칸이 있는 기본값, 이름, 대상이 앱과 달랐다
  *   (작업 736, docs/chromite/ai-agent.md "Query Library 매개변수")
+ * - 2026-12-29 파일을 쿼리 창과 같은 규칙으로 읽음({@link SQLFileText}): CP949 파일의 글이 대체 문자로 바뀌었다. 읽지 못한 파일은 목록에서 빼지 않고 까닭과
+ *   함께 둠 (작업 1079, docs/chromite/script-file-charset.md)
  */
 final class LibraryReader {
 
@@ -70,6 +73,9 @@ final class LibraryReader {
                      @Nullable String label) {
     }
 
+    /**
+     * @param error why the file can't be read, else null; then only its place and the name of the file are known
+     */
     record Item(
         @NotNull String id,
         @NotNull String name,
@@ -84,7 +90,8 @@ final class LibraryReader {
         @Nullable String schema,
         @NotNull List<Parameter> parameters,
         @NotNull List<Threshold> thresholds,
-        @NotNull String sql
+        @NotNull String sql,
+        @Nullable String error
     ) {
     }
 
@@ -135,7 +142,10 @@ final class LibraryReader {
                     try {
                         items.add(read(root, file));
                     } catch (IOException e) {
+                        // Listed with its error: a check that is left out without a word looks like one that is fine
                         log.debug("Can't read library file " + file, e);
+                        items.add(new Item(file.toString(), getBaseName(file), null, root.name(), getFolder(root, file), file, null, null,
+                            null, null, null, List.of(), List.of(), "", GeneralUtils.makeStandardErrorMessage(e)));
                     }
                 }
             } catch (IOException e) {
@@ -149,27 +159,38 @@ final class LibraryReader {
     static Item find(@NotNull String idOrPath) throws DBException {
         String key = idOrPath.trim();
         Item byName = null;
+        List<String> unread = new ArrayList<>();
         for (Item item : list()) {
             if (item.id().equalsIgnoreCase(key) || item.file().toString().equalsIgnoreCase(key)) {
-                return item;
+                return readable(item);
+            }
+            if (item.error() != null) {
+                unread.add(item.file().getFileName() + ": " + item.error());
             }
             String relative = (item.folder().isEmpty() ? "" : item.folder() + "/") + item.name();
             if (relative.equalsIgnoreCase(key) || item.name().equalsIgnoreCase(key)) {
-                byName = item;
+                // The name of a file that can't be read is only its file name
+                byName = byName == null || item.error() == null ? item : byName;
             }
         }
         if (byName != null) {
-            return byName;
+            return readable(byName);
         }
-        throw new com.seizia.chromite.model.ai.agent.AIToolArgumentException("Library query '" + key + "' not found; call listLibraryQueries");
+        throw new com.seizia.chromite.model.ai.agent.AIToolArgumentException("Library query '" + key + "' not found; call listLibraryQueries"
+            + (unread.isEmpty() ? "" : ". It may be in a file that can't be read: " + String.join("; ", unread)));
+    }
+
+    @NotNull
+    private static Item readable(@NotNull Item item) throws DBException {
+        if (item.error() != null) {
+            throw new DBException("Can't read the library file " + item.file() + ": " + item.error());
+        }
+        return item;
     }
 
     @NotNull
     static Item read(@NotNull Root root, @NotNull Path file) throws IOException {
-        String text = new String(Files.readAllBytes(file), StandardCharsets.UTF_8);
-        if (text.startsWith("﻿")) {
-            text = text.substring(1);
-        }
+        String text = SQLFileText.decode(Files.readAllBytes(file)).text();
         String[] lines = text.split("\\R", -1);
         Map<String, String> values = new LinkedHashMap<>();
         List<Parameter> parameters = new ArrayList<>();
@@ -214,16 +235,12 @@ final class LibraryReader {
         for (int i = index; i < lines.length; i++) {
             sql.append(lines[i]).append(i < lines.length - 1 ? "\n" : "");
         }
-        String fileName = file.getFileName().toString();
-        String baseName = fileName.substring(0, fileName.length() - 4);
-        Path parent = file.getParent();
-        String folder = parent == null || parent.equals(root.path()) ? "" : root.path().relativize(parent).toString().replace('\\', '/');
         return new Item(
             values.getOrDefault("id", file.toString()),
-            values.getOrDefault("name", baseName),
+            values.getOrDefault("name", getBaseName(file)),
             values.get("description"),
             root.name(),
-            folder,
+            getFolder(root, file),
             file,
             values.get("target"),
             values.get("target-id"),
@@ -232,8 +249,21 @@ final class LibraryReader {
             values.get("schema"),
             parameters,
             thresholds,
-            sql.toString().strip()
+            sql.toString().strip(),
+            null
         );
+    }
+
+    @NotNull
+    private static String getBaseName(@NotNull Path file) {
+        String fileName = file.getFileName().toString();
+        return fileName.substring(0, fileName.length() - 4);
+    }
+
+    @NotNull
+    private static String getFolder(@NotNull Root root, @NotNull Path file) {
+        Path parent = file.getParent();
+        return parent == null || parent.equals(root.path()) ? "" : root.path().relativize(parent).toString().replace('\\', '/');
     }
 
     /**

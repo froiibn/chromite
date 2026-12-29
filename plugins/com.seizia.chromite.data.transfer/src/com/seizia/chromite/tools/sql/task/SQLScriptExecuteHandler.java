@@ -50,6 +50,7 @@ import com.seizia.chromite.model.rm.RMControllerProvider;
 import com.seizia.chromite.model.runtime.DBRProgressMonitor;
 import com.seizia.chromite.model.runtime.DBRRunnableContext;
 import com.seizia.chromite.model.runtime.PrintStreamProgressMonitor;
+import com.seizia.chromite.model.sql.SQLFileText;
 import com.seizia.chromite.model.sql.SQLQuery;
 import com.seizia.chromite.model.sql.SQLScriptCommitType;
 import com.seizia.chromite.model.sql.SQLScriptContext;
@@ -77,7 +78,6 @@ import org.jkiss.utils.IOUtils;
 import java.io.*;
 import java.lang.reflect.InvocationTargetException;
 import java.nio.charset.CharacterCodingException;
-import java.nio.charset.StandardCharsets;
 import java.nio.file.FileSystemException;
 import java.nio.file.Files;
 import java.nio.file.Path;
@@ -159,6 +159,8 @@ import java.util.WeakHashMap;
  *   docs/chromite/swing-database-tasks.md "스크립트가 도는 세션과 DB")
  * - 2026-12-29 단일 연결에서 작업에도 연결에도 DB(또는 스키마)가 없으면 세션이 있던 곳에서 돌던 것을 거절함. 사용자의 {@code USE}나 앞에 돈 작업이 옮긴 DB에
  *   아무 말 없이 썼다 (작업 1237, 같은 문서 같은 절)
+ * - 2026-12-29 스크립트 파일을 쿼리 창과 같은 규칙으로 읽음({@link SQLFileText}). 창에서 열리는 CP949·UTF-16 파일을 거절하고, BOM이 있는 UTF-8 파일은 첫 문장이
+ *   구문 오류였다 (작업 1079, docs/chromite/script-file-charset.md)
  */
 public class SQLScriptExecuteHandler implements DBTTaskHandler, DBTTaskImportTransformer {
 
@@ -747,9 +749,9 @@ public class SQLScriptExecuteHandler implements DBTTaskHandler, DBTTaskImportTra
             if (projectNode != null) {
                 DBNNode fileNode = projectNode.findNodeByRelativePath(monitor, filePath);
                 if (fileNode instanceof DBNStreamData sd) {
-                    try (Reader reader = new InputStreamReader(sd.openInputStream())) {
+                    try (InputStream stream = sd.openInputStream()) {
                         Path nodePath = fileNode.getAdapter(Path.class);
-                        return new ScriptFile(IOUtils.readToString(reader),
+                        return new ScriptFile(SQLFileText.decode(stream.readAllBytes()).text(),
                             nodePath != null && IOUtils.isLocalPath(nodePath) ? nodePath : null);
                     }
                 }
@@ -759,21 +761,19 @@ public class SQLScriptExecuteHandler implements DBTTaskHandler, DBTTaskImportTra
         Path nioPath = DBFUtils.resolvePathFromString(monitor, project, filePath);
         if (!IOUtils.isLocalPath(nioPath)) {
             // Remote file
-            return new ScriptFile(Files.readString(nioPath), null);
+            return new ScriptFile(SQLFileText.decode(Files.readAllBytes(nioPath)).text(), null);
         }
 
         RMControllerProvider rmControllerProvider = DBUtils.getAdapter(RMControllerProvider.class, project);
         if (rmControllerProvider != null) {
             var rmController = rmControllerProvider.getResourceController();
-            return new ScriptFile(new String(rmController.getResourceContents(project.getId(), filePath), StandardCharsets.UTF_8), null);
+            return new ScriptFile(SQLFileText.decode(rmController.getResourceContents(project.getId(), filePath)).text(), null);
         }
         var sqlFile = DTUtils.findProjectFile(project, filePath);
         if (sqlFile == null) {
             throw new DBException("File " + filePath + " is not found in project " + project.getId());
         }
-        try (Reader fileReader = Files.newBufferedReader(sqlFile)) {
-            return new ScriptFile(IOUtils.readToString(fileReader), sqlFile);
-        }
+        return new ScriptFile(SQLFileText.decode(Files.readAllBytes(sqlFile)).text(), sqlFile);
     }
 
     /**

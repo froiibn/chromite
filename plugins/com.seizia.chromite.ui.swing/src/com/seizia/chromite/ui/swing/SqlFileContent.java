@@ -16,6 +16,7 @@
  */
 package com.seizia.chromite.ui.swing;
 
+import com.seizia.chromite.model.sql.SQLFileText;
 import com.seizia.chromite.ui.swing.internal.CoreMessages;
 import org.eclipse.osgi.util.NLS;
 import org.jkiss.code.NotNull;
@@ -25,7 +26,6 @@ import java.nio.ByteBuffer;
 import java.nio.CharBuffer;
 import java.nio.charset.CharacterCodingException;
 import java.nio.charset.Charset;
-import java.nio.charset.CharsetDecoder;
 import java.nio.charset.CharsetEncoder;
 import java.nio.charset.CodingErrorAction;
 import java.nio.charset.StandardCharsets;
@@ -59,6 +59,7 @@ import java.nio.file.Path;
  *   고치지 않은 글은 원래 글 그대로라 서버에 바뀐 것이 없다 (docs/chromite/swing-sql-editor-plus.md "대화상자와 패널의 줄바꿈")
  * - 2026-12-28 읽는 규칙을 {@link #decode}로 나눔: 결과 칸에 불러오는 글 파일도 같은 규칙으로 읽는다. 시스템 문자 집합이 UTF-8이면 "UTF-8도 UTF-8도
  *   아니다" 대신 올바른 UTF-8이 아니라고 알린다 (작업 1061, docs/chromite/swing-grid-editing.md "글 파일의 문자 집합")
+ * - 2026-12-29 읽는 규칙을 스크립트 작업, {@code @include}와 함께 쓰는 {@link SQLFileText}로 옮김 (작업 1079, docs/chromite/script-file-charset.md)
  */
 record SqlFileContent(@NotNull String text, @NotNull Charset charset, boolean bom, @NotNull String lineSeparator) {
 
@@ -110,7 +111,7 @@ record SqlFileContent(@NotNull String text, @NotNull Charset charset, boolean bo
      */
     @NotNull
     static SqlFileContent parse(@NotNull byte[] bytes) throws IOException {
-        Decoded decoded = decode(bytes);
+        SQLFileText decoded = decode(bytes);
         String text = decoded.text();
         String lineSeparator = System.lineSeparator();
         int lineBreak = text.indexOf('\n');
@@ -121,51 +122,19 @@ record SqlFileContent(@NotNull String text, @NotNull Charset charset, boolean bo
     }
 
     /**
-     * Text of a file with its line breaks as they are, without the byte order mark.
-     */
-    record Decoded(@NotNull String text, @NotNull Charset charset, boolean bom) {
-    }
-
-    /**
-     * Decodes a text file: the byte order mark decides, else UTF-8, else the system's native encoding. Never with
-     * replacement characters.
+     * Decodes a text file by the rule of script files ({@link SQLFileText#decode}), with the reason of a refusal in the
+     * language of the app.
      *
      * @throws IOException the bytes are not text in that encoding
      */
     @NotNull
-    static Decoded decode(@NotNull byte[] bytes) throws IOException {
-        Charset charset;
-        int bomLength;
-        if (startsWith(bytes, UTF8_BOM)) {
-            charset = StandardCharsets.UTF_8;
-            bomLength = UTF8_BOM.length;
-        } else if (startsWith(bytes, UTF16LE_BOM)) {
-            charset = StandardCharsets.UTF_16LE;
-            bomLength = UTF16LE_BOM.length;
-        } else if (startsWith(bytes, UTF16BE_BOM)) {
-            charset = StandardCharsets.UTF_16BE;
-            bomLength = UTF16BE_BOM.length;
-        } else {
-            charset = StandardCharsets.UTF_8;
-            bomLength = 0;
-        }
-        String text;
+    static SQLFileText decode(@NotNull byte[] bytes) throws IOException {
         try {
-            text = decode(bytes, bomLength, charset);
-        } catch (CharacterCodingException e) {
-            Charset nativeCharset = getNativeCharset();
-            if (bomLength > 0 || nativeCharset.equals(charset)) {
-                throw new IOException(NLS.bind(CoreMessages.sql_file_invalid_text, charset.displayName()), e);
-            }
-            // No BOM and not UTF-8: a legacy file in the system's native encoding
-            charset = nativeCharset;
-            try {
-                text = decode(bytes, 0, charset);
-            } catch (CharacterCodingException e2) {
-                throw new IOException(NLS.bind(CoreMessages.sql_file_neither, charset.displayName()), e2);
-            }
+            return SQLFileText.decode(bytes);
+        } catch (SQLFileText.InvalidTextException e) {
+            throw new IOException(NLS.bind(e.isNativeCharset() ? CoreMessages.sql_file_neither : CoreMessages.sql_file_invalid_text,
+                e.getCharset().displayName()), e);
         }
-        return new Decoded(text, charset, bomLength > 0);
     }
 
     /**
@@ -197,35 +166,5 @@ record SqlFileContent(@NotNull String text, @NotNull Charset charset, boolean bo
         System.arraycopy(bomBytes, 0, bytes, 0, bomBytes.length);
         encoded.get(bytes, bomBytes.length, encoded.remaining());
         Files.write(file, bytes);
-    }
-
-    @NotNull
-    private static String decode(@NotNull byte[] bytes, int offset, @NotNull Charset charset) throws CharacterCodingException {
-        CharsetDecoder decoder = charset.newDecoder()
-            .onMalformedInput(CodingErrorAction.REPORT)
-            .onUnmappableCharacter(CodingErrorAction.REPORT);
-        return decoder.decode(ByteBuffer.wrap(bytes, offset, bytes.length - offset)).toString();
-    }
-
-    @NotNull
-    private static Charset getNativeCharset() {
-        String name = System.getProperty("native.encoding"); //$NON-NLS-1$
-        try {
-            return name != null ? Charset.forName(name) : Charset.defaultCharset();
-        } catch (IllegalArgumentException e) {
-            return Charset.defaultCharset();
-        }
-    }
-
-    private static boolean startsWith(@NotNull byte[] bytes, @NotNull byte[] prefix) {
-        if (bytes.length < prefix.length) {
-            return false;
-        }
-        for (int i = 0; i < prefix.length; i++) {
-            if (bytes[i] != prefix[i]) {
-                return false;
-            }
-        }
-        return true;
     }
 }

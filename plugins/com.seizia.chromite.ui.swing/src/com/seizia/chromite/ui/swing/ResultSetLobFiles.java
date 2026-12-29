@@ -27,6 +27,7 @@ import com.seizia.chromite.model.data.DBDContent;
 import com.seizia.chromite.model.data.DBDContentStorage;
 import com.seizia.chromite.model.preferences.DBPPreferenceStore;
 import com.seizia.chromite.model.runtime.DBRProgressMonitor;
+import com.seizia.chromite.model.sql.SQLFileText;
 import com.seizia.chromite.utils.ContentUtils;
 import com.seizia.chromite.utils.PrefUtils;
 import org.jkiss.utils.CommonUtils;
@@ -68,6 +69,7 @@ import java.util.Locale;
  *   바이트로 저장되었다 (작업 1014, docs/chromite/sqlite-untyped-columns.md "격자의 이진 값 칸")
  * - 2026-12-28 UTF-8이 아닌 글 파일을 대체 문자로 읽지 않고 .sql 파일과 같은 규칙으로 읽거나 거절함
  *   (작업 1061, docs/chromite/swing-grid-editing.md "글 파일의 문자 집합")
+ * - 2026-12-29 파일을 읽은 결과가 {@link SQLFileText} (작업 1079, docs/chromite/script-file-charset.md)
  */
 final class ResultSetLobFiles {
 
@@ -167,7 +169,7 @@ final class ResultSetLobFiles {
         if (!text) {
             return bytes;
         }
-        SqlFileContent.Decoded decoded = decode(bytes);
+        SQLFileText decoded = decode(bytes);
         if (!decoded.bom() && decoded.text().indexOf('\0') >= 0) {
             // UTF-16 without a byte order mark: its Latin letters are valid UTF-8, and Windows-1252 takes almost any byte
             throw new DBException(GridEditMessages.gridedit_lob_nul);
@@ -191,7 +193,7 @@ final class ResultSetLobFiles {
     }
 
     @NotNull
-    private static SqlFileContent.Decoded decode(@NotNull byte[] bytes) throws DBException {
+    private static SQLFileText decode(@NotNull byte[] bytes) throws DBException {
         try {
             return SqlFileContent.decode(bytes);
         } catch (IOException e) {

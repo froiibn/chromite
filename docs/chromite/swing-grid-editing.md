@@ -335,7 +335,7 @@ SWT: `ResultSetHandlerPasteSpecial`, `ResultSetPasteSettings`.
 알리는 말 없이 망가진 글이 되어 저장되었다. Oracle `CLOB`, MySQL `LONGTEXT`, SQL Server `nvarchar(max)`, PostgreSQL `json`에서 확인했다. BOM이 있는 UTF-16도 같았다
 (PostgreSQL은 NUL 때문에 저장을 거절했다).
 
-**규칙.** `.sql` 파일을 여는 규칙과 같다(`SqlFileContent.decode`를 함께 쓴다). 어느 단계에서도 대체 문자로 읽지 않는다.
+**규칙.** `.sql` 파일을 여는 규칙과 같다(`SqlFileContent.decode`를 함께 쓴다, [script-file-charset.md](script-file-charset.md)). 어느 단계에서도 대체 문자로 읽지 않는다.
 
 1. BOM(UTF-8, UTF-16 LE·BE)이 있으면 그것을 따른다. BOM은 값에 넣지 않는다.
 2. 올바른 UTF-8이면 UTF-8이다.

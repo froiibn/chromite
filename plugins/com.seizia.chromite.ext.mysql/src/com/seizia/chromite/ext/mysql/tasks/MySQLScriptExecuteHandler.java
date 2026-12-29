@@ -18,6 +18,7 @@
 package com.seizia.chromite.ext.mysql.tasks;
 
 import org.eclipse.osgi.util.NLS;
+import org.jkiss.code.NotNull;
 import org.jkiss.dbeaver.DBException;
 import com.seizia.chromite.Log;
 import com.seizia.chromite.ext.mysql.MySQLUtils;
@@ -30,15 +31,42 @@ import com.seizia.chromite.model.runtime.DBRProgressMonitor;
 import com.seizia.chromite.model.runtime.DBRRunnableContext;
 import com.seizia.chromite.model.task.DBTTask;
 import com.seizia.chromite.registry.task.TaskPreferenceStore;
+import org.jkiss.utils.CommonUtils;
 
+import java.io.BufferedInputStream;
 import java.io.File;
 import java.io.IOException;
+import java.io.InputStream;
+import java.nio.ByteBuffer;
+import java.nio.CharBuffer;
+import java.nio.charset.CharsetDecoder;
+import java.nio.charset.CoderResult;
+import java.nio.charset.StandardCharsets;
 import java.nio.file.Files;
 import java.nio.file.Path;
 import java.util.Collection;
 import java.util.List;
+import java.util.regex.Pattern;
 
+/**
+ * Runs a script or restores a dump with the mysql/mariadb client.
+ *
+ * 설계: 파일은 스크립트든 덤프든 바이트 그대로 클라이언트에 보낸다. 글로 읽어 UTF-8로 다시 쓰면, 덤프에 그대로 든 BLOB 바이트와 {@code SET NAMES}로 자기
+ * 문자 집합을 적은 파일의 글이 바뀐다. 바이트 그대로 보내면 틀릴 파일(UTF-16, 문자 집합을 적지 않은 UTF-8이 아닌 파일)은 클라이언트를 시작하기 전에
+ * 거절한다({@link #checkEncoding}). 쿼리 창처럼 운영체제 문자 집합으로 읽지 않는 까닭은, 여기서는 글이 아닌 바이트일 수 있어 짐작이 되기 때문이다.
+ *
+ * 변경 이력:
+ * - 2026-12-29 스크립트를 UTF-8로 읽어 다시 쓰지 않고 바이트 그대로 보냄. UTF-8이 아닌 글자와 BLOB 바이트가 대체 문자로 저장되는데도 실행은 성공이었다
+ *   (작업 1079, docs/chromite/script-file-charset.md)
+ */
 public class MySQLScriptExecuteHandler extends MySQLNativeToolHandler<MySQLScriptExecuteSettings, MySQLCatalog, MySQLCatalog> {
+
+    private static final String ARG_CHARACTER_SET = "--default-character-set"; //$NON-NLS-1$
+    // SET NAMES or SET CHARACTER SET, as the dump tools write it too: /*!40101 SET NAMES utf8mb4 */;
+    private static final Pattern CHARACTER_SET_STATEMENT = Pattern.compile(
+        "^\\s*(/\\*!\\d*\\s*)?SET\\s+(NAMES|CHARACTER\\s+SET|CHARSET)\\s+(?!DEFAULT\\b)['\"]?\\w", Pattern.CASE_INSENSITIVE); //$NON-NLS-1$
+    private static final int MAX_STATEMENT_START = 200;
+    private static final int CHECK_BUFFER_SIZE = 64 * 1024;
 
     @Override
     public Collection<MySQLCatalog> getRunInfo(MySQLScriptExecuteSettings settings) {
@@ -111,18 +139,99 @@ public class MySQLScriptExecuteHandler extends MySQLNativeToolHandler<MySQLScrip
         if (!Files.exists(inputFile)) {
             throw new IOException("File '" + inputFile + "' doesn't exist");
         }
-        if (settings.isImport()) {
-            super.startProcessHandler(monitor, task, settings, arg, processBuilder, process, log);
-            new BinaryFileTransformerJob(
-                monitor,
-                task,
-                inputFile,
-                process.getOutputStream(), log).start();
-        } else {
-            super.startProcessHandler(monitor, task, settings, arg, processBuilder, process, log);
-            new TextFileTransformerJob(monitor, task, inputFile, process.getOutputStream(), getInputCharset(), getOutputCharset(), log).start();
-        }
+        super.startProcessHandler(monitor, task, settings, arg, processBuilder, process, log);
+        new BinaryFileTransformerJob(monitor, task, inputFile, process.getOutputStream(), log).start();
     }
 
+    @Override
+    protected boolean doExecute(DBRProgressMonitor monitor, DBTTask task, MySQLScriptExecuteSettings settings, Log log)
+        throws DBException, InterruptedException {
+        if (!settings.isImport()) {
+            // Before the client starts: nothing of a script that would be stored wrong may reach the server
+            Path inputFile = DBFUtils.resolvePathFromString(monitor, task.getProject(), settings.getInputFile());
+            if (Files.exists(inputFile) && !CommonUtils.notEmpty(settings.getExtraCommandArgs()).contains(ARG_CHARACTER_SET)) {
+                monitor.subTask("Check the encoding of the script"); //$NON-NLS-1$
+                try {
+                    checkEncoding(monitor, inputFile);
+                } catch (IOException e) {
+                    throw new DBException("Can't run the script '" + inputFile + "': " + e.getMessage(), e);
+                }
+            }
+        }
+        return super.doExecute(monitor, task, settings, log);
+    }
 
+    /**
+     * Refuses a script whose bytes the client would send in the wrong character set: UTF-16, or bytes that are not UTF-8
+     * (the client's own character set) in a file that did not name its character set before them. Which one they are in
+     * could only be guessed: a few bytes of a binary column read as Korean, too.
+     */
+    private static void checkEncoding(@NotNull DBRProgressMonitor monitor, @NotNull Path file) throws IOException, InterruptedException {
+        long invalid;
+        try (InputStream stream = Files.newInputStream(file)) {
+            invalid = findInvalidUtf8(monitor, stream);
+        }
+        if (invalid < 0) {
+            return;
+        }
+        try (InputStream stream = new BufferedInputStream(Files.newInputStream(file))) {
+            if (invalid == 0) {
+                int first = stream.read();
+                int second = stream.read();
+                if (first == 0xFF && second == 0xFE || first == 0xFE && second == 0xFF) {
+                    throw new IOException("the client can't read UTF-16. Save the file as UTF-8"); //$NON-NLS-1$
+                }
+            } else if (isCharacterSetNamed(stream, invalid)) {
+                return;
+            }
+        }
+        throw new IOException("it is not UTF-8 text and does not name its character set. Save it as UTF-8, or start it with SET NAMES " //$NON-NLS-1$
+            + "and the character set of the file"); //$NON-NLS-1$
+    }
+
+    /**
+     * Position of the first byte that is not UTF-8 text, or -1. A dump can be larger than the memory.
+     */
+    private static long findInvalidUtf8(@NotNull DBRProgressMonitor monitor, @NotNull InputStream stream)
+        throws IOException, InterruptedException {
+        CharsetDecoder decoder = StandardCharsets.UTF_8.newDecoder();
+        ByteBuffer bytes = ByteBuffer.allocate(CHECK_BUFFER_SIZE);
+        CharBuffer chars = CharBuffer.allocate(CHECK_BUFFER_SIZE);
+        long checked = 0;
+        for (boolean end = false; !end; ) {
+            if (monitor.isCanceled()) {
+                // Of a file checked only in part nothing is known
+                throw new InterruptedException();
+            }
+            int count = stream.read(bytes.array(), bytes.position(), bytes.remaining());
+            end = count < 0;
+            bytes.position(bytes.position() + Math.max(count, 0)).flip();
+            CoderResult result = decoder.decode(bytes, chars.clear(), end);
+            checked += bytes.position();
+            if (result.isError()) {
+                return checked;
+            }
+            bytes.compact();
+        }
+        return -1;
+    }
+
+    /**
+     * Whether a line of the first {@code length} bytes is a statement that sets the character set of the text after it.
+     */
+    private static boolean isCharacterSetNamed(@NotNull InputStream stream, long length) throws IOException {
+        StringBuilder line = new StringBuilder();
+        for (long i = 0; i < length; i++) {
+            int b = stream.read();
+            if (b == '\n' || b < 0) {
+                if (CHARACTER_SET_STATEMENT.matcher(line).find()) {
+                    return true;
+                }
+                line.setLength(0);
+            } else if (line.length() < MAX_STATEMENT_START) {
+                line.append((char) b);
+            }
+        }
+        return CHARACTER_SET_STATEMENT.matcher(line).find();
+    }
 }
