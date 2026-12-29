@@ -65,6 +65,8 @@ import java.util.StringJoiner;
  *   끝났다 (작업 1191, 같은 문서 "기본값이 있는 열의 NULL")
  * - 2026-12-29 Chromite: 여러 행 INSERT도 열을 빼므로 문장 만들기를 한 행과 같게 함. {@link #beforeInsert}
  *   (작업 1228, 같은 문서 "여러 행 INSERT와 NULL")
+ * - 2026-12-29 Chromite: 매개 변수의 글은 {@link ExecuteBatchImpl#getParameterText}가 만듦. 값을 글로 쓰는 문장에 매개 변수가 남던 것도 고침
+ *   (작업 1100, docs/chromite/swing-data-transfer.md "SQL Server의 기하 열")
  */
 public class ExecuteInsertBatchImpl extends ExecuteBatchImpl {
 
@@ -226,9 +228,8 @@ public class ExecuteInsertBatchImpl extends ExecuteBatchImpl {
     }
 
     @Override
-    protected boolean isPreparedForNull(int attributeIndex, @NotNull DBDValueHandler handler) {
-        // A binder makes the text of the parameter from the value
-        return !nullsWritten[attributeIndex] || handler instanceof DBDValueBinder;
+    protected boolean isPreparedForNull(int attributeIndex) {
+        return !nullsWritten[attributeIndex];
     }
 
     @NotNull
@@ -332,14 +333,12 @@ public class ExecuteInsertBatchImpl extends ExecuteBatchImpl {
                 DBSAttributeBase attribute = attributes[j];
                 DBDValueHandler valueHandler = handlers[j];
                 int k = i * attributes.length + j;
-                if (valueHandler instanceof DBDValueBinder && !DBUtils.isNullValue(attributeValues[k])) {
-                    rowValuesPart.add(((DBDValueBinder) valueHandler).makeQueryBind(attribute, attributeValues[k]));
-                } else if (skipBindValues) {
-                    rowValuesPart.add(makeLiteral(session, attribute, valueHandler, attributeValues[k]));
+                if (skipBindValues) {
+                    rowValuesPart.add(makeParameterLiteral(session, attribute, valueHandler, attributeValues[k]));
                 } else if (allNulls && attributeHasDefaultValue(attribute)) {
                     rowValuesPart.add("DEFAULT");
                 } else {
-                    rowValuesPart.add("?");
+                    rowValuesPart.add(getParameterText(attribute, valueHandler, attributeValues[k]));
                 }
             }
             valuesPart.add(rowValuesPart.toString());
