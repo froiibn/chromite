@@ -23,6 +23,7 @@ import com.seizia.chromite.model.exec.DBCException;
 import com.seizia.chromite.model.exec.DBCSession;
 import com.seizia.chromite.model.exec.DBCTransactionManager;
 import com.seizia.chromite.model.exec.SessionSavepoints;
+import com.seizia.chromite.model.exec.jdbc.JDBCTransactionStart;
 import com.seizia.chromite.model.impl.data.formatters.DateTimeDataFormatter;
 import com.seizia.chromite.model.runtime.DBRBlockingObject;
 import com.seizia.chromite.model.runtime.DBRProgressMonitor;
@@ -77,6 +78,8 @@ import java.util.regex.Pattern;
  * - 2026-12-28 {@code java.util.Date}에 없는 날짜와 시각도 받음({@link #bindDate}) (작업 1008, docs/chromite/missing-times.md)
  * - 2026-12-28 형식을 붙여 다시 묶는 기원전 날짜가 서기 날짜가 되지 않음 (작업 1035, docs/chromite/bc-dates.md "쿼리 매개변수")
  * - 2026-12-28 {@link #bindDate}가 9999년 뒤의 연도를 서버가 읽는 글로 보냄 (작업 1042, docs/chromite/bc-dates.md "9999년 뒤의 연도")
+ * - 2026-12-29 묻기 전에 {@link JDBCTransactionStart}를 지움: 문장의 층을 거치지 않고 서버가 글을 해석함 (작업 1139,
+ *   docs/chromite/transactions.md "첫 질의 전의 트랜잭션")
  */
 public final class PostgreParameterTypes {
 
@@ -211,6 +214,8 @@ public final class PostgreParameterTypes {
         DBRProgressMonitor monitor = session.getProgressMonitor();
         monitor.startBlock(new CancelQuery(connection), null);
         try {
+            // The server takes the transaction's snapshot to read the statement
+            JDBCTransactionStart.forget(connection);
             new PostgreParameterTypes(statement, values, kinds, driverBinding, inTransaction).choose();
         } finally {
             monitor.endBlock();

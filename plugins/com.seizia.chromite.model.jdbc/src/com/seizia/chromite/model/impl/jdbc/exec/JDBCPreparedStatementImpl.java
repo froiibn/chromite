@@ -31,6 +31,7 @@ import com.seizia.chromite.model.exec.jdbc.JDBCObjectSupplier;
 import com.seizia.chromite.model.exec.jdbc.JDBCPreparedStatement;
 import com.seizia.chromite.model.exec.jdbc.JDBCResultSet;
 import com.seizia.chromite.model.exec.jdbc.JDBCSession;
+import com.seizia.chromite.model.exec.jdbc.JDBCTransactionStart;
 import com.seizia.chromite.model.impl.data.formatters.DateTimeDataFormatter;
 import com.seizia.chromite.model.qm.QMUtils;
 import com.seizia.chromite.model.sql.DBSQLException;
@@ -56,6 +57,8 @@ import java.util.Map;
  *   "행을 바꾸지 못한 저장")
  * - 2026-12-28 Chromite: 실행 기록에 java.time의 날짜와 시각을 값으로 씀. {@code DATA(LocalDateTime)}으로 적혔다 (작업 983,
  *   docs/chromite/missing-times.md)
+ * - 2026-12-29 Chromite: 문장을 실행하지 않고 서버에 묻는 호출이 {@link JDBCTransactionStart}를 지움: 서버가 그 글을 해석하며 스냅숏을 잡는다
+ *   (작업 1139, docs/chromite/transactions.md "첫 질의 전의 트랜잭션")
  */
 public class JDBCPreparedStatementImpl<STATEMENT extends PreparedStatement> extends JDBCStatementImpl<STATEMENT> implements JDBCPreparedStatement {
 
@@ -510,6 +513,7 @@ public class JDBCPreparedStatementImpl<STATEMENT extends PreparedStatement> exte
     public ResultSetMetaData getMetaData()
         throws SQLException
     {
+        JDBCTransactionStart.forget(getConnection().getOriginal());
         return getOriginal().getMetaData();
     }
 
@@ -565,6 +569,7 @@ public class JDBCPreparedStatementImpl<STATEMENT extends PreparedStatement> exte
     public ParameterMetaData getParameterMetaData()
         throws SQLException
     {
+        JDBCTransactionStart.forget(getConnection().getOriginal());
         return getOriginal().getParameterMetaData();
     }
 

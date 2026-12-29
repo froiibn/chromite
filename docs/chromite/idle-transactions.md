@@ -174,6 +174,7 @@ YashanDB는 재지 못해 늘 `NONE`이다.
 
 - pgjdbc의 프로토콜 상태(`getTransactionState`, 서버의 ReadyForQuery 상태)로 왕복 없이 트랜잭션 유무를 본다: IDLE → 없음, FAILED → 중단, OPEN → 아래 질의.
   수동 커밋에서 드라이버는 트랜잭션 밖의 아무 문장 앞에 BEGIN을 보내므로 질의만으로는 트랜잭션을 만들어 버린다. 드라이버가 pgjdbc가 아니면 묻지 않는다.
+- 첫 질의 전에는 묻지 않는다. 이 질의가 사용자의 트랜잭션의 첫 질의가 되기 때문이다. 앱이 보낸 문장에서 안 것으로 답한다([transactions.md](transactions.md) "첫 질의 전의 트랜잭션").
 - 질의는 저장점 안에서 한다(시간 제한 등으로 실패해도 사용자 트랜잭션이 중단되지 않게): 그 세션의 `pg_locks`에서
   변경 = 트랜잭션 ID 잠금 + 쓰기 모드 관계 잠금(RowExclusiveLock 이상), 잠금 = 가상 트랜잭션 ID·트랜잭션 ID 외의 잡힌 잠금(시스템 카탈로그·뷰, 곧 OID 16384
   미만 관계 제외: 질의 자신이 `pg_locks`에 AccessShareLock을 잡는다), 스냅숏 = 격리 수준 REPEATABLE READ·SERIALIZABLE, 커서 = 이 트랜잭션이 연 커서(`pg_cursors`). 자동 커밋에서 트랜잭션이 있으면 명시적이다.
@@ -911,3 +912,4 @@ Swing은 처리기를 등록하지 않아 기본 처리기가 `System.out`에만
 - 2026-12-29 "커밋하는 다른 문장": MySQL·MariaDB의 `START TRANSACTION`·`LOCK TABLES`·DDL과 Oracle의 DDL이 이미 커밋한 문장을 열린 트랜잭션의 문장으로 세지 않음(작업 1165,
   `chromite/task-1165-implicit-commit-state`). 회귀 테스트는 실행하지 않았다. 영향받을 수 있는 기능: 트랜잭션 상태를 보는 모든 곳(상태 줄, 열린 트랜잭션 목록, 트랜잭션 로그,
   닫기·끊기·커밋 전 질문, 유휴 알림, 오류 복구)
+- 2026-12-29 PostgreSQL의 첫 질의 전에는 트랜잭션 상태를 서버에 묻지 않음(작업 1139, `chromite/task-1139-first-query`, [transactions.md](transactions.md) "첫 질의 전의 트랜잭션"). 회귀 테스트는 실행하지 않았다.

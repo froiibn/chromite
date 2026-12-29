@@ -34,6 +34,7 @@ import com.seizia.chromite.model.exec.jdbc.JDBCServerSessionIdReader;
 import com.seizia.chromite.model.exec.jdbc.JDBCSession;
 import com.seizia.chromite.model.exec.jdbc.JDBCTransactionProbe;
 import com.seizia.chromite.model.exec.jdbc.JDBCTransactionRestore;
+import com.seizia.chromite.model.exec.jdbc.JDBCTransactionStart;
 import com.seizia.chromite.model.impl.AbstractExecutionContext;
 import com.seizia.chromite.model.impl.jdbc.exec.JDBCSavepointImpl;
 import com.seizia.chromite.model.messages.ModelMessages;
@@ -224,6 +225,8 @@ import java.util.stream.Stream;
  *   {@code SET autocommit}을 모르고, 프로시저가 바꾼 것은 어느 드라이버에서도 보지 않아, 창은 수동 커밋이라고 하는데 INSERT마다 바로 커밋됐다.
  *   드라이버 호출 하나의 앞과 뒤만 비교한다({@link #noticeReportedMode}): Agent의 읽기 호출처럼 앱이 이 문맥 모르게 드라이버만 바꾸는 일이 있다
  *   (작업 1188, docs/chromite/transactions.md "MySQL이 알리는 커밋 방식")
+ * - 2026-12-29 커밋, 롤백(저장점까지도), 커밋 방식 바꾸기가 {@link JDBCTransactionStart}를 지움 (작업 1139, docs/chromite/transactions.md
+ *   "첫 질의 전의 트랜잭션")
  */
 public class JDBCExecutionContext extends AbstractExecutionContext<JDBCDataSource, JDBCRemoteInstance>
     implements DBCTransactionManager, DBCTransactionProbe, DBPAdaptable {
@@ -967,6 +970,7 @@ public class JDBCExecutionContext extends AbstractExecutionContext<JDBCDataSourc
         JDBCTransactionRestore restore = dataSource.getSQLDialect() instanceof JDBCTransactionRestore r ? r : null;
         driverCallStarted(null);
         try {
+            JDBCTransactionStart.forget(dbCon);
             if (restore != null && !autoCommit && dbCon.getAutoCommit() && restore.isTransactionOpen(dataSource, dbCon)) {
                 throw new SQLException(ModelMessages.model_jdbc_exception_manual_commit_transaction_open);
             }
@@ -1172,6 +1176,7 @@ public class JDBCExecutionContext extends AbstractExecutionContext<JDBCDataSourc
             }
             driverCallStarted(null);
             try {
+                JDBCTransactionStart.forget(dbCon);
                 dbCon.commit();
                 forgetWork();
             } catch (SQLException e) {
@@ -1267,6 +1272,7 @@ public class JDBCExecutionContext extends AbstractExecutionContext<JDBCDataSourc
             Connection dbCon = getConnection();
             driverCallStarted(null);
             try {
+                JDBCTransactionStart.forget(dbCon);
                 if (savepoint != null) {
                     if (savepoint instanceof JDBCSavepointImpl) {
                         dbCon.rollback(((JDBCSavepointImpl) savepoint).getOriginal());

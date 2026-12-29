@@ -84,6 +84,8 @@ import java.util.concurrent.atomic.AtomicInteger;
  * - 2026-12-27 {@link #commit}: 답이 오지 않은 커밋을 롤백으로 기록하지 않음 (작업 803,
  *   docs/chromite/transactions.md "답이 오지 않은 커밋")
  * - 2026-12-28 {@link #close()}: 세션의 마지막 문장이 남긴 커밋 방식을 문맥이 확인함 ({@link JDBCExecutionContext#sessionClosed}, 작업 978)
+ * - 2026-12-29 {@link #getMetaData}와 {@link #getSchema}가 {@link JDBCTransactionStart}를 지움: 드라이버가 스스로 질의를 보낸다 (작업 1139,
+ *   docs/chromite/transactions.md "첫 질의 전의 트랜잭션")
  */
 public class JDBCConnectionImpl extends AbstractSession implements JDBCSession, DBRBlockingObject {
 
@@ -446,6 +448,7 @@ public class JDBCConnectionImpl extends AbstractSession implements JDBCSession, 
     public synchronized JDBCDatabaseMetaData getMetaData() throws SQLException {
         // The calls on it are requests of the driver, not statements of this session
         context.awaitExclusiveRead(this);
+        JDBCTransactionStart.forget(getOriginal());
         if (metaData == null) {
             metaData = new JDBCDatabaseMetaDataImpl(this, getOriginal().getMetaData());
         }
@@ -712,6 +715,7 @@ public class JDBCConnectionImpl extends AbstractSession implements JDBCSession, 
     @Override
     public String getSchema() throws SQLException
     {
+        JDBCTransactionStart.forget(getOriginal());
         return getOriginal().getSchema();
     }
 

@@ -26,6 +26,7 @@ import com.seizia.chromite.model.connection.DBPConnectionBootstrap;
 import com.seizia.chromite.model.exec.*;
 import com.seizia.chromite.model.exec.jdbc.JDBCSession;
 import com.seizia.chromite.model.exec.jdbc.JDBCStatement;
+import com.seizia.chromite.model.exec.jdbc.JDBCTransactionStart;
 import com.seizia.chromite.model.impl.jdbc.JDBCExecutionContext;
 import com.seizia.chromite.model.impl.jdbc.JDBCUtils;
 import com.seizia.chromite.model.runtime.DBRProgressMonitor;
@@ -76,9 +77,19 @@ import java.util.stream.Collectors;
  * - 2026-12-26 {@link #readSearchPath}, {@link #restoreSearchPath}: 에이전트 세션이 앞 호출의 SET search_path 뒤에 제자리로 돌아가려면
  *   세션의 지금 경로가 서버가 쓴 그대로 필요함({@link #computeSearchPath}는 세션이 시작할 때의 경로 앞에 기본 스키마를 놓는다)
  *   (작업 747, docs/chromite/ai-agent.md "호출이 시작하는 DB와 스키마")
+ * - 2026-12-29 refreshDefaults: 첫 질의 전의 트랜잭션에는 SELECT를 보내지 않음({@link #readSchemaBeforeFirstQuery}). 세션이 시작할 때의 경로는
+ *   한 번만 읽음: 짧은 statement_timeout에서 이 읽기가 끊겨 사용자의 트랜잭션을 중단시켰다. 남은 읽기는 저장점 안에서 함
+ *   (작업 1139, docs/chromite/transactions.md "첫 질의 전의 트랜잭션")
  */
 public class PostgreExecutionContext extends JDBCExecutionContext implements DBCExecutionContextDefaults<PostgreDatabase, PostgreSchema> {
+    private static final String USER_SCHEMA = "$user"; //$NON-NLS-1$
+    // What SHOW role says without a SET ROLE
+    private static final String NO_ROLE = "none"; //$NON-NLS-1$
+
     private final List<String> searchPath = new ArrayList<>();
+    // The path the session started with as the server gave it, null until it is read
+    @Nullable
+    private volatile String startSearchPath;
     private String activeUser;
     // The server's current schema (current_schema()) or the schema Chromite put first in search_path
     @Nullable
@@ -246,33 +257,50 @@ public class PostgreExecutionContext extends JDBCExecutionContext implements DBC
     boolean refreshDefaults(@NotNull DBRProgressMonitor monitor, boolean useBootstrapSettings, boolean readSchemaList) throws DBException {
         // Read first, then replace: a read that fails (a transaction aborted by an error) keeps the values known before
         // instead of leaving no active schema. The query window reads the defaults again after its runs.
-        String searchPathStr;
+        if (!useBootstrapSettings) {
+            Connection connection = getConnectionOrNull();
+            JDBCTransactionStart start = connection == null ? null : JDBCTransactionStart.get(getDataSource(), connection);
+            if (start != null) {
+                return start.isPlaceChanged() && readSchemaBeforeFirstQuery(monitor);
+            }
+        }
+        boolean readPath = useBootstrapSettings || startSearchPath == null || !getDataSource().getServerType().isStartSearchPathQuery();
+        String searchPathStr = startSearchPath;
         List<String> result;
         Connection idleConnection = getIdleManualCommitConnection();
         if (idleConnection != null) {
             try {
-                List<String> searchPathRow = queryWithoutBegin(idleConnection, getDataSource().getServerType().getSearchPathQuery());
-                searchPathStr = searchPathRow.isEmpty() ? "" : CommonUtils.notEmpty(searchPathRow.getFirst());
+                if (readPath) {
+                    List<String> searchPathRow = queryWithoutBegin(idleConnection, getDataSource().getServerType().getSearchPathQuery());
+                    searchPathStr = searchPathRow.isEmpty() ? "" : CommonUtils.notEmpty(searchPathRow.getFirst());
+                }
                 result = queryWithoutBegin(idleConnection, "SELECT current_schema(),session_user");
             } catch (SQLException e) {
                 throw new DBCException(e, this);
             }
         } else {
-            try (var session = openSession(monitor, DBCExecutionPurpose.META, "Read context defaults")) {
-                monitor.subTask("Retrieve active search path");
+            // Guarded: a failed read must not abort the user's transaction
+            try (var session = openSession(monitor, DBCExecutionPurpose.META, "Read context defaults");
+                 var guard = SessionStatementGuard.begin(session)
+            ) {
+                if (readPath) {
+                    monitor.subTask("Retrieve active search path");
 
-                searchPathStr = CommonUtils.notEmpty(JDBCUtils.queryString(
-                    session,
-                    getDataSource().getServerType().getSearchPathQuery()
-                ));
+                    searchPathStr = CommonUtils.notEmpty(JDBCUtils.queryString(
+                        session,
+                        getDataSource().getServerType().getSearchPathQuery()
+                    ));
+                }
 
                 monitor.subTask("Retrieve active schema and user");
 
                 result = JDBCUtils.queryStrings(session, "SELECT current_schema(),session_user");
+                guard.succeeded();
             } catch (SQLException e) {
                 throw new DBCException(e, this);
             }
         }
+        this.startSearchPath = searchPathStr;
         this.activeUser = null;
         this.searchPath.clear();
         for (String str : searchPathStr.split(",")) {
@@ -290,6 +318,45 @@ public class PostgreExecutionContext extends JDBCExecutionContext implements DBC
             // Only when the session starts: a later read of the defaults must not undo the user's own SET ROLE
             setSessionRole(monitor);
         }
+        return true;
+    }
+
+    /**
+     * Reads the current schema of a transaction that has run no query yet. A SELECT would be its first query: SET TRANSACTION
+     * would be refused after it, and the snapshot of REPEATABLE READ would be taken. SHOW is none. It gives the path only, so
+     * the first schema on it that exists counts, also one the user may not use; the read after the first query corrects that.
+     */
+    private boolean readSchemaBeforeFirstQuery(@NotNull DBRProgressMonitor monitor) throws DBException {
+        if (!getDefaultCatalog().schemaCache.isFullyCached()) {
+            // Reading the list may use this session
+            return false;
+        }
+        String user;
+        String path;
+        try (var session = openSession(monitor, DBCExecutionPurpose.META, "Read context defaults");
+             var guard = SessionStatementGuard.begin(session)
+        ) {
+            path = CommonUtils.notEmpty(JDBCUtils.queryString(session, "SHOW search_path"));
+            user = path.contains(USER_SCHEMA) ? JDBCUtils.queryString(session, "SHOW role") : null;
+            if (NO_ROLE.equals(user)) {
+                user = JDBCUtils.queryString(session, "SHOW session_authorization");
+            }
+            guard.succeeded();
+        } catch (SQLException e) {
+            throw new DBCException(e, this);
+        }
+        String schemaName = null;
+        for (String str : path.split(",")) {
+            String name = DBUtils.getUnQuotedIdentifier(getDataSource(), str.trim());
+            if (name.equals(USER_SCHEMA)) {
+                name = user;
+            }
+            if (name != null && getDefaultCatalog().schemaCache.getCachedObject(name) != null) {
+                schemaName = name;
+                break;
+            }
+        }
+        this.activeSchemaName = schemaName;
         return true;
     }
 

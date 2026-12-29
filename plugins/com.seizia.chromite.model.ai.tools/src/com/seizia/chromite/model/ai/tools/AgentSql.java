@@ -52,6 +52,7 @@ import com.seizia.chromite.model.exec.SessionStatementGuard;
 import com.seizia.chromite.model.exec.jdbc.JDBCSession;
 import com.seizia.chromite.model.exec.jdbc.JDBCTransactionProbe;
 import com.seizia.chromite.model.exec.jdbc.JDBCTransactionRestore;
+import com.seizia.chromite.model.exec.jdbc.JDBCTransactionStart;
 import com.seizia.chromite.model.impl.data.formatters.DateTimeDataFormatter;
 import com.seizia.chromite.model.impl.jdbc.JDBCExecutionContext;
 import com.seizia.chromite.model.impl.jdbc.JDBCUtils;
@@ -303,6 +304,8 @@ import java.util.concurrent.locks.ReentrantLock;
  * - 2026-12-29 세션의 DB를 확인할 때 MySQL·MariaDB는 서버의 답만 봄({@link #checkDatabase}, {@link #refuseSharedSessionSwitch}). 드라이버가 기억하던
  *   DB와 같기만 해도 통과해, 공유 세션에서 다른 DB에 썼다. 답이 없으면 거절함
  *   (작업 1216, docs/chromite/ai-agent.md "호출의 DB와 드라이버")
+ * - 2026-12-29 {@link Runner#execute}가 보내는 문장을 {@link JDBCTransactionStart}에 알림. BEGIN 뒤에 트랜잭션의 상태를 묻는 질의가
+ *   트랜잭션의 첫 질의가 되어 다음 호출의 SET TRANSACTION이 거절되었다 (작업 1139, docs/chromite/transactions.md "첫 질의 전의 트랜잭션")
  */
 public final class AgentSql {
 
@@ -925,6 +928,11 @@ public final class AgentSql {
                 // Whether what the call runs may stay (no rollback of its own): then even a lone error says what became of it
                 boolean keepsChanges = !agentContext.isolated || mode == Mode.NATIVE || mode == Mode.ATOMIC || agentContext.pending;
                 runner = new Runner(monitor, container, session, agentContext, keepsChanges, rowChange);
+                if (mode == Mode.NATIVE) {
+                    runner.sendsAll = true;
+                } else {
+                    JDBCTransactionStart.forget(connection);
+                }
                 if (!agentContext.isolated) {
                     // The user's query windows share the connection: wait here, where a cancel ends the call, rather than in
                     // the driver behind a window's statement
@@ -1902,6 +1910,7 @@ public final class AgentSql {
                             throw JDBCTransactionProbe.abortedCommitError();
                         }
                         commitSent |= commit && !connection.isClosed();
+                        JDBCTransactionStart.forget(connection);
                         if (connection.getAutoCommit()) {
                             // A transaction begun explicitly (BEGIN TRAN, BEGIN): the drivers refuse commit() in auto-commit mode
                             try (Statement statement = connection.createStatement()) {
@@ -2482,6 +2491,7 @@ public final class AgentSql {
         try (JDBCSession session = (JDBCSession) context.openSession(monitor, DBCExecutionPurpose.UTIL, CONTEXT_NAME)) {
             Connection connection = session.getOriginal();
             if (!connection.getAutoCommit()) {
+                JDBCTransactionStart.forget(connection);
                 connection.rollback();
             }
         } catch (SQLException e) {
@@ -2725,6 +2735,7 @@ public final class AgentSql {
         if (schema != null) {
             String current = null;
             try {
+                JDBCTransactionStart.forget(connection);
                 current = AgentNames.isMySQL(family) ? null : connection.getSchema();
             } catch (Throwable e) {
                 // Drivers without schemas (MySQL) or without getSchema
@@ -2912,6 +2923,9 @@ public final class AgentSql {
         // The texts of execute(), for what they did to the open transaction (isTransactionLost)
         private final List<String> sent = new ArrayList<>();
 
+        // The call sends its statements with this runner only (NATIVE): what an open transaction holds is known from them
+        private boolean sendsAll;
+
         Runner(
             @NotNull DBRProgressMonitor monitor,
             @NotNull DBPDataSourceContainer container,
@@ -3026,9 +3040,13 @@ public final class AgentSql {
                 try {
                     // null: the reading stopped at an error that can't be read past
                     Boolean isResultSet;
+                    JDBCTransactionStart.Sending sending = JDBCTransactionStart.sending(
+                        context.getDataSource(), connection, sendsAll ? sql : null);
                     try {
                         isResultSet = parameters == null ? statement.execute(sql) : ((PreparedStatement) statement).execute();
+                        sending.ended(true);
                     } catch (SQLException e) {
+                        sending.ended(false);
                         // The first statement failed; the later ones of a batch may still have run
                         report.error(e);
                         isResultSet = canReadPast(e) ? nextResult(statement, report) : null;

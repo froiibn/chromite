@@ -4951,6 +4951,7 @@ MySQL 드라이버로 연결한 MySQL과 MariaDB가 그렇다. MariaDB 드라이
 ## 변경 이력
 - 2026-12-29 작업 1216(`chromite/task-1216-agent-database`): MySQL 드라이버에서 도구가 호출이 정한 DB가 아니라 드라이버가 기억하던 DB의 테이블을 쓰고 지우던 것을 고침(위 "호출의 DB와 드라이버"). 회귀 테스트는 실행하지 않았다.
   영향받을 수 있는 기능: 이름을 받는 에이전트 도구 모두, `setCurrentDatabase`, `getCurrentDatabase`, 단일 연결 연결의 에이전트 호출.
+- 2026-12-29 작업 1139(`chromite/task-1139-first-query`): PostgreSQL에서 `BEGIN` 다음의 `SET TRANSACTION`이 됨. 호출 뒤 트랜잭션의 상태를 묻는 질의가 첫 질의가 되던 것([transactions.md](transactions.md) "첫 질의 전의 트랜잭션"). 회귀 테스트는 실행하지 않았다. 영향받을 수 있는 기능: `runSql`, `runScript`, `runLibraryQuery`의 `transactionOpen`, `getTransactionStatus`.
 - 2026-12-29 작업 1158(`chromite/task-1158-call-session`): 기본 DB나 기본 스키마를 이름으로 정한 호출도 같은 세션을 쓰고, 결과는 그 호출이 쓴 세션의 트랜잭션을 말함(위 "호출이 쓰는 세션"). 회귀 테스트는 실행하지 않았다. 영향받을 수 있는 기능: 에이전트 도구가 세션을 고르는 모든 호출.
 - 2026-12-29 작업 1116(`chromite/task-1116-agent-reads-in-transaction`): 읽기 도구가 에이전트의 열린 트랜잭션을 중단시키거나 그 안에 쓰지 않음. 트랜잭션이 없어졌으면 결과가 말하고 다음 쓰기와 커밋을 거절함(위 "열린 트랜잭션 안의 읽기").
   회귀 테스트는 실행하지 않았다. 영향받을 수 있는 기능: 트랜잭션이 열려 있을 때의 읽기 도구 모두, 쓰기 도구, 라이브러리 쿼리, `commitTransaction`, `rollbackTransaction`, `getTransactionStatus`.
