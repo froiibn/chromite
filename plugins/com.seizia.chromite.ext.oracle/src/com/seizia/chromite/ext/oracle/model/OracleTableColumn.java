@@ -92,6 +92,8 @@ import java.util.regex.Pattern;
  *   copied as DOUBLE, which rounds keys of 17 digits (task 1206, docs/chromite/swing-data-transfer.md "Oracle의 INTEGER").
  * - 2026-12-29 Chromite: a failed read of the comments is an error, not a column without one (task 1211,
  *   docs/chromite/unread-table-parts.md "설명을 읽지 못하면").
+ * - 2026-12-29 Chromite: {@link #isInvisible} tells the columns hidden by the user from Oracle's own (task 1246,
+ *   docs/chromite/swing-data-transfer.md "INVISIBLE 열").
  */
 public class OracleTableColumn extends JDBCTableColumn<OracleTableBase> implements
     DBSTableColumn, DBSTypedObjectEx, DBSTypedObjectExt3, DBPHiddenObject, DBPNamedObject2, DBSTypedObjectExt4<OracleDataType>, DBPObjectWithLazyDescription, DBSDescriptionEditable,
@@ -120,6 +122,7 @@ public class OracleTableColumn extends JDBCTableColumn<OracleTableBase> implemen
     private OracleDataTypeModifier typeMod;
     private String comment;
     private boolean hidden;
+    private boolean invisible;
     // Oracle computes the column (VIRTUAL_COLUMN of ALL_TAB_COLS; ALL_TAB_COLUMNS, read when the former is not available, has none)
     private boolean virtual;
     private boolean charLengthSemantics;
@@ -182,6 +185,8 @@ public class OracleTableColumn extends JDBCTableColumn<OracleTableBase> implemen
         String declaredType = CommonUtils.notEmpty(JDBCUtils.safeGetString(dbResult, "DATA_TYPE"));
         this.digitsInName = declaredType.indexOf('(') > 0 || declaredType.startsWith("INTERVAL");
         this.hidden = JDBCUtils.safeGetBoolean(dbResult, "HIDDEN_COLUMN", OracleConstants.YES);
+        // Oracle hides columns of its own too: those of function-based indexes, object types and extended statistics
+        this.invisible = hidden && JDBCUtils.safeGetBoolean(dbResult, "USER_GENERATED", OracleConstants.YES);
         // Oracle marks XMLTYPE and nested table columns too, since a hidden column holds their values. A virtual column can't have
         // a type with an owner (ORA-54003, ORA-54004)
         this.virtual = JDBCUtils.safeGetBoolean(dbResult, "VIRTUAL_COLUMN", OracleConstants.YES)
@@ -533,6 +538,13 @@ public class OracleTableColumn extends JDBCTableColumn<OracleTableBase> implemen
     public boolean isHidden()
     {
         return hidden;
+    }
+
+    /**
+     * Declared INVISIBLE by the user: a column with values of its own that {@code SELECT *} leaves out.
+     */
+    boolean isInvisible() {
+        return invisible;
     }
 
     @Nullable

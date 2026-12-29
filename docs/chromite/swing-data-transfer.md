@@ -3345,8 +3345,22 @@ MariaDB `items`·`tags`, SQL Server `dbo.customers`에 지울 행 2개). 한국�
 | 별칭, 대소문자만 다른 이름, 식, 생성 열과 identity, 가상 열이 있는 쿼리와 테이블 | 전과 같음 |
 | 이름이 같은 결과 열 둘 | 전처럼 서버가 거절 |
 | 매핑한 뒤 서버에서 지우거나 이름을 바꾼 열 | 멈춤, 대상의 행은 그대로 |
-| MySQL·MariaDB의 `INVISIBLE` 열 | 멈춤. `SELECT *`에 없어 전에는 NULL이 되었다. 매핑에서 건너뛰면 나머지를 옮긴다 |
+| MySQL, MariaDB, Oracle의 `INVISIBLE` 열 | 값을 옮김(아래 "INVISIBLE 열") |
 | 파일(CSV 등) | 매핑이 파일의 열로 만들어지므로 전과 같음 |
 
 - 2026-12-29 작업 1229(`chromite/task-1229-transfer-missing-columns`). 회귀 테스트는 실행하지 않았다. 영향받을 수 있는 기능: 모든 데이터베이스로의 테이블·쿼리 복사와 파일 가져오기, 저장된 전송 작업, 열 집합이 있는
   SQL Server 테이블의 전송
+
+### INVISIBLE 열 (2026-12-29, 작업 1246)
+
+MySQL, MariaDB, Oracle은 사용자가 `INVISIBLE`로 선언한 열을 `SELECT *`에 주지 않아 값이 말없이 빠졌다(26.5.1까지). 다른 테이블로 옮기는 전송은 이런 열이 있는 테이블도 열을 이름으로 읽는다
+(`MySQLTableBase`와 `OracleTableBase`의 `getSeparateColumns`). Oracle 뷰의 `INVISIBLE` 열도 같다.
+
+- MySQL은 `sql_generate_invisible_primary_key`를 켠 서버에서 키 없는 테이블마다 `my_row_id` 열을 만든다. 이 열은 매핑에 넣지 않는다. 그 번호는 테이블 밖에서 뜻이 없고, 같은 열이 있는 대상의 번호와 겹친다. MySQL이 따로 표시하지
+  않으므로 이름, `INVISIBLE`, `AUTO_INCREMENT`로 가려낸다. 대상에 이 열이 있으면 서버가 번호를 만든다.
+- Oracle이 스스로 숨긴 열(함수 기반 인덱스의 `SYS_NC…$` 등)은 옮기지 않는다. `ALL_TAB_COLS`의 `USER_GENERATED`로 가려낸다. 객체 테이블과 `XMLTYPE` 테이블은 전처럼 `SELECT *`로 읽는다.
+- 새 테이블에서는 보통 열이 된다. 같은 제품 사이에서도 `INVISIBLE`을 옮기지 않는다.
+- 저장한 전송 작업의 매핑에 Oracle의 `INVISIBLE` 열이 없으면 건너뛴다(`DatabaseMappingContainer.loadSettings`). 26.5.1까지의 매핑에는 이 열이 없었고, 혼자 도는 작업이
+  대상 테이블에 열을 더하면 안 된다. 옮기려면 작업을 열어 매핑에서 그 열을 고르고 다시 저장한다. MySQL과 MariaDB의 `INVISIBLE` 열은 전에도 매핑에 있었다.
+- 표와 파일 내보내기는 서버의 `SELECT *` 그대로여서 `INVISIBLE` 열이 없다.
+- 2026-12-29 작업 1246(`chromite/task-1246-invisible-columns`). 회귀 테스트는 실행하지 않았다. 영향받을 수 있는 기능: `INVISIBLE` 열이 있는 MySQL, MariaDB, Oracle 테이블과 뷰를 다른 테이블로 옮기기

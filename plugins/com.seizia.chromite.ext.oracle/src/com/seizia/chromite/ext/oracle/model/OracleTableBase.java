@@ -60,10 +60,12 @@ import java.util.*;
  *   docs/chromite/swing-explorer-object-actions.md "바꿀 테이블을 서버에 묻기").
  * - 2026-12-29 Chromite: a failed read of the comments is an error, not an empty comment: Schema Compare took it for a table
  *   without one and offered to remove the target's (task 1211, docs/chromite/unread-table-parts.md "설명을 읽지 못하면").
+ * - 2026-12-29 Chromite: {@link #getSeparateColumns}: transfers read INVISIBLE columns, whose values were left out without a word
+ *   (task 1246, docs/chromite/swing-data-transfer.md "INVISIBLE 열").
  */
 public abstract class OracleTableBase extends JDBCTable<OracleDataSource, OracleSchema>
     implements DBPNamedObject2, DBPRefreshableObject, OracleStatefulObject, DBPObjectWithLazyDescription, DBSEntityConstrainable, DBSDescriptionEditable,
-    DBSAttributeKeyReader
+    DBSAttributeKeyReader, DBSEntitySeparateColumns
 {
     private static final Log log = Log.getLog(OracleTableBase.class);
 
@@ -297,6 +299,28 @@ public abstract class OracleTableBase extends JDBCTable<OracleDataSource, Oracle
         throws DBException
     {
         return getContainer().getTableCache().getChildren(monitor, getContainer(), this);
+    }
+
+    /**
+     * The columns of a table with INVISIBLE ones, which {@code SELECT *} leaves out. They have no position, and come last.
+     */
+    @Nullable
+    @Override
+    public List<OracleTableColumn> getSeparateColumns(@NotNull DBRProgressMonitor monitor) throws DBException {
+        List<OracleTableColumn> columns = new ArrayList<>();
+        List<OracleTableColumn> invisible = new ArrayList<>();
+        for (OracleTableColumn column : CommonUtils.safeCollection(getAttributes(monitor))) {
+            if (column.isInvisible()) {
+                invisible.add(column);
+            } else if (!column.isHidden()) {
+                columns.add(column);
+            }
+        }
+        if (invisible.isEmpty()) {
+            return null;
+        }
+        columns.addAll(invisible);
+        return columns;
     }
 
     @Override
