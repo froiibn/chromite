@@ -26,6 +26,7 @@
 
 - **기록 끄기:** 객체 관리자의 명령은 `setDisableSessionLogging(true)`, 직접 실행하는 암호 바꾸기는 `session.enableLogging(false)`.
   PostgreSQL 역할·SQL Server 로그인 관리자(DBeaver에서 온 방식), Exasol 사용자·Mimer 프로그램(#168)과 같다.
+  객체 저장(`AbstractCommandContext.saveChanges`)은 그 문장이 실패해도 기록을 다시 켠다(2026-12-29, 작업 1310). 같은 저장에서 뒤에 실행하는 문장은 기록된다.
 - **가리기:** 속성 값을 모델에서 읽는 자리에서 가린다. 화면 그리기(renderer)에서만 가리면 표 복사(Ctrl+C), 도구 설명, 찾기,
   정렬, 열 너비 계산이 실제 값을 읽는다.
 
@@ -183,3 +184,5 @@
 - 2026-11-08 후속 34 확인(`chromite/followups-4`): Exasol LDAP `AS` 절은 #170에서 고쳐짐(`ExasolUserManager` CREATE·ALTER가 `ExasolUtils.quoteString`).
   "남긴 것"의 속성 편집 항목은 #171이 암호 속성을 편집하지 않아 닫음. HANA 사용자 이름 따옴표는 HANA 서버가 없어 그대로 남김.
 - 2026-11-08 후속 29 g 코드 검토(`chromite/followups-5`): HANA 사용자 이름 따옴표의 틀리는 경우와 고치지 않은 이유를 "남긴 것"에 적음(코드 변경 없음, 서버로 확인하지 못함).
+- 2026-12-29 기록하지 않는 문장이 실패한 저장의 나머지 문장도 기록함(작업 1310, `chromite/task-1310-logging-after-failure`). 회귀 테스트는 실행하지 않았다
+  (영향받을 수 있는 기능: 객체 저장, 쿼리 관리자의 기록).
