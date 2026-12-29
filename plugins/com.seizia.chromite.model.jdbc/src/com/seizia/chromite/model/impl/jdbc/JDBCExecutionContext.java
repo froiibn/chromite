@@ -227,6 +227,8 @@ import java.util.stream.Stream;
  *   (작업 1188, docs/chromite/transactions.md "MySQL이 알리는 커밋 방식")
  * - 2026-12-29 커밋, 롤백(저장점까지도), 커밋 방식 바꾸기가 {@link JDBCTransactionStart}를 지움 (작업 1139, docs/chromite/transactions.md
  *   "첫 질의 전의 트랜잭션")
+ * - 2026-12-29 {@link #disconnect(boolean)}: 닫았다고 알린 뒤에 연결을 비움. 전에는 그 사이 다른 스레드가 다시 연 세션을 쿼리 관리자가 닫힌 것으로
+ *   알아 그 트랜잭션이 보이지 않았다 (작업 1296, docs/chromite/idle-transactions.md "앱의 기록이 없을 때")
  */
 public class JDBCExecutionContext extends AbstractExecutionContext<JDBCDataSource, JDBCRemoteInstance>
     implements DBCTransactionManager, DBCTransactionProbe, DBPAdaptable {
@@ -628,14 +630,16 @@ public class JDBCExecutionContext extends AbstractExecutionContext<JDBCDataSourc
                 log.debug("Connection close timeout");
             }
             this.serverSessionId = null;
+            if (removeContext) {
+                // Before the connection is empty: from then on another thread may open the next session (getConnection), which
+                // must be reported after this close. Taken inside this monitor: only the query manager's own locks, and nothing
+                // that holds one of those takes this monitor
+                super.closeContext();
+                reopenInQueryManager = true;
+            }
             this.connection = null;
         }
         forgetOpenResults();
-        if (removeContext) {
-            // Notify QM
-            super.closeContext();
-            reopenInQueryManager = true;
-        }
     }
 
     /**

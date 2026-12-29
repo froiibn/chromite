@@ -43,10 +43,13 @@ import java.util.regex.Pattern;
  * - 2026-12-29 MariaDB {@code BEGIN NOT ATOMIC}을 트랜잭션 시작으로 보지 않음 (작업 978, docs/chromite/idle-transactions.md "문장 분류")
  * - 2026-12-29 {@link #isBeginOnly}: 실패하면 트랜잭션을 시작하지 않은 것이 확실한 글 (작업 1296, docs/chromite/idle-transactions.md
  *   "문장이 1,000개를 넘을 때")
+ * - 2026-12-29 앞에 주석이 약 천 줄 있는 문장은 스택이 넘쳐 기록되지 않아 그 트랜잭션이 보이지 않던 것 (작업 1296, docs/chromite/idle-transactions.md
+ *   "앱의 기록이 없을 때")
  */
 public final class QMStatementClassifier {
 
-    private static final Pattern LEADING_COMMENTS = Pattern.compile("^(\\s+|--[^\\n]*(\\n|$)|/\\*.*?\\*/)+", Pattern.DOTALL);
+    // Possessive: a repeated group goes one call deeper with each match otherwise, and a long comment overflowed the stack
+    private static final Pattern LEADING_COMMENTS = Pattern.compile("^(?:\\s+|--[^\\n]*(?:\\n|$)|/\\*.*?\\*/)++", Pattern.DOTALL);
     // BEGIN alone (PostgreSQL, MySQL, SQLite), BEGIN TRAN[SACTION]/WORK and the PostgreSQL and SQLite options, START TRANSACTION
     private static final Pattern BEGIN = Pattern.compile(
         "^(BEGIN\\s*;?\\s*$|BEGIN\\s+(TRAN|TRANSACTION|WORK|ISOLATION|READ|NOT(?!\\s+ATOMIC\\b)|DEFERRABLE|DEFERRED|IMMEDIATE|EXCLUSIVE|DISTRIBUTED)\\b"

@@ -129,6 +129,8 @@ import java.util.function.Consumer;
  *   문장으로 세지 않음. 커밋된 INSERT가 "변경 있음"으로 보였다 (작업 1165, docs/chromite/idle-transactions.md "커밋하는 다른 문장")
  * - 2026-12-29 {@link #getTransactionState}: 문장이 1,000개를 넘으면 그 앞의 BEGIN과 변경을 추적기의 기록({@link QMOpenWork})에서 읽음
  *   (작업 1296, docs/chromite/idle-transactions.md "문장이 1,000개를 넘을 때")
+ * - 2026-12-29 {@link #getTransactionState}: 열려 있는 세션의 기록이 없거나 닫혀 있으면 "없음" 대신 추적기의 답을 쓰고, 그것도 없으면
+ *   "확인할 수 없음" (작업 1296, docs/chromite/idle-transactions.md "앱의 기록이 없을 때")
  */
 public class QMUtils {
 
@@ -137,6 +139,9 @@ public class QMUtils {
     // Statements looked at, at most, for one transaction state (auto-commit mode without a probe has no end to stop at).
     // The counts end there; what the older ones left open is in QMOpenWork
     private static final int MAX_TRANSACTION_STATEMENTS = 1000;
+
+    private static final QMTransactionState NO_TRANSACTION = new QMTransactionState(0, 0, false, 0, 0, false,
+        QMTransactionState.Status.NONE, Set.of(), false, false, false);
 
     private static QMRegistryImpl qmRegistry;
     private static QMExecutionHandler defaultHandler;
@@ -206,7 +211,10 @@ public class QMUtils {
                 return false;
             }
             QMMConnectionInfo sessionInfo = getCurrentConnection(executionContext);
-            if (sessionInfo != null && sessionInfo.isTransactional()) {
+            if (sessionInfo == null || sessionInfo.isClosed()) {
+                return state.isOpen();
+            }
+            if (sessionInfo.isTransactional()) {
                 QMMTransactionInfo txnInfo = sessionInfo.getTransaction();
                 if (txnInfo != null) {
                     QMMTransactionSavepointInfo sp = txnInfo.getCurrentSavepoint();
@@ -253,15 +261,60 @@ public class QMUtils {
      * ({@link SQLImplicitCommit}). An answer
      * that nothing is held does not count while user statements that ran after it show a change, a failed statement, a
      * locking read or an explicit begin (a script still running). When the database could not answer, the statements that
-     * sessions with logging off ran in manual-commit mode ({@link #handleUnloggedWork}) count with the user's. Reads only
-     * in-memory records, so it is cheap enough for the UI thread.
+     * sessions with logging off ran in manual-commit mode ({@link #handleUnloggedWork}) count with the user's. Of a live
+     * session without a record the tracker's last answer decides, and without one the state is
+     * {@link QMTransactionState.Status#UNKNOWN} once a statement ran; so it is when the state can't be read. Never throws. Reads
+     * only in-memory records, so it is cheap enough for the UI thread.
      */
     @NotNull
     public static QMTransactionState getTransactionState(@Nullable DBCExecutionContext executionContext) {
-        QMMConnectionInfo sessionInfo = executionContext == null || qmRegistry == null ? null : getCurrentConnection(executionContext);
-        if (sessionInfo == null || sessionInfo.isClosed()) {
-            return new QMTransactionState(0, 0, false, 0, 0, false, QMTransactionState.Status.NONE, Set.of(), false, false, false);
+        if (executionContext == null || qmRegistry == null) {
+            return NO_TRANSACTION;
         }
+        try {
+            QMMConnectionInfo sessionInfo = getCurrentConnection(executionContext);
+            if (sessionInfo != null && !sessionInfo.isClosed()) {
+                return readTransactionState(executionContext, sessionInfo);
+            }
+            // Asked after the record: a session being closed loses its record first
+            return executionContext.isConnected() ? getUnrecordedTransactionState(executionContext) : NO_TRANSACTION;
+        } catch (Throwable e) {
+            log.debug("Can't read the transaction state of " + executionContext.getContextName(), e);
+            // As if a statement ran: nothing may end the transaction as idle when its times are not known
+            return executionContext.isConnected()
+                ? new QMTransactionState(0, 0, false, 0, 0, true, QMTransactionState.Status.UNKNOWN, Set.of(), false, false, false)
+                : NO_TRANSACTION;
+        }
+    }
+
+    // The query manager has no record of the live session: its open was not recorded, or it was recorded as closed
+    @NotNull
+    private static QMTransactionState getUnrecordedTransactionState(@NotNull DBCExecutionContext executionContext) {
+        QMTransactionTracker tracker = qmRegistry.getTransactionTracker();
+        QMTransactionTracker.Snapshot tracked = tracker == null ? null : tracker.get(executionContext);
+        if (tracked == null || tracked.since() == 0 && tracked.unlogged() == null) {
+            // Nothing ran since the session opened or its transaction ended
+            return NO_TRANSACTION;
+        }
+        DBCServerTransaction server = tracked.pending() ? null : tracked.server();
+        DBCServerTransaction.Kind kind = server == null ? DBCServerTransaction.Kind.FAILED : server.kind();
+        QMTransactionState.Status status = switch (kind) {
+            case NONE, EMPTY -> QMTransactionState.Status.NONE;
+            case HOLDING -> QMTransactionState.Status.OPEN;
+            case UNVERIFIED, FAILED -> QMTransactionState.Status.UNKNOWN;
+        };
+        boolean open = status != QMTransactionState.Status.NONE;
+        return new QMTransactionState(0, 0, false, open ? tracked.since() : 0, tracked.lastWork(), tracked.pending(), status,
+            status == QMTransactionState.Status.OPEN ? Set.copyOf(server.holds()) : Set.of(),
+            kind != DBCServerTransaction.Kind.UNVERIFIED && kind != DBCServerTransaction.Kind.FAILED, false,
+            kind == DBCServerTransaction.Kind.NONE);
+    }
+
+    @NotNull
+    private static QMTransactionState readTransactionState(
+        @NotNull DBCExecutionContext executionContext,
+        @NotNull QMMConnectionInfo sessionInfo
+    ) {
         // The last statement of the context, of any purpose and transaction mode
         QMMStatementExecuteInfo lastExec = sessionInfo.getExecutionStack();
         boolean executing = lastExec != null && !lastExec.isClosed();

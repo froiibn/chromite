@@ -46,6 +46,7 @@ import java.sql.SQLException;
 *   (작업 1165, docs/chromite/idle-transactions.md "커밋하는 다른 문장")
 * - 2026-12-29 {@link #getTransactionControl}: 트랜잭션을 시작했거나 끝낸 문장인지 결과까지 보고 답함. 데이터베이스가 거절한 BEGIN이 열린
 *   트랜잭션으로 보였다 (작업 1296, docs/chromite/idle-transactions.md "문장이 1,000개를 넘을 때")
+* - 2026-12-29 글을 읽다 실패한 문장도 변경으로 기록함 (작업 1296, docs/chromite/idle-transactions.md "앱의 기록이 없을 때")
 */
 public class QMMStatementExecuteInfo extends QMMObject {
 
@@ -100,10 +101,17 @@ public class QMMStatementExecuteInfo extends QMMObject {
         if (savepoint != null) {
             savepoint.setLastExecute(this);
         }
-        if (sqlDialect != null && queryString != null) {
-            this.transactional = statement.getPurpose() != DBCExecutionPurpose.META && sqlDialect.isTransactionModifyingQuery(queryString);
-        } else {
-            this.transactional = false;
+        this.transactional = sqlDialect != null && queryString != null && statement.getPurpose() != DBCExecutionPurpose.META
+            && isTransactionModifying(sqlDialect, queryString);
+    }
+
+    // A text that can't be read counts as a change: without a record of the statement its transaction would not show
+    private static boolean isTransactionModifying(@NotNull SQLDialect dialect, @NotNull String queryString) {
+        try {
+            return dialect.isTransactionModifyingQuery(queryString);
+        } catch (Throwable e) {
+            log.warn("Can't tell whether a statement changes data", e);
+            return true;
         }
     }
 

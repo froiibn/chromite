@@ -3747,3 +3747,5 @@ DB에 묻는 네 DB(PostgreSQL 5432, SQL Server 1433, MariaDB 3306, Oracle 1521,
   영향받을 수 있는 기능: PostgreSQL 쿼리 창의 기본 스키마 표시와 열린 트랜잭션 표시, 창 닫기·연결 끊기의 질문, 유휴 트랜잭션 알림, Chromite Agent의 `transactionOpen`, 모든 DB의 문장 실행과 커밋·롤백(기억을 지우는 자리).
 - 2026-12-29 문장이 1,000개를 넘는 트랜잭션도 닫기·끊기·종료 전에 물음(작업 1296, `chromite/task-1296-begin-limit`). DB에 물을 수 있는 것과 문장으로 정하는 것, 기억을 지우는 때는
   [idle-transactions.md](idle-transactions.md) "문장이 1,000개를 넘을 때". 회귀 테스트는 실행하지 않았다.
+- 2026-12-29 앱의 기록이 없는 열린 세션의 트랜잭션도 닫기·끊기·종료 전에 물음(작업 1296, `chromite/task-1296-unknown-state`). [idle-transactions.md](idle-transactions.md) "앱의 기록이 없을 때".
+  회귀 테스트는 실행하지 않았다.
