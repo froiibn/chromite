@@ -18,6 +18,7 @@ package com.seizia.chromite.ui.swing;
 
 import com.formdev.flatlaf.FlatClientProperties;
 import com.seizia.chromite.ui.swing.internal.DbCopyMessages;
+import org.eclipse.osgi.util.NLS;
 import org.jkiss.code.NotNull;
 import org.jkiss.code.Nullable;
 import org.jkiss.dbeaver.DBException;
@@ -91,10 +92,14 @@ import java.util.Map;
  *   (앱 변경 #163, docs/chromite/swing-data-transfer.md "구조를 바꿀 수 없는 대상")
  * - 2026-12-29 대상이 여러 행 INSERT를 쓰는지({@link #acceptsMultiRowInsert}) (작업 1075, docs/chromite/swing-data-transfer.md "여러 행 INSERT를 쓰지
  *   않는 대상")
+ * - 2026-12-29 저장한 작업이 옮기던 열이 원본에 없으면 매핑 화면에 이름을 적음({@link #showColumnsGone}) (작업 1304,
+ *   docs/chromite/swing-data-transfer.md "원본에서 사라진 열")
  */
 final class DataTransferObjects {
 
     private static final Log log = Log.getLog(DataTransferObjects.class);
+
+    private static final int MAX_COLUMNS_GONE_LENGTH = 200;
 
     private DataTransferObjects() {
     }
@@ -543,6 +548,26 @@ final class DataTransferObjects {
         JTextArea note = new WrappingNote(text);
         note.putClientProperty(FlatClientProperties.STYLE, "foreground: $Chromite.secondaryForeground"); //$NON-NLS-1$
         return note;
+    }
+
+    /**
+     * A line under the mapping page's note, hidden until {@link #showColumnsGone} has something to say.
+     */
+    @NotNull
+    static JTextArea createColumnsGoneNote() {
+        JTextArea note = new WrappingNote(""); //$NON-NLS-1$
+        note.setVisible(false);
+        return note;
+    }
+
+    /**
+     * Names the columns that the opened task transfers and its source has lost: the mapping can't show them.
+     */
+    static void showColumnsGone(@NotNull JTextArea note, @NotNull List<String> columns) {
+        String names = String.join(", ", columns); //$NON-NLS-1$
+        note.setText(NLS.bind(DbCopyMessages.mapping_columns_gone, CommonUtils.truncateString(names, MAX_COLUMNS_GONE_LENGTH)));
+        note.setToolTipText(names.length() > MAX_COLUMNS_GONE_LENGTH ? names : null);
+        note.setVisible(!columns.isEmpty());
     }
 
     /**

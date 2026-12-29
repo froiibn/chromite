@@ -145,6 +145,7 @@ import java.util.function.Supplier;
  * - 2026-12-29 앱의 HTML 글을 {@link UiHtml#own}으로 표시: 표시하지 않은 글은 {@code <html>}로 시작해도 글자 그대로 보임 (작업 1157, docs/chromite/outside-text.md)
  * - 2026-12-29 여러 행 INSERT를 쓰지 않는 대상이면 그 칸을 끄고 까닭을 알림({@link #showMultiRowSupport}). 켜도 한 행씩 넣으면서 요약은 여러 행이라고
  *   했다 (작업 1075, docs/chromite/swing-data-transfer.md "여러 행 INSERT를 쓰지 않는 대상")
+ * - 2026-12-29 연 작업이 옮기던 열이 원본에 없으면 매핑 화면에 이름을 적음 (작업 1304, 같은 문서 "원본에서 사라진 열")
  */
 final class DatabaseCopyPages {
 
@@ -1011,6 +1012,7 @@ final class DatabaseCopyPages {
         private final JComboBox<String> targetNameCombo = new JComboBox<>();
         private final JComboBox<DatabaseMappingType> mappingTypeCombo = new JComboBox<>();
         private final JComboBox<String> columnTypeCombo = new JComboBox<>();
+        private final JTextArea columnsGoneNote = DataTransferObjects.createColumnsGoneNote();
 
         MappingPage() {
             tableMappings.setFillsViewportHeight(true);
@@ -1105,7 +1107,10 @@ final class DatabaseCopyPages {
             JSplitPane split = new JSplitPane(JSplitPane.VERTICAL_SPLIT, tablePanel, details);
             split.setResizeWeight(0.45);
             split.setBorder(BorderFactory.createEmptyBorder());
-            panel.add(DataTransferObjects.createNote(DbCopyMessages.mapping_note), BorderLayout.NORTH);
+            JPanel notes = new JPanel(new BorderLayout(0, 4));
+            notes.add(DataTransferObjects.createNote(DbCopyMessages.mapping_note), BorderLayout.NORTH);
+            notes.add(columnsGoneNote, BorderLayout.SOUTH);
+            panel.add(notes, BorderLayout.NORTH);
             panel.add(split, BorderLayout.CENTER);
         }
 
@@ -1155,6 +1160,13 @@ final class DatabaseCopyPages {
                 targetNameCombo.addItem(name);
             }
             tableModel.fireTableDataChanged();
+            List<String> columnsGone = new ArrayList<>();
+            for (DatabaseMappingContainer mapping : mappings) {
+                if (mapping.getMappingType() != DatabaseMappingType.skip) {
+                    mapping.getColumnsGone().forEach(name -> columnsGone.add(mapping.describeSourceColumn(name)));
+                }
+            }
+            DataTransferObjects.showColumnsGone(columnsGoneNote, columnsGone);
             updateStatus();
             selectTableRow(mappings.contains(previous) ? previous : mappings.isEmpty() ? null : mappings.getFirst());
         }

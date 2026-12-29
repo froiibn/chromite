@@ -222,7 +222,7 @@ public class DatabaseMappingContainer implements DatabaseMappingObject {
      * With its table. The name of a query is its whole text, so its column comes with the target.
      */
     @NotNull
-    String describeSourceColumn(@NotNull String name) {
+    public String describeSourceColumn(@NotNull String name) {
         return source instanceof DBSEntity ? source.getName() + "." + name : name + " \u2192 " + getTargetName(); //$NON-NLS-1$ //$NON-NLS-2$
     }
 

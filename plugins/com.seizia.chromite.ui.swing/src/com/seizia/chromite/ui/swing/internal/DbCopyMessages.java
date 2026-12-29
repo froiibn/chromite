@@ -63,6 +63,7 @@ public class DbCopyMessages extends NLS {
     public static String mapping_description;
     public static String mapping_description_none;
     public static String mapping_note;
+    public static String mapping_columns_gone;
     public static String mapping_truncate;
     public static String mapping_tab_columns;
     public static String mapping_tab_ddl;
