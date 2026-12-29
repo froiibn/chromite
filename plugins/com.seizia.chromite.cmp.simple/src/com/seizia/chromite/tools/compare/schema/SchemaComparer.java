@@ -301,6 +301,8 @@ import java.util.stream.Stream;
  *   주석만 써서 직접 옮겨야 했다 (작업 1154, docs/chromite/schema-compare.md "CHECK 제약 조건")
  * - 2026-12-29 SQL Server의 CHECK도 비교함. 스키마마다 질의 하나로 읽고({@link #readConstraints}), 식을 볼 수 없는 것({@link Check#isUnread})은
  *   차이로 보지 않음 (작업 1154, 같은 문서의 "SQL Server의 CHECK")
+ * - 2026-12-29 로그인이 정의를 볼 수 없는 SQL Server 테이블의 CHECK는 비교하지 않고 읽지 못했다고 함({@link #isChecksHidden}): 한쪽에 없는 것으로
+ *   보여 대상의 것을 지우는 문장이 나올 수 있었다 (작업 1154, 같은 절)
  */
 public final class SchemaComparer {
 
@@ -455,6 +457,8 @@ public final class SchemaComparer {
      * Hidden property of the SQL Server driver's tables: their CHECK constraints, read with one query for the whole schema.
      */
     private static final String PROP_SCHEMA_CHECKS = "schemaCheckConstraints"; //$NON-NLS-1$
+    // Whether the login may not see all CHECK constraints of a SQL Server table
+    private static final String PROP_CHECKS_HIDDEN = "checkConstraintsHidden"; //$NON-NLS-1$
     // The states of a SQL Server CHECK: the first is one that is off, the second one whose table can have rows it never checked
     static final String CHECK_STATE_NOCHECK = "NOCHECK CONSTRAINT"; //$NON-NLS-1$
     static final String CHECK_STATE_WITH_NOCHECK = "WITH NOCHECK"; //$NON-NLS-1$
@@ -1474,8 +1478,11 @@ public final class SchemaComparer {
 
     @NotNull
     private List<String> getUnreadChecks(@NotNull DBSEntity table, @NotNull DBSEntity otherTable) throws DBException {
-        return hasCheckConstraints(table) && hasCheckConstraints(otherTable)
-            ? readCheckConstraints(monitor, table).stream().filter(Check::isUnread).map(Check::name).toList() : List.of();
+        if (!hasCheckConstraints(table) || !hasCheckConstraints(otherTable)) {
+            return List.of();
+        }
+        return isChecksHidden(monitor, table) ? List.of(SchemaScriptGenerator.CLAUSE_CHECK)
+            : readCheckConstraints(monitor, table).stream().filter(Check::isUnread).map(Check::name).toList();
     }
 
     /**
@@ -1739,7 +1746,9 @@ public final class SchemaComparer {
         @NotNull DBSEntity sourceTable,
         @NotNull DBSEntity targetTable
     ) throws DBException {
-        if (!hasCheckConstraints(sourceTable) || !hasCheckConstraints(targetTable)) {
+        if (!hasCheckConstraints(sourceTable) || !hasCheckConstraints(targetTable)
+            // One that is not in the list may be there all the same (holdUnread)
+            || isChecksHidden(monitor, sourceTable) || isChecksHidden(monitor, targetTable)) {
             return;
         }
         if (isCheckScripted(sourceTable.getDataSource(), targetTable.getDataSource())) {
@@ -1833,6 +1842,13 @@ public final class SchemaComparer {
         if (!sourceTexts.isEmpty() || !targetTexts.isEmpty()) {
             item.addDifference(SchemaCompareItem.Property.CHECK, String.join(", ", sourceTexts), String.join(", ", targetTexts)); //$NON-NLS-1$ //$NON-NLS-2$
         }
+    }
+
+    /**
+     * Whether the table can have CHECK constraints that the login doesn't see (SQL Server).
+     */
+    static boolean isChecksHidden(@NotNull DBRProgressMonitor monitor, @NotNull DBSEntity table) throws DBException {
+        return Boolean.TRUE.equals(readHiddenProperty(monitor, table, PROP_CHECKS_HIDDEN));
     }
 
     /**

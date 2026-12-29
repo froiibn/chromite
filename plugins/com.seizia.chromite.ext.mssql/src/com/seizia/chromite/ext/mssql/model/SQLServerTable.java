@@ -68,6 +68,8 @@ import java.util.Map;
  * - 2026-12-28 Chromite: Babelfish인지를 드라이버가 아니라 서버의 답으로 (작업 954, docs/chromite/sqlserver-server-kind.md)
  * - 2026-12-29 Chromite: 스키마의 모든 CHECK를 질의 하나로 읽음({@link #getSchemaCheckConstraints}): 스키마 비교가 테이블마다 질의하지 않는다
  *   (작업 1154, docs/chromite/schema-compare.md "SQL Server의 CHECK")
+ * - 2026-12-29 Chromite: 그 질의로 로그인이 테이블의 정의를 볼 수 있는지도 읽음({@link #isCheckConstraintsHidden}): 볼 수 없으면 서버가 CHECK를 빼거나
+ *   식을 주지 않아, 없는 것과 가려지지 않는다 (작업 1154, 같은 문서의 같은 절)
  */
 public class SQLServerTable extends SQLServerTableBase
         implements DBPObjectStatistics, DBSCheckConstraintContainer, DBPReferentialIntegrityController, DBSEntityConstrainable,
@@ -259,10 +261,22 @@ public class SQLServerTable extends SQLServerTableBase
     @Nullable
     @Property(hidden = true)
     public Collection<SQLServerTableCheckConstraint> getSchemaCheckConstraints(@NotNull DBRProgressMonitor monitor) throws DBException {
-        if (!checkConstraintCache.isFullyCached() && isPersisted()) {
+        return isCheckConstraintsHidden(monitor) ? List.of() : getCheckConstraints(monitor);
+    }
+
+    /**
+     * Whether the table can have CHECK constraints that {@link #getSchemaCheckConstraints} doesn't have: the login may not see the
+     * table's definition, or the server didn't answer.
+     */
+    @Property(hidden = true)
+    public boolean isCheckConstraintsHidden(@NotNull DBRProgressMonitor monitor) throws DBException {
+        if (!isPersisted()) {
+            return false;
+        }
+        if (checkConstraintCache.hidden == null) {
             CheckConstraintCache.readSchema(monitor, getSchema());
         }
-        return getCheckConstraints(monitor);
+        return !Boolean.FALSE.equals(checkConstraintCache.hidden);
     }
 
     public CheckConstraintCache getCheckConstraintCache() {
@@ -558,53 +572,85 @@ public class SQLServerTable extends SQLServerTableBase
      * Constraint cache implementation
      */
     static class CheckConstraintCache extends JDBCObjectCache<SQLServerTable, SQLServerTableCheckConstraint> {
+        // Null until readSchema
+        @Nullable
+        private volatile Boolean hidden;
+
+        @Override
+        public void clearCache() {
+            super.clearCache();
+            hidden = null;
+        }
 
         @NotNull
         @Override
         protected JDBCStatement prepareObjectsStatement(@NotNull JDBCSession session, @NotNull SQLServerTable table) throws SQLException {
-            return prepareStatement(session, table.getDatabase(), "c.parent_object_id", table.getObjectId());
-        }
-
-        @NotNull
-        private static JDBCPreparedStatement prepareStatement(
-            @NotNull JDBCSession session,
-            @NotNull SQLServerDatabase database,
-            @NotNull String idColumn,
-            long id
-        ) throws SQLException {
-            // The description of each constraint (the MS_Description extended property, as tables and routines read theirs)
             JDBCPreparedStatement dbStat = session.prepareStatement("SELECT c.*,ep.value as description FROM " +
-                SQLServerUtils.getSystemTableName(database, "check_constraints") + " c" +
-                "\nLEFT OUTER JOIN " + SQLServerUtils.getExtendedPropsTableName(database) + " ep ON ep.class=" +
-                SQLServerObjectClass.OBJECT_OR_COLUMN.getClassId() + " AND ep.major_id=c.object_id AND ep.minor_id=0 AND ep.name='" +
-                SQLServerConstants.PROP_MS_DESCRIPTION + "'" +
-                "\nWHERE " + idColumn + "=?");
-            dbStat.setLong(1, id);
+                SQLServerUtils.getSystemTableName(table.getDatabase(), "check_constraints") + " c" +
+                getDescriptionJoin(table.getDatabase()) +
+                "\nWHERE c.parent_object_id=?");
+            dbStat.setLong(1, table.getObjectId());
             return dbStat;
         }
 
+        // The description of each constraint (the MS_Description extended property, as tables and routines read theirs)
+        @NotNull
+        private static String getDescriptionJoin(@NotNull SQLServerDatabase database) {
+            return "\nLEFT OUTER JOIN " + SQLServerUtils.getExtendedPropsTableName(database) + " ep ON ep.class=" +
+                SQLServerObjectClass.OBJECT_OR_COLUMN.getClassId() + " AND ep.major_id=c.object_id AND ep.minor_id=0 AND ep.name='" +
+                SQLServerConstants.PROP_MS_DESCRIPTION + "'";
+        }
+
+        /**
+         * One query for all tables. Each table has a row, also one without a constraint: whether the login sees them is asked for
+         * the table. A server that refuses the query leaves them all hidden, so that it isn't asked again for each table.
+         */
         private static void readSchema(@NotNull DBRProgressMonitor monitor, @NotNull SQLServerSchema schema) throws DBException {
             Map<Long, SQLServerTable> tables = new HashMap<>();
             Map<SQLServerTable, List<SQLServerTableCheckConstraint>> constraints = new HashMap<>();
             for (SQLServerTableBase object : schema.getTableCache().getAllObjects(monitor, schema)) {
-                if (object instanceof SQLServerTable table && !table.checkConstraintCache.isFullyCached()) {
+                if (object instanceof SQLServerTable table && table.checkConstraintCache.hidden == null) {
                     tables.put(table.getObjectId(), table);
-                    constraints.put(table, new ArrayList<>());
                 }
             }
+            SQLServerDatabase database = schema.getDatabase();
             try (JDBCSession session = DBUtils.openMetaSession(monitor, schema, "Read check constraints of the schema");
-                 JDBCPreparedStatement dbStat = prepareStatement(session, schema.getDatabase(), "c.schema_id", schema.getObjectId());
-                 JDBCResultSet dbResult = dbStat.executeQuery()) {
-                while (dbResult.next()) {
-                    SQLServerTable table = tables.get(JDBCUtils.safeGetLong(dbResult, "parent_object_id"));
-                    if (table != null) {
-                        constraints.get(table).add(new SQLServerTableCheckConstraint(table, dbResult));
+                 // HAS_PERMS_BY_NAME looks in the session's database for a name without one
+                 JDBCPreparedStatement dbStat = session.prepareStatement(
+                     "SELECT t.object_id AS table_id," +
+                         "HAS_PERMS_BY_NAME(QUOTENAME(?)+'.'+QUOTENAME(?)+'.'+QUOTENAME(t.name),'OBJECT','VIEW DEFINITION') AS definition_visible," +
+                         "c.*,ep.value as description FROM " + SQLServerUtils.getSystemTableName(database, "tables") + " t" +
+                         "\nLEFT OUTER JOIN " + SQLServerUtils.getSystemTableName(database, "check_constraints") + " c ON c.parent_object_id=t.object_id" +
+                         getDescriptionJoin(database) +
+                         "\nWHERE t.schema_id=?")) {
+                dbStat.setString(1, database.getName());
+                dbStat.setString(2, schema.getName());
+                dbStat.setLong(3, schema.getObjectId());
+                try (JDBCResultSet dbResult = dbStat.executeQuery()) {
+                    while (dbResult.next()) {
+                        SQLServerTable table = tables.get(JDBCUtils.safeGetLong(dbResult, "table_id"));
+                        if (table != null && JDBCUtils.safeGetInt(dbResult, "definition_visible") == 1) {
+                            List<SQLServerTableCheckConstraint> tableConstraints = constraints.computeIfAbsent(table, t -> new ArrayList<>());
+                            if (JDBCUtils.safeGetLong(dbResult, "object_id") != 0) {
+                                tableConstraints.add(new SQLServerTableCheckConstraint(table, dbResult));
+                            }
+                        }
                     }
                 }
             } catch (SQLException e) {
-                throw new DBDatabaseException(e, schema.getDataSource());
+                if (monitor.isCanceled()) {
+                    throw new DBDatabaseException(e, schema.getDataSource());
+                }
+                log.debug("Can't read the check constraints of " + schema.getName(), e);
+                constraints.clear();
             }
-            constraints.forEach((table, tableConstraints) -> table.checkConstraintCache.setCache(tableConstraints));
+            for (SQLServerTable table : tables.values()) {
+                List<SQLServerTableCheckConstraint> tableConstraints = constraints.get(table);
+                if (tableConstraints != null && !table.checkConstraintCache.isFullyCached()) {
+                    table.checkConstraintCache.setCache(tableConstraints);
+                }
+                table.checkConstraintCache.hidden = tableConstraints == null;
+            }
         }
 
         @Override
