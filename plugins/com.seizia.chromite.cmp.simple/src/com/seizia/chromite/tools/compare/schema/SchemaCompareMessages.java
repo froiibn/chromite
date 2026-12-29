@@ -92,6 +92,10 @@ public class SchemaCompareMessages extends NLS {
     public static String script_check_not_copied;
     public static String script_default_not_copied;
     public static String script_invisible_not_copied;
+    public static String script_mask_not_copied;
+    public static String script_mask_kept;
+    public static String script_attribute_not_copied;
+    public static String script_column_not_added;
     public static String script_on_update_not_copied;
     public static String script_auto_generated_not_set;
     public static String script_auto_increment_no_key;

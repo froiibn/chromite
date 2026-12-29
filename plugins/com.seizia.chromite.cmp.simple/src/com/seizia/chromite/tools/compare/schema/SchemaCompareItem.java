@@ -47,6 +47,7 @@ import java.util.List;
  * - 2026-12-28 MySQL과 MariaDB의 ON UPDATE 차이(ON_UPDATE)를 추가했다 (작업 1140, 같은 문서)
  * - 2026-12-29 MySQL과 MariaDB의 INVISIBLE 차이(VISIBILITY)를 추가했다 (작업 1145, 같은 문서)
  * - 2026-12-29 읽지 못해 비교할 수 없는 외래 키({@link #isUnread}) (작업 1146, docs/chromite/schema-compare.md "다른 스키마의 테이블을 가리키는 외래 키")
+ * - 2026-12-29 SQL Server 열의 성질(ATTRIBUTES) 차이를 추가했다 (작업 1076, docs/chromite/schema-compare.md "SQL Server 열의 성질")
  * - 2026-12-29 테이블의 일부를 읽지 못함(UNREAD). {@link #isUnread}는 그 테이블의 열·키·인덱스에도 씀 (작업 1083, docs/chromite/unread-table-parts.md)
  * - 2026-12-29 서버가 읽기를 거절한 객체와 설명({@link #getUnreadReason}, {@link #getUnreadDescriptionReason}) (작업 1083, 같은 문서)
  */
@@ -88,6 +89,10 @@ public final class SchemaCompareItem {
          */
         VISIBILITY,
         AUTO_GENERATED,
+        /**
+         * What a SQL Server column is besides its type (SPARSE, COLUMN_SET, MASKED, ROWGUIDCOL), all in one text.
+         */
+        ATTRIBUTES,
         /**
          * The expression of a generated column.
          */

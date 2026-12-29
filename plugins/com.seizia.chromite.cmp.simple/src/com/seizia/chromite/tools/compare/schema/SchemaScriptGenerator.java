@@ -98,6 +98,7 @@ import java.util.Locale;
 import java.util.Map;
 import java.util.Objects;
 import java.util.Set;
+import java.util.function.Predicate;
 import java.util.regex.Pattern;
 
 /**
@@ -311,6 +312,8 @@ import java.util.regex.Pattern;
  *   docs/chromite/schema-compare.md "CHECK 제약 조건")
  * - 2026-12-29 Oracle, MySQL, MariaDB가 언제나 거절하는 형식 변경은 문장 대신 주석({@link RefusedTypeChange}) (작업 1057,
  *   docs/chromite/schema-compare.md "언제나 거부되는 형식 변경")
+ * - 2026-12-29 SQL Server 열의 SPARSE, MASKED, ROWGUIDCOL, COLUMN_SET, XML 스키마 컬렉션을 새 열과 바꾸는 열에 씀({@link #changeAttributes}).
+ *   대상만 가리는 열은 그대로 두고, 가리지 못하는 다른 종류의 DB에는 주석을 씀 (작업 1076, docs/chromite/schema-compare.md "SQL Server 열의 성질")
  * - 2026-12-29 읽지 못한 열·키·인덱스가 있는 테이블: 비교할 수 없는 것은 문장 대신 주석, 열을 읽지 못한 새 테이블은 만들지 않음 (작업 1083,
  *   docs/chromite/unread-table-parts.md)
  * - 2026-12-29 저장된 값이 바뀌는 열을 볼 때 도메인을 바탕 형식으로 봄({@link #keepStoredValues}) (작업 903, docs/chromite/swing-data-transfer.md
@@ -431,6 +434,8 @@ public final class SchemaScriptGenerator {
     private static final String OBSTACLE_COMPUTED_COLUMN = "COMPUTED COLUMN"; //$NON-NLS-1$
     private static final String OBSTACLE_VIEW = "VIEW"; //$NON-NLS-1$
     private static final String OBSTACLE_FUNCTION = "FUNCTION"; //$NON-NLS-1$
+    private static final String OBSTACLE_MASKED = "MASKED"; //$NON-NLS-1$
+    private static final String OBSTACLE_DATA_COMPRESSION = "DATA_COMPRESSION"; //$NON-NLS-1$
 
     private static final Pattern REPLACING_CREATE = Pattern.compile("^(\\s*--[^\\n]*\\n)*\\s*CREATE\\s+OR\\s+(REPLACE|ALTER)\\b", //$NON-NLS-1$
         Pattern.CASE_INSENSITIVE);
@@ -892,8 +897,17 @@ public final class SchemaScriptGenerator {
     private void change(@NotNull SchemaCompareItem item) throws DBException {
         if (item.getKind() == SchemaCompareItem.Kind.TABLE) {
             int firstColumnChange = columns.size();
+            // SQL Server takes a column set only while the table has no sparse column
+            SchemaCompareItem columnSet = null;
             for (SchemaCompareItem child : item.getChildren()) {
-                if (child.isSelected()) {
+                if (child.isSelected() && child.getKind() == SchemaCompareItem.Kind.COLUMN
+                    && child.getStatus() == SchemaCompareItem.Status.ONLY_IN_SOURCE && isColumnSet(requireSource(child))) {
+                    columnSet = child;
+                    addItem(child);
+                }
+            }
+            for (SchemaCompareItem child : item.getChildren()) {
+                if (child.isSelected() && child != columnSet) {
                     addItem(child);
                 }
             }
@@ -1386,6 +1400,11 @@ public final class SchemaScriptGenerator {
                 return;
             }
         }
+        String unreadMask = getUnreadMask(SchemaComparer.getColumns(monitor, sourceTable));
+        if (unreadMask != null) {
+            createTables.add(noteRefused(sourceTable, unreadMask));
+            return;
+        }
         Class<? extends DBSObject> tableClass = target.getPrimaryChildType(monitor);
         SQLObjectEditor<DBSEntity, DBSObject> tableManager = tableClass == null ? null : getManager(tableClass, SQLObjectEditor.class);
         SQLObjectEditor<DBSEntityAttribute, DBSEntity> columnManager = tableClass == null ? null : getColumnManager(tableClass);
@@ -1717,6 +1736,24 @@ public final class SchemaScriptGenerator {
             columns.add(comment(NLS.bind(SchemaCompareMessages.script_cannot_create, getNoteName(sourceColumn))));
             return;
         }
+        String unreadMask = getUnreadMask(List.of(sourceColumn));
+        if (unreadMask != null) {
+            columns.add(noteRefused(sourceColumn, unreadMask));
+            return;
+        }
+        if (isColumnSet(sourceColumn)) {
+            List<String> refused = getTableCompression(targetTable);
+            for (DBSEntityAttribute column : SchemaComparer.getColumns(monitor, targetTable)) {
+                if (isSet(column, SchemaComparer.PROP_SPARSE) && !isColumnDropped(column)) {
+                    refused.add(SchemaComparer.CLAUSE_SPARSE + " " + column.getName()); //$NON-NLS-1$
+                }
+            }
+            if (!refused.isEmpty()) {
+                columns.add(comment(NLS.bind(SchemaCompareMessages.script_column_not_added,
+                    targetTable.getName() + "." + sourceColumn.getName(), String.join(", ", refused)))); //$NON-NLS-1$ //$NON-NLS-2$
+                return;
+            }
+        }
         DBECommandContext context = newContext();
         Map<String, Object> options = createOptions();
         options.put(SQLTableColumnManager.OPTION_SOURCE_COLUMN, sourceColumn);
@@ -1735,6 +1772,7 @@ public final class SchemaScriptGenerator {
             return;
         }
         noteChecks(sourceColumn.getParentObject(), sourceColumn, targetTable.getName() + "." + column.getName(), notes); //$NON-NLS-1$
+        limitNewAttributes(context, column, targetTable, notes);
         render(context, options, columns);
         columns.addAll(notes);
         describeNew(targetTable, column, sourceColumn);
@@ -1806,12 +1844,145 @@ public final class SchemaScriptGenerator {
                     table.getName() + "." + sourceColumn.getName()))); //$NON-NLS-1$
             }
         }
+        if (!result.isSameDialect() && DIALECT_SQLSERVER.equals(sourceColumn.getDataSource().getSQLDialect().getDialectId())) {
+            noteMask(table.getName() + "." + sourceColumn.getName(), sourceColumn, notes); //$NON-NLS-1$
+        }
         String description = isDescribedInDeclaration(column) ? readNewDescription(sourceColumn) : null;
         if (description != null) {
             setDescription(new PropertySourceEditable(context, column, column), column, description);
         }
         defineAutoGeneration(context, column, table, sourceColumn, notes, pending);
         return true;
+    }
+
+    /**
+     * Says that the target shows the values that the source masks (SQL Server).
+     */
+    private void noteMask(@NotNull String name, @NotNull DBSEntityAttribute sourceColumn, @NotNull List<DBEPersistAction> notes) throws DBException {
+        Object mask;
+        try {
+            mask = SchemaComparer.readHiddenProperty(monitor, sourceColumn, SchemaComparer.PROP_MASKING_FUNCTION);
+        } catch (DBException e) {
+            SchemaComparer.checkRefused(monitor, e, sourceColumn);
+            mask = SchemaComparer.getReason(e);
+        }
+        if (mask != null) {
+            notes.add(comment(NLS.bind(SchemaCompareMessages.script_mask_not_copied, name, mask)));
+        }
+    }
+
+    /**
+     * Why a new SQL Server column can't be like the source's: made without its mask, it would show the values.
+     */
+    @Nullable
+    private String getUnreadMask(@NotNull List<? extends DBSEntityAttribute> sourceColumns) throws DBException {
+        if (isBetweenSQLServers()) {
+            for (DBSEntityAttribute sourceColumn : sourceColumns) {
+                try {
+                    SchemaComparer.readHiddenProperty(monitor, sourceColumn, SchemaComparer.PROP_MASKING_FUNCTION);
+                } catch (DBException e) {
+                    SchemaComparer.checkRefused(monitor, e, sourceColumn);
+                    return SchemaComparer.getReason(e);
+                }
+            }
+        }
+        return null;
+    }
+
+    private boolean isBetweenSQLServers() {
+        return result.isSameDialect() && DIALECT_SQLSERVER.equals(targetDataSource.getSQLDialect().getDialectId());
+    }
+
+    private boolean isColumnSet(@NotNull DBSObject column) throws DBException {
+        return isBetweenSQLServers() && isSet(column, SchemaComparer.PROP_COLUMN_SET);
+    }
+
+    /**
+     * Whether the table has a column set, in which SQL Server takes no sparse column with a mask.
+     */
+    private boolean hasColumnSet(@NotNull DBSEntity table) throws DBException {
+        for (DBSEntityAttribute column : SchemaComparer.getColumns(monitor, table)) {
+            if (isSet(column, SchemaComparer.PROP_COLUMN_SET) && !isColumnDropped(column)) {
+                return true;
+            }
+        }
+        return false;
+    }
+
+    /**
+     * Whether the script drops the column, which it does before it changes and adds columns.
+     */
+    private boolean isColumnDropped(@NotNull DBSEntityAttribute column) {
+        return result.getItems().stream().filter(SchemaScriptGenerator::isScripted).flatMap(item -> item.getChildren().stream())
+            .anyMatch(child -> child.getTarget() == column && child.getStatus() == SchemaCompareItem.Status.ONLY_IN_TARGET && isScripted(child));
+    }
+
+    private boolean isSet(@NotNull DBSObject column, @NotNull String property) throws DBException {
+        return Boolean.TRUE.equals(SchemaComparer.readHiddenProperty(monitor, column, property));
+    }
+
+    /**
+     * How SQL Server compresses the table or an index of it, which can't be together with a sparse column.
+     */
+    @NotNull
+    private List<String> getTableCompression(@NotNull DBSEntity table) throws DBException {
+        List<String> refused = new ArrayList<>();
+        List<DBSEntityAttribute> tableColumns = SchemaComparer.getColumns(monitor, table);
+        if (!tableColumns.isEmpty()) {
+            // Each column says it
+            for (String compression : SchemaComparer.getAlterObstacles(monitor, tableColumns.get(0)).getOrDefault(OBSTACLE_DATA_COMPRESSION, List.of())) {
+                refused.add(OBSTACLE_DATA_COMPRESSION + " " + compression); //$NON-NLS-1$
+            }
+        }
+        return refused;
+    }
+
+    /**
+     * The table's other column that is ROWGUIDCOL, of which there is one at most.
+     */
+    @Nullable
+    private String getOtherRowGuidCol(@NotNull DBSEntity table, @NotNull DBSEntityAttribute column) throws DBException {
+        for (DBSEntityAttribute other : SchemaComparer.getColumns(monitor, table)) {
+            if (other != column && isSet(other, SchemaComparer.PROP_ROW_GUID_COL) && !isColumnDropped(other)) {
+                return SchemaComparer.CLAUSE_ROW_GUID_COL + " " + other.getName(); //$NON-NLS-1$
+            }
+        }
+        return null;
+    }
+
+    /**
+     * Takes SPARSE and ROWGUIDCOL from a new column of an existing SQL Server table that can't have one, with a comment.
+     */
+    private void limitNewAttributes(
+        @NotNull DBECommandContext context,
+        @NotNull DBSEntityAttribute column,
+        @NotNull DBSEntity table,
+        @NotNull List<DBEPersistAction> notes
+    ) throws DBException {
+        if (!isBetweenSQLServers()) {
+            return;
+        }
+        String name = table.getName() + "." + column.getName(); //$NON-NLS-1$
+        PropertySourceEditable properties = new PropertySourceEditable(context, column, column);
+        if (isSet(column, SchemaComparer.PROP_SPARSE)) {
+            List<String> refused = getTableCompression(table);
+            if (SchemaComparer.readHiddenProperty(monitor, column, SchemaComparer.PROP_MASKING_FUNCTION) != null && hasColumnSet(table)) {
+                refused.add(SchemaComparer.CLAUSE_COLUMN_SET);
+            }
+            if (!refused.isEmpty()) {
+                setHiddenProperty(properties, column, SchemaComparer.PROP_SPARSE, false);
+                notes.add(comment(NLS.bind(SchemaCompareMessages.script_attribute_not_copied,
+                    new Object[] {name, SchemaComparer.CLAUSE_SPARSE, String.join(", ", refused)}))); //$NON-NLS-1$
+            }
+        }
+        if (isSet(column, SchemaComparer.PROP_ROW_GUID_COL)) {
+            String other = getOtherRowGuidCol(table, column);
+            if (other != null) {
+                setHiddenProperty(properties, column, SchemaComparer.PROP_ROW_GUID_COL, false);
+                notes.add(comment(NLS.bind(SchemaCompareMessages.script_attribute_not_copied,
+                    new Object[] {name, SchemaComparer.CLAUSE_ROW_GUID_COL, other})));
+            }
+        }
     }
 
     /**
@@ -2152,6 +2323,9 @@ public final class SchemaScriptGenerator {
                     // A user type is looked up on a new column of the target table, set as a new column's type is
                     String schemaType = getTargetSchemaType(sourceColumn);
                     DBSEntityAttribute lookup = schemaType == null ? null : createColumn(targetColumn.getParentObject());
+                    if (isBetweenSQLServers()) {
+                        setHiddenProperty(properties, targetColumn, SchemaComparer.PROP_XML_SCHEMA, getTargetXmlSchema(sourceColumn));
+                    }
                     if (jsonLeft) {
                         // The server names a JSON column LONGTEXT: without a change of the text the driver writes no statement
                         setProperty(properties, targetColumn, PROP_FULL_TYPE_NAME, SchemaComparer.TYPE_JSON);
@@ -2184,6 +2358,7 @@ public final class SchemaScriptGenerator {
                 case ON_UPDATE -> setOnUpdate(properties, targetColumn, difference.sourceValue());
                 case VISIBILITY -> setInvisible(properties, targetColumn, CLAUSE_INVISIBLE.equals(difference.sourceValue()));
                 case AUTO_GENERATED -> autoGenerated = true;
+                case ATTRIBUTES -> changeAttributes(item, properties, sourceColumn, targetColumn, notes);
                 case EXPRESSION -> notes.add(comment(NLS.bind(SchemaCompareMessages.script_cannot_change_column,
                     getNoteName(targetColumn), CLAUSE_GENERATED)));
                 case DESCRIPTION -> {
@@ -2211,6 +2386,158 @@ public final class SchemaScriptGenerator {
             changeAutoGeneration(sourceColumn, targetColumn, notes);
         }
         columns.addAll(notes);
+    }
+
+    /**
+     * The XML schema collection of a SQL Server column as the target names it, or null.
+     */
+    @Nullable
+    private String getTargetXmlSchema(@NotNull DBSEntityAttribute sourceColumn) throws DBException {
+        return isBetweenSQLServers() && SchemaComparer.readHiddenProperty(monitor, sourceColumn, SchemaComparer.PROP_XML_SCHEMA) instanceof String schema
+            ? names.remap(schema) : null;
+    }
+
+    private boolean isXmlSchemaMissing(@NotNull DBSEntity table, @NotNull String xmlSchema) throws DBException {
+        // The driver looks for it for a new column
+        DBSEntityAttribute lookup = createColumn(table);
+        if (lookup == null) {
+            return false;
+        }
+        setHiddenProperty(new PropertySourceEditable(newContext(), lookup, lookup), lookup, SchemaComparer.PROP_XML_SCHEMA, xmlSchema);
+        return SchemaComparer.readHiddenProperty(monitor, lookup, SchemaComparer.PROP_MISSING_XML_SCHEMA) != null;
+    }
+
+    /**
+     * Changes what a SQL Server column is besides its type. Each attribute has its own statement, which has other obstacles than
+     * a change of the type; one that the server refuses gets a comment. A mask that only the target has stays: the script shows no
+     * value that is hidden now.
+     */
+    private void changeAttributes(
+        @NotNull SchemaCompareItem item,
+        @NotNull PropertySourceEditable properties,
+        @NotNull DBSEntityAttribute sourceColumn,
+        @NotNull DBSEntityAttribute targetColumn,
+        @NotNull List<DBEPersistAction> notes
+    ) throws DBException {
+        String name = targetColumn.getParentObject().getName() + "." + targetColumn.getName(); //$NON-NLS-1$
+        if (isSet(sourceColumn, SchemaComparer.PROP_COLUMN_SET) != isSet(targetColumn, SchemaComparer.PROP_COLUMN_SET)) {
+            notes.add(comment(NLS.bind(SchemaCompareMessages.script_cannot_change_column, name, SchemaComparer.CLAUSE_COLUMN_SET)));
+            return;
+        }
+        Object sourceMask = SchemaComparer.readHiddenProperty(monitor, sourceColumn, SchemaComparer.PROP_MASKING_FUNCTION);
+        Object targetMask = SchemaComparer.readHiddenProperty(monitor, targetColumn, SchemaComparer.PROP_MASKING_FUNCTION);
+        // One that stays has its old type, else it has the source's
+        String keptType = SchemaComparer.getXmlType(targetColumn.getFullTypeName(),
+            SchemaComparer.readHiddenProperty(monitor, targetColumn, SchemaComparer.PROP_XML_SCHEMA));
+        SQLServerColumnChange kept = !keptColumns.containsKey(targetColumn) ? null : new SQLServerColumnChange(
+            keptType, keptType, SchemaComparer.getSchemaTypeName(targetColumn) != null, false, false);
+        if (sourceMask == null && targetMask != null) {
+            notes.add(comment(NLS.bind(SchemaCompareMessages.script_mask_kept, name, targetMask)));
+        } else if (sourceMask != null && !sourceMask.equals(targetMask)) {
+            List<String> refused = getAttributeObstacles(item, targetColumn, SQLServerColumnChange::isMaskRefusedBy, false);
+            if (kept != null && kept.isMaskRefused(sourceMask.toString())) {
+                refused.add(keptType);
+            }
+            if (isSet(targetColumn, SchemaComparer.PROP_SPARSE) && hasColumnSet(targetColumn.getParentObject())) {
+                refused.add(SchemaComparer.CLAUSE_COLUMN_SET);
+            }
+            changeAttribute(properties, targetColumn, SchemaComparer.PROP_MASKING_FUNCTION, sourceMask,
+                SchemaComparer.getMaskClause(sourceMask.toString()), refused, notes);
+        }
+        boolean sparse = isSet(sourceColumn, SchemaComparer.PROP_SPARSE);
+        if (sparse != isSet(targetColumn, SchemaComparer.PROP_SPARSE)) {
+            List<String> refused = getAttributeObstacles(item, targetColumn, obstacle -> SQLServerColumnChange.isSparseRefusedBy(obstacle, sparse), true);
+            if (sparse && targetColumn.isRequired()) {
+                refused.add(CLAUSE_NOT_NULL);
+            }
+            if (sparse && !CommonUtils.isEmpty(targetColumn.getDefaultValue())) {
+                refused.add(CLAUSE_DEFAULT);
+            }
+            if (sparse && kept != null && kept.isSparseRefused()) {
+                refused.add(keptType);
+            }
+            // The script adds the source's column set first
+            if (sparse && (sourceMask != null || targetMask != null)
+                && (hasColumnSet(targetColumn.getParentObject()) || hasColumnSet(sourceColumn.getParentObject()))) {
+                refused.add(SchemaComparer.CLAUSE_COLUMN_SET);
+            }
+            changeAttribute(properties, targetColumn, SchemaComparer.PROP_SPARSE, sparse,
+                (sparse ? "ADD " : "DROP ") + SchemaComparer.CLAUSE_SPARSE, refused, notes); //$NON-NLS-1$ //$NON-NLS-2$
+        }
+        boolean rowGuidCol = isSet(sourceColumn, SchemaComparer.PROP_ROW_GUID_COL);
+        if (rowGuidCol != isSet(targetColumn, SchemaComparer.PROP_ROW_GUID_COL)) {
+            List<String> refused = new ArrayList<>();
+            String other = rowGuidCol ? getOtherRowGuidCol(targetColumn.getParentObject(), targetColumn) : null;
+            if (other != null) {
+                refused.add(other);
+            }
+            if (rowGuidCol && kept != null && !targetColumn.getFullTypeName().equalsIgnoreCase(sourceColumn.getFullTypeName())) {
+                refused.add(keptType);
+            }
+            if (rowGuidCol && isSet(targetColumn, SchemaComparer.PROP_SPARSE)) {
+                refused.add(SchemaComparer.CLAUSE_SPARSE);
+            }
+            changeAttribute(properties, targetColumn, SchemaComparer.PROP_ROW_GUID_COL, rowGuidCol,
+                (rowGuidCol ? "ADD " : "DROP ") + SchemaComparer.CLAUSE_ROW_GUID_COL, refused, notes); //$NON-NLS-1$ //$NON-NLS-2$
+        }
+    }
+
+    private void changeAttribute(
+        @NotNull PropertySourceEditable properties,
+        @NotNull DBSEntityAttribute column,
+        @NotNull String property,
+        @NotNull Object value,
+        @NotNull String clause,
+        @NotNull List<String> refused,
+        @NotNull List<DBEPersistAction> notes
+    ) throws DBException {
+        if (refused.isEmpty()) {
+            setHiddenProperty(properties, column, property, value);
+        } else {
+            notes.add(comment(NLS.bind(SchemaCompareMessages.script_column_change_refused,
+                new Object[] {column.getParentObject().getName() + "." + column.getName(), clause, String.join(", ", refused)}))); //$NON-NLS-1$ //$NON-NLS-2$
+        }
+    }
+
+    /**
+     * What keeps the server from changing an attribute of the column and is still there when the columns change.
+     *
+     * @param refuses  whether a kind of {@link SchemaComparer#getAlterObstacles} does
+     * @param anyIndex whether each index of the column does, else one with the column in its condition
+     */
+    @NotNull
+    private List<String> getAttributeObstacles(
+        @NotNull SchemaCompareItem item,
+        @NotNull DBSEntityAttribute column,
+        @NotNull Predicate<String> refuses,
+        boolean anyIndex
+    ) throws DBException {
+        List<String> refused = new ArrayList<>();
+        SchemaCompareItem tableItem = Objects.requireNonNull(item.getParent());
+        for (Map.Entry<String, List<String>> obstacle : SchemaComparer.getAlterObstacles(monitor, column).entrySet()) {
+            if (!refuses.test(obstacle.getKey())) {
+                continue;
+            }
+            if (obstacle.getValue().isEmpty()) {
+                refused.add(obstacle.getKey());
+            }
+            for (String name : obstacle.getValue()) {
+                if (!isDroppedBefore(tableItem, obstacle.getKey(), name)) {
+                    refused.add(obstacle.getKey() + " " + name); //$NON-NLS-1$
+                }
+            }
+        }
+        if (column.getParentObject() instanceof DBSTable table) {
+            Set<DBSObject> dropped = getDroppedIndexes(tableItem);
+            dropped.addAll(remadeIndexes.getOrDefault(table, Map.of()).keySet());
+            for (DBSTableIndex index : CommonUtils.safeCollection(table.getIndexes(monitor))) {
+                SQLServerColumnChange.Use use = dropped.contains(index) ? null : getUse(index, column);
+                if (use == SQLServerColumnChange.Use.CONDITION || use != null && anyIndex) {
+                    refused.add(CLAUSE_INDEX + " " + index.getName()); //$NON-NLS-1$
+                }
+            }
+        }
+        return refused;
     }
 
     /**
@@ -2462,10 +2789,24 @@ public final class SchemaScriptGenerator {
         boolean typeChanged = item.getDifferences().stream().anyMatch(d -> d.property() == SchemaCompareItem.Property.TYPE);
         boolean required = isRequired(sourceColumn);
         String type = typeChanged ? getTargetType(sourceColumn) : targetColumn.getFullTypeName();
-        SQLServerColumnChange change = new SQLServerColumnChange(targetColumn.getFullTypeName(), type,
+        if (typeChanged) {
+            String xmlSchema = getTargetXmlSchema(sourceColumn);
+            type = SchemaComparer.getXmlType(type, xmlSchema);
+            if (xmlSchema != null && isXmlSchemaMissing(table, xmlSchema)) {
+                keptColumns.put(targetColumn, comment(NLS.bind(SchemaCompareMessages.script_type_not_found,
+                    table.getName() + "." + targetColumn.getName(), type))); //$NON-NLS-1$
+                return null;
+            }
+        }
+        String typeBefore = SchemaComparer.getXmlType(targetColumn.getFullTypeName(),
+            typeChanged ? SchemaComparer.readHiddenProperty(monitor, targetColumn, SchemaComparer.PROP_XML_SCHEMA) : null);
+        SQLServerColumnChange change = new SQLServerColumnChange(typeBefore, type,
             typeChanged && getTargetSchemaType(sourceColumn) != null, required && !targetColumn.isRequired(), !required && targetColumn.isRequired());
         Map<DBSTableIndex, String> remade = new LinkedHashMap<>();
-        List<String> refused = getAlterObstacles(tableItem, targetColumn, change);
+        // The statement has the source's mask in place of the old one
+        boolean maskReplaced = item.getDifferences().stream().anyMatch(d -> d.property() == SchemaCompareItem.Property.ATTRIBUTES)
+            && SchemaComparer.readHiddenProperty(monitor, sourceColumn, SchemaComparer.PROP_MASKING_FUNCTION) != null;
+        List<String> refused = getAlterObstacles(tableItem, targetColumn, change, maskReplaced);
         List<String> fixed = new ArrayList<>();
         List<String> unfit = new ArrayList<>();
         for (DBSTableIndex index : CommonUtils.safeCollection(table.getIndexes(monitor))) {
@@ -2535,7 +2876,8 @@ public final class SchemaScriptGenerator {
     private List<String> getAlterObstacles(
         @NotNull SchemaCompareItem tableItem,
         @NotNull DBSEntityAttribute column,
-        @NotNull SQLServerColumnChange change
+        @NotNull SQLServerColumnChange change,
+        boolean maskReplaced
     ) throws DBException {
         List<String> reasons = new ArrayList<>();
         if (change.isConversionRefused()) {
@@ -2549,6 +2891,9 @@ public final class SchemaScriptGenerator {
             return reasons;
         }
         for (Map.Entry<String, List<String>> obstacle : obstacles.entrySet()) {
+            if (maskReplaced && OBSTACLE_MASKED.equals(obstacle.getKey())) {
+                continue;
+            }
             if (obstacle.getValue().isEmpty() && change.isRefusedBy(obstacle.getKey(), null)) {
                 reasons.add(obstacle.getKey());
             }
@@ -2944,6 +3289,17 @@ public final class SchemaScriptGenerator {
         }
         properties.setPropertyValue(monitor, object, property, value);
         return true;
+    }
+
+    /**
+     * {@link #setProperty} for a property that the driver may hide, when its value changes.
+     */
+    private void setHiddenProperty(@NotNull PropertySourceEditable properties, @NotNull DBSEntityAttribute column, @NotNull String id, @Nullable Object value)
+        throws DBException {
+        ObjectPropertyDescriptor property = SchemaComparer.findHiddenProperty(properties, column, id);
+        if (property != null && property.isEditable(column) && !Objects.equals(value, SchemaComparer.readHiddenProperty(monitor, column, id))) {
+            properties.setPropertyValue(monitor, column, property, value);
+        }
     }
 
     /**

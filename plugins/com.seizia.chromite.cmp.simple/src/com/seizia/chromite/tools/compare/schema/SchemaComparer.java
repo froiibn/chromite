@@ -272,6 +272,8 @@ import java.util.stream.Stream;
  *   docs/chromite/schema-compare.md "서버가 바꿔 저장하는 형식 이름")
  * - 2026-12-29 소수 형식의 식별 열과 그것을 참조하는 열은 MySQL과 MariaDB에서 BIGINT가 됨({@link #mapType}). 서버가 소수 형식의 AUTO_INCREMENT를
  *   거절했다 (작업 1210, docs/chromite/schema-compare.md "소수 형식의 식별 열")
+ * - 2026-12-29 SQL Server 열의 SPARSE, COLUMN_SET, MASKED, ROWGUIDCOL({@link #readAttributes})과 XML 스키마 컬렉션({@link #getXmlType})을 비교함:
+ *   달라도 같다고 나왔다 (작업 1076, docs/chromite/schema-compare.md "SQL Server 열의 성질")
  */
 public final class SchemaComparer {
 
@@ -356,6 +358,18 @@ public final class SchemaComparer {
     private static final String PROP_INDEX_COLUMN_INCLUDED = "included"; //$NON-NLS-1$
     private static final String PROP_INDEX_REMAKE_OBSTACLES = "remakeObstacles"; //$NON-NLS-1$
     private static final String PROP_COLUMN_ALTER_OBSTACLES = "alterObstacles"; //$NON-NLS-1$
+    /**
+     * What a SQL Server column is besides its type. The schema collection of an xml column belongs to the type.
+     */
+    static final String PROP_SPARSE = "sparse"; //$NON-NLS-1$
+    static final String PROP_COLUMN_SET = "columnSet"; //$NON-NLS-1$
+    static final String PROP_ROW_GUID_COL = "rowGuidCol"; //$NON-NLS-1$
+    static final String PROP_MASKING_FUNCTION = "maskingFunction"; //$NON-NLS-1$
+    static final String PROP_XML_SCHEMA = "xmlSchema"; //$NON-NLS-1$
+    static final String PROP_MISSING_XML_SCHEMA = "missingXmlSchema"; //$NON-NLS-1$
+    static final String CLAUSE_SPARSE = "SPARSE"; //$NON-NLS-1$
+    static final String CLAUSE_COLUMN_SET = "COLUMN_SET"; //$NON-NLS-1$
+    static final String CLAUSE_ROW_GUID_COL = "ROWGUIDCOL"; //$NON-NLS-1$
     /**
      * Hidden table property of the drivers that says a table is an internal one of another table (SQLite).
      */
@@ -1278,6 +1292,10 @@ public final class SchemaComparer {
             String sourceType = getTargetType(sourceColumn);
             String targetType = (sameDialect || TYPE_JSON.equalsIgnoreCase(sourceType)) && isMariaDBJson(monitor, targetColumn)
                 ? TYPE_JSON : targetColumn.getFullTypeName();
+            if (sameDialect) {
+                sourceType = getXmlType(sourceType, readHiddenProperty(sourceColumn, PROP_XML_SCHEMA) instanceof String schema ? nameMapper.remap(schema) : null);
+                targetType = getXmlType(targetType, readHiddenProperty(targetColumn, PROP_XML_SCHEMA));
+            }
             String sourceSchemaType = sameDialect ? getSchemaTypeName(sourceColumn) : null;
             String targetSchemaType = sameDialect ? getSchemaTypeName(targetColumn) : null;
             Object sourceDeclared = sameDialect ? readHiddenProperty(sourceColumn, PROP_DECLARED_TYPE) : null;
@@ -1337,6 +1355,11 @@ public final class SchemaComparer {
             }
             if (sameDialect && isInvisible(monitor, sourceColumn) != isInvisible(monitor, targetColumn)) {
                 child.addDifference(SchemaCompareItem.Property.VISIBILITY, visibility(sourceColumn), visibility(targetColumn));
+            }
+            String sourceAttributes = sameDialect ? readAttributes(sourceColumn) : null;
+            String targetAttributes = sameDialect ? readAttributes(targetColumn) : null;
+            if (!Objects.equals(sourceAttributes, targetAttributes)) {
+                child.addDifference(SchemaCompareItem.Property.ATTRIBUTES, sourceAttributes, targetAttributes);
             }
             Generation sourceExpression = sameDialect ? readGeneration(sourceColumn) : null;
             Generation targetExpression = sameDialect ? readGeneration(targetColumn) : null;
@@ -1603,6 +1626,49 @@ public final class SchemaComparer {
         Object expression = readHiddenProperty(column, PROP_GENERATION_EXPRESSION);
         return expression == null ? null
             : new Generation(expression.toString(), Boolean.TRUE.equals(readHiddenProperty(column, PROP_GENERATION_STORED)));
+    }
+
+    /**
+     * The type of a SQL Server xml column with its schema collection, another type as it is.
+     */
+    @NotNull
+    static String getXmlType(@NotNull String type, @Nullable Object xmlSchema) {
+        return xmlSchema == null ? type : type + "(" + xmlSchema + ")"; //$NON-NLS-1$ //$NON-NLS-2$
+    }
+
+    /**
+     * What a SQL Server column is besides its type, in the words of its declaration, or null.
+     */
+    @Nullable
+    private String readAttributes(@NotNull DBSEntityAttribute column) throws DBException {
+        List<String> attributes = new ArrayList<>();
+        if (Boolean.TRUE.equals(readHiddenProperty(column, PROP_COLUMN_SET))) {
+            attributes.add(CLAUSE_COLUMN_SET);
+        }
+        if (Boolean.TRUE.equals(readHiddenProperty(column, PROP_SPARSE))) {
+            attributes.add(CLAUSE_SPARSE);
+        }
+        if (readHiddenProperty(column, PROP_MASKING_FUNCTION) instanceof String function) {
+            attributes.add(getMaskClause(function));
+        }
+        if (Boolean.TRUE.equals(readHiddenProperty(column, PROP_ROW_GUID_COL))) {
+            attributes.add(CLAUSE_ROW_GUID_COL);
+        }
+        return attributes.isEmpty() ? null : String.join(" ", attributes); //$NON-NLS-1$
+    }
+
+    @NotNull
+    static String getMaskClause(@NotNull String function) {
+        return "MASKED WITH (FUNCTION = '" + function + "')"; //$NON-NLS-1$ //$NON-NLS-2$
+    }
+
+    /**
+     * A property of the driver that it may hide, or null when it has none of this name. For the script, which asks for few objects.
+     */
+    @Nullable
+    static Object readHiddenProperty(@NotNull DBRProgressMonitor monitor, @NotNull DBSObject object, @NotNull String id) throws DBException {
+        ObjectPropertyDescriptor property = findHiddenProperty(null, object, id);
+        return property == null ? null : readHiddenValue(monitor, object, property);
     }
 
     /**

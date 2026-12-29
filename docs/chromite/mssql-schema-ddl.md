@@ -137,6 +137,25 @@ SQL Server의 설명은 확장 속성 `MS_Description`이다. DDL이 주석을 �
 DEFAULT …`와 그 설명, 키가 만든 인덱스의 설명 포함). 그 모델은 뷰·열의 설명을 읽지 않아 쓰지 않고, 형식 목록에 사용자 정의 형식이 없다
 ([model-fixes.md](model-fixes.md) "일반 SQL Server 모델의 설명"). Schema Compare는 설명을 비교하지도 맞추지도 않는다(설명만 다른 개체는 같다고 나오고 스크립트에도 없다).
 
+## 열의 성질
+
+테이블 DDL, 새 테이블, 새 열은 형식 말고도 열의 성질을 쓴다. 26.5.0까지는 말없이 빠져, 가린 값(`MASKED`)이 새 테이블에서는 그대로 보였다.
+
+| 성질 | DDL 탭 | 스키마 비교의 새 테이블·새 열 | 데이터 전송의 새 테이블 |
+|---|---|---|---|
+| `MASKED WITH (FUNCTION = '…')` | 씀 | 씀 | 씀 |
+| `SPARSE`, `ROWGUIDCOL` | 씀 | 씀 | 씀 |
+| `xml`의 스키마 컬렉션과 `DOCUMENT` | 씀 | 대상에 있으면 씀, 없으면 주석 | 대상에 있으면 씀, 없으면 주석 |
+| `COLUMN_SET FOR ALL_SPARSE_COLUMNS` | 씀 | 씀 | 쓰지 않음([swing-data-transfer.md](swing-data-transfer.md) "SQL Server 열의 성질") |
+
+- **순서.** 형식(컬렉션), `COLLATE`, `COLUMN_SET` 또는 `SPARSE`, `MASKED`, `IDENTITY`, `ROWGUIDCOL`, `DEFAULT`, `NULL`이다. `IDENTITY`나 `ROWGUIDCOL` 뒤의 `MASKED`, `SPARSE` 앞의 `MASKED`는 문법 오류다.
+- **구조.** `SQLServerTableColumn`이 열 목록의 조회에서 깃발을 읽고, 가림 함수와 컬렉션의 이름은 쓸 때 읽는다. 스키마 비교가 보도록 숨은 속성(`sparse`, `columnSet`, `rowGuidCol`, `maskingFunction`, `xmlSchema`)으로 내놓는다.
+  새 열은 `copyAttributes`로 원본 열(`SQLTableColumnManager.OPTION_SOURCE_COLUMN`)의 것을 받는다. 데이터 전송에서 형식을 바꿔 고르면 가림은 모든 형식이 받는 `default()`로 하고, `SPARSE`와 `ROWGUIDCOL`은 쓰지 않는다.
+- **읽지 못한 가림.** 가린 열인데 함수를 읽지 못하면 "가림 없음"으로 보지 않는다. DDL과 스크립트는 만들지 않고 오류를 보인다.
+- **읽지 못한 컬렉션.** 서버는 테이블만 읽을 수 있는 사용자에게 열은 보이고 컬렉션은 보이지 않는다(`sys.xml_schema_collections`는 권한이 있는 것만 보임). 컬렉션이 없어도 가려진 값이 보이지는 않으므로 DDL 탭과 새 테이블은
+  `xml`로 쓰고 열마다 주석을 단다. 끊긴 연결과 취소는 오류로 멈춘다(`SQLServerTableColumn.isXmlSchemaUnread`). 있는 열을 바꾸는 `ALTER COLUMN`은 컬렉션을 지우므로 만들지 않는다.
+- **쓰지 않는 것.** `FILESTREAM`, `GENERATED ALWAYS`, `ENCRYPTED`는 DDL에 나오지 않는다.
+
 ## 순서
 
 1. 스키마: `-- DROP SCHEMA`, `CREATE SCHEMA 이름`, 소유자가 `dbo`가 아니면 ` AUTHORIZATION 소유자`. 모든 DB에 있는 스키마(dbo, guest,
@@ -580,3 +599,5 @@ upstream의 `CREATE`→`ALTER` 바꾸기는 정의 전체에서 처음 나오는
   `TEXTIMAGE_ON`)에 쓰고(`SQLServerTableManager.appendTableModifiers`, `SQLServerTable.getLobDataSpace`, 위 "파티션"), 보조 XML 인덱스가 기본 XML
   인덱스를 알려 비교 스크립트가 그 뒤에 만들고 그 앞에 지운다(`SQLServerTableIndex.getBaseIndex`) (결함 614, [schema-compare.md](schema-compare.md)
   "새 테이블이 놓이는 곳", "인덱스의 순서")
+- 2026-12-29 작업 1076(`chromite/task-1076-column-attributes`): 열의 `MASKED`, `SPARSE`, `ROWGUIDCOL`, `COLUMN_SET`, XML 스키마 컬렉션을 테이블 DDL과 새 열에 씀(위 "열의 성질"). 회귀 테스트는 실행하지 않았다.
+  영향받을 수 있는 기능: SQL Server의 DDL 탭, 스키마 비교, 데이터 전송의 새 테이블, 속성에서 열 바꾸기.

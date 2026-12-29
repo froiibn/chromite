@@ -118,6 +118,7 @@ import java.util.Objects;
  * - 2026-12-28 MySQL과 MariaDB 열의 ON UPDATE 차이의 이름 (작업 1140, docs/chromite/schema-compare.md "MySQL과 MariaDB의 ON UPDATE")
  * - 2026-12-29 MySQL과 MariaDB 열의 INVISIBLE 차이의 이름 (작업 1145, docs/chromite/schema-compare.md "MySQL과 MariaDB의 INVISIBLE 열")
  * - 2026-12-29 읽지 못한 열·키·인덱스가 있는 테이블을 알림 (작업 1083, docs/chromite/unread-table-parts.md)
+ * - 2026-12-29 SQL Server 열의 성질 차이의 이름 (작업 1076, docs/chromite/schema-compare.md "SQL Server 열의 성질")
  */
 final class SchemaComparePanel extends JPanel implements ToolDocument {
 
@@ -657,6 +658,7 @@ final class SchemaComparePanel extends JPanel implements ToolDocument {
             case ON_UPDATE -> CompareMessages.compare_property_update_rule;
             case VISIBILITY -> CompareMessages.compare_property_visibility;
             case AUTO_GENERATED -> CompareMessages.compare_property_auto_generated;
+            case ATTRIBUTES -> CompareMessages.compare_property_attributes;
             case EXPRESSION -> CompareMessages.compare_property_expression;
             case CHECK -> CompareMessages.compare_property_check;
             case CONDITION -> CompareMessages.compare_property_condition;

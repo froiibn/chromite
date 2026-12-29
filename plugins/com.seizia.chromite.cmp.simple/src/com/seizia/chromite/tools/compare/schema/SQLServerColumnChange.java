@@ -39,6 +39,8 @@ import java.util.regex.Pattern;
  * - 2026-12-28 새로 만듦 (작업 1040, docs/chromite/schema-compare.md "인덱스가 있는 열 바꾸기")
  * - 2026-12-28 ALTER COLUMN에 다시 쓰는 SPARSE와 MASKED를 새 형식이 받는지 답함 (작업 1072, docs/chromite/schema-compare.md
  *   "SQL Server 열이 지키는 성질")
+ * - 2026-12-29 SPARSE와 MASKED를 더하거나 지우는 문장을 막는 것({@link #isSparseRefusedBy}, {@link #isMaskRefusedBy})과 XML 스키마 컬렉션
+ *   (작업 1076, docs/chromite/schema-compare.md "SQL Server 열의 성질")
  *
  * @param typeBefore      the column's full type name
  * @param typeAfter       the same as before when only the nullability changes
@@ -74,6 +76,8 @@ record SQLServerColumnChange(
 
     private static final Pattern TYPE = Pattern.compile("([a-z0-9_]+)(?:\\((max|\\d{1,5})(?:,(\\d{1,5}))?\\))?"); //$NON-NLS-1$
     private static final String LENGTH_MAX = "max"; //$NON-NLS-1$
+    // With a schema collection
+    private static final String XML_OF_SCHEMA = "xml("; //$NON-NLS-1$
     private static final List<String> INTEGERS = List.of("tinyint", "smallint", "int", "bigint"); //$NON-NLS-1$ //$NON-NLS-2$ //$NON-NLS-3$ //$NON-NLS-4$
     private static final Set<String> TEXTS = Set.of("char", "varchar"); //$NON-NLS-1$ //$NON-NLS-2$
     private static final Set<String> NATIONAL_TEXTS = Set.of("nchar", "nvarchar"); //$NON-NLS-1$ //$NON-NLS-2$
@@ -140,7 +144,11 @@ record SQLServerColumnChange(
     private record Type(@NotNull String name, @Nullable String length, @Nullable String scale) {
         @Nullable
         static Type parse(@NotNull String type) {
-            Matcher matcher = TYPE.matcher(SchemaComparer.normalizeType(type));
+            String text = SchemaComparer.normalizeType(type);
+            if (text.startsWith(XML_OF_SCHEMA)) {
+                return new Type("xml", null, null); //$NON-NLS-1$
+            }
+            Matcher matcher = TYPE.matcher(text);
             return matcher.matches() ? new Type(matcher.group(1), matcher.group(2), matcher.group(3)) : null;
         }
 
@@ -207,18 +215,54 @@ record SQLServerColumnChange(
             // Its rows can't be written again
             case "LEDGER" -> isTypeChanged() //$NON-NLS-1$
                 && (userType || before == null || after == null || !before.name.equals(after.name) || !VARIABLE_LENGTHS.contains(after.name));
-            case "SPARSE" -> becomesRequired || isTypeChanged() //$NON-NLS-1$
-                && (userType || Group.of(after) == null || NOT_SPARSE.contains(Group.of(after)) || NOT_SPARSE_TYPES.contains(after.name));
+            case "SPARSE" -> becomesRequired || isTypeChanged() && isSparseRefused(); //$NON-NLS-1$
             case "MASKED" -> isTypeChanged() && (name == null || isMaskRefused(name)); //$NON-NLS-1$
+            // Of the table: only a sparse column can't be in one
+            case "DATA_COMPRESSION" -> false; //$NON-NLS-1$
             default -> true;
         };
     }
 
     /**
-     * Whether the new type can't have the mask the column has. The function's name and arguments as the server keeps them, such
+     * Whether something that uses the column or that the column is keeps the server from {@code ADD SPARSE} and
+     * {@code DROP SPARSE}, which write the rows again. The names are those of {@link #isRefusedBy}. An index of the column does too.
+     */
+    static boolean isSparseRefusedBy(@NotNull String obstacle, boolean add) {
+        return switch (obstacle) {
+            case "CHECK", "FOREIGN KEY", "MASKED", "SPARSE" -> false; //$NON-NLS-1$ //$NON-NLS-2$ //$NON-NLS-3$ //$NON-NLS-4$
+            case "DATA_COMPRESSION" -> add; //$NON-NLS-1$
+            default -> true;
+        };
+    }
+
+    /**
+     * The same for {@code ADD MASKED}. An index with the column in its condition does too.
+     */
+    static boolean isMaskRefusedBy(@NotNull String obstacle) {
+        return switch (obstacle) {
+            case "STATISTICS", "INDEX", "PARTITION", "CHECK", "FOREIGN KEY", "DEFAULT", "IDENTITY", "ROWGUIDCOL", "MASKED", "SPARSE", //$NON-NLS-1$ //$NON-NLS-2$ //$NON-NLS-3$ //$NON-NLS-4$ //$NON-NLS-5$ //$NON-NLS-6$ //$NON-NLS-7$ //$NON-NLS-8$ //$NON-NLS-9$ //$NON-NLS-10$
+                 "DATA_COMPRESSION" -> false; //$NON-NLS-1$
+            default -> true;
+        };
+    }
+
+    /**
+     * Whether the new type can't be sparse.
+     */
+    boolean isSparseRefused() {
+        Type after = Type.parse(typeAfter);
+        return userType || Group.of(after) == null || NOT_SPARSE.contains(Group.of(after)) || NOT_SPARSE_TYPES.contains(after.name);
+    }
+
+    /**
+     * Whether the new type can't have the mask the column has. The server takes a mask on xml with a schema collection
+     * without an error, but doesn't keep it, so the values would be readable. The function's name and arguments as the server keeps them, such
      * as {@code partial(1, "x", 1)}, {@code random(1, 5)} and {@code datetime("Y")}.
      */
-    private boolean isMaskRefused(@NotNull String function) {
+    boolean isMaskRefused(@NotNull String function) {
+        if (SchemaComparer.normalizeType(typeAfter).startsWith(XML_OF_SCHEMA)) {
+            return true;
+        }
         Matcher mask = MASK.matcher(function.strip());
         Type after = Type.parse(typeAfter);
         if (!mask.matches()) {

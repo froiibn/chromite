@@ -70,6 +70,8 @@ import java.util.Map;
  * - 2026-12-20 Chromite: a new table made like a saved one ({@code SQLTableManager#OPTION_STORAGE_SOURCE}) is written on that
  *   one's partition scheme or filegroup and {@code TEXTIMAGE_ON}. Schema Compare made a partitioned table unpartitioned, so
  *   its partition-aligned clustered columnstore index failed with 35316 (defect 614, docs/chromite/mssql-schema-ddl.md "파티션").
+ * - 2026-12-29 Chromite: a comment for a column whose XML schema collection can't be read or isn't in the target (task 1076,
+ *   docs/chromite/mssql-schema-ddl.md "열의 성질").
  */
 public class SQLServerTableManager extends SQLServerBaseTableManager<SQLServerTableBase> {
 
@@ -253,6 +255,9 @@ public class SQLServerTableManager extends SQLServerBaseTableManager<SQLServerTa
     ) throws DBException {
         super.addObjectExtraActions(monitor, executionContext, actionList, command, options);
         SQLServerTableBase tableBase = command.getObject();
+        for (SQLServerTableColumn column : CommonUtils.safeCollection(tableBase.getAttributes(monitor))) {
+            SQLServerTableColumnManager.addXmlSchemaComment(monitor, actionList, column);
+        }
         if (!tableBase.isPersisted()) {
             // Column comments for the newly created table
             for (SQLServerTableColumn column : CommonUtils.safeCollection(tableBase.getAttributes(monitor))) {

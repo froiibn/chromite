@@ -17,10 +17,12 @@
  */
 package com.seizia.chromite.ext.mssql.edit;
 
+import org.eclipse.osgi.util.NLS;
 import org.jkiss.code.NotNull;
 import org.jkiss.code.Nullable;
 import org.jkiss.dbeaver.DBException;
 import com.seizia.chromite.ext.mssql.SQLServerConstants;
+import com.seizia.chromite.ext.mssql.SQLServerMessages;
 import com.seizia.chromite.ext.mssql.SQLServerUtils;
 import com.seizia.chromite.ext.mssql.model.*;
 import com.seizia.chromite.model.*;
@@ -29,8 +31,10 @@ import com.seizia.chromite.model.exec.DBCException;
 import com.seizia.chromite.model.exec.DBCExecutionContext;
 import com.seizia.chromite.model.impl.edit.DBECommandAbstract;
 import com.seizia.chromite.model.impl.edit.SQLDatabasePersistAction;
+import com.seizia.chromite.model.impl.edit.SQLDatabasePersistActionComment;
 import com.seizia.chromite.model.impl.sql.edit.SQLObjectEditor;
 import com.seizia.chromite.model.impl.sql.edit.struct.SQLTableColumnManager;
+import com.seizia.chromite.model.impl.sql.edit.struct.SQLTableManager;
 import com.seizia.chromite.model.runtime.DBRProgressMonitor;
 import com.seizia.chromite.model.sql.SQLUtils;
 import com.seizia.chromite.model.struct.DBSDataType;
@@ -72,12 +76,22 @@ import java.util.Map;
  * - 2026-12-28 Chromite: ALTER COLUMN에 열의 SPARSE, MASKED, XML 스키마 컬렉션을 다시 씀({@link #XmlSchemaModifier}, {@link #AttributesModifier}).
  *   쓰지 않으면 서버가 말없이 지워서 가린 값이 보였다. 읽지 못하면 문장을 만들지 않는다 (작업 1072, docs/chromite/schema-compare.md
  *   "SQL Server 열이 지키는 성질")
+ * - 2026-12-29 Chromite: CREATE TABLE, ADD, DDL 보기에도 SPARSE, MASKED, XML 스키마 컬렉션, ROWGUIDCOL, COLUMN_SET을 씀. 말없이 빠져서 새 테이블의
+ *   값이 가려지지 않았다. SPARSE, MASKED, ROWGUIDCOL만 바꾸는 문장도 만든다 (작업 1076, docs/chromite/mssql-schema-ddl.md "열의 성질")
  */
 public class SQLServerTableColumnManager extends SQLTableColumnManager<SQLServerTableColumn, SQLServerTableBase> implements DBEStructEditor<SQLServerTableColumn>, DBEObjectRenamer<SQLServerTableColumn> {
 
     // What can't be read, in the error that stops the declaration (SQLObjectEditor.ColumnsReadException)
     private static final String IDENTITY = "identity"; //$NON-NLS-1$
     private static final String ATTRIBUTES = "SPARSE, MASKED and XML schema attributes"; //$NON-NLS-1$
+
+    // The column's properties
+    private static final String SPARSE = "sparse"; //$NON-NLS-1$
+    private static final String ROW_GUID_COL = "rowGuidCol"; //$NON-NLS-1$
+    private static final String MASKING_FUNCTION = "maskingFunction"; //$NON-NLS-1$
+    private static final String XML_SCHEMA = "xmlSchema"; //$NON-NLS-1$
+    // The only mask that every type takes
+    private static final String MASK_OF_ANY_TYPE = "default()"; //$NON-NLS-1$
 
     protected final ColumnModifier<SQLServerTableColumn> IdentityModifier = (monitor, column, sql, command) -> {
         // ALTER COLUMN takes no IDENTITY: the column keeps its own. One set on a saved column is written, so that the server refuses it
@@ -104,8 +118,10 @@ public class SQLServerTableColumnManager extends SQLTableColumnManager<SQLServer
      * The XML schema collection, which belongs to the type: {@code xml(DOCUMENT [dbo].[orders])}.
      */
     protected final ColumnModifier<SQLServerTableColumn> XmlSchemaModifier = (monitor, column, sql, command) -> {
-        if (isSavedColumnChanged(column, command) && SQLServerConstants.TYPE_XML.equalsIgnoreCase(column.getTypeName())) {
-            String xmlSchema = readRepeatedAttributes(monitor, column).xmlSchema();
+        if (!column.isColumnSet() && SQLServerConstants.TYPE_XML.equalsIgnoreCase(column.getTypeName())) {
+            String xmlSchema = command instanceof SQLObjectEditor.ObjectChangeCommand change && !change.hasProperty(XML_SCHEMA) && column.isPersisted()
+                ? readRepeatedAttributes(monitor, column).xmlSchema()
+                : getAttribute(column, () -> column.isXmlSchemaUnread(monitor) ? null : column.getXmlSchema(monitor));
             if (xmlSchema != null) {
                 sql.append("(").append(xmlSchema).append(")"); //$NON-NLS-1$ //$NON-NLS-2$
             }
@@ -113,27 +129,62 @@ public class SQLServerTableColumnManager extends SQLTableColumnManager<SQLServer
     };
 
     /**
-     * SPARSE and the data mask of a saved column: ALTER COLUMN removes them when they aren't written. Between COLLATE and NULL,
-     * in this order, or it is a syntax error.
+     * COLUMN_SET, SPARSE and the data mask. Between COLLATE and what follows here, in this order, or it is a syntax error.
+     * ALTER COLUMN of a saved column removes the last two when they aren't written, so it has them as they are on the server.
      */
     protected final ColumnModifier<SQLServerTableColumn> AttributesModifier = (monitor, column, sql, command) -> {
-        if (isSavedColumnChanged(column, command)) {
+        boolean sparse;
+        String maskingFunction;
+        if (column.isPersisted() && command instanceof SQLObjectEditor.ObjectChangeCommand change) {
             SQLServerTableColumn.RepeatedAttributes attributes = readRepeatedAttributes(monitor, column);
-            if (attributes.sparse()) {
-                sql.append(" SPARSE"); //$NON-NLS-1$
+            sparse = attributes.sparse();
+            maskingFunction = change.hasProperty(MASKING_FUNCTION)
+                ? getAttribute(column, () -> column.getMaskingFunction(monitor)) : attributes.maskingFunction();
+        } else {
+            if (column.isColumnSet()) {
+                sql.append(" COLUMN_SET FOR ALL_SPARSE_COLUMNS"); //$NON-NLS-1$
             }
-            if (attributes.maskingFunction() != null) {
-                // Its quotes are doubled already
-                sql.append(" MASKED WITH (FUNCTION = '").append(attributes.maskingFunction()).append("')"); //$NON-NLS-1$ //$NON-NLS-2$
+            sparse = column.isSparse() && column.isCopiedType();
+            maskingFunction = getAttribute(column, () -> column.getMaskingFunction(monitor));
+            if (maskingFunction != null && !column.isCopiedType()) {
+                maskingFunction = MASK_OF_ANY_TYPE;
             }
+        }
+        if (sparse) {
+            sql.append(" SPARSE"); //$NON-NLS-1$
+        }
+        if (maskingFunction != null) {
+            appendMask(sql, maskingFunction);
         }
     };
 
     /**
-     * A new column has nothing on the server to repeat.
+     * ALTER COLUMN takes no ROWGUIDCOL among the others.
      */
-    private static boolean isSavedColumnChanged(@NotNull SQLServerTableColumn column, @Nullable DBECommandAbstract<SQLServerTableColumn> command) {
-        return column.isPersisted() && command instanceof SQLObjectEditor.ObjectChangeCommand;
+    protected final ColumnModifier<SQLServerTableColumn> RowGuidColModifier = (monitor, column, sql, command) -> {
+        if (!(command instanceof SQLObjectEditor.ObjectChangeCommand) && column.isRowGuidCol() && column.isCopiedType()) {
+            sql.append(" ROWGUIDCOL"); //$NON-NLS-1$
+        }
+    };
+
+    private static void appendMask(@NotNull StringBuilder sql, @NotNull String maskingFunction) {
+        // Its quotes are doubled already
+        sql.append(" MASKED WITH (FUNCTION = '").append(maskingFunction).append("')"); //$NON-NLS-1$ //$NON-NLS-2$
+    }
+
+    private interface AttributeReader {
+        @Nullable
+        String read() throws DBException;
+    }
+
+    @Nullable
+    private static String getAttribute(@NotNull SQLServerTableColumn column, @NotNull AttributeReader reader) {
+        try {
+            return reader.read();
+        } catch (DBException e) {
+            // Without it the column would look complete: the declaration stops
+            throw SQLObjectEditor.ColumnsReadException.carry(ATTRIBUTES, column, e);
+        }
     }
 
     @NotNull
@@ -207,8 +258,8 @@ public class SQLServerTableColumnManager extends SQLTableColumnManager<SQLServer
         if (CommonUtils.isNotEmpty(column.getComputedDefinition())) {
             return new ColumnModifier[]{ComputedModifier, NotNullModifier};
         }
-        return new ColumnModifier[] {DataTypeModifier, XmlSchemaModifier, IdentityModifier, CollateModifier, AttributesModifier,
-            SQLServerDefaultModifier, NullNotNullModifier};
+        return new ColumnModifier[] {DataTypeModifier, XmlSchemaModifier, CollateModifier, AttributesModifier, IdentityModifier,
+            RowGuidColModifier, SQLServerDefaultModifier, NullNotNullModifier};
     }
 
     @Override
@@ -269,7 +320,34 @@ public class SQLServerTableColumnManager extends SQLTableColumnManager<SQLServer
         column.setMaxLength(columnType != null && columnType.getDataKind() == DBPDataKind.STRING ? 100 : 0);
         column.setValueType(columnType == null ? Types.VARCHAR : columnType.getTypeID());
         column.setOrdinalPosition(-1);
+        if (options.get(OPTION_SOURCE_COLUMN) instanceof SQLServerTableColumn source) {
+            // Only a table that is made like the source's gets a column set. A data transfer reads the sparse columns from
+            // the set, and values such as a float lose digits on the way through its XML
+            boolean likeSource = options.containsKey(SQLTableManager.OPTION_STORAGE_SOURCE);
+            column.copyAttributes(monitor, source, likeSource || !table.isPersisted(), likeSource);
+        }
         return column;
+    }
+
+    /**
+     * Says that the declaration of a column has no XML schema collection, unlike the column itself or the one it is made like.
+     */
+    static void addXmlSchemaComment(
+        @NotNull DBRProgressMonitor monitor,
+        @NotNull List<DBEPersistAction> actions,
+        @NotNull SQLServerTableColumn column
+    ) throws DBException {
+        if (!SQLServerConstants.TYPE_XML.equalsIgnoreCase(column.getTypeName())) {
+            return;
+        }
+        String name = column.getTable().getName() + "." + column.getName(); //$NON-NLS-1$
+        String missing = column.getMissingXmlSchema(monitor);
+        if (missing != null) {
+            actions.add(new SQLDatabasePersistActionComment(column.getDataSource(),
+                NLS.bind(SQLServerMessages.column_xml_schema_missing, name, missing)));
+        } else if (column.isXmlSchemaUnread(monitor)) {
+            actions.add(new SQLDatabasePersistActionComment(column.getDataSource(), NLS.bind(SQLServerMessages.column_xml_schema_unread, name)));
+        }
     }
 
     @Override
@@ -281,6 +359,7 @@ public class SQLServerTableColumnManager extends SQLTableColumnManager<SQLServer
         @NotNull Map<String, Object> options
     ) throws DBException {
         super.addObjectCreateActions(monitor, executionContext, actions, command, options);
+        addXmlSchemaComment(monitor, actions, command.getObject());
         if (CommonUtils.isNotEmpty(command.getObject().getDescription())) {
             addColumnCommentAction(actions, command.getObject(), command.getObject().getDescription(), false);
         }
@@ -292,8 +371,8 @@ public class SQLServerTableColumnManager extends SQLTableColumnManager<SQLServer
         @NotNull DBCExecutionContext executionContext,
         @NotNull List<DBEPersistAction> actionList,
         @NotNull ObjectChangeCommand command,
-        @NotNull Map<String, Object> options)
-    {
+        @NotNull Map<String, Object> options
+    ) throws DBException {
         final SQLServerTableColumn column = command.getObject();
         int totalProps = command.getProperties().size();
         boolean hasComment = command.hasProperty(DBConstants.PROP_ID_DESCRIPTION);
@@ -302,6 +381,11 @@ public class SQLServerTableColumnManager extends SQLTableColumnManager<SQLServer
         if (defaultChanged) {
             totalProps--;
         }
+        // ALTER COLUMN has statements of its own for these. A mask goes along with another change
+        boolean sparseChanged = command.hasProperty(SPARSE);
+        boolean rowGuidColChanged = command.hasProperty(ROW_GUID_COL);
+        boolean maskChanged = command.hasProperty(MASKING_FUNCTION);
+        totalProps -= (sparseChanged ? 1 : 0) + (rowGuidColChanged ? 1 : 0) + (maskChanged ? 1 : 0);
         // ALTER COLUMN fails while a DEFAULT constraint depends on the column (errors 5074 and 4922), so the constraint
         // is dropped before the column changes and created again after it, with the new or the kept default
         boolean recreateDefault = defaultChanged
@@ -330,6 +414,23 @@ public class SQLServerTableColumnManager extends SQLTableColumnManager<SQLServer
                 sql.append(" FOR ").append(DBUtils.getQuotedIdentifier(column)); //$NON-NLS-1$
                 actionList.add(new SQLDatabasePersistAction("Alter default value", sql.toString())); //$NON-NLS-1$
             }
+        }
+        String alterColumn = "ALTER TABLE " + column.getTable().getFullyQualifiedName(DBPEvaluationContext.DDL) //$NON-NLS-1$
+            + " ALTER COLUMN " + DBUtils.getQuotedIdentifier(column); //$NON-NLS-1$
+        if (maskChanged && totalProps <= 0) {
+            String maskingFunction = column.getMaskingFunction(monitor);
+            StringBuilder sql = new StringBuilder(alterColumn).append(maskingFunction == null ? " DROP MASKED" : " ADD"); //$NON-NLS-1$ //$NON-NLS-2$
+            if (maskingFunction != null) {
+                appendMask(sql, maskingFunction);
+            }
+            actionList.add(new SQLDatabasePersistAction("Modify column", sql.toString())); //$NON-NLS-1$
+        }
+        // After the default is dropped and NOT NULL is gone, which a sparse column can't have
+        if (sparseChanged) {
+            actionList.add(new SQLDatabasePersistAction("Modify column", alterColumn + (column.isSparse() ? " ADD" : " DROP") + " SPARSE")); //$NON-NLS-1$ //$NON-NLS-2$ //$NON-NLS-3$ //$NON-NLS-4$
+        }
+        if (rowGuidColChanged) {
+            actionList.add(new SQLDatabasePersistAction("Modify column", alterColumn + (column.isRowGuidCol() ? " ADD" : " DROP") + " ROWGUIDCOL")); //$NON-NLS-1$ //$NON-NLS-2$ //$NON-NLS-3$ //$NON-NLS-4$
         }
         if (hasComment) {
             final String description = CommonUtils.toString(command.getProperty(DBConstants.PROP_ID_DESCRIPTION), null);
