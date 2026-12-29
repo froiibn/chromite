@@ -176,6 +176,7 @@ import java.util.Set;
  * - 2026-12-29 copyTable·importCsv가 DECIMAL(10,0) 열에 넣는 소수를 거절함({@link AgentValues#checkWholeNumber}) (작업 1299)
  * - 2026-12-29 H2의 배열을 드라이버 객체의 글({@code ar3: ARRAY [1, 2]}) 대신 JSON 배열로 옮기고 내보냄 (작업 1306)
  * - 2026-12-29 importCsv와 copyTable의 답이 넣은 번호보다 뒤처진 카운터를 알림({@link WrittenNumbers}) (작업 1298)
+ * - 2026-12-29 importCsv와 copyTable이 한 열로 가는 두 열을 거절함: SQLite는 값 하나를 말없이 버렸다 (작업 1282)
  */
 public class TransferTools extends AgentTool
     implements AIToolAccessClassifier, AIToolOtherConnections, AIToolPreviewProvider, AIToolTransactionGuard,
@@ -629,10 +630,7 @@ public class TransferTools extends AgentTool
                 AgentNames.QName name = AgentNames.resolve(connection, family, table);
                 target[0] = name;
                 AgentValues.TableColumns columns = AgentValues.columns(connection, dataSource, name);
-                List<String> targetColumns = new ArrayList<>();
-                for (String h : header) {
-                    targetColumns.add(columns.column(h.trim()));
-                }
+                List<String> targetColumns = columns.columns(header.stream().map(String::trim).toList());
                 return insertBatch(connection, runner, dataSource, name, columns, targetColumns, data, Set.of(), true, numbers);
             });
         JsonObject json = new JsonObject();
@@ -935,10 +933,7 @@ public class TransferTools extends AgentTool
                 if (sourceDs instanceof SQLiteDataSource) {
                     columns = AgentValues.asShown(columns);
                 }
-                List<String> targetColumns = new ArrayList<>();
-                for (String column : columnNames) {
-                    targetColumns.add(columns.column(column));
-                }
+                List<String> targetColumns = columns.columns(columnNames);
                 for (int i : spatialColumns) {
                     String column = targetColumns.get(i);
                     String spatial = columns.type(column).spatial();

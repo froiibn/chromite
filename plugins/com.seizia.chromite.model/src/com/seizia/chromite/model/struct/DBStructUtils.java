@@ -140,6 +140,7 @@ import java.util.stream.Stream;
  *   docs/chromite/generic-keys.md "이름이 따옴표째인 열").
  * - 2026-12-29 Chromite: {@link #isWholeNumberType} for transfers, which refuse a fraction there (task 1251,
  *   docs/chromite/swing-data-transfer.md "정수 열로 옮기는 소수")
+ * - 2026-12-29 {@link #findSameColumnNames}: 대상이 한 이름으로 보는 두 열 (작업 1282)
  */
 public final class DBStructUtils {
 
@@ -1400,6 +1401,40 @@ public final class DBStructUtils {
         return other == null || other == attribute ? null : NLS.bind(
             ModelMessages.column_written_as_other,
             new Object[] {DBUtils.getObjectFullName(table, DBPEvaluationContext.UI), name, other.getName()});
+    }
+
+    /**
+     * Two of the names, as the database stores them, that a table of the container can't have both.
+     *
+     * @return their positions, or null
+     */
+    @Nullable
+    public static int[] findSameColumnNames(
+        @NotNull DBRProgressMonitor monitor,
+        @NotNull DBSObject container,
+        @NotNull List<String> names
+    ) throws DBException {
+        DBSColumnNameComparator comparator = container instanceof DBSColumnNameComparator own ? own
+            : DBUtils.getParentOfType(DBSColumnNameComparator.class, container);
+        if (comparator != null) {
+            return comparator.findSameColumnNames(monitor, names);
+        }
+        return findSameColumnNames(SQLUtils.getDialectFromObject(container), names);
+    }
+
+    /**
+     * As {@link #findSameColumnNames(DBRProgressMonitor, DBSObject, List)}, by the rule of the dialect alone.
+     */
+    @Nullable
+    public static int[] findSameColumnNames(@NotNull SQLDialect dialect, @NotNull List<String> names) {
+        for (int i = 1; i < names.size(); i++) {
+            for (int j = 0; j < i; j++) {
+                if (dialect.isSameColumnName(names.get(j), names.get(i))) {
+                    return new int[] {j, i};
+                }
+            }
+        }
+        return null;
     }
 
     /**

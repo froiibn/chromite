@@ -89,6 +89,7 @@ import java.time.temporal.TemporalAccessor;
 import java.util.ArrayList;
 import java.util.Arrays;
 import java.util.Calendar;
+import java.util.Collection;
 import java.util.HashMap;
 import java.util.HashSet;
 import java.util.HexFormat;
@@ -186,6 +187,7 @@ import java.util.regex.Pattern;
  *   원소로 저장했다 (작업 1294, 1306, docs/chromite/ai-agent.md "배열 열에 넣는 값")
  * - 2026-12-29 GeoPackage의 기하 열에 WKT를 GeoPackage 값으로 넣고, 읽는 도구가 보인 16진수를 SQLite의 기하 열에 바이트로 넣음({@link #getGeometry}).
  *   둘 다 글로 저장되었다 (작업 1295, docs/chromite/ai-agent.md "SQLite의 기하 열에 넣는 값")
+ * - 2026-12-29 두 이름이 한 열을 뜻하면 거절함({@link TableColumns#columns}): SQLite는 값 하나를 말없이 버렸다 (작업 1282)
  */
 final class AgentValues {
 
@@ -327,6 +329,25 @@ final class AgentValues {
                 }
             }
             throw new AIToolArgumentException("Column '" + name + "' not found; columns: " + String.join(", ", types.keySet()));
+        }
+
+        /**
+         * The columns of the names, in their order.
+         *
+         * @throws AIToolArgumentException two of the names are one column: SQLite would keep one value and say nothing of the other
+         */
+        @NotNull
+        List<String> columns(@NotNull Collection<String> names) throws AIToolArgumentException {
+            Map<String, String> nameByColumn = new LinkedHashMap<>();
+            for (String name : names) {
+                String column = column(name);
+                String other = nameByColumn.put(column, name);
+                if (other != null) {
+                    throw new AIToolArgumentException("'" + other + "' and '" + name + "' are both column '" + column + "' of the table, so one " +
+                        "value would be lost. This call changed nothing: leave one out, or ask the user for a column for each");
+                }
+            }
+            return new ArrayList<>(nameByColumn.keySet());
         }
 
         @Nullable
@@ -1551,6 +1572,7 @@ final class AgentValues {
      */
     @NotNull
     static Map<String, JsonElement> keyColumns(@NotNull JsonObject key, @NotNull TableColumns columns) throws AIToolArgumentException {
+        columns.columns(key.keySet());
         Map<String, JsonElement> result = new LinkedHashMap<>();
         for (Map.Entry<String, JsonElement> e : key.entrySet()) {
             result.put(columns.column(e.getKey()), e.getValue());

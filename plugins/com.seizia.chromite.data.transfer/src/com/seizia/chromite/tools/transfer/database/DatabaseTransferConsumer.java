@@ -225,6 +225,8 @@ import java.util.regex.Pattern;
  *   docs/chromite/swing-data-transfer.md "저장한 작업이 모르는 열")
  * - 2026-12-29 저장한 작업은 첫 테이블을 쓰거나 만들기 전에 모든 원본 테이블의 열을 확인함({@link #checkSourceColumns}) (작업 1302, 같은 문서
  *   "원본에서 사라진 열")
+ * - 2026-12-29 대상이 한 이름으로 보는 두 열(a와 A)도 대상을 건드리기 전에 거절함({@link #checkTargetColumns}): "다시 만들기"가 기존 테이블을 지운 뒤
+ *   CREATE TABLE이 거절되어 테이블이 없어졌다 (작업 1282, docs/chromite/swing-data-transfer.md "대상이 같은 이름으로 보는 두 열")
  */
 @DBSerializable(DatabaseTransferConsumer.NODE_ID)
 public class DatabaseTransferConsumer implements IDataTransferConsumer<DatabaseConsumerSettings, IDataTransferProcessor>,
@@ -2124,40 +2126,47 @@ public class DatabaseTransferConsumer implements IDataTransferConsumer<DatabaseC
             throw new DBException(NLS.bind(DTMessages.database_transfer_consumer_no_columns,
                 containerMapping.getSource().getName(), containerMapping.getTargetName()));
         }
-        checkTargetColumns(monitor, container.getDataSource(), attributes);
+        checkTargetColumns(monitor, container, attributes);
     }
 
     /**
      * Refuses a target column that the INSERT would write as another one, and two source columns that go into one target column:
-     * a new column gets its name as typed, so {@code "v"} becomes {@code v}. A recreated target was dropped before the server
-     * refused the new table.
+     * a new column gets its name as typed, so {@code "v"} becomes {@code v}, and most servers take {@code a} and {@code A} for one
+     * name. A recreated target was dropped before the server refused the new table.
      */
     private void checkTargetColumns(
         @NotNull DBRProgressMonitor monitor,
-        @NotNull DBPDataSource dataSource,
+        @NotNull DBSObjectContainer container,
         @NotNull Collection<DatabaseMappingAttribute> attributes
     ) throws DBException {
+        DBPDataSource dataSource = container.getDataSource();
         SQLDialect dialect = dataSource.getSQLDialect();
-        Map<String, String> sources = new HashMap<>();
+        List<String> sources = new ArrayList<>();
+        List<String> columns = new ArrayList<>();
         for (DatabaseMappingAttribute attribute : attributes) {
             String column;
             if (attribute.getMappingType() == DatabaseMappingType.existing && attribute.getTarget() != null) {
                 DBStructUtils.checkWrittenNames(monitor, attribute.getTarget());
                 column = attribute.getTarget().getName();
             } else if (attribute.getMappingType() == DatabaseMappingType.create) {
-                String name = DBUtils.getQuotedIdentifier(dataSource, attribute.getTargetName());
+                String name = DatabaseTransferUtils.getTransformedName(dataSource, attribute.getTargetName(), false);
                 column = dialect.isQuotedIdentifier(name)
                     ? dialect.getUnquotedIdentifier(name)
                     : dialect.storesUnquotedCase().transform(name);
             } else {
                 continue;
             }
-            String source = attribute.getSource() == null ? column : attribute.getSource().getName();
-            String other = sources.put(column, source);
-            if (other != null) {
-                throw new DBException(NLS.bind(DTMessages.database_transfer_consumer_same_column,
-                    new Object[] {containerMapping.getSource().getName(), other, source, column, containerMapping.getTargetName()}));
-            }
+            sources.add(attribute.getSource() == null ? column : attribute.getSourceAttributeName(attribute.getSource()));
+            columns.add(column);
+        }
+        int[] same = DBStructUtils.findSameColumnNames(monitor, container, columns);
+        if (same != null) {
+            String first = columns.get(same[0]);
+            String second = columns.get(same[1]);
+            throw new DBException(NLS.bind(
+                first.equals(second) ? DTMessages.database_transfer_consumer_same_column : DTMessages.database_transfer_consumer_same_name,
+                new Object[] {containerMapping.getSource().getName(), sources.get(same[0]), sources.get(same[1]), first,
+                    containerMapping.getTargetName(), second}));
         }
     }
 

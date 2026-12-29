@@ -1801,6 +1801,12 @@ aborted it at the error"라고 적어, 커밋할 수 있는 트랜잭션을 롤�
 - 카운터가 따라가는 서버(MySQL, MariaDB, SQL Server, SQLite)와 `copyTable`이 만든 새 테이블은 읽지 않는다. 고치는 문장은 Oracle에서 DDL이라 실행하면 열린 트랜잭션이 커밋된다.
 - 넣은 번호는 준 값으로 센다. 트리거가 번호를 바꾼 행은 준 번호로 판단한다. `updateRows`로 바꾼 번호는 알리지 않는다.
 
+### 한 열을 뜻하는 두 이름 (2026-12-29, 작업 1282)
+
+- 행을 쓰는 도구는 열 이름의 대소문자를 가리지 않고 찾는다. 그래서 원본의 `a`와 `A`가 대상의 `a` 하나로 갔다. SQLite는 같은 열을 두 번 부르는 INSERT를 받아서, 도구는 성공이라고 답하고 값 하나가 말없이 없어졌다. 다른 서버는 오류를 냈다.
+- 지금은 `copyTable`, `importCsv`, `insertRows`, `updateRows`와 행을 고르는 키가 한 열을 뜻하는 두 이름을 쓰기 전에 거절하고 두 이름을 말한다(`AgentValues.TableColumns.columns`).
+- `copyTable`이 새 테이블을 만들 때는 서버가 `CREATE TABLE`을 거절한다. 아무것도 쓰이지 않는다.
+
 ### 감사 기록
 
 모든 도구 호출(거부·막힘 포함)을 작업 공간 `.metadata/chromite-ai/audit.jsonl`에 JSON 한 줄씩 덧붙인다.
@@ -5170,6 +5176,7 @@ SQL Server와 PostgreSQL의 문장은 스키마까지만 말한다. 26.5.1까지
 - 2026-12-29 작업 1294, 1306(`chromite/task-1294-array-columns`): 행을 쓰는 도구가 PostgreSQL과 H2의 배열 열에 JSON 배열을 원소마다 넣음(위 "배열 열에 넣는 값"). `AgentValues`, `AgentJson`, `TransferTools`. 회귀 테스트는 실행하지 않았다.
 - 2026-12-29 작업 1295(`chromite/task-1295-geopackage-wkt`): 행을 쓰는 도구가 GeoPackage의 기하 열에 WKT를 GeoPackage 값으로, `0x…`을 바이트로 넣음(위 "SQLite의 기하 열에 넣는 값"). `AgentValues`, `ext.sqlite`의 `SQLiteGeometryValueHandler`. 회귀 테스트는 실행하지 않았다.
 - 2026-12-29 작업 1298(`chromite/task-1298-counter-note`): `insertRows`, `importCsv`, `copyTable`의 답이 넣은 번호보다 뒤처진 PostgreSQL과 Oracle의 카운터를 알림(위 "넣은 번호와 카운터"). 새 클래스 `WrittenNumbers`, `DataTools`, `TransferTools`. 회귀 테스트는 실행하지 않았다.
+- 2026-12-29 작업 1282(`chromite/task-1282-same-name-columns`): 행을 쓰는 도구가 한 열을 뜻하는 두 이름을 거절함(위 "한 열을 뜻하는 두 이름"). `AgentValues`, `DataTools`, `TransferTools`. 회귀 테스트는 실행하지 않았다.
 - 2026-12-29 작업 1299(`chromite/task-1299-fraction-everywhere`): `insertRows`, `updateRows`, `importCsv`, `copyTable`이 `DECIMAL(10,0)` 열에 넣는 소수를 거절함(위 "서버가 바꿔 저장한 값"). `AgentValues`, `DataTools`, `TransferTools`. 회귀 테스트는 실행하지 않았다.
 - 2026-12-29 작업 904(`chromite/task-904-agent-copy-types`): `copyTable`의 `createTarget`이 소수를 정수로 반올림하던 것(위 "copyTable이 만드는 수와 시각의 열"). `model.ai.tools`의 `CopyTypes`, `TransferTools`, `ext.oracle`, `ext.sqlite`.
   회귀 테스트는 실행하지 않았다. 영향받을 수 있는 기능: `copyTable`의 `createTarget`(채팅과 MCP).

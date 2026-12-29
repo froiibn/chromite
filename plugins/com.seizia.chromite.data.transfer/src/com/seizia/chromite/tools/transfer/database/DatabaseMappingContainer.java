@@ -68,6 +68,8 @@ import java.util.*;
  *   (작업 1302, 같은 문서 "원본에서 사라진 열")
  * - 2026-12-29 Chromite: 머리글이 있어야 하는 파일에 줄이 하나도 없으면 저장한 열이 모두 사라진 것으로 봄. 작업은 말없이 성공했다
  *   (작업 1305, 같은 문서 "내용이 없는 파일")
+ * - 2026-12-29 {@link #getAttributeMapping}이 원본의 이름 그대로 먼저 찾음: 원본에 a와 A가 있고 대상이 Oracle이나 H2이면 A가 a의 매핑을 받았다
+ *   (작업 1282)
  */
 public class DatabaseMappingContainer implements DatabaseMappingObject {
 
@@ -377,11 +379,18 @@ public class DatabaseMappingContainer implements DatabaseMappingObject {
 
     @Nullable
     public DatabaseMappingAttribute getAttributeMapping(@NotNull DBSAttributeBase sourceAttr) {
+        String name = sourceAttr instanceof DBDAttributeBinding binding
+            ? CommonUtils.notNull(binding.getLabel(), binding.getName())
+            : sourceAttr.getName();
+        for (DatabaseMappingAttribute mapping : attributeMappings) {
+            // Before the name in the case of the target: Oracle would have a as A, and so A would get the mapping of a
+            if (mapping.getSource() != null && mapping.getSourceAttributeName(mapping.getSource()).equals(name)) {
+                return mapping;
+            }
+        }
         return CommonUtils.findBestCaseAwareMatch(
             attributeMappings,
-            sourceAttr instanceof DBDAttributeBinding binding
-                ? CommonUtils.notNull(binding.getLabel(), binding.getName())
-                : sourceAttr.getName(),
+            name,
             attr -> attr.getSourceLabelOrName(attr.getSource(), false, false));
     }
 

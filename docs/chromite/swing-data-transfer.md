@@ -2657,6 +2657,35 @@ strict 모드의 서버에는 전과 똑같이 보낸다.
 
 원본의 두 열이 대상의 한 열로 가면 대상을 만들거나 비우기 전에 두 열의 이름을 말하고 거절한다. 까닭과 규칙은 [generic-keys.md](generic-keys.md) "이름이 따옴표째인 열"에 있다.
 
+## 대상이 같은 이름으로 보는 두 열 (2026-12-29, 작업 1282)
+
+- 증상(작업 1282 전, 26.5.1은 코드로 확인): 원본에 `a`와 `A`가 있는 테이블을 "다시 만들기"로 MySQL, MariaDB, SQL Server, SQLite에 옮기면 기존 테이블이 지워진 뒤 `CREATE TABLE`이 거절되어 테이블과 행이 없어졌다.
+  Oracle과 H2에서는 새 테이블이 만들어졌지만 INSERT가 한 열을 두 번 불러 빈 테이블만 남았다.
+- 원인은 둘이다.
+  - 전송 전의 검사(위 "한 열로 가는 두 열")가 이름을 글자 그대로만 비교했다.
+  - `DatabaseMappingContainer.getAttributeMapping`이 원본 이름을 대상의 대소문자로 바꾼 뒤 찾았다. Oracle과 H2에서는 `a`도 `A`가 되어 `A`가 `a`의 매핑을 받았다. 지금은 원본의 이름 그대로 먼저 찾는다.
+- 지금은 대상이 한 이름으로 보는 두 열을 무엇이든 지우거나 만들기 전에 거절한다. 두 열을 말하고, 아무것도 바꾸지 않았다고 말한다. 저장한 작업도 같은 곳(`DTTaskHandlerTransfer`)을 지난다. 대상이 둘을 다 가질 수 있으면 둘 다 옮긴다.
+- 무엇이 같은 이름인지는 서버마다 달라서 대상에 묻는다(`DBStructUtils.findSameColumnNames`). 방언이 답하고(`SQLDialect.isSameColumnName`), SQL Server는 데이터베이스가 자기 collation으로 서버에서 비교한다(`DBSColumnNameComparator`).
+- SQL Server에 묻는 질의는 `UNION ALL`로 쓴다. `FROM (VALUES …)`는 SQL Server 2005와 Azure Synapse의 전용 풀이 받지 않는다(제조사 문서, 서버에서 확인하지 않음).
+  - 서버가 질의를 거절하면 로그(debug)에 남기고 방언의 규칙(대소문자만 같게 봄)으로 답한다. 이 확인 때문에 전송이 막히지 않는다. 취소와 끊긴 연결은 오류로 남는다.
+  - 열린 트랜잭션 안에서는 묻지 않고 방언의 규칙으로 답한다. "단일 연결"에서는 메타데이터 세션이 사용자의 세션이고, `XACT_ABORT ON`이면 거절된 질의가 그 트랜잭션을 되돌린다(서버에서 확인). 이때 `ß`와 `ss`는 거절하지 못한다.
+
+| 한 테이블에 두 이름 (서버에서 잰 것) | MySQL 8.4 | MariaDB | SQL Server (CI_AS) | SQLite | Oracle, H2, PostgreSQL |
+|---|---|---|---|---|---|
+| `a`, `A` | 거절 | 거절 | 거절 | 거절 | 받음 |
+| `é`, `É` | 거절 | 거절 | 거절 | 받음 | 받음 |
+| `é`, `e` | 받음 | 받음 | 받음 | 받음 | 받음 |
+| `ß`, `ss` | 받음 | 받음 | 거절 | 받음 | 받음 |
+| 전각 `ａ`, `a` | 받음 | 받음 | 거절 | 받음 | 받음 |
+| `ı`, `I` | 받음 | 거절 | 받음 | 받음 | 받음 |
+| `ς`, `σ` | 받음 | 거절 | 거절 | 받음 | 받음 |
+
+- 방언의 규칙: 따옴표 없는 이름의 대소문자를 바꾸는 서버(Oracle, PostgreSQL)는 따옴표 안의 이름을 그대로 두므로 `a`와 `A`가 다르다. 그대로 두는 서버는 대소문자를 가리지 않는다고 본다. SQLite는 영문자만, ClickHouse는 아무것도 같게 보지 않는다.
+- 남은 것
+  - MySQL은 `ı`와 `I`, `ς`와 `σ`를 함께 받지만 앱은 거절한다. 잃는 것은 없고 한 열의 이름을 바꾸면 된다.
+  - 포함된(contained) SQL Server 데이터베이스는 열 이름을 데이터베이스의 collation이 아닌 것으로 비교한다. 확인하지 못했다.
+  - ClickHouse와 그 밖의 드라이버는 서버에서 확인하지 못했다.
+
 ## 읽지 못한 큰 값 (2026-12-29, 작업 1020)
 
 - 증상(26.5.1까지): 옮기는 동안 큰 값(LOB)을 읽지 못하면 다른 값이 저장되었고 작업은 "성공"으로 끝났다. 큰 값은 임시 파일을 거치므로, 파일이 지워지거나 디스크를 읽지 못하면 일어난다. 값을 글로 쓰는 문장에서는 메모리가 모자라도 같다.
@@ -3283,6 +3312,7 @@ MariaDB `items`·`tags`, SQL Server `dbo.customers`에 지울 행 2개). 한국�
 
 ## 변경 이력
 
+- 2026-12-29 작업 1282(`chromite/task-1282-same-name-columns`): 대상이 한 이름으로 보는 두 열을 대상을 지우기 전에 거절하고, Oracle과 H2에는 둘 다 옮김("대상이 같은 이름으로 보는 두 열"). `SQLDialect`, `DBStructUtils`, 새 인터페이스 `DBSColumnNameComparator`, SQL Server·SQLite·ClickHouse, `DatabaseTransferConsumer`, `DatabaseMappingContainer`. 회귀 테스트는 실행하지 않았다.
 - 2026-12-29 작업 1251(`chromite/task-1251-refuse-fraction`): 정수 열로 가는 소수를 거절함("정수 열로 옮기는 소수"). `DatabaseTransferConsumer`, `DBStructUtils`, `WholeNumberColumns`. 회귀 테스트는 실행하지 않았다.
   영향받을 수 있는 기능: 정수 열로 가는 데이터 전송과 CSV 가져오기, 저장한 전송 작업과 예약 실행, PostgreSQL 대량 적재.
 - 2026-12-29 작업 1241(`chromite/task-1241-export-place`): 저장된 쿼리를 저장된 DB나 연결의 기본 DB에서만 읽음("저장된 쿼리가 읽는 DB"). 회귀 테스트는 실행하지 않았다. 영향받을 수 있는 기능: 쿼리를 내보내거나
