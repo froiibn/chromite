@@ -210,6 +210,18 @@ public interface SQLQueryNodeModelVisitor<T, R> {
     @Nullable
     R visitTableStatementUpdateSetClause(@NotNull SQLQueryUpdateSetClauseModel setClause, T arg);
 
+    /**
+     * Visit MERGE statement
+     */
+    @Nullable
+    R visitTableStatementMerge(@NotNull SQLQueryMergeModel mergeStatement, T arg);
+
+    /**
+     * Visit one WHEN of a MERGE statement
+     */
+    @Nullable
+    R visitTableStatementMergeBranch(@NotNull SQLQueryMergeBranchModel branch, T arg);
+
     @Nullable
     R visitTableStatementDrop(@NotNull SQLQueryTableDropModel dropStatement, T arg);
 

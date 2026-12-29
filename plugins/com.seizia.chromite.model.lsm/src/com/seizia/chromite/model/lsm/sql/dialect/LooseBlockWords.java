@@ -34,7 +34,10 @@ import java.util.Set;
  * {@code END}의 짝이 맞지 않을 때가 많다. 문장의 이름을 읽는 데는 블록의 짜임이 필요하지 않으므로, 그런 본문은 첫 {@code BEGIN}만 남기고 블록의 낱말을
  * 문장 사이의 표시로 바꾸어 다시 읽는다. 온전한 본문은 한 번만 읽는다.
  * <p>
+ * {@code MERGE}의 {@code WHEN ... THEN}은 블록의 낱말이 아니므로 그대로 둔다.
+ * <p>
  * 변경 이력:
+ * - 2026-12-30 {@code MERGE}의 {@code WHEN ... THEN} (작업 1277, docs/chromite/swing-sql-completion.md "MERGE 문장")
  * - 2026-12-29 새로 만듦 (작업 1250, docs/chromite/swing-sql-completion.md "세미콜론 없이 이어진 문장")
  */
 final class LooseBlockWords {
@@ -75,6 +78,8 @@ final class LooseBlockWords {
             int type = token.getType();
             if (type == SQLStandardLexer.CASE && i > expressionEnd) {
                 expressionEnd = Math.max(i - 1, findExpressionEnd(tokens, i));
+            } else if (type == SQLStandardLexer.WHEN && i > expressionEnd) {
+                expressionEnd = Math.max(i - 1, findBranchCondition(tokens, i));
             }
             // TRY and CATCH belong to the BEGIN or END before them
             boolean blockWord = BLOCK_WORDS.contains(type) || CASE_WORDS.contains(type) && i > expressionEnd ||
@@ -108,6 +113,39 @@ final class LooseBlockWords {
             }
         }
         return -1;
+    }
+
+    /**
+     * The THEN of the WHEN of a MERGE that stands at the index, or -1 for another WHEN. A condition that is still being typed has no
+     * THEN: its WHEN alone is kept then.
+     */
+    private static int findBranchCondition(@NotNull List<Token> tokens, int start) {
+        int matched = start + 1;
+        if (tokens.get(matched).getType() == SQLStandardLexer.NOT) {
+            matched++;
+        }
+        if (tokens.get(matched).getType() != SQLStandardLexer.MATCHED) {
+            return -1;
+        }
+        int brackets = 0;
+        int cases = 0;
+        for (int i = matched + 1; i < tokens.size() && brackets >= 0 && cases >= 0; i++) {
+            int type = tokens.get(i).getType();
+            if (type == SQLStandardLexer.LeftParen) {
+                brackets++;
+            } else if (type == SQLStandardLexer.RightParen) {
+                brackets--;
+            } else if (type == SQLStandardLexer.CASE) {
+                cases++;
+            } else if (type == SQLStandardLexer.END) {
+                cases--;
+            } else if (type == SQLStandardLexer.THEN && cases == 0) {
+                return i;
+            } else if (brackets == 0 && (STATEMENT_STARTS.contains(type) || type == SQLStandardLexer.WHEN && cases == 0)) {
+                break;
+            }
+        }
+        return start;
     }
 
     boolean isEmpty() {

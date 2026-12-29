@@ -31,6 +31,7 @@ import com.seizia.chromite.model.sql.semantics.model.ddl.SQLQueryTableDropModel;
 import com.seizia.chromite.model.sql.semantics.model.dml.SQLQueryCallModel;
 import com.seizia.chromite.model.sql.semantics.model.dml.SQLQueryDeleteModel;
 import com.seizia.chromite.model.sql.semantics.model.dml.SQLQueryInsertModel;
+import com.seizia.chromite.model.sql.semantics.model.dml.SQLQueryMergeModel;
 import com.seizia.chromite.model.sql.semantics.model.dml.SQLQueryUpdateModel;
 import com.seizia.chromite.model.sql.semantics.model.select.SQLQueryRowsTableDataModel;
 import com.seizia.chromite.model.stm.STMTreeNode;
@@ -70,6 +71,7 @@ public final class SQLQueryEmbeddedStatement extends SQLQueryStatementModel {
             case SQLStandardParser.RULE_deleteStatement -> SQLQueryDeleteModel.recognize(recognizer, body);
             case SQLStandardParser.RULE_insertStatement -> SQLQueryInsertModel.recognize(recognizer, body);
             case SQLStandardParser.RULE_updateStatement -> SQLQueryUpdateModel.recognize(recognizer, body);
+            case SQLStandardParser.RULE_mergeStatement -> SQLQueryMergeModel.recognize(recognizer, body);
             default -> recognizer.collectQueryExpression(node);
         };
     }

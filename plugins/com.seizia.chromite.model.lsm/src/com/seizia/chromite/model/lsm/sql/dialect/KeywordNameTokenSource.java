@@ -34,14 +34,18 @@ import java.util.Set;
 /**
  * Gives the parser the words that end or start a statement as identifiers where they are names: {@code END} and
  * {@code INSERT} of a column ({@code SELECT start, end FROM t}, {@code t.end}) and the privileges of a {@code GRANT}.
+ * And the other way round: the words of a {@code MERGE} statement that the lexer reads as names ({@code MERGE},
+ * {@code MATCHED}, {@code OUTPUT}) as keywords there.
  * <p>
  * 설계: 문법은 {@code ;} 없이 이어진 문장을 {@code END}, {@code INSERT}, {@code SELECT} 같은 낱말에서 끊는다. 이 낱말은 이름이기도 한데 문법은
  * 앞뒤를 보고 고르지 못한다. 미리 읽는 동안에는 술어를 계산하지 않아, 끝까지 읽어 보고 나서 고르기 때문이다. 그래서 파서에 주기 전에
  * 앞뒤 토큰으로 정한다. 어휘 분석기는 스크립트를 문장으로 나누는 데도 쓰므로 고치지 않고 파서 쪽에만 끼운다.
  * <p>
- * 이름인지 알 수 없으면 키워드로 둔다.
+ * 이름인지 알 수 없으면 키워드로 둔다. {@code MERGE}는 반대로, 문장의 시작이 확실하지 않으면 어휘 분석기가 읽은 대로 이름으로 둔다. 이 낱말이
+ * 이름인 문장은 전과 같이 읽혀야 하고, 조인 힌트({@code INNER MERGE JOIN})로도 쓰이기 때문이다.
  * <p>
  * 변경 이력:
+ * - 2026-12-30 {@code MERGE} 문장의 낱말 (작업 1277, docs/chromite/swing-sql-completion.md "MERGE 문장")
  * - 2026-12-29 새로 만듦 (작업 1250, docs/chromite/swing-sql-completion.md "세미콜론 없이 이어진 문장")
  */
 class KeywordNameTokenSource implements TokenSource {
@@ -75,6 +79,38 @@ class KeywordNameTokenSource implements TokenSource {
 
     private static final Set<String> PERMISSION_STATEMENTS = Set.of("GRANT", "REVOKE", "DENY");
 
+    private static final String MERGE_WORD = "MERGE";
+    private static final String MATCHED_WORD = "MATCHED";
+    private static final Set<String> MERGE_TAIL_WORDS = Set.of("OUTPUT", "RETURNING", "OPTION", "LOG");
+
+    // A statement starts after these, whatever it goes on with. A semicolon is not one of them: a declaration can follow it
+    private static final Set<Integer> BEFORE_STATEMENT = Set.of(
+        SQLStandardLexer.BEGIN, SQLStandardLexer.THEN, SQLStandardLexer.ELSE, SQLStandardLexer.LOOP, SQLStandardLexer.DO
+    );
+
+    // What a MERGE goes on with: its table, or a word before the table
+    private static final Set<Integer> AFTER_MERGE = Set.of(
+        SQLStandardLexer.INTO, SQLStandardLexer.TOP, SQLStandardLexer.ONLY, SQLStandardLexer.Identifier,
+        SQLStandardLexer.DelimitedIdentifier, SQLStandardLexer.Quotted, SQLStandardLexer.BatchVariableName
+    );
+
+    // A table called merge can have an alias and then the USING of a join or of a DELETE
+    private static final Set<Integer> BEFORE_TABLE = Set.of(
+        SQLStandardLexer.FROM, SQLStandardLexer.JOIN, SQLStandardLexer.STRAIGHT_JOIN, SQLStandardLexer.LATERAL,
+        SQLStandardLexer.INTO, SQLStandardLexer.UPDATE, SQLStandardLexer.DELETE, SQLStandardLexer.INSERT, SQLStandardLexer.TABLE,
+        SQLStandardLexer.USING, SQLStandardLexer.ONLY
+    );
+
+    // None of them stands between MERGE and its USING outside brackets
+    private static final Set<Integer> NOT_BEFORE_USING = Set.of(
+        Token.EOF, SQLStandardLexer.Semicolon, SQLStandardLexer.RightParen, SQLStandardLexer.Comma, SQLStandardLexer.SELECT,
+        SQLStandardLexer.FROM, SQLStandardLexer.WHERE, SQLStandardLexer.SET, SQLStandardLexer.JOIN, SQLStandardLexer.UPDATE,
+        SQLStandardLexer.DELETE, SQLStandardLexer.INSERT, SQLStandardLexer.BEGIN, SQLStandardLexer.END
+    );
+
+    // The table, its alias and its hints. Keeps a word that is a name from reading on to the end of the text
+    private static final int MAX_WORDS_BEFORE_USING = 60;
+
     private final Lexer lexer;
     private final Deque<Token> readAhead = new ArrayDeque<>();
     @Nullable
@@ -82,6 +118,10 @@ class KeywordNameTokenSource implements TokenSource {
     private int openCases;
     private int openParentheses;
     private boolean inPrivileges;
+    private boolean inMerge;
+    private int mergeParentheses; // open before the MERGE
+    private boolean afterWhen; // WHEN or WHEN NOT of a MERGE
+    private boolean afterMatched;
 
     KeywordNameTokenSource(@NotNull Lexer lexer) {
         this.lexer = lexer;
@@ -107,9 +147,9 @@ class KeywordNameTokenSource implements TokenSource {
                 }
             }
             case SQLStandardLexer.ON -> this.inPrivileges = false;
-            case SQLStandardLexer.Identifier -> {
-                if (!afterPeriod && PERMISSION_STATEMENTS.contains(token.getText().toUpperCase(Locale.ROOT))) {
-                    this.inPrivileges = true;
+            case SQLStandardLexer.Identifier, SQLStandardLexer.OPTION -> {
+                if (!afterPeriod) {
+                    readWord(token);
                 }
             }
             case SQLStandardLexer.END -> {
@@ -132,12 +172,68 @@ class KeywordNameTokenSource implements TokenSource {
                 this.openCases = 0;
                 this.openParentheses = 0;
                 this.inPrivileges = false;
+                this.inMerge = false;
             }
             default -> {
             }
         }
+        this.afterWhen = this.inMerge && this.openCases == 0 && (token.getType() == SQLStandardLexer.WHEN
+            || this.afterWhen && token.getType() == SQLStandardLexer.NOT);
         this.previous = token;
         return token;
+    }
+
+    private void readWord(@NotNull Token token) {
+        String word = token.getText().toUpperCase(Locale.ROOT);
+        if (PERMISSION_STATEMENTS.contains(word)) {
+            this.inPrivileges = true;
+        } else if (word.equals(MERGE_WORD) && isMergeStatement()) {
+            ((WritableToken) token).setType(SQLStandardLexer.MERGE);
+            this.inMerge = true;
+            this.mergeParentheses = this.openParentheses;
+            this.afterMatched = false;
+        } else if (word.equals(MATCHED_WORD) && this.afterWhen) {
+            ((WritableToken) token).setType(SQLStandardLexer.MATCHED);
+            this.afterMatched = true;
+        } else if (this.inMerge && this.afterMatched && MERGE_TAIL_WORDS.contains(word) && this.openCases == 0
+            && this.openParentheses == this.mergeParentheses && !BEFORE_NAME.contains(this.previous.getType())) {
+            ((WritableToken) token).setType(SQLStandardLexer.MERGE_TAIL);
+        }
+    }
+
+    /**
+     * Whether a MERGE statement starts with the word that is read now.
+     */
+    private boolean isMergeStatement() {
+        int next = peek().getType();
+        if (this.previous == null) {
+            return next == Token.EOF || AFTER_MERGE.contains(next);
+        }
+        int before = this.previous.getType();
+        if (!AFTER_MERGE.contains(next) || BEFORE_NAME.contains(before) || BEFORE_TABLE.contains(before)) {
+            return false;
+        }
+        if (this.openCases == 0 && BEFORE_STATEMENT.contains(before) || before == SQLStandardLexer.Semicolon && next == SQLStandardLexer.INTO) {
+            return true;
+        }
+        return isUsingAhead();
+    }
+
+    private boolean isUsingAhead() {
+        int brackets = 0;
+        for (int i = 0; i < MAX_WORDS_BEFORE_USING; i++) {
+            int type = peek(i).getType();
+            if (type == SQLStandardLexer.LeftParen) {
+                brackets++;
+            } else if (type == SQLStandardLexer.RightParen && brackets > 0) {
+                brackets--;
+            } else if (brackets == 0 && type == SQLStandardLexer.USING) {
+                return true;
+            } else if (type == Token.EOF || brackets == 0 && NOT_BEFORE_USING.contains(type)) {
+                return false;
+            }
+        }
+        return false;
     }
 
     /**
@@ -171,17 +267,27 @@ class KeywordNameTokenSource implements TokenSource {
      */
     @NotNull
     private Token peek() {
+        return peek(0);
+    }
+
+    /**
+     * The token the parser will see after the given number of others.
+     */
+    @NotNull
+    private Token peek(int offset) {
+        int skipped = 0;
         for (Token token : this.readAhead) {
-            if (token.getChannel() == Token.DEFAULT_CHANNEL) {
+            if (token.getChannel() == Token.DEFAULT_CHANNEL && skipped++ == offset) {
                 return token;
             }
         }
-        Token token;
-        do {
-            token = this.lexer.nextToken();
+        while (true) {
+            Token token = this.lexer.nextToken();
             this.readAhead.add(token);
-        } while (token.getChannel() != Token.DEFAULT_CHANNEL);
-        return token;
+            if (token.getChannel() == Token.DEFAULT_CHANNEL && skipped++ == offset) {
+                return token;
+            }
+        }
     }
 
     private static void makeName(@NotNull Token token) {

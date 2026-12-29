@@ -45,6 +45,7 @@ import java.util.stream.Collectors;
  * 변경 이력:
  * - 2026-12-29 Chromite: SET의 대상에 붙은 테이블·별칭과 괄호로 묶은 대상 목록을 읽음 (작업 1250,
  *   docs/chromite/swing-sql-completion.md "UPDATE의 SET 대상")
+ * - 2026-12-30 Chromite: SET 하나를 읽는 코드를 MERGE와 함께 씀 (작업 1277, docs/chromite/swing-sql-completion.md "MERGE 문장")
  */
 public class SQLQueryUpdateModel extends SQLQueryModelContent {
     @Nullable
@@ -111,42 +112,7 @@ public class SQLQueryUpdateModel extends SQLQueryModelContent {
             try (SQLQueryModelRecognizer.LexicalScopeHolder holder = recognizer.openScope()) {
                 targetsScope = holder.lexicalScope;
                 for (STMTreeNode setClauseNode : setClauseListNode.findChildrenOfName(STMKnownRuleNames.setClause)) {
-                    STMTreeNode setTargetNode = setClauseNode.findFirstNonErrorChild();
-                    List<SQLQueryValueExpression> targets = setTargetNode == null
-                        ? Collections.emptyList()
-                        : switch (setTargetNode.getNodeKindId()) {
-                            case SQLStandardParser.RULE_setTarget -> List.of(collectTarget(recognizer, setTargetNode));
-                            case SQLStandardParser.RULE_setTargetList ->
-                                setTargetNode.findChildrenOfName(STMKnownRuleNames.setTarget).stream()
-                                    .map(target -> collectTarget(recognizer, target))
-                                    .toList();
-                            case SQLStandardParser.RULE_anyUnexpected ->
-                                // error in query text, ignoring it
-                                Collections.emptyList();
-                            default -> throw new UnsupportedOperationException(
-                                "Set target list expected while facing with " + setTargetNode.getNodeName()
-                            );
-                        };
-                    STMTreeNode updateSourceNode = setClauseNode.findFirstChildOfName(STMKnownRuleNames.updateSource);
-                    List<SQLQueryValueExpression> sources = updateSourceNode == null
-                        ? Collections.emptyList()
-                        : STMUtils.expandSubtree(
-                            updateSourceNode,
-                            Set.of(STMKnownRuleNames.updateSource),
-                            Set.of(STMKnownRuleNames.updateValue)
-                        ).stream()
-                        .map(STMTreeNode::findFirstNonErrorChild)
-                        .filter(Objects::nonNull)
-                        .map(cn -> recognizer.collectValueExpression(cn, targetsScope))
-                        .collect(Collectors.toList());
-                    setClauseList.add(
-                        new SQLQueryUpdateSetClauseModel(
-                            setClauseNode,
-                            targets,
-                            sources,
-                            setClauseNode.getTextContent()
-                        )
-                    );
+                    setClauseList.add(collectSetClause(recognizer, setClauseNode, targetsScope));
                 }
             }
         } else {
@@ -203,8 +169,48 @@ public class SQLQueryUpdateModel extends SQLQueryModelContent {
         return new SQLQueryUpdateModel(node, targetSet, setClauseList, sourceSet, whereClauseExpr, orderByExpr, targetsScope, conditionsScope, tailScope);
     }
 
+    /**
+     * One {@code target = value} of a SET list, of an UPDATE or of a MERGE.
+     */
     @NotNull
-    private static SQLQueryValueExpression collectTarget(@NotNull SQLQueryModelRecognizer recognizer, @NotNull STMTreeNode setTargetNode) {
+    static SQLQueryUpdateSetClauseModel collectSetClause(
+        @NotNull SQLQueryModelRecognizer recognizer,
+        @NotNull STMTreeNode setClauseNode,
+        @NotNull SQLQueryLexicalScope scope
+    ) {
+        STMTreeNode setTargetNode = setClauseNode.findFirstNonErrorChild();
+        List<SQLQueryValueExpression> targets = setTargetNode == null
+            ? Collections.emptyList()
+            : switch (setTargetNode.getNodeKindId()) {
+                case SQLStandardParser.RULE_setTarget -> List.of(collectTarget(recognizer, setTargetNode));
+                case SQLStandardParser.RULE_setTargetList ->
+                    setTargetNode.findChildrenOfName(STMKnownRuleNames.setTarget).stream()
+                        .map(target -> collectTarget(recognizer, target))
+                        .toList();
+                case SQLStandardParser.RULE_anyUnexpected ->
+                    // error in query text, ignoring it
+                    Collections.emptyList();
+                default -> throw new UnsupportedOperationException(
+                    "Set target list expected while facing with " + setTargetNode.getNodeName()
+                );
+            };
+        STMTreeNode updateSourceNode = setClauseNode.findFirstChildOfName(STMKnownRuleNames.updateSource);
+        List<SQLQueryValueExpression> sources = updateSourceNode == null
+            ? Collections.emptyList()
+            : STMUtils.expandSubtree(
+                updateSourceNode,
+                Set.of(STMKnownRuleNames.updateSource),
+                Set.of(STMKnownRuleNames.updateValue)
+            ).stream()
+            .map(STMTreeNode::findFirstNonErrorChild)
+            .filter(Objects::nonNull)
+            .map(cn -> recognizer.collectValueExpression(cn, scope))
+            .collect(Collectors.toList());
+        return new SQLQueryUpdateSetClauseModel(setClauseNode, targets, sources, setClauseNode.getTextContent());
+    }
+
+    @NotNull
+    static SQLQueryValueExpression collectTarget(@NotNull SQLQueryModelRecognizer recognizer, @NotNull STMTreeNode setTargetNode) {
         SQLQueryValueExpression qualifiedTarget = recognizer.collectColumnReferenceExpression(setTargetNode, false);
         if (qualifiedTarget != null) {
             return qualifiedTarget;

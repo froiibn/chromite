@@ -227,7 +227,7 @@ variableAssignment: variableName EqualsOperator valueExpression;
 variableName: variableExpression|identifier;
 variableInitializer: (EqualsOperator|DEFAULT) valueExpression;
 
-directSqlDataStatement: withClause? (deleteStatement|selectStatement|insertStatement|updateStatement);
+directSqlDataStatement: withClause? (deleteStatement|selectStatement|insertStatement|updateStatement|mergeStatement);
 selectStatement: queryExpression ({trailingSelectIntoAllowed()}? selectIntoClause)?;
 
 // data type literals
@@ -638,7 +638,7 @@ MATCH path = (a:RuleEnd)-[r:BeginAlternative|EndAlternativeBranch|EnterRule|Exit
 WHERE f.payload in ['naturalJoinTerm','searchCondition','selectSublist','tableReference'] return distinct t.payload
 */
 anyUnexpected: ((~(LeftParen|RightParen|Period|Semicolon|Comma|
-THEN|GROUP|HAVING|UNION|EXCEPT|WITH|INTERSECT|ORDER|ON|USING|WHERE|INTO|FROM|END|INSERT|LooseControlWord
+THEN|GROUP|HAVING|UNION|EXCEPT|WITH|INTERSECT|ORDER|ON|USING|WHERE|INTO|FROM|END|INSERT|LooseControlWord|MERGE
 ))|unexpectedCase|(identifier Period)|(LeftParen anyUnexpected* RightParen))+;
 
 tableHintKeywords: WITH | UPDATE | IN | KEY | JOIN | ORDER BY | GROUP BY;
@@ -729,8 +729,8 @@ proceduralExceptionSection: EXCEPTION (WHEN proceduralCondition THEN proceduralS
 proceduralCondition: (~(THEN|DO|LOOP|Semicolon|BEGIN|DECLARE|END|ELSE|ELSEIF|ELSIF|EXCEPTION))+;
 // Structured statement starts must not also enter the unknown-statement fallback.
 proceduralStatementTokens: ~(LooseControlWord|Period|Semicolon|BEGIN|DECLARE|END|ELSE|ELSEIF|ELSIF|THEN|WHEN|IF|CASE|LOOP|WHILE|FOR|REPEAT|UNTIL|EXCEPTION|
-    SELECT|WITH|INSERT|UPDATE|DELETE|CALL|EXEC|EXECUTE|OPEN|FETCH|CLOSE|DEALLOCATE|FUNCTION|PROCEDURE|PROC)
-    (~(LooseControlWord|Semicolon|BEGIN|END|ELSE|ELSEIF|ELSIF|THEN|WHEN|IF|CASE|LOOP|WHILE|FOR|REPEAT|UNTIL|EXCEPTION|SELECT|INSERT|UPDATE|DELETE|ON)
+    SELECT|WITH|INSERT|UPDATE|DELETE|MERGE|CALL|EXEC|EXECUTE|OPEN|FETCH|CLOSE|DEALLOCATE|FUNCTION|PROCEDURE|PROC)
+    (~(LooseControlWord|Semicolon|BEGIN|END|ELSE|ELSEIF|ELSIF|THEN|WHEN|IF|CASE|LOOP|WHILE|FOR|REPEAT|UNTIL|EXCEPTION|SELECT|INSERT|UPDATE|DELETE|MERGE|ON)
     |ON ((UPDATE|DELETE) referentialAction)?)*;
 
 // The cursor's query and any declared table shape remain visible as distinct syntax nodes.
@@ -812,3 +812,25 @@ unexpectedCase: CASE (anyUnexpected|THEN)* END;
 
 // A block word of a body that is not complete (SQLStandardAnalyzer): the statements are read without the blocks.
 looseControlWord: LooseControlWord;
+
+// MERGE of SQL Server, Oracle and PostgreSQL. Every part may be missing, because the statement is read while it is being typed
+mergeStatement: mergeWord topExpression? INTO? ONLY? mergeTarget? (USING mergeSource (ON searchCondition?)? mergeBranch* mergeTail*)?;
+// A rule of its own, so that the word is not proposed where a statement starts: not every database takes it
+mergeWord: MERGE;
+// T-SQL writes the hints before the alias
+mergeTarget: nonjoinedTableReference correlationSpecification?;
+mergeSource: tableReference;
+mergeBranch: WHEN NOT? (MATCHED mergeSide? (AND searchCondition?)? (THEN mergeAction?)?)?;
+mergeSide: BY anyWord?; // BY SOURCE, BY TARGET
+mergeAction: mergeUpdate|mergeInsert|mergeDelete|DO anyWord?;
+mergeUpdate: UPDATE (SET setClauseList? whereClause? mergeDelete?)?;
+mergeDelete: DELETE whereClause?;
+mergeInsert: INSERT mergeColumns? ((anyWord anyWord anyWord)? VALUES mergeValues?|DEFAULT VALUES?)? whereClause?;
+mergeColumns: LeftParen (setTarget (Comma setTarget?)*)? RightParen;
+mergeValues: LeftParen (updateValue (Comma updateValue?)* unexpectedValueTail??)? RightParen;
+// OUTPUT, RETURNING, OPTION and LOG ERRORS. The first word has a token of its own: with any word here, the prediction in other
+// statements would take a word after an expression for this rule
+mergeTail: MERGE_TAIL (mergeOptions|selectList)? mergeTailTarget?;
+mergeOptions: LeftParen (~(LeftParen|RightParen|Semicolon)|mergeOptions)* RightParen;
+mergeTailTarget: INTO (~(LeftParen|RightParen|Semicolon|MERGE_TAIL|MERGE|SELECT|INSERT|UPDATE|DELETE|BEGIN|END|ELSE|ELSEIF|ELSIF|IF|WHILE|DECLARE|EXCEPTION)
+    |mergeOptions)*;
