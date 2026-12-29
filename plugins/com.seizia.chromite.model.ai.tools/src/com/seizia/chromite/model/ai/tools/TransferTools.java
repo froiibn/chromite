@@ -171,6 +171,8 @@ import java.util.Set;
  *   "이름이 따옴표째인 열")
  * - 2026-12-29 {@code copyTable}이 만드는 수의 열을 데이터 전송의 대응으로 고르고({@link CopyTypes}), 담지 못하는 수를 테이블을 만들기 전에 거절함. 1234.56이
  *   MySQL, MariaDB, SQL Server에서 1235가 되었다. 잘리는 시각은 결과가 말한다 (작업 904, docs/chromite/ai-agent.md "copyTable이 만드는 수와 시각의 열")
+ * - 2026-12-29 {@code exportData}가 파일의 확장자로 형식을 고르고, 준 형식과 다르면 거절함({@link #exportFormat}) (작업 1060, docs/chromite/ai-agent.md
+ *   "내보내는 파일의 형식")
  */
 public class TransferTools extends AgentTool
     implements AIToolAccessClassifier, AIToolOtherConnections, AIToolPreviewProvider, AIToolTransactionGuard,
@@ -185,6 +187,7 @@ public class TransferTools extends AgentTool
     // firstCutColumn and the note: a label can be as long as a cell text (a SQLite expression column is named by its text)
     private static final int RESULT_MAX_COLUMN_NAME = 100;
     private static final String ZERO_FRACTION = ".0";
+    private static final List<String> EXPORT_FORMATS = List.of("csv", "json", "xlsx");
     private static final String MYSQL_BIGINT_UNSIGNED = "BIGINT UNSIGNED";
     // The driver's names in the metadata of a query
     private static final String ORACLE_INTERVAL_DAY_SECOND = "INTERVALDS";
@@ -291,10 +294,19 @@ public class TransferTools extends AgentTool
         return json;
     }
 
+    /**
+     * The format of the argument, without one that of the file's extension.
+     */
     @NotNull
     private static String exportFormat(@NotNull Map<String, Object> args) {
         String format = AgentArgs.getString(args, "fileFormat");
-        return format == null ? "csv" : format.toLowerCase(Locale.ROOT);
+        return format == null ? CommonUtils.notNull(fileNameFormat(args), "csv") : format.toLowerCase(Locale.ROOT);
+    }
+
+    @Nullable
+    private static String fileNameFormat(@NotNull Map<String, Object> args) {
+        String file = CommonUtils.notEmpty(AgentArgs.getString(args, "file")).toLowerCase(Locale.ROOT);
+        return EXPORT_FORMATS.stream().filter(format -> file.endsWith("." + format)).findFirst().orElse(null);
     }
 
     @NotNull
@@ -322,8 +334,14 @@ public class TransferTools extends AgentTool
         @NotNull Map<String, Object> args,
         @Nullable BareCalls.Catalog catalog
     ) throws DBException {
-        if (!List.of("csv", "json", "xlsx").contains(exportFormat(args))) {
+        String format = exportFormat(args);
+        if (!EXPORT_FORMATS.contains(format)) {
             throw new AIToolArgumentException("Argument 'fileFormat' must be csv, json or xlsx");
+        }
+        String nameFormat = fileNameFormat(args);
+        if (nameFormat != null && !nameFormat.equals(format)) {
+            throw new AIToolArgumentException("The file name ends in ." + nameFormat + " but fileFormat is " + format +
+                ". No file was written. Change one of them");
         }
         absoluteFile(args);
         String sql = AgentArgs.getString(args, "sql");
