@@ -40,10 +40,12 @@ import java.sql.SQLException;
  * GEOMETRY of H2.
  *
  * 설계: 값은 드라이버가 준 기하 객체 그대로 둔다. 보낼 때는 H2가 저장하는 형식(SRID, Z, M이 든 WKB)의 바이트로 보낸다.
- * 글은 서버가 읽게 한다: H2는 기하가 아닌 글을 거절하고 {@code SRID=4326;} 앞말도 안다. 앱의 WKT 읽기는 읽지 못한 SRID를 0으로 본다.
+ * 받은 글은 서버가 읽게 한다: H2는 기하가 아닌 글을 거절하고 {@code SRID=4326;} 앞말도 안다. 앱의 WKT 읽기는 읽지 못한 SRID를 0으로 본다.
+ * 보이는 글에는 SRID, Z, M이 있다. 파일로 내보낸 값과 고친 칸을 다시 읽으면 같은 값이 된다. 배열의 요소도 이 글이다.
  *
  * 변경 이력:
  * - 2026-12-29 최초 작성 (작업 1315, docs/chromite/swing-data-transfer.md "H2의 기하 열")
+ * - 2026-12-29 SRID, Z, M을 칸을 고칠 때만이 아니라 모든 글에 씀. 배열 요소의 처리기({@code H2ElementValueHandler})를 합침 (작업 1315)
  */
 public class H2GeometryValueHandler extends JDBCAbstractValueHandler {
 
@@ -109,27 +111,19 @@ public class H2GeometryValueHandler extends JDBCAbstractValueHandler {
     }
 
     /**
-     * The text of a cell is edited and read again, so it has the whole value.
+     * The text as H2 writes it, with the SRID, Z and M.
      */
     @NotNull
     @Override
     public String getValueDisplayString(@NotNull DBSTypedObject column, @Nullable Object value, @NotNull DBDDisplayFormat format) {
-        if (format == DBDDisplayFormat.EDIT && value instanceof Geometry geometry) {
-            return getText(geometry);
+        if (value instanceof Geometry geometry) {
+            WKTWriter writer = new WKTWriter(4);
+            writer.setOutputOrdinates(H2SQLDialect.getOrdinates(geometry));
+            // Every digit of a coordinate: the default rounds to 16
+            writer.setPrecisionModel(ALL_DIGITS);
+            return getSRIDPrefix(geometry.getSRID()) + writer.write(geometry);
         }
         return super.getValueDisplayString(column, value, format);
-    }
-
-    /**
-     * The text as H2 writes it, with the SRID, Z and M.
-     */
-    @NotNull
-    static String getText(@NotNull Geometry geometry) {
-        WKTWriter writer = new WKTWriter(4);
-        writer.setOutputOrdinates(H2SQLDialect.getOrdinates(geometry));
-        // Every digit of a coordinate: the default rounds to 16
-        writer.setPrecisionModel(ALL_DIGITS);
-        return getSRIDPrefix(geometry.getSRID()) + writer.write(geometry);
     }
 
     @NotNull

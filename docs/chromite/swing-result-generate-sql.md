@@ -240,12 +240,12 @@ H2도 `0x01`을 정수로 읽는다. 내보낸 INSERT를 실행하면 `VARBINARY
 ## H2의 기하 값 (2026-12-29, 작업 1196)
 
 SQL 내보내기와 SQL 생성이 H2의 `GEOMETRY` 값을 `POINT (1 2)`로, 따옴표 없이 썼다(26.5.1까지). H2는 함수로 읽고 거절했다(90022). 따옴표만 넣으면 실행되지만 값이 달라진다. 화면의 글에는 Z와 M,
-SRID가 없고, 형식에 SRID가 있는 열(`GEOMETRY(POINT, 4326)`)은 SRID가 없는 값을 거절한다.
+SRID가 없었고, 형식에 SRID가 있는 열(`GEOMETRY(POINT, 4326)`)은 SRID가 없는 값을 거절한다.
 
 - **고침:** `H2SQLDialect.escapeScriptValue`가 기하 값을 H2가 저장하는 형식(SRID, Z, M이 든 WKB)의 이진 값 `x'0020000001000010E6…'`로 쓴다. H2의 `SCRIPT`도 바이트로 쓴다. WKT 글은 좌표를 소수점 아래 16자리에서
   반올림하므로 쓰지 않았다.
 - **같은 글을 쓰는 곳:** SQL 내보내기, SQL 생성, Copy As SQL, 리터럴로 넣는 데이터 전송. H2GIS는 이 방언을 쓰고, 따옴표는 있지만 SRID가 없는 글을 썼다. 이제 같은 이진 값이다.
-- 결과 표, CSV, JSON의 글은 그대로다. H2에서는 Z, M, SRID가 보이지 않는다.
+- 결과 표와 CSV, JSON의 글에도 작업 1315부터 Z, M, SRID가 있다([swing-data-transfer.md](swing-data-transfer.md) "H2의 기하 열").
 
 확인(H2 2.2.220): 점, SRID가 있는 다각형, Z, M, ZM, 모음, 빈 점, 소수점 아래 18자리 좌표를 내보내고 실행했다. 저장된 값이 모두 원본과 같다(전에는 모두 거절). H2 1.4, 2.1, 2.4와 H2GIS는 실행하지 않았다.
 
