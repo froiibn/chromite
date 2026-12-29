@@ -26,6 +26,7 @@ import org.jkiss.code.NotNull;
 import org.jkiss.code.Nullable;
 import org.jkiss.dbeaver.DBException;
 import com.seizia.chromite.Log;
+import com.seizia.chromite.LoggedError;
 import com.seizia.chromite.utils.GeneralUtils;
 import com.seizia.chromite.utils.RuntimeUtils;
 import org.jkiss.utils.CommonUtils;
@@ -50,6 +51,8 @@ import java.util.function.Consumer;
  * - 2026-12-27 보내지 못한 취소를 작업을 맡긴 화면에 알리고({@link #setCancelErrorHandler}) 다시 취소할 수 있게 함({@link #cancelByUser}).
  *   전에는 디버그 로그뿐이고 두 번째 {@link #cancel()}은 아무 일도 하지 않아, 문장이 계속 도는데 화면은 취소하는 중이었다. 앱이 스스로
  *   보내는 취소는 처리기를 달지 않으므로 전처럼 조용하다 (작업 787, docs/chromite/cancel-busy-connection.md "보내지 못한 취소")
+ * - 2026-12-29 실패한 결과에 드라이버가 오류에 넣은 문장이 없음. 작업 관리자가 그 결과를 플랫폼 로그에 쓴다
+ *   (작업 1317, docs/chromite/support-tools.md "오류에 실린 문장")
  */
 public abstract class AbstractJob extends Job {
     private static final Log log = Log.getLog(AbstractJob.class);
@@ -130,10 +133,12 @@ public abstract class AbstractJob extends Job {
                     log.error("Error running job '" + getName() + "' execution: " + result.getMessage());
                 }
             }
-            return result;
+            // The job manager writes a failed result to the platform log itself. A result that it does not write (a data
+            // transfer's, whose errors the wizard shows) keeps the error as it is
+            return result.matches(IStatus.ERROR | IStatus.WARNING) ? LoggedError.of(result) : result;
         } catch (Throwable e) {
             log.error(e);
-            return GeneralUtils.makeExceptionStatus(e);
+            return LoggedError.of(GeneralUtils.makeExceptionStatus(e));
         } finally {
             CURRENT_JOB.remove();
             finished = true;

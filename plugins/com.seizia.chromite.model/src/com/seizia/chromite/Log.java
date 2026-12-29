@@ -443,7 +443,7 @@ public class Log {
 
     private boolean writeEclipseLog(@NotNull IStatus status) {
         if (doEclipseLog && logWriter.get() == null && eclipseLog != null) {
-            eclipseLog.log(status);
+            eclipseLog.log(LoggedError.of(status));
             return true;
         } else {
             return false;

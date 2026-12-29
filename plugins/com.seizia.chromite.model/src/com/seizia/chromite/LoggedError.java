@@ -16,6 +16,9 @@
  */
 package com.seizia.chromite;
 
+import org.eclipse.core.runtime.IStatus;
+import org.eclipse.core.runtime.MultiStatus;
+import org.eclipse.core.runtime.Status;
 import org.jkiss.code.NotNull;
 import org.jkiss.code.Nullable;
 
@@ -29,12 +32,13 @@ import java.util.Set;
  *
  * 설계: Oracle 드라이버는 거절된 문장을 오류의 원인({@code OracleDatabaseException})에 넣고, 그 {@code toString()}이 문장을 찍는다. 스택을 찍는
  * 것은 {@link Throwable}이고 원인은 나중에 바꿀 수 없으므로, 그런 원인이 있을 때만 사슬을 베낀다. 문장은 메시지의 모양이 아니라 예외의 종류로
- * 안다. 그 예외의 메시지에는 서버의 오류 글만 있어 그대로 둔다. 로그에 쓰는 곳({@link Log},
- * {@link com.seizia.chromite.utils.GeneralUtils#makeExceptionStatus})에서 하므로 오류를 넘기는 쪽은 그대로다. Eclipse의 작업 관리자도 실패한 작업의
- * 상태를 스스로 플랫폼 로그에 쓴다.
+ * 안다. 그 예외의 메시지에는 서버의 오류 글만 있어 그대로 둔다. 사본은 예외의 종류를 잃으므로 로그에 쓰는 곳에서만 만든다: {@link Log}와, 실패한
+ * 결과를 Eclipse의 작업 관리자가 스스로 플랫폼 로그에 쓰는 {@link com.seizia.chromite.model.runtime.AbstractJob}. 화면은 상태에 든 예외의 종류로
+ * 창을 고른다.
  *
  * 변경 이력:
  * - 2026-12-29 최초 작성 (작업 1317, docs/chromite/support-tools.md "오류에 실린 문장")
+ * - 2026-12-29 {@link #of(IStatus)}: 상태를 만들 때가 아니라 로그에 쓸 때 베낌 (작업 1317, 같은 절)
  */
 public final class LoggedError extends Throwable {
     // Its toString() prints the statement, its message does not
@@ -55,6 +59,28 @@ public final class LoggedError extends Throwable {
     public static Throwable of(@NotNull Throwable error) {
         Throwable copy = containsStatement(error, newSet()) ? copy(error, newSet()) : null;
         return copy != null ? copy : error;
+    }
+
+    /**
+     * The status itself when no statement is in its errors.
+     */
+    @NotNull
+    public static IStatus of(@NotNull IStatus status) {
+        Throwable error = status.getException() == null ? null : of(status.getException());
+        // A MultiStatus gives its own array
+        IStatus[] children = status.getChildren().clone();
+        boolean changed = error != status.getException();
+        for (int i = 0; i < children.length; i++) {
+            IStatus child = of(children[i]);
+            changed |= child != children[i];
+            children[i] = child;
+        }
+        if (!changed) {
+            return status;
+        }
+        return children.length == 0
+            ? new Status(status.getSeverity(), status.getPlugin(), status.getCode(), status.getMessage(), error)
+            : new MultiStatus(status.getPlugin(), status.getCode(), children, status.getMessage(), error);
     }
 
     /**
