@@ -3192,7 +3192,7 @@ Providers의 Test가 가짜 서버에 닿은 것(`GET /anthropic/v1/models`, `GE
   모르는 인수를 검사하지 않으므로(26.1.0 전에도 그랬다) 그 값은 쓰이지 않는다: 필수 인수의 옛 이름만 주면 `Argument '<지금 이름>' is required`(INVALID),
   선택 인수면 그 인수의 기본값으로 실행한다(예: `getWaitStats`의 `top: 2` → 기본 20행). 옛 이름과 지금 이름을 함께 준 호출은 옛 이름을 무시한다.
   쓰기 도구에서 옛 인수가 무시되면(예: `backupDatabase`의 `type`) 그 결과가 달라질 수 있다. 정책이 확인(쓰기의 기본값)이면 확인 대화상자가 만든 문장을
-  보인다. 모르는 인수를 거절하는 검사는 이 작업에 넣지 않았다(아래 "남은 것").
+  보인다. 모르는 인수는 작업 1080부터 거절한다("모르는 인수").
 - 저장된 대화: 옛 ID로 저장된 호출은 저장된 이름·인수 그대로 다시 보낸다(26.1.x는 지금 이름으로 바꿔 보냈다). `tool_use`/`tool_call` 짝은 그대로라
   짝 오류는 없다. 요청의 도구 목록에 없는 이름이 기록에 있는 것은 묶음 밖 도구의 옛 호출과 같은 모양이다(위 "확인 (2026-11-15)"). 찾은 도구
   (`foundTools`)의 옛 ID는 어느 도구와도 같지 않아 요청에 더해지지 않는다. 모델이 기록을 보고 옛 ID를 다시 부르면 "Unknown tool"을 받고 다른 도구를 고른다.
@@ -3313,8 +3313,7 @@ DANGEROUS 호출을 AUTO로 만들지 않는다. 옛 `dropTable`·`dropView`에 
   2026-12-04 지움(위 "별칭"의 "26.2.0에서 지운 것"). 옛 정책 키와 정책 옮기기는 남김.
 - 실제 Anthropic이 요청의 `tools`에 없는 이름의 옛 `tool_use`(지운 `formatSql`)를 받는지는 실제 API로 확인하지 않았다. 26.2.0부터는 저장된 대화의 옛 ID
   호출(`db_listIndexes` 등)도 같은 모양으로 간다(가짜 서버로만 확인).
-- 실행기는 모르는 인수를 거절하지 않는다(26.1.0 전부터). 26.2.0에서 옛 인수 이름은 모르는 인수가 되어 선택 인수면 조용히 기본값으로 실행된다. 거절하려면
-  모든 도구에 새 검사가 들어가고(모델·MCP 클라이언트가 덤으로 보내는 인수도 막힘) 사용자 결정이 필요하다.
+- ~~실행기는 모르는 인수를 거절하지 않는다(26.1.0 전부터).~~ 작업 1080부터 거절한다(위 "모르는 인수").
 
 ## 배치의 부분 실패 (앱 변경 #83, 2026-11-12)
 
@@ -4508,7 +4507,7 @@ origin/command 빌드(전)와 이 변경의 빌드(후)를 각각 빈 작업 공
 
 ## 내보내는 파일의 형식 (작업 1060, 2026-12-29)
 
-- 증상(26.5.1까지): `exportData`에 `format: "json"`을 주면 `.json` 파일에 CSV를 쓰고 성공이라고 답했다. 인수의 이름은 `fileFormat`이고, 실행기는 모르는 인수를 무시한다.
+- 증상(26.6.0까지): `exportData`에 `format: "json"`을 주면 `.json` 파일에 CSV를 쓰고 성공이라고 답했다. 인수의 이름은 `fileFormat`이고, 실행기는 모르는 인수를 무시했다(작업 1080부터 거절한다, "모르는 인수").
 - 고침: `fileFormat`이 없으면 파일의 확장자(`.csv`, `.json`, `.xlsx`)로 형식을 고르고, 다른 확장자면 전처럼 CSV를 쓴다. 준 형식과 이 세 확장자가 다르면 거절한다.
 
 ## PostgreSQL의 enum 열 (작업 1061, 2026-12-29)
@@ -4527,6 +4526,13 @@ origin/command 빌드(전)와 이 변경의 빌드(후)를 각각 빈 작업 공
 - 증상: `describeTable`이 SQLite 기본 키의 열을 `a COLLATE NOCASE DESC`처럼 정렬 규칙을 붙여 말하고, 주석에 적힌 `PRIMARY KEY (v)`를 키라고 했다.
 - 원인: 드라이버의 `getPrimaryKeys`가 `CREATE TABLE`의 글을 잘라 읽는다.
 - 고침(`AgentValues.readSQLiteKey`): `pragma_table_xinfo`가 말하는 열과 순서를 쓴다. `updateRows`와 `deleteRows`가 고유 키를 확인할 때도 같다. 키의 이름은 전처럼 드라이버가 말한 것이다.
+
+## 모르는 인수 (작업 1080, 2026-12-29)
+
+- 증상(26.6.0까지): 실행기는 도구에 없는 인수를 무시했다. 모델이 이름을 틀리면 그 인수 없이 기본값으로 실행되고 성공이라고 답했다.
+- 고침(`AIToolExecutor.checkArguments`): 모든 도구가 자기에게 없는 인수를 거절한다(INVALID, 묻기 전). 오류가 비슷한 이름과 그 도구의 인수를 모두 말하므로 모델이 다시 부를 수 있다. 값이 null인 인수는 전처럼 무시한다.
+  26.2.0에서 없앤 옛 이름(`maxRows`)도 거절한다. 전에는 기본값으로 실행했다.
+- 자기 인수를 덤으로 보내는 MCP 클라이언트는 도구를 쓰지 못하게 된다. 그런 클라이언트가 있는지는 확인하지 않았다.
 
 ## 설계 결정과 이유
 
@@ -5228,6 +5234,8 @@ SQL Server와 PostgreSQL의 문장은 스키마까지만 말한다. 26.5.1까지
 ## 변경 이력
 - 2026-12-30 작업 1329(`chromite/task-1329-agent-copy-table`): `copyTable`이 기하와 드라이버의 객체를 값 처리기로 옮김(위 "copyTable의 기하와 객체"). `model.ai.tools`의 `CopiedObjects`(새로 만듦), `TransferTools`,
   `AgentValues`, `data.transfer`의 `DatabaseTransferConsumer`. 있던 자동 테스트는 모두 통과했고 새로 쓰지 않았다. 영향받을 수 있는 기능: `copyTable`, `importCsv`.
+- 2026-12-29 작업 1080(`chromite/task-904-agent-copy-types`): 도구가 모르는 인수를 거절함(위 "모르는 인수"). `model.ai`의 `AIToolExecutor`. 회귀 테스트는 실행하지 않았다.
+  영향받을 수 있는 기능: 채팅과 MCP의 모든 도구 호출.
 - 2026-12-29 작업 1081(`chromite/task-904-agent-copy-types`): SQLite 기본 키의 열을 DB에서 읽음(위 "SQLite의 기본 키"). `model.ai.tools`의 `AgentValues`, `DataTools`, `MetadataTools`. 회귀 테스트는 실행하지 않았다.
   영향받을 수 있는 기능: SQLite의 `describeTable`, `updateRows`, `deleteRows`.
 - 2026-12-29 작업 1062(`chromite/task-904-agent-copy-types`): JSON의 참과 거짓을 수의 열에 1과 0으로 넣음(위 "수로 담는 참과 거짓"). `model.ai.tools`의 `AgentValues`. 회귀 테스트는 실행하지 않았다. 영향받을 수 있는 기능: `insertRows`, `updateRows`, `deleteRows`.
