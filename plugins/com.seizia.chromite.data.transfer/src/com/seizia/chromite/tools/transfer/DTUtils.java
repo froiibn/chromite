@@ -62,6 +62,7 @@ import java.util.*;
  *   실행한다({@code SQLQueryRecovery.canReadAgain}, 앱 변경 #86, docs/chromite/transactions.md "연결이 끊긴 쿼리")
  * - 2026-12-26 Chromite: 그 실행이 실패해도 결과 창의 열린 트랜잭션이 중단되지 않게 저장점을 둠 (작업 759, docs/chromite/transactions.md "앱이 보낸 문장의 실패")
  * - 2026-12-28 Chromite: 전송의 결과에 적는, 옮기지 못한 것의 글({@link #describeLosses})에 오류라 NULL로 쓴 칸을 더함 (작업 1026, docs/chromite/swing-saved-filters-virtual-columns.md "식의 결과")
+ * - 2026-12-29 Chromite: {@link #makeLeafAttributeBindings}가 드라이버가 테이블을 알리지 않는 열도 이을 수 있음 (작업 1169, docs/chromite/swing-data-transfer.md "SQL 내보내기가 빼는 열")
  */
 public class DTUtils {
 
@@ -356,6 +357,19 @@ public class DTUtils {
      */
     @NotNull
     public static DBDAttributeBinding[] makeLeafAttributeBindings(@NotNull DBCSession session, @NotNull DBSDataContainer dataContainer, @NotNull DBCResultSet resultSet) throws DBCException {
+        return makeLeafAttributeBindings(session, dataContainer, resultSet, false);
+    }
+
+    /**
+     * @param unreportedColumns see {@link DBExecUtils#bindAttributes(DBCSession, DBSEntity, DBCResultSet, DBDAttributeBinding[], boolean)}
+     */
+    @NotNull
+    public static DBDAttributeBinding[] makeLeafAttributeBindings(
+        @NotNull DBCSession session,
+        @NotNull DBSDataContainer dataContainer,
+        @NotNull DBCResultSet resultSet,
+        boolean unreportedColumns
+    ) throws DBCException {
         List<DBDAttributeBinding> metaColumns = new ArrayList<>();
         List<? extends DBCAttributeMetaData> attributes = resultSet.getMeta().getAttributes();
         boolean isDocumentAttribute = attributes.size() == 1 && attributes.get(0).getDataKind() == DBPDataKind.DOCUMENT;
@@ -381,7 +395,8 @@ public class DTUtils {
                     session,
                     dataContainer instanceof DBSEntity entity ? entity : null,
                     resultSet,
-                    metaColumns.toArray(new DBDAttributeBinding[0]), null);
+                    metaColumns.toArray(new DBDAttributeBinding[0]),
+                    unreportedColumns);
             } catch (Exception e) {
                 log.debug("Error binding attributes", e);
             }
