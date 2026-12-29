@@ -139,6 +139,8 @@ import java.util.Set;
  *   다른 글자로 바뀌어 보였다 (작업 1014, docs/chromite/sqlite-untyped-columns.md "격자의 이진 값 칸")
  * - 2026-12-28 행을 읽을 때 테이블에 있던 열을 기억함({@link #getTableColumns}) (작업 1127, docs/chromite/swing-grid-editing.md "읽은 뒤 바뀐 열")
  * - 2026-12-29 새 행의 NULL이 넣거나 복사한 값인지 아직 값이 없는 칸인지 나눔({@link Row#isGiven}) (작업 1194, 같은 문서 "새 행의 NULL")
+ * - 2026-12-29 앞부분만 보이는 값은 글로 고치지 않음({@link #isInlineEditable}): 나머지를 잃었다
+ *   (작업 1209, docs/chromite/swing-data-transfer.md "잘린 글")
  */
 final class ResultSetEditModel implements DBDResultSetModel {
 
@@ -733,7 +735,9 @@ final class ResultSetEditModel implements DBDResultSetModel {
      * the value panel or from a file.
      */
     boolean isInlineEditable(int rowIndex, int column) {
-        return isCellEditable(rowIndex, column) && !contentColumns[column] && !dialogOnlyColumns[column];
+        return isCellEditable(rowIndex, column) && !contentColumns[column] && !dialogOnlyColumns[column]
+            // The rest of the value would be lost
+            && !DBValueFormatting.isDisplayedInPart(rows.get(rowIndex).values[column]);
     }
 
     /**

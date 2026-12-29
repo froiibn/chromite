@@ -282,6 +282,8 @@ import java.util.stream.IntStream;
  *   (작업 1026, docs/chromite/swing-saved-filters-virtual-columns.md "식의 결과")
  * - 2026-12-29 목록 편집기를 고르지 않고 떠나면 칸을 그대로 둠. 새 행의 값 없는 칸이 NULL을 넣은 칸이 된다 (작업 1194,
  *   docs/chromite/swing-grid-editing.md "새 행의 NULL")
+ * - 2026-12-29 내보내기가 읽을 칸의 내용({@link #getExportContents})에 표에서 넣은 LOB와, 읽지 않은 LOB가 든 배열·구조체를 더함 (작업 1209,
+ *   docs/chromite/swing-data-transfer.md "잘린 글")
  */
 final class ResultSetGrid extends JPanel {
 
@@ -480,6 +482,15 @@ final class ResultSetGrid extends JPanel {
          */
         @Nullable
         default ResultSetCellContent getPartialContent(int row, int column) {
+            return null;
+        }
+
+        /**
+         * As {@link #getPartialContent}, and also for a LOB set in the grid and for an array or a structure with a LOB that was
+         * not read ({@link ResultSetCellContent#UNREAD}): the cells whose text an export must not write as their value.
+         */
+        @Nullable
+        default ResultSetCellContent getExportContent(int row, int column) {
             return null;
         }
 
@@ -1006,13 +1017,21 @@ final class ResultSetGrid extends JPanel {
     }
 
     /**
-     * The LOB contents of every cell that shows only part of its value, for the CSV export, which reads their whole
-     * text one cell at a time while it writes (so that only one cell's text is in memory at once), and for the CSV and
-     * Excel exports to tell which of them were not read.
+     * The contents of every cell whose text is not its whole value, for the exports of the fetched rows, which read them
+     * one cell at a time while they write (so that only one cell's text is in memory at once).
      */
     @NotNull
-    Map<Long, ResultSetCellContent> getPartialContents() {
-        return getPartialContents(IntStream.range(0, gridModel.getRowCount()).toArray(), IntStream.range(0, data.columns().length).toArray());
+    Map<Long, ResultSetCellContent> getExportContents() {
+        Map<Long, ResultSetCellContent> contents = new HashMap<>();
+        for (int row = 0; row < gridModel.getRowCount(); row++) {
+            for (int column = 0; column < data.columns().length; column++) {
+                ResultSetCellContent content = host.getExportContent(row, column);
+                if (content != null) {
+                    contents.put(cellKey(row, column), content);
+                }
+            }
+        }
+        return contents;
     }
 
     /**
@@ -1303,7 +1322,7 @@ final class ResultSetGrid extends JPanel {
             }
             cellValues.add(values);
         }
-        return new ResultSetFetchedRows(queryContainer, current, cellValues, getPartialContents(), rows, columns);
+        return new ResultSetFetchedRows(queryContainer, current, cellValues, getExportContents(), rows, columns);
     }
 
     /**
@@ -2238,9 +2257,9 @@ final class ResultSetGrid extends JPanel {
                     Toolkit.getDefaultToolkit().getSystemClipboard().setContents(contents, null);
                 }
             });
-        Action exportCsvAction = createAction(EditorMessages.editor_grid_export_csv, null, () -> ResultSetExport.exportCsv(table, getCurrentData(), getPartialContents()));
-        Action exportXlsxAction = createAction(EditorMessages.editor_grid_export_xlsx, null, () -> ResultSetExport.exportXlsx(table, getCurrentData(), getPartialContents()));
-        Action openXlsxAction = createAction(EditorMessages.editor_grid_open_xlsx, null, () -> ResultSetExport.openXlsx(getCurrentData(), getPartialContents()));
+        Action exportCsvAction = createAction(EditorMessages.editor_grid_export_csv, null, () -> ResultSetExport.exportCsv(table, getCurrentData(), getExportContents()));
+        Action exportXlsxAction = createAction(EditorMessages.editor_grid_export_xlsx, null, () -> ResultSetExport.exportXlsx(table, getCurrentData(), getExportContents()));
+        Action openXlsxAction = createAction(EditorMessages.editor_grid_open_xlsx, null, () -> ResultSetExport.openXlsx(getCurrentData(), getExportContents()));
         openXlsxAction.putValue(Action.SHORT_DESCRIPTION, EditorMessages.editor_grid_open_xlsx_tip);
         ContextMenus.setApplies(openXlsxAction, ResultSetExport.canOpenXlsx());
         Action exportDataAction = createAction(EditorMessages.editor_grid_export_data, null, () -> {

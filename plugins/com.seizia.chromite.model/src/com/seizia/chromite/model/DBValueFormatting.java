@@ -23,6 +23,7 @@ import org.jkiss.code.Nullable;
 import com.seizia.chromite.Log;
 import com.seizia.chromite.ModelPreferences;
 import com.seizia.chromite.model.data.DBDBinaryFormatter;
+import com.seizia.chromite.model.data.DBDCollection;
 import com.seizia.chromite.model.data.DBDComposite;
 import com.seizia.chromite.model.data.DBDContent;
 import com.seizia.chromite.model.data.DBDDataFormatter;
@@ -44,8 +45,10 @@ import java.text.DecimalFormatSymbols;
 import java.text.ParseException;
 import java.time.temporal.ChronoField;
 import java.time.temporal.TemporalAccessor;
+import java.util.ArrayList;
 import java.util.Collection;
 import java.util.Date;
+import java.util.List;
 import java.util.Locale;
 import java.util.regex.Matcher;
 import java.util.regex.Pattern;
@@ -74,6 +77,9 @@ import java.util.regex.Pattern;
  *   docs/chromite/bc-dates.md "다른 달력의 날짜")
  * - 2026-12-29 소수 열도 Infinity를 실수 열처럼 읽음: H2의 DECFLOAT과 PostgreSQL의 numeric이 담는 값인데 거절했다 (작업 914,
  *   docs/chromite/swing-data-transfer.md "소수 열의 Infinity")
+ * - 2026-12-29 처리기가 따로 없는 이진 값(SQL Server {@code sql_variant}, H2 {@code JSON})은 화면에 보이는 글만 2,000바이트에서 자름:
+ *   SQL에는 전부 쓰고, 파일에는 {@link #getWholeDisplayString}(배열과 구조체 안의 값도). 잘린 글이 값으로 쓰였다 (작업 1209,
+ *   docs/chromite/swing-data-transfer.md "잘린 글")
  */
 public final class DBValueFormatting {
 
@@ -83,6 +89,10 @@ public final class DBValueFormatting {
     // are only zeros padding the double, and a database may cut or reject it
     private static final int MAX_NATIVE_INTEGER_DIGITS = 38;
     private static final int MAX_ERROR_VALUE_LENGTH = 100;
+    /**
+     * The bytes of a binary value in its text ({@link #isDisplayedInPart}).
+     */
+    public static final int MAX_DISPLAYED_BYTES = 2000;
 
     // 101, b'101' or 0b101
     private static final Pattern BIT_STRING = Pattern.compile("(?:0b)?([01]+)|b'([01]+)'", Pattern.CASE_INSENSITIVE);
@@ -535,6 +545,63 @@ public final class DBValueFormatting {
         return string + "...";
     }
 
+    /**
+     * Whether the text of a value, or of a value in an array or a structure, has only its first bytes: a screen paints and
+     * measures the whole text of a cell each time.
+     */
+    public static boolean isDisplayedInPart(@Nullable Object value) {
+        return !getBytesDisplayedInPart(value).isEmpty();
+    }
+
+    /**
+     * The binary values with a cut text, in the order of the text.
+     */
+    @NotNull
+    private static List<byte[]> getBytesDisplayedInPart(@Nullable Object value) {
+        if (value instanceof byte[] bytes) {
+            return bytes.length > MAX_DISPLAYED_BYTES ? List.of(bytes) : List.of();
+        }
+        if (!(value instanceof DBDCollection || value instanceof DBDComposite) || DBUtils.isNullValue(value)) {
+            return List.of();
+        }
+        List<byte[]> result = new ArrayList<>();
+        if (value instanceof DBDCollection collection) {
+            for (int i = 0; i < collection.getItemCount(); i++) {
+                result.addAll(getBytesDisplayedInPart(collection.getItem(i)));
+            }
+        } else if (value instanceof DBDComposite composite) {
+            try {
+                for (DBSAttributeBase attribute : composite.getAttributes()) {
+                    result.addAll(getBytesDisplayedInPart(composite.getAttributeValue(attribute)));
+                }
+            } catch (DBCException e) {
+                log.debug("Can't read the attributes of a structure", e);
+            }
+        }
+        return result;
+    }
+
+    /**
+     * The text of a value for a file, where a part of it would look like a value.
+     *
+     * @param text the text that the value handler of the column gives
+     */
+    @NotNull
+    public static String getWholeDisplayString(@Nullable Object value, @NotNull String text) {
+        StringBuilder whole = new StringBuilder();
+        int end = 0;
+        for (byte[] bytes : getBytesDisplayedInPart(value)) {
+            String part = getDefaultValueDisplayString(bytes, DBDDisplayFormat.UI);
+            int start = text.indexOf(part, end);
+            // A handler with a text of its own is not changed
+            if (start >= 0) {
+                whole.append(text, end, start).append(CommonUtils.toHexString(bytes));
+                end = start + part.length();
+            }
+        }
+        return end == 0 ? text : whole.append(text, end, text.length()).toString();
+    }
+
     @NotNull
     public static String getDefaultValueDisplayString(@Nullable Object value, @NotNull DBDDisplayFormat format)
     {
@@ -549,10 +616,8 @@ public final class DBValueFormatting {
         } else if (value.getClass().isArray()) {
             if (value.getClass().getComponentType() == Byte.TYPE) {
                 byte[] bytes = (byte[]) value;
-                int length = bytes.length;
-                if (length > 2000) length = 2000;
-                String string = CommonUtils.toHexString(bytes, 0, length);
-                return bytes.length > 2000 ? string + "..." : string;
+                return format == DBDDisplayFormat.NATIVE || bytes.length <= MAX_DISPLAYED_BYTES ? CommonUtils.toHexString(bytes)
+                    : CommonUtils.toHexString(bytes, 0, MAX_DISPLAYED_BYTES) + "...";
             } else {
                 StringBuilder str = new StringBuilder("[");
                 int length = Array.getLength(value);

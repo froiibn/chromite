@@ -26,6 +26,7 @@ import org.jkiss.code.Nullable;
 import com.seizia.chromite.model.DBPDataKind;
 import com.seizia.chromite.model.DBPDataSource;
 import com.seizia.chromite.model.DBUtils;
+import com.seizia.chromite.model.DBValueFormatting;
 import com.seizia.chromite.model.data.DBDAttributeBinding;
 import com.seizia.chromite.model.data.DBDCollection;
 import com.seizia.chromite.model.data.DBDComplexValue;
@@ -111,6 +112,7 @@ import java.util.Set;
  *   (결함 480, docs/chromite/swing-value-editors.md)
  * - 2026-12-19 {@code SET} 확인란과 값 보기의 커서 행이 결과 표처럼 한 줄로 보임: 줄바꿈이 빠져 "a⏎b"가 "ab"로 보였다. 확인란의 결과 글자는
  *   허용 값에서 만듦 (결함 486, docs/chromite/swing-value-editors.md "SET", "커서 보기")
+ * - 2026-12-29 앞부분만 보이는 항목은 읽기 전용: 잘린 글이 값으로 저장됐다 (작업 1209, docs/chromite/swing-data-transfer.md "잘린 글")
  */
 final class ResultSetValueDialogs {
 
@@ -438,7 +440,7 @@ final class ResultSetValueDialogs {
             entry.type = attributes[i].getTypeName();
             // Nested arrays and structures keep their value: edited as the cell's text, or not at all in a column edited in
             // its dialog only
-            entry.readOnly = item instanceof DBDComplexValue && !DBUtils.isNullValue(item);
+            entry.readOnly |= item instanceof DBDComplexValue && !DBUtils.isNullValue(item);
             entries.add(entry);
         }
         return entries;
@@ -781,8 +783,14 @@ final class ResultSetValueDialogs {
         @NotNull
         static Entry of(@Nullable String key, @NotNull DBDValueHandler handler, @NotNull DBSTypedObject type, @Nullable Object value) {
             boolean isNull = DBUtils.isNullValue(value);
-            Entry entry = new Entry(key, isNull ? "" : handler.getValueDisplayString(type, value, DBDDisplayFormat.EDIT), isNull);
+            boolean cut = DBValueFormatting.isDisplayedInPart(value);
+            Entry entry = new Entry(key, isNull ? "" : handler.getValueDisplayString(type, value, cut ? DBDDisplayFormat.UI : DBDDisplayFormat.EDIT), isNull);
             entry.value = value;
+            if (cut) {
+                entry.readOnly = true;
+                entry.readOnlyReason = NLS.bind(
+                    EditorMessages.editor_value_showing_first_bytes, String.format("%,d", DBValueFormatting.MAX_DISPLAYED_BYTES)); //$NON-NLS-1$
+            }
             if (!isNull) {
                 entry.readText = entry.text;
             }

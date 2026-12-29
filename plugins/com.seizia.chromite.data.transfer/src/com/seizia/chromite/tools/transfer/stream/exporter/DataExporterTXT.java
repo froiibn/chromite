@@ -79,6 +79,8 @@ import java.util.Map;
  *   실패했다. 쓰지 못한 행의 내용도 놓음({@link #dispose}) (작업 1005, docs/chromite/model-fixes.md "TXT 내보내기의 이진 LOB을 읽는 때")
  * - 2026-12-28 Chromite: 결과 표가 가진 값(로컬 결과 집합)은 다른 형식처럼 놓지 않음 (작업 1016, docs/chromite/model-fixes.md
  *   "내보내기가 LOB 값을 놓는 때")
+ * - 2026-12-29 Chromite: 칸 글을 다른 형식과 같은 메서드로 만듦: 이진 값의 앞부분만 쓰는 일이 없음 (작업 1209,
+ *   docs/chromite/swing-data-transfer.md "잘린 글")
  */
 public class DataExporterTXT extends StreamExporterAbstract implements IAppendableDataExporter {
     
@@ -533,7 +535,7 @@ public class DataExporterTXT extends StreamExporterAbstract implements IAppendab
     }
 
     private String getCellString(DBDAttributeBinding attr, Object value) {
-        final String displayString = attr.getValueHandler().getValueDisplayString(attr, value, getValueExportFormat(attr));
+        final String displayString = getValueDisplayString(attr, value);
 
         if (DBUtils.isNullValue(value)) {
             return getNullString();

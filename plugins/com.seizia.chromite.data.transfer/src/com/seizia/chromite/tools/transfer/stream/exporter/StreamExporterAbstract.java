@@ -20,6 +20,7 @@ package com.seizia.chromite.tools.transfer.stream.exporter;
 import org.jkiss.code.NotNull;
 import org.jkiss.code.Nullable;
 import org.jkiss.dbeaver.DBException;
+import com.seizia.chromite.model.DBValueFormatting;
 import com.seizia.chromite.model.data.DBDAttributeBinding;
 import com.seizia.chromite.model.data.DBDDisplayFormat;
 import com.seizia.chromite.model.data.DBDValueHandler;
@@ -47,6 +48,7 @@ import java.util.regex.Pattern;
  *   {@code instanceof Date}로 가린다(작업 983, docs/chromite/missing-times.md)
  * - 2026-12-28 Chromite: 이 시각의 밀리초보다 작은 자리도 쓰고, 화면 형식이 줄인 소수 초를 채우는 메서드를 둠
  *   (작업 1025, docs/chromite/exact-times.md)
+ * - 2026-12-29 Chromite: 화면이 앞 2,000바이트만 보이는 이진 값을 전부 씀 (작업 1209, docs/chromite/swing-data-transfer.md "잘린 글")
  */
 public abstract class StreamExporterAbstract implements IStreamDataExporter {
 
@@ -94,7 +96,7 @@ public abstract class StreamExporterAbstract implements IStreamDataExporter {
         Object value)
     {
         final DBDValueHandler valueHandler = column.getValueHandler();
-        return valueHandler.getValueDisplayString(column, value, getValueExportFormat(column));
+        return DBValueFormatting.getWholeDisplayString(value, valueHandler.getValueDisplayString(column, value, getValueExportFormat(column)));
     }
 
     protected DBDDisplayFormat getValueExportFormat(DBDAttributeBinding column) {
