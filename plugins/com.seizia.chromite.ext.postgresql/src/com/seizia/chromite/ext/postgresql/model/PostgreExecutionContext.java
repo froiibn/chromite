@@ -30,6 +30,7 @@ import com.seizia.chromite.model.exec.jdbc.JDBCTransactionStart;
 import com.seizia.chromite.model.impl.jdbc.JDBCExecutionContext;
 import com.seizia.chromite.model.impl.jdbc.JDBCUtils;
 import com.seizia.chromite.model.runtime.DBRProgressMonitor;
+import com.seizia.chromite.model.sql.SQLDialect;
 import com.seizia.chromite.model.sql.SQLUtils;
 import com.seizia.chromite.model.struct.DBSObject;
 import org.jkiss.utils.CommonUtils;
@@ -41,6 +42,8 @@ import java.sql.SQLException;
 import java.sql.Statement;
 import java.util.ArrayList;
 import java.util.List;
+import java.util.regex.Matcher;
+import java.util.regex.Pattern;
 import java.util.stream.Collectors;
 
 /**
@@ -80,9 +83,13 @@ import java.util.stream.Collectors;
  * - 2026-12-29 refreshDefaults: 첫 질의 전의 트랜잭션에는 SELECT를 보내지 않음({@link #readSchemaBeforeFirstQuery}). 세션이 시작할 때의 경로는
  *   한 번만 읽음: 짧은 statement_timeout에서 이 읽기가 끊겨 사용자의 트랜잭션을 중단시켰다. 남은 읽기는 저장점 안에서 함
  *   (작업 1139, docs/chromite/transactions.md "첫 질의 전의 트랜잭션")
+ * - 2026-12-29 Chromite: 서버의 이름은 따옴표로 싸인 것처럼 보여도 다시 쌈. 다른 객체를 가리켰다 (작업 869 PR 2,
+ *   docs/chromite/model-fixes.md "따옴표로 싸인 것처럼 보이는 이름")
  */
 public class PostgreExecutionContext extends JDBCExecutionContext implements DBCExecutionContextDefaults<PostgreDatabase, PostgreSchema> {
     private static final String USER_SCHEMA = "$user"; //$NON-NLS-1$
+    private static final Pattern QUOTED_NAME = Pattern.compile("\"[^\"]*+(?:\"\"[^\"]*+)*+\""); //$NON-NLS-1$
+    private static final Pattern QUOTED_NAME_LIST = Pattern.compile(QUOTED_NAME + "(?:\\s*,\\s*" + QUOTED_NAME + ")+"); //$NON-NLS-1$ //$NON-NLS-2$
     // What SHOW role says without a SET ROLE
     private static final String NO_ROLE = "none"; //$NON-NLS-1$
 
@@ -313,7 +320,11 @@ public class PostgreExecutionContext extends JDBCExecutionContext implements DBC
             DBPConnectionBootstrap bootstrap = getBootstrapSettings();
             String bsSchemaName = bootstrap.getDefaultSchemaName();
             if (!CommonUtils.isEmpty(bsSchemaName)) {
-                setSearchPath(monitor, bsSchemaName);
+                List<String> names = getTypedSchemaNames(bsSchemaName);
+                List<String> others = names.subList(1, names.size());
+                searchPath.removeAll(others);
+                searchPath.addAll(0, others);
+                setSearchPath(monitor, names.getFirst());
             }
             // Only when the session starts: a later read of the defaults must not undo the user's own SET ROLE
             setSessionRole(monitor);
@@ -542,7 +553,7 @@ public class PostgreExecutionContext extends JDBCExecutionContext implements DBC
         }
 
         var searchPath = computeSearchPath().stream()
-            .map(name -> DBUtils.getQuotedIdentifier(getDataSource(), name, true, true))
+            .map(this::getQuotedSchemaName)
             .collect(Collectors.joining(","));
 
         try (JDBCSession session = openSession(monitor, DBCExecutionPurpose.UTIL, "Change search path")) {
@@ -562,6 +573,33 @@ public class PostgreExecutionContext extends JDBCExecutionContext implements DBC
         } catch (DBException e) {
             throw new DBCException("Error setting search path", e, this);
         }
+    }
+
+    /**
+     * The default schema that the user typed in the connection settings: a name, maybe in quotes, or a list of names that are
+     * all in quotes. Such a list always worked, since the text went into SET search_path as it was.
+     */
+    @NotNull
+    private List<String> getTypedSchemaNames(@NotNull String text) {
+        List<String> names = new ArrayList<>();
+        if (QUOTED_NAME_LIST.matcher(text).matches()) {
+            Matcher matcher = QUOTED_NAME.matcher(text);
+            while (matcher.find()) {
+                names.add(DBUtils.getUnQuotedIdentifier(getDataSource(), matcher.group()));
+            }
+        } else {
+            names.add(DBUtils.getUnQuotedIdentifier(getDataSource(), text));
+        }
+        return names;
+    }
+
+    /**
+     * In quotes always, as "$user" needs them.
+     */
+    @NotNull
+    private String getQuotedSchemaName(@NotNull String name) {
+        SQLDialect dialect = getDataSource().getSQLDialect();
+        return dialect.isQuotedIdentifier(name) ? dialect.getQuotedObjectName(name) : dialect.getQuotedIdentifier(name, true, true);
     }
 
     private void setSessionRole(@NotNull DBRProgressMonitor monitor) throws DBCException {

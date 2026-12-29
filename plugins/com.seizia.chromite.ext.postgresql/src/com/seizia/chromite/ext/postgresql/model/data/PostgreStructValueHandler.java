@@ -114,6 +114,8 @@ import javax.sql.rowset.RowSetMetaDataImpl;
  *   stored the value of the row before (task 947, docs/chromite/swing-data-transfer.md "읽지 못한 값이 앞 행의 값이 되던 것").
  * - 2026-12-29 Chromite: a member with white space is quoted in every format, as the server's text has it: {@code (5,"b c")}
  *   (task 1199, docs/chromite/swing-data-transfer.md "글자 열에 넣는 배열과 복합 값").
+ * - 2026-12-29 Chromite: 서버의 이름은 따옴표로 싸인 것처럼 보여도 다시 쌈. 다른 객체를 가리켰다 (작업 869 PR 2,
+ *   docs/chromite/model-fixes.md "따옴표로 싸인 것처럼 보이는 이름")
  */
 public class PostgreStructValueHandler extends JDBCStructValueHandler {
     private static final Log log = Log.getLog(PostgreStructValueHandler.class);
@@ -307,7 +309,7 @@ public class PostgreStructValueHandler extends JDBCStructValueHandler {
             sql = sql.substring(0, sql.length() - 1);
         }
         String alias = DBUtils.getQuotedIdentifier(session.getDataSource(), RECORD_QUERY_ALIAS);
-        String columnName = DBUtils.getQuotedIdentifier(session.getDataSource(), column.getLabel());
+        String columnName = session.getDataSource().getSQLDialect().getQuotedObjectName(column.getLabel());
         String metadataQuery = "SELECT (" + alias + "." + columnName + ").* FROM (" + sql + ") " + alias;
         DBCTransactionManager txnManager = DBUtils.getTransactionManager(session.getExecutionContext());
         try (SessionStatementGuard guard = SessionStatementGuard.beginInAutoCommit(session);

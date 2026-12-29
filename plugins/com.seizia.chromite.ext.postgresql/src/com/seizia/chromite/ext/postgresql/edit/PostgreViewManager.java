@@ -66,6 +66,8 @@ import java.util.Map;
  *   the order they were selected and failed when a view came before a view it reads (defect 531, docs/chromite/table-list-ddl.md).
  * - 2026-12-21 Chromite: the view's comment statement is one method ({@link #addCommentAction}); the materialized view's Modify
  *   writes it again after dropping the view (defect 643, docs/chromite/model-fixes.md "일반 모델 구체화된 뷰의 Modify").
+ * - 2026-12-29 Chromite: 이름을 바꿀 때 옛 이름을 서버의 이름으로 쌈. 따옴표로 싸인 것처럼 보이는 이름은 다른 객체를 가리켰다 (작업 869 PR 2,
+ *   docs/chromite/model-fixes.md "따옴표로 싸인 것처럼 보이는 이름")
  */
 public class PostgreViewManager extends PostgreTableManagerBase implements DBEObjectRenamer<PostgreTableBase>, DBEObjectWithDependencies {
 
@@ -257,7 +259,7 @@ public class PostgreViewManager extends PostgreTableManagerBase implements DBEOb
             new SQLDatabasePersistAction(
                 "Rename view",
                 "ALTER " + tableType + " " + DBUtils.getQuotedIdentifier(view.getSchema()) //$NON-NLS-1$
-                    + "." + DBUtils.getQuotedIdentifier(view.getDataSource(), command.getOldName()) +
+                    + "." + view.getDataSource().getSQLDialect().getQuotedObjectName(command.getOldName()) +
                     " RENAME TO " + DBUtils.getQuotedIdentifier(view.getDataSource(), command.getNewName())) //$NON-NLS-1$
         );
     }

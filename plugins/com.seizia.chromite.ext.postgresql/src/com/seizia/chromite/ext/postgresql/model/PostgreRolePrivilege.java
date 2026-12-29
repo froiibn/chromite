@@ -20,7 +20,6 @@ package com.seizia.chromite.ext.postgresql.model;
 import org.jkiss.code.NotNull;
 import org.jkiss.dbeaver.DBException;
 import com.seizia.chromite.Log;
-import com.seizia.chromite.model.DBUtils;
 import com.seizia.chromite.model.impl.jdbc.struct.JDBCTable;
 import com.seizia.chromite.model.meta.Property;
 import com.seizia.chromite.model.runtime.DBRProgressMonitor;
@@ -30,6 +29,10 @@ import java.util.List;
 
 /**
  * PostgreRolePrivilege
+ *
+ * 변경 이력:
+ * - 2026-12-29 Chromite: 서버의 이름은 따옴표로 싸인 것처럼 보여도 다시 쌈. 다른 객체를 가리켰다 (작업 869 PR 2,
+ *   docs/chromite/model-fixes.md "따옴표로 싸인 것처럼 보이는 이름")
  */
 public class PostgreRolePrivilege extends PostgrePrivilege {
     private final String schemaName;
@@ -83,10 +86,10 @@ public class PostgreRolePrivilege extends PostgrePrivilege {
     }
 
     public String getFullObjectName() {
-        return DBUtils.getQuotedIdentifier(getDataSource(), schemaName) +
+        return getDataSource().getSQLDialect().getQuotedObjectName(schemaName) +
             (kind == PostgrePrivilegeGrant.Kind.SCHEMA ? "" :
                 ("." + (kind == PostgrePrivilegeGrant.Kind.FUNCTION || kind == PostgrePrivilegeGrant.Kind.PROCEDURE ? objectName :
-                        DBUtils.getQuotedIdentifier(getDataSource(), objectName))));
+                        getDataSource().getSQLDialect().getQuotedObjectName(objectName))));
     }
 
     @Override

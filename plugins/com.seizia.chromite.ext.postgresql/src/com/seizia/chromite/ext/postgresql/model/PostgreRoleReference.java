@@ -24,6 +24,11 @@ import org.jkiss.utils.CommonUtils;
 
 import java.util.Objects;
 
+/**
+ * 변경 이력:
+ * - 2026-12-29 Chromite: 서버의 이름은 따옴표로 싸인 것처럼 보여도 다시 쌈. 다른 객체를 가리켰다 (작업 869 PR 2,
+ *   docs/chromite/model-fixes.md "따옴표로 싸인 것처럼 보이는 이름")
+ */
 public class PostgreRoleReference implements Comparable<PostgreRoleReference> {
 
     @NotNull
@@ -56,7 +61,7 @@ public class PostgreRoleReference implements Comparable<PostgreRoleReference> {
 
     @NotNull
     public String getDisplayString() {
-        return (CommonUtils.isEmpty(this.roleType) ? "" : this.roleType) +  DBUtils.getQuotedIdentifier(this.database.getDataSource(), this.roleName);
+        return (CommonUtils.isEmpty(this.roleType) ? "" : this.roleType) +  this.database.getDataSource().getSQLDialect().getQuotedObjectName(this.roleName);
     }
 
     @Override

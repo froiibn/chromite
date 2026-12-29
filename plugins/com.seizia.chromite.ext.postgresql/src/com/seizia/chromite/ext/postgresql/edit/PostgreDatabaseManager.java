@@ -57,6 +57,8 @@ import java.util.Map;
  *   화면이 묻는다 (앱 변경 #227, docs/chromite/swing-explorer-object-actions.md "PostgreSQL 데이터베이스 이름 바꾸기")
  * - 2026-12-28 CREATE DATABASE의 이름은 사용자가 친 글임. {@link PostgreDatabase#isPersisted}가 새 것에도 참이라 서버의 이름으로 쌀 수 있다 (작업 869, docs/chromite/model-fixes.md
  *   "따옴표로 싸인 것처럼 보이는 이름")
+ * - 2026-12-29 Chromite: 이름을 바꿀 때 옛 이름을 서버의 이름으로 쌈. 따옴표로 싸인 것처럼 보이는 이름은 다른 객체를 가리켰다 (작업 869 PR 2,
+ *   docs/chromite/model-fixes.md "따옴표로 싸인 것처럼 보이는 이름")
  */
 public class PostgreDatabaseManager extends SQLObjectEditor<PostgreDatabase, PostgreDataSource> implements DBEObjectRenamer<PostgreDatabase> {
 
@@ -108,7 +110,7 @@ public class PostgreDatabaseManager extends SQLObjectEditor<PostgreDatabase, Pos
             sql.append("\nOWNER = ").append(DBUtils.getQuotedIdentifier(database.getInitialOwner()));
         }
         if (!CommonUtils.isEmpty(database.getTemplateName())) {
-            sql.append("\nTEMPLATE = ").append(DBUtils.getQuotedIdentifier(database.getDataSource(), database.getTemplateName()));
+            sql.append("\nTEMPLATE = ").append(database.getDataSource().getSQLDialect().getQuotedObjectName(database.getTemplateName()));
         }
         if (database.getInitialEncoding() != null) {
             sql.append("\nENCODING = '").append(database.getInitialEncoding().getName()).append("'");
@@ -120,7 +122,7 @@ public class PostgreDatabaseManager extends SQLObjectEditor<PostgreDatabase, Pos
             sql.append("\nLC_CTYPE = ").append(SQLUtils.quoteString(database, database.getCtype()));
         }
         if (database.getInitialTablespace() != null) {
-            sql.append("\nTABLESPACE = ").append(DBUtils.getQuotedIdentifier(database.getDataSource(), database.getInitialTablespace().getName()));
+            sql.append("\nTABLESPACE = ").append(DBUtils.getQuotedIdentifier(database.getInitialTablespace()));
         }
         actions.add(new CreateDatabaseAction(database, sql));
     }
@@ -140,7 +142,7 @@ public class PostgreDatabaseManager extends SQLObjectEditor<PostgreDatabase, Pos
         actions.add(
             new RenameDatabaseAction(
                 command.getObject(),
-                "ALTER DATABASE " + DBUtils.getQuotedIdentifier(command.getObject().getDataSource(), command.getOldName()) + //$NON-NLS-1$
+                "ALTER DATABASE " + command.getObject().getDataSource().getSQLDialect().getQuotedObjectName(command.getOldName()) + //$NON-NLS-1$
                     " RENAME TO " + DBUtils.getQuotedIdentifier(command.getObject().getDataSource(), command.getNewName())) //$NON-NLS-1$
         );
     }

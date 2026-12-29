@@ -38,6 +38,10 @@ import java.util.*;
 
 /**
  * Grant/Revoke privilege command
+ *
+ * 변경 이력:
+ * - 2026-12-29 Chromite: 서버의 이름은 따옴표로 싸인 것처럼 보여도 다시 쌈. 다른 객체를 가리켰다 (작업 869 PR 2,
+ *   docs/chromite/model-fixes.md "따옴표로 싸인 것처럼 보이는 이름")
  */
 public class PostgreCommandGrantPrivilege extends DBECommandAbstract<PostgrePrivilegeOwner> {
     private final boolean grant;
@@ -87,7 +91,7 @@ public class PostgreCommandGrantPrivilege extends DBECommandAbstract<PostgrePriv
         String objectName = "", roleName;
         String roleType = null;
         if (object instanceof PostgreRole role) {
-            roleName = getGranteeName(object, role.getName());
+            roleName = role.isPersisted() ? getGranteeName(object, role.getName()) : DBUtils.getQuotedIdentifier(role);
             if (privilegeOwner instanceof PostgreProcedure) {
                 objectName = ((PostgreProcedure) privilegeOwner).getFullQualifiedSignature();
             } else if (privilege instanceof PostgreRolePrivilege) {
@@ -140,7 +144,7 @@ public class PostgreCommandGrantPrivilege extends DBECommandAbstract<PostgrePriv
         if (privilege instanceof PostgreDefaultPrivilege dp) {
             ddl.append("ALTER DEFAULT PRIVILEGES");
             if (dp.getGrantor() != null) {
-                ddl.append(" FOR ROLE ").append(DBUtils.getQuotedIdentifier(dp.getDataSource(), dp.getGrantor().getRoleName()));
+                ddl.append(" FOR ROLE ").append(dp.getDataSource().getSQLDialect().getQuotedObjectName(dp.getGrantor().getRoleName()));
             }
             ddl.append(" IN SCHEMA ").append(DBUtils.getQuotedIdentifier(privilege.getOwner())).append(" ");
         }
@@ -231,10 +235,10 @@ public class PostgreCommandGrantPrivilege extends DBECommandAbstract<PostgrePriv
      * the only correct form is {@code GRANT SELECT ON TABLE mytab TO PUBLIC}.
      */
     @NotNull
-    private static String getGranteeName(@NotNull PostgrePrivilegeOwner object, @Nullable String roleName) {
+    private static String getGranteeName(@NotNull PostgrePrivilegeOwner object, @NotNull String roleName) {
         if (PostgreConstants.PUBLIC_ROLE_NAME.equalsIgnoreCase(roleName)) {
             return PostgreConstants.PUBLIC_ROLE_NAME.toUpperCase();
         }
-        return DBUtils.getQuotedIdentifier(object.getDataSource(), roleName);
+        return object.getDataSource().getSQLDialect().getQuotedObjectName(roleName);
     }
 }

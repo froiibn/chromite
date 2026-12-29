@@ -59,6 +59,8 @@ import java.util.Map;
  *   auto-commit a create that failed left the event trigger dropped (defect 499, docs/chromite/swing-source-editor.md).
  * - 2026-12-20 Chromite: passes the dialect to {@link PostgreTriggerManager#makeAtomicAction}, which ends each statement with
  *   {@code SQLUtils.getStatementEnd} (defect 519, docs/chromite/table-ddl-read-errors.md).
+ * - 2026-12-29 Chromite: 이름을 바꿀 때 옛 이름을 서버의 이름으로 쌈. 따옴표로 싸인 것처럼 보이는 이름은 다른 객체를 가리켰다 (작업 869 PR 2,
+ *   docs/chromite/model-fixes.md "따옴표로 싸인 것처럼 보이는 이름")
  */
 public class PostgreEventTriggerManager extends SQLTriggerManager<PostgreEventTrigger, PostgreDatabase> implements DBEObjectRenamer<PostgreEventTrigger> {
 
@@ -151,7 +153,7 @@ public class PostgreEventTriggerManager extends SQLTriggerManager<PostgreEventTr
         PostgreDataSource dataSource = command.getObject().getDataSource();
         actions.add(new SQLDatabasePersistAction(
             "Rename event trigger",
-            "ALTER EVENT TRIGGER " + DBUtils.getQuotedIdentifier(dataSource, command.getOldName()) + " RENAME TO " + DBUtils.getQuotedIdentifier(dataSource, command.getNewName())
+            "ALTER EVENT TRIGGER " + dataSource.getSQLDialect().getQuotedObjectName(command.getOldName()) + " RENAME TO " + DBUtils.getQuotedIdentifier(dataSource, command.getNewName())
         ));
     }
 }

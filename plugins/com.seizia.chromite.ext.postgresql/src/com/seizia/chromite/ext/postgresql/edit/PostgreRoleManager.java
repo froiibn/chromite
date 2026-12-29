@@ -46,6 +46,10 @@ import java.util.Map;
 
 /**
  * PostgreRoleManager
+ *
+ * 변경 이력:
+ * - 2026-12-29 Chromite: 이름을 바꿀 때 옛 이름을 서버의 이름으로 쌈. 따옴표로 싸인 것처럼 보이는 이름은 다른 객체를 가리켰다 (작업 869 PR 2,
+ *   docs/chromite/model-fixes.md "따옴표로 싸인 것처럼 보이는 이름")
  */
 public class PostgreRoleManager extends SQLObjectEditor<PostgreRole, PostgreDataSource> implements DBEObjectRenamer<PostgreRole> {
     private static final DateTimeFormatter TIMESTAMP_FORMATTER = DateTimeFormatter.ofPattern("yyyy-MM-dd HH:mm:ss");
@@ -127,7 +131,7 @@ public class PostgreRoleManager extends SQLObjectEditor<PostgreRole, PostgreData
 
         actions.add(new SQLDatabasePersistAction(
             "Rename role",
-            "ALTER ROLE " + DBUtils.getQuotedIdentifier(dataSource, command.getOldName()) + " RENAME TO " + DBUtils.getQuotedIdentifier(dataSource, command.getNewName())
+            "ALTER ROLE " + dataSource.getSQLDialect().getQuotedObjectName(command.getOldName()) + " RENAME TO " + DBUtils.getQuotedIdentifier(dataSource, command.getNewName())
         ));
     }
 
@@ -199,7 +203,7 @@ public class PostgreRoleManager extends SQLObjectEditor<PostgreRole, PostgreData
             PostgreRole role = command.getObject();
             actions.add(new SQLDatabasePersistAction(
                 "Comment role",
-                "COMMENT ON ROLE " + DBUtils.getQuotedIdentifier(role.getDataSource(), role.getName()) +
+                "COMMENT ON ROLE " + DBUtils.getQuotedIdentifier(role) +
                     " IS " + SQLUtils.quoteString(role, CommonUtils.notEmpty(role.getDescription()))));
         }
     }

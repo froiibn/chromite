@@ -3943,11 +3943,17 @@ SQL Server 세션의 문맥(`SQLServerExecutionContext`)은 현재 데이터베�
   - 새 PostgreSQL 데이터베이스와 테이블스페이스의 `CREATE`는 이름을 사용자가 친 글로 싼다. 이 두 형식은 새 객체도 `isPersisted`가 참이다.
   - `JDBCStructLookupCache`: 새로 고칠 때 이름의 따옴표를 벗기지 않는다. 테이블 `"x"`를 새로 고치면 테이블 `x`가 되었다.
   - SQL Server의 `sp_rename`: 새 이름을 대괄호로 싸서 치면 벗겨서 넘긴다. 서버는 받은 글을 그대로 이름으로 써서 이름에 대괄호가 남았다.
+- 드라이버가 이름을 글로 넘기던 문장(2026-12-29, 작업 869 PR 2): 서버의 이름을 `getQuotedObjectName`으로 싼다. 26.5.1까지는 열 `"v"`의 이름을 바꾸면 열 `v`의 이름이 바뀌었다.
+  이름을 바꿀 때의 새 이름은 사용자가 친 글이라 전처럼 싼다.
+  - PostgreSQL: 테이블·뷰·열·인덱스·제약·외래 키·트리거·이벤트 트리거·시퀀스·스키마·데이터베이스·테이블스페이스·역할·정책의 이름 바꾸기, 함수의 서명, 권한 문장의 역할과 객체, 역할의 설명과 암호,
+    `CREATE DATABASE`의 템플릿과 테이블스페이스, 외부 데이터 래퍼의 함수, 기본 스키마를 정하는 `search_path`, 이름 없는 레코드의 필드를 읽는 쿼리.
+    ACL 글이 싸서 주는 역할 이름(`"my-role"=…`)과 연결 설정에 친 기본 스키마는 따옴표를 벗긴 뒤에 싼다. 기본 스키마에
+    따옴표로 싼 이름을 여럿 쳤으면(`"a","b"`) 전처럼 검색 경로에 차례대로 넣는다.
 - 예라고 답하는 방언: MySQL과 MariaDB, PostgreSQL, SQL Server, SQLite. 실제 서버로 확인한 것만이다.
 - 그대로인 것: Oracle과 다른 모든 방언. 위 방언을 함께 쓰지만 확인할 서버가 없는 것도 그대로다: TiDB, OceanBase, PostgreSQL 드라이버의 다른 서버(Timescale, Google Cloud SQL, EDB, Greenplum, Redshift,
   CockroachDB, YugabyteDB, CrateDB, Materialize, RisingWave, Yellowbrick, GaussDB, Kingbase), Babelfish, Sybase, Cloudflare D1.
 - 남은 것(고치지 않음)
-  - 드라이버가 이름을 글로 넘기는 문장: 이름 바꾸기의 옛 이름(`RENAME COLUMN "v"`는 아직 열 `v`를 가리킨다), PostgreSQL의 정책·권한·역할·자료형, SQL Server의 로그인, SQLite의 테이블 다시 만들기.
+  - 드라이버가 이름을 글로 넘기는 문장: SQL Server, MySQL·MariaDB, SQLite에서 이름 바꾸기의 옛 이름, SQL Server의 로그인, SQLite의 테이블 다시 만들기.
   - SQL 내보내기가 쓰는 열 이름, MERGE 만들기, 결과를 감싸는 열 목록.
   - 쿼리에 열 이름을 쓰면(``SELECT ```v``` ``, `SELECT [[v]]]`) MySQL·MariaDB·SQL Server의 결과는 읽기 전용이다. `SELECT *`는 고칠 수 있다.
 - 확인: MySQL 8.4, MariaDB 11.8, PostgreSQL, SQL Server, SQLite에서 `x`와 `"x"`(서버마다 역따옴표, 대괄호도), 열 `v`와 `"v"`를 함께 두고 삭제, DDL, 외래 키, 그리드 편집, 필터, 정렬, 새로 고침, 내보내기를
@@ -4620,6 +4626,8 @@ SQL Server 세션의 문맥(`SQLServerExecutionContext`)은 현재 데이터베�
 - 2026-12-28 "TXT 내보내기의 이진 LOB을 읽는 때"(작업 1005, `chromite/task-1005-txt-lob`): Oracle `BLOB`이 있는 테이블의 TXT 내보내기가 실패하지 않음. 회귀 테스트는 실행하지 않았다. 영향받을 수 있는 기능: TXT 내보내기
 - 2026-12-28 PostgreSQL 기존 열의 정렬 규칙을 바꾸는 문장을 만들고, 형식을 바꿀 때 정렬 규칙을 지킴(작업 884, `chromite/task-884-compare-column-collation`). "남긴 것"에서
   지움. 회귀 테스트는 실행하지 않았다.
+- 2026-12-29 "따옴표로 싸인 것처럼 보이는 이름"(작업 869 PR 2, `chromite/task-869-object-names-2`): PostgreSQL이 이름을 글로 넘기던 문장. 회귀 테스트는 실행하지 않았다. 영향받을 수
+  있는 기능: PostgreSQL의 이름 바꾸기, 함수의 DDL, 권한, 기본 스키마.
 - 2026-12-28 "따옴표로 싸인 것처럼 보이는 이름"(작업 869, `chromite/task-869-quoted-looking-name`): 서버에 있는 객체의 이름이 따옴표로 시작하고 끝나도 그 객체를 가리킴. 회귀 테스트는 실행하지 않았다. 영향받을 수
   있는 기능: MySQL, MariaDB, PostgreSQL, SQL Server, SQLite에서 객체 이름이 든 모든 문장, 따옴표로 싸서 친 이름으로 만들기와 이름 바꾸기
 - 2026-12-28 "SQLite의 행 수"(작업 1090, `chromite/task-1090-sqlite-counts`): 행을 바꾸지 않는 문장이 앞 문장의 행 수를 말하지 않게 함. 회귀 테스트는 실행하지 않았다.
