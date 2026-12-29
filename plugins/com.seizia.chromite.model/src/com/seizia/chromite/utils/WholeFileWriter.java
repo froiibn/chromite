@@ -21,6 +21,7 @@ import com.seizia.chromite.model.messages.ModelMessages;
 import org.eclipse.osgi.util.NLS;
 import org.jkiss.code.NotNull;
 
+import java.io.FileNotFoundException;
 import java.io.FileOutputStream;
 import java.io.IOException;
 import java.io.RandomAccessFile;
@@ -56,16 +57,19 @@ import java.util.concurrent.TimeUnit;
  *     임시 파일을 읽는 코드는 없다.</li>
  *     <li>새 파일은 폴더의 권한을 받으므로, 원래 파일의 권한을 내용을 쓰기 전에 임시 파일에 준다.</li>
  *     <li>권한을 읽거나 줄 수 없거나, 폴더에 임시 파일을 만들 권한이 없거나, 원래 파일을 지울 권한이 없으면 원래 파일에
- *     바로 쓴다({@link #writeInPlace}). 권한이 다른 새 파일을 넣으면 남이 읽게 될 수 있고, 실패로 내면 그 폴더의 설정을 다시는 저장하지
+ *     바로 쓴다. 권한이 다른 새 파일을 넣으면 남이 읽게 될 수 있고, 실패로 내면 그 폴더의 설정을 다시는 저장하지
  *     못한다. 그 밖의 오류로는 바로 쓰지 않는다.</li>
  *     <li>Windows에서는 다른 프로그램(백신, 백업)이 파일을 열고 있는 동안 바꿔 넣을 수 없어 잠깐 기다렸다가 다시 한다. 화면을 다루는
  *     스레드에서도 저장하므로 기다리는 시간은 파일마다가 아니라 모든 파일을 합해 {@link #MAX_WAIT}를 넘지 않는다.</li>
+ *     <li>사용자의 파일은 늘 그 자리에 쓴다({@link #writeInPlace}). 새 파일로 바꾸면 하드 링크와 소유자가 달라지고, 다른 프로그램이 열고 있을 때
+ *     저장하지 못한다.</li>
  * </ul>
  * 자세한 내용은 docs/chromite/settings-files.md에 있다.
  *
  * 변경 이력:
  * - 2026-12-29 최초 작성 (작업 1207)
  * - 2026-12-29 {@link #replace}: Equinox처럼 파일에 직접 쓰는 코드도 임시 파일에 쓰게 함 (작업 1207)
+ * - 2026-12-29 {@link #writeInPlace}: 사용자의 파일도 디스크가 가득 찼을 때 옛 내용이 남게 씀 (작업 1213)
  */
 public final class WholeFileWriter {
 
@@ -122,8 +126,32 @@ public final class WholeFileWriter {
                 }
             });
             if (!replaced) {
-                writeInPlace(target, content);
+                try (RandomAccessFile opened = new RandomAccessFile(target.toFile(), "rw")) {
+                    overwrite(opened, content);
+                }
             }
+        }
+    }
+
+    /**
+     * Writes a file of the user's, or creates it. No new file takes its place, so it keeps its rights, links and owner, and it
+     * can be written where another program has it open. A full disk leaves the old content whole.
+     *
+     * @throws IOException if the file could not be written; its old content is then still there, unless the write was
+     *                     interrupted after it began
+     */
+    public static void writeInPlace(@NotNull Path file, @NotNull byte[] content) throws IOException {
+        RandomAccessFile opened;
+        try {
+            opened = new RandomAccessFile(file.toFile(), "rw");
+        } catch (FileNotFoundException e) {
+            // This opening is refused where a plain write is not: without the right to read the file, or while another program
+            // is about to delete it
+            Files.write(file, content);
+            return;
+        }
+        try (opened) {
+            overwrite(opened, content);
         }
     }
 
@@ -266,33 +294,33 @@ public final class WholeFileWriter {
     }
 
     /**
-     * Writes an existing file without a temporary one. The part beyond the old length comes first: only that needs room on the
-     * disk, so a full disk leaves the old content whole.
+     * Writes over the old content. The part beyond the old length comes first: only that needs room on the disk, so a full
+     * disk leaves the old content whole. A shorter file is cut first: that fails where another program has the file mapped.
+     *
+     * @param file opened without cutting it, unlike FileOutputStream
      */
-    private static void writeInPlace(@NotNull Path target, @NotNull byte[] content) throws IOException {
-        // Does not truncate the file when it opens it, unlike FileOutputStream
-        try (RandomAccessFile file = new RandomAccessFile(target.toFile(), "rw")) {
-            long oldLength = file.length();
-            int overwritten = (int) Math.min(oldLength, content.length);
-            if (overwritten < content.length) {
+    private static void overwrite(@NotNull RandomAccessFile file, @NotNull byte[] content) throws IOException {
+        long oldLength = file.length();
+        int overwritten = (int) Math.min(oldLength, content.length);
+        if (overwritten < content.length) {
+            try {
+                file.seek(oldLength);
+                file.write(content, overwritten, content.length - overwritten);
+                file.getFD().sync();
+            } catch (IOException e) {
                 try {
-                    file.seek(oldLength);
-                    file.write(content, overwritten, content.length - overwritten);
-                    file.getFD().sync();
-                } catch (IOException e) {
-                    try {
-                        file.setLength(oldLength);
-                    } catch (IOException truncateError) {
-                        e.addSuppressed(truncateError);
-                    }
-                    throw e;
+                    file.setLength(oldLength);
+                } catch (IOException truncateError) {
+                    e.addSuppressed(truncateError);
                 }
+                throw e;
             }
-            file.seek(0);
-            file.write(content, 0, overwritten);
+        } else if (content.length < oldLength) {
             file.setLength(content.length);
-            file.getFD().sync();
         }
+        file.seek(0);
+        file.write(content, 0, overwritten);
+        file.getFD().sync();
     }
 
     private static void createTemporaryFile(@NotNull Path target, @NotNull Path temporary) throws IOException {
