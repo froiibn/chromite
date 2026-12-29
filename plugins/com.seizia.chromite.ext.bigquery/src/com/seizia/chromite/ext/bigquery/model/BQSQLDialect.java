@@ -35,6 +35,10 @@ import java.util.Set;
 
 /**
  * BigQuery SQL dialect
+ * <p>
+ * 변경 이력:
+ * - 2026-12-29 {@link #isSameColumnName}: 열 이름은 대소문자를 가리지 않음 (작업 1320,
+ *   docs/chromite/swing-data-transfer.md "대상이 같은 이름으로 보는 두 열")
  */
 public class BQSQLDialect extends GenericSQLDialect {
 
@@ -137,6 +141,14 @@ public class BQSQLDialect extends GenericSQLDialect {
     @Override
     public SQLDialectFeatures getDialectFeatures() {
         return DialectFeatures.INSTANCE;
+    }
+
+    /**
+     * BigQuery ignores the case of column names, in backticks too.
+     */
+    @Override
+    public boolean isSameColumnName(@NotNull String first, @NotNull String second) {
+        return first.equalsIgnoreCase(second);
     }
 
     private static final class DialectFeatures extends SQLDialectFeatures {

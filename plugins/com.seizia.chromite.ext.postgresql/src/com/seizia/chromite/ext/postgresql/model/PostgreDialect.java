@@ -131,6 +131,8 @@ import java.util.regex.Pattern;
  *   REPEATABLE READ was too early (task 1139, docs/chromite/transactions.md "첫 질의 전의 트랜잭션").
  * - 2026-12-29 Chromite: DECFLOAT of H2 and DB2 is numeric. DECFLOAT(20) was numeric(20), without decimals (task 914,
  *   docs/chromite/swing-data-transfer.md "정밀도 없는 수").
+ * - 2026-12-29 Chromite: {@link #isSameColumnName}: Redshift takes a and A for one column (task 1320,
+ *   docs/chromite/swing-data-transfer.md "대상이 같은 이름으로 보는 두 열").
  */
 public class PostgreDialect extends JDBCSQLDialect implements TPRuleProvider, SQLDataTypeConverter,
     SQLDialectDDLExtension, SQLDialectSchemaController, JDBCTransactionProbe, JDBCServerSessionIdReader {
@@ -197,6 +199,18 @@ public class PostgreDialect extends JDBCSQLDialect implements TPRuleProvider, SQ
             // Not pgjdbc
             return null;
         }
+    }
+
+    /**
+     * Redshift folds the ASCII letters of quoted names too, unless enable_case_sensitive_identifier is on (off by default). Its
+     * driver answers as PostgreSQL's does.
+     */
+    @Override
+    public boolean isSameColumnName(@NotNull String first, @NotNull String second) {
+        return serverExtension instanceof PostgreServerRedshift
+            // This flag alone folds ASCII letters only
+            ? Pattern.compile(Pattern.quote(first), Pattern.CASE_INSENSITIVE).matcher(second).matches()
+            : super.isSameColumnName(first, second);
     }
 
     /**
