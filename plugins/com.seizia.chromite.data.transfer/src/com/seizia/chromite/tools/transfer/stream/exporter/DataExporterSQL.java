@@ -83,6 +83,7 @@ import java.util.*;
  * - 2026-12-29 Chromite: 읽지 않은 값의 자리에 화면의 글 대신 주석을 씀 (작업 1190, docs/chromite/swing-data-transfer.md "읽지 않은 값")
  * - 2026-12-29 Chromite: 여러 행을 받지 않는다고 하는 방언에도 행마다 INSERT 하나를 씀. 기본 설정의 파일이 실행되지 않는다 (작업 1075,
  *   docs/chromite/swing-data-transfer.md "SQL 내보내기의 문장당 행 수")
+ * - 2026-12-29 Chromite: 키워드 UPDATE OR(Firebird의 UPDATE OR INSERT)도 행마다 문장 하나를 씀 (작업 1240, 같은 문서 "SQL 내보내기의 문장당 행 수")
  */
 public class DataExporterSQL extends StreamExporterAbstract implements IAppendableDataExporter {
 
@@ -253,11 +254,12 @@ public class DataExporterSQL extends StreamExporterAbstract implements IAppendab
 
         insertKeyword = InsertKeyword.fromValue(CommonUtils.toString(properties.get(PROP_UPSERT)));
         SQLDialect.MultiValueInsertMode multiRowMode = dialect.getDefaultMultiValueInsertMode();
-        if (insertKeyword == InsertKeyword.INSERT && (multiRowMode == SQLDialect.MultiValueInsertMode.INSERT_ALL
+        if (insertKeyword == InsertKeyword.UPDATE
+            || insertKeyword == InsertKeyword.INSERT && (multiRowMode == SQLDialect.MultiValueInsertMode.INSERT_ALL
             || multiRowMode == SQLDialect.MultiValueInsertMode.SINGLE_ROW)) {
             // The source's database takes several rows another way than after VALUES, or not at all. A dialect that says nothing
             // (NOT_SUPPORTED) may take them. The other keywords are chosen for the database that reads the file, which may be
-            // another one
+            // another one: UPDATE OR INSERT is Firebird's, which takes one row
             rowsInStatement = 1;
         }
         onConflictExpression = CommonUtils.toString(properties.get(PROP_ON_CONFLICT));
