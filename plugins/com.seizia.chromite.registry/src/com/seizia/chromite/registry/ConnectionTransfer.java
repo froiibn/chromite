@@ -30,6 +30,7 @@ import com.seizia.chromite.model.DBPDataSourceConfigurationStorage;
 import com.seizia.chromite.model.DBPDataSourceContainer;
 import com.seizia.chromite.model.DBPDataSourceFolder;
 import com.seizia.chromite.model.app.DBPDataSourceRegistry;
+import com.seizia.chromite.model.connection.ConnectionUrlMask;
 import com.seizia.chromite.model.connection.DBPAuthModelDescriptor;
 import com.seizia.chromite.model.connection.DBPCompanyPolicy;
 import com.seizia.chromite.model.connection.DBPConnectionConfiguration;
@@ -46,6 +47,7 @@ import com.seizia.chromite.model.net.DBWHandlerConfiguration;
 import com.seizia.chromite.model.net.DBWNetworkProfile;
 import com.seizia.chromite.model.net.DBWUtils;
 import com.seizia.chromite.model.runtime.DBRProgressMonitor;
+import com.seizia.chromite.model.runtime.VoidProgressMonitor;
 import com.seizia.chromite.model.secret.DBSSecretController;
 import com.seizia.chromite.registry.driver.DriverDescriptor;
 import com.seizia.chromite.registry.internal.RegistryMessages;
@@ -107,6 +109,7 @@ import java.util.regex.Pattern;
  *   손상된 연결의 ID는 가져온 연결에 주지 않음 (작업 1203, docs/chromite/connection-files.md)
  * - 2026-12-29 가져올 연결의 계정({@link ImportFile#setAccount}), 파일의 사용자 이름과 인증 방식, 연결이 쓰는 이 PC의 파일
  *   ({@link ImportEntry#getFiles}) (작업 1163, docs/chromite/connection-transfer.md "계정", "이 PC의 파일")
+ * - 2026-12-29 기존 연결에서 바뀌는 것({@link ImportEntry#getChanges}). 고르지 않은 연결도 같은 이름의 기존 연결을 찾는다 (작업 1164, docs/chromite/connection-transfer.md "기존 연결과 비교")
  */
 public final class ConnectionTransfer {
 
@@ -119,10 +122,10 @@ public final class ConnectionTransfer {
     // Sections of the data source configuration (DataSourceSerializerModern)
     static final String CFG_FOLDERS = "folders"; //$NON-NLS-1$
     static final String CFG_CONNECTIONS = "connections"; //$NON-NLS-1$
-    private static final String CFG_CONFIGURATION = "configuration"; //$NON-NLS-1$
-    private static final String CFG_CREDENTIALS = "credentials"; //$NON-NLS-1$
+    static final String CFG_CONFIGURATION = "configuration"; //$NON-NLS-1$
+    static final String CFG_CREDENTIALS = "credentials"; //$NON-NLS-1$
     private static final String CFG_NETWORK_PROFILES = "network-profiles"; //$NON-NLS-1$
-    private static final String CFG_CONNECTION_TYPES = "connection-types"; //$NON-NLS-1$
+    static final String CFG_CONNECTION_TYPES = "connection-types"; //$NON-NLS-1$
     private static final String CFG_CONFIG_PROFILE = "config-profile"; //$NON-NLS-1$
     private static final String CFG_CONFIG_PROFILE_SOURCE = "config-profile-source"; //$NON-NLS-1$
     /**
@@ -204,13 +207,16 @@ public final class ConnectionTransfer {
     ) {
     }
 
+    private record ComparedWith(@NotNull String existingId, @NotNull String name, @Nullable Account account) {
+    }
+
     private record NameInFolder(@Nullable String folderPath, @NotNull String name) {
     }
 
     /**
      * Not a record: its text must not show the account.
      */
-    private static final class Account {
+    static final class Account {
         @NotNull
         private final String userName;
         @NotNull
@@ -219,6 +225,20 @@ public final class ConnectionTransfer {
         private Account(@NotNull String userName, @NotNull char[] password) {
             this.userName = userName;
             this.password = password;
+        }
+
+        @NotNull
+        String getUserName() {
+            return userName;
+        }
+
+        boolean hasNoPassword() {
+            return password.length == 0;
+        }
+
+        @NotNull
+        String createPassword() {
+            return new String(password);
         }
     }
 
@@ -269,6 +289,14 @@ public final class ConnectionTransfer {
         private ConflictKind conflict = ConflictKind.NONE;
         @Nullable
         private DBPDataSourceContainer existing;
+        /**
+         * Null: there is no existing connection, or it can't be compared.
+         */
+        @Nullable
+        private List<ConnectionComparison.Change> changes;
+        @Nullable
+        private ComparedWith comparedWith;
+        private boolean passwordRemoved;
 
         private ImportEntry(
             @NotNull String id,
@@ -461,6 +489,22 @@ public final class ConnectionTransfer {
         }
 
         /**
+         * What replacing the existing connection would change in it, without its folder; empty if they are the same, null
+         * if there is none or it can't be compared.
+         */
+        @Nullable
+        public List<ConnectionComparison.Change> getChanges() {
+            return changes;
+        }
+
+        /**
+         * The existing connection has a saved password and replacing it leaves none: the file has no passwords.
+         */
+        public boolean isPasswordRemoved() {
+            return passwordRemoved;
+        }
+
+        /**
          * The existing connection is connected (or connecting): replacing it is not possible.
          */
         public boolean isExistingConnected() {
@@ -492,6 +536,11 @@ public final class ConnectionTransfer {
         @NotNull
         private final DataSourceRegistry<?> target;
         /**
+         * The connections of the target, as an export makes them; null if they can't be read.
+         */
+        @Nullable
+        private final JsonObject existingConfiguration;
+        /**
          * Every account that was set, also one that another one has replaced: their passwords are cleared together.
          */
         @NotNull
@@ -501,6 +550,11 @@ public final class ConnectionTransfer {
          */
         @Nullable
         private Placement placement;
+        /**
+         * The start of the file's folder paths that the placement leaves out.
+         */
+        @NotNull
+        private String leftOutPath = ""; //$NON-NLS-1$
         /**
          * The folder of the file that each folder to create comes from, by its new path.
          */
@@ -517,13 +571,15 @@ public final class ConnectionTransfer {
             @NotNull JsonObject configuration,
             @NotNull List<ImportEntry> entries,
             @NotNull Map<String, DriverDescriptor> pendingDrivers,
-            @NotNull DataSourceRegistry<?> target
+            @NotNull DataSourceRegistry<?> target,
+            @Nullable JsonObject existingConfiguration
         ) {
             this.secrets = secrets;
             this.configuration = configuration;
             this.entries = entries;
             this.pendingDrivers = pendingDrivers;
             this.target = target;
+            this.existingConfiguration = existingConfiguration;
         }
 
         /**
@@ -548,6 +604,7 @@ public final class ConnectionTransfer {
             Account account = new Account(userName, password);
             accounts.add(account);
             connections.forEach(entry -> entry.account = account);
+            updateChanges(this);
         }
 
         /**
@@ -704,41 +761,8 @@ public final class ConnectionTransfer {
     ) throws DBException {
         DataSourceRegistry<?> sourceRegistry = getRegistry(registry);
         boolean secrets = passphrase != null;
-        List<DataSourceDescriptor> descriptors = new ArrayList<>();
-        for (DBPDataSourceContainer container : connections) {
-            DataSourceDescriptor descriptor = sourceRegistry.getDataSource(container.getId());
-            // The connections of the company policy stay on the computers that have it
-            if (descriptor != null && !descriptor.isDetached() && !DBPCompanyPolicy.isPolicyConnection(descriptor)) {
-                descriptors.add(descriptor);
-            }
-        }
-        if (secrets) {
-            // Secrets kept outside the configuration (secret storage) are read before they are copied
-            for (DataSourceDescriptor descriptor : descriptors) {
-                descriptor.resolveSecretsIfNeeded();
-            }
-        }
-        Set<String> ids = new HashSet<>();
-        for (DataSourceDescriptor descriptor : descriptors) {
-            ids.add(descriptor.getId());
-        }
-
-        DataSourceConfigurationManagerBuffer buffer = new DataSourceConfigurationManagerBuffer();
-        sourceRegistry.saveConfigurationToManager(monitor, buffer, container -> ids.contains(container.getId()));
-        sourceRegistry.checkForErrors();
-        byte[] data = buffer.getData();
-        if (data == null) {
-            throw new DBException("Connection configuration was not serialized");
-        }
-        JsonObject configuration;
-        try {
-            configuration = JsonParser.parseString(new String(data, StandardCharsets.UTF_8)).getAsJsonObject();
-        } finally {
-            Arrays.fill(data, (byte) 0);
-            buffer.setData(null);
-        }
-
-        prepareConfiguration(sourceRegistry, configuration, descriptors, folders, secrets);
+        List<DataSourceDescriptor> descriptors = getExportable(sourceRegistry, connections);
+        JsonObject configuration = createConfiguration(monitor, sourceRegistry, descriptors, folders, secrets);
 
         JsonObject payload = new JsonObject();
         payload.addProperty(PAYLOAD_CREATED, Instant.now().toString());
@@ -754,6 +778,63 @@ public final class ConnectionTransfer {
         } finally {
             Arrays.fill(payloadBytes, (byte) 0);
         }
+    }
+
+    @NotNull
+    private static List<DataSourceDescriptor> getExportable(
+        @NotNull DataSourceRegistry<?> registry,
+        @NotNull Collection<? extends DBPDataSourceContainer> connections
+    ) {
+        List<DataSourceDescriptor> descriptors = new ArrayList<>();
+        for (DBPDataSourceContainer container : connections) {
+            DataSourceDescriptor descriptor = registry.getDataSource(container.getId());
+            // The connections of the company policy stay on the computers that have it
+            if (descriptor != null && !descriptor.isDetached() && !DBPCompanyPolicy.isPolicyConnection(descriptor)) {
+                descriptors.add(descriptor);
+            }
+        }
+        return descriptors;
+    }
+
+    /**
+     * The connections in the registry's file format, with their credentials or without any secret.
+     */
+    @NotNull
+    private static JsonObject createConfiguration(
+        @NotNull DBRProgressMonitor monitor,
+        @NotNull DataSourceRegistry<?> registry,
+        @NotNull List<DataSourceDescriptor> descriptors,
+        @NotNull Collection<? extends DBPDataSourceFolder> folders,
+        boolean secrets
+    ) throws DBException {
+        if (secrets) {
+            // Secrets kept outside the configuration (secret storage) are read before they are copied
+            for (DataSourceDescriptor descriptor : descriptors) {
+                descriptor.resolveSecretsIfNeeded();
+            }
+        }
+        Set<String> ids = new HashSet<>();
+        for (DataSourceDescriptor descriptor : descriptors) {
+            ids.add(descriptor.getId());
+        }
+
+        DataSourceConfigurationManagerBuffer buffer = new DataSourceConfigurationManagerBuffer();
+        registry.saveConfigurationToManager(monitor, buffer, container -> ids.contains(container.getId()));
+        registry.checkForErrors();
+        byte[] data = buffer.getData();
+        if (data == null) {
+            throw new DBException("Connection configuration was not serialized");
+        }
+        JsonObject configuration;
+        try {
+            configuration = JsonParser.parseString(new String(data, StandardCharsets.UTF_8)).getAsJsonObject();
+        } finally {
+            Arrays.fill(data, (byte) 0);
+            buffer.setData(null);
+        }
+
+        prepareConfiguration(registry, configuration, descriptors, folders, secrets);
+        return configuration;
     }
 
     /**
@@ -1009,7 +1090,8 @@ public final class ConnectionTransfer {
                 handlersJson.containsKey(DBWUtils.SSH_TUNNEL));
             entries.add(entry);
         }
-        ImportFile importFile = new ImportFile(secrets, configuration, entries, pendingDrivers, target);
+        ImportFile importFile = new ImportFile(
+            secrets, configuration, entries, pendingDrivers, target, createExistingConfiguration(target, secrets));
         updateConflicts(target, importFile);
         return importFile;
     }
@@ -1039,7 +1121,8 @@ public final class ConnectionTransfer {
         importFile.folderSources = new HashMap<>();
         importFile.emptyFolders = new LinkedHashSet<>();
         String prefix = placement.targetPath() == null ? "" : placement.targetPath() + "/"; //$NON-NLS-1$ //$NON-NLS-2$
-        int start = getPathStart(chosen, placement);
+        importFile.leftOutPath = getLeftOutPath(chosen, placement);
+        int start = importFile.leftOutPath.length();
         for (ImportEntry entry : chosen) {
             if (entry.sourceFolderPath == null || placement.folderMode() == FolderMode.NONE) {
                 entry.folderPath = placement.targetPath();
@@ -1059,12 +1142,13 @@ public final class ConnectionTransfer {
     }
 
     /**
-     * The number of characters left out at the start of every folder path. One number for all paths, so different folders of
-     * the file never become one.
+     * What is left out at the start of every folder path, with the slash at its end. One text for all paths, so different
+     * folders of the file never become one.
      */
-    private static int getPathStart(@NotNull List<ImportEntry> chosen, @NotNull Placement placement) {
+    @NotNull
+    private static String getLeftOutPath(@NotNull List<ImportEntry> chosen, @NotNull Placement placement) {
         if (placement.folderMode() != FolderMode.FROM_CHOSEN) {
-            return 0;
+            return ""; //$NON-NLS-1$
         }
         Set<String> folderPaths = new HashSet<>(placement.emptyFolderPaths());
         for (ImportEntry entry : chosen) {
@@ -1084,7 +1168,7 @@ public final class ConnectionTransfer {
             }
         }
         String common = commonPaths == null ? null : commonPaths.stream().max(Comparator.comparingInt(String::length)).orElse(null);
-        return common == null ? 0 : common.lastIndexOf('/') + 1;
+        return common == null ? "" : common.substring(0, common.lastIndexOf('/') + 1); //$NON-NLS-1$
     }
 
     /**
@@ -1476,10 +1560,78 @@ public final class ConnectionTransfer {
                 entry.existing = byId;
                 continue;
             }
-            DBPDataSourceContainer byName = !entry.chosen ? null
-                : containersByName.get(new NameInFolder(entry.folderPath, entry.targetName));
+            DBPDataSourceContainer byName = !entry.chosen && !hasPlace(importFile, entry) ? null
+                : containersByName.get(new NameInFolder(getPlace(importFile, entry), entry.targetName));
             entry.conflict = byName == null ? ConflictKind.NONE : ConflictKind.SAME_NAME;
             entry.existing = byName;
+        }
+        updateChanges(importFile);
+    }
+
+    /**
+     * Whether a connection that is not chosen would keep the places of the others when it was.
+     */
+    private static boolean hasPlace(@NotNull ImportFile importFile, @NotNull ImportEntry entry) {
+        return CommonUtils.notEmpty(entry.sourceFolderPath).startsWith(importFile.leftOutPath);
+    }
+
+    /**
+     * The folder of a connection; for one that is not chosen, the folder it would get.
+     */
+    @Nullable
+    private static String getPlace(@NotNull ImportFile importFile, @NotNull ImportEntry entry) {
+        Placement placement = importFile.placement;
+        if (entry.chosen || placement == null) {
+            return entry.folderPath;
+        }
+        if (entry.sourceFolderPath == null || placement.folderMode() == FolderMode.NONE) {
+            return placement.targetPath();
+        }
+        String path = entry.sourceFolderPath.substring(importFile.leftOutPath.length());
+        return placement.targetPath() == null ? path : placement.targetPath() + "/" + path; //$NON-NLS-1$
+    }
+
+    /**
+     * The existing connections for {@link ConnectionComparison}, with their credentials only if the file has some too.
+     */
+    @Nullable
+    private static JsonObject createExistingConfiguration(@NotNull DataSourceRegistry<?> registry, boolean secrets) {
+        List<DataSourceDescriptor> descriptors = getExportable(registry, registry.getDataSources());
+        if (descriptors.isEmpty()) {
+            return null;
+        }
+        try {
+            for (DataSourceDescriptor descriptor : descriptors) {
+                descriptor.resolveSecretsIfNeeded();
+            }
+            return createConfiguration(new VoidProgressMonitor(), registry, descriptors, List.of(), secrets);
+        } catch (DBException e) {
+            log.warn("The connections of the file can't be compared with the existing ones", e); //$NON-NLS-1$
+            return null;
+        }
+    }
+
+    private static void updateChanges(@NotNull ImportFile importFile) {
+        for (ImportEntry entry : importFile.entries) {
+            if (entry.existing == null || entry.isExistingOfPolicy() || importFile.existingConfiguration == null) {
+                entry.changes = null;
+                entry.comparedWith = null;
+                entry.passwordRemoved = false;
+                continue;
+            }
+            ComparedWith comparedWith = new ComparedWith(entry.existing.getId(), entry.targetName, entry.account);
+            if (!comparedWith.equals(entry.comparedWith)) {
+                entry.comparedWith = comparedWith;
+                DBPConnectionConfiguration existingInfo = entry.existing.getConnectionConfiguration();
+                String existingPassword = importFile.secrets || !entry.existing.isSavePassword() ? null
+                    : CommonUtils.nullIfEmpty(existingInfo.getUserPassword());
+                entry.changes = ConnectionComparison.compare(importFile.existingConfiguration, entry.existing.getId(),
+                    importFile.configuration, entry.id, entry.targetName, entry.account, existingPassword);
+                boolean handlerPassword = existingInfo.getHandlers().stream()
+                    .anyMatch(handler -> handler.isSavePassword() && !CommonUtils.isEmpty(handler.getPassword()));
+                entry.passwordRemoved = existingPassword != null && (entry.account == null || entry.account.hasNoPassword())
+                    || !importFile.secrets && handlerPassword;
+            }
         }
     }
 
@@ -1544,7 +1696,8 @@ public final class ConnectionTransfer {
         String host = getString(cfgJson, RegistryConstants.ATTR_HOST);
         if (CommonUtils.isEmpty(host)) {
             String url = getString(cfgJson, RegistryConstants.ATTR_URL);
-            return CommonUtils.notEmpty(CommonUtils.isEmpty(url) ? getString(cfgJson, RegistryConstants.ATTR_DATABASE) : url);
+            return ConnectionUrlMask.mask(
+                CommonUtils.notEmpty(CommonUtils.isEmpty(url) ? getString(cfgJson, RegistryConstants.ATTR_DATABASE) : url));
         }
         String port = getString(cfgJson, RegistryConstants.ATTR_PORT);
         return CommonUtils.isEmpty(port) ? host : host + ":" + port; //$NON-NLS-1$
@@ -1572,7 +1725,7 @@ public final class ConnectionTransfer {
      * Read as {@link DataSourceSerializerModern} reads it.
      */
     @Nullable
-    private static String getUserName(@NotNull JsonObject cfgJson) {
+    static String getUserName(@NotNull JsonObject cfgJson) {
         String userName = getString(cfgJson, RegistryConstants.ATTR_USER);
         JsonObject credentialsJson = getObject(cfgJson, CFG_CREDENTIALS);
         return CommonUtils.nullIfEmpty(CommonUtils.isEmpty(userName) && credentialsJson != null
@@ -1763,13 +1916,13 @@ public final class ConnectionTransfer {
     }
 
     @Nullable
-    private static JsonObject getObject(@NotNull JsonObject object, @NotNull String name) {
+    static JsonObject getObject(@NotNull JsonObject object, @NotNull String name) {
         JsonElement element = object.get(name);
         return element != null && element.isJsonObject() ? element.getAsJsonObject() : null;
     }
 
     @Nullable
-    private static String getString(@NotNull JsonObject object, @NotNull String name) {
+    static String getString(@NotNull JsonObject object, @NotNull String name) {
         JsonElement element = object.get(name);
         return element != null && element.isJsonPrimitive() ? element.getAsString() : null;
     }

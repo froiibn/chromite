@@ -100,6 +100,7 @@ import java.util.function.Function;
  *   "고르기와 자리")
  * - 2026-12-29 연결이 실행하는 명령과 초기화 SQL의 표시 (작업 1174, 같은 문서 "연결할 때 실행하는 것")
  * - 2026-12-29 사용자 칸과 계정 지정, 이 PC의 파일 칸 (작업 1163, 같은 문서 "계정", "이 PC의 파일")
+ * - 2026-12-29 기존 연결에서 바뀌는 것과 새 서버·바뀐 서버만 보기 (작업 1164, 같은 문서 "기존 연결과 비교")
  */
 final class ConnectionImportDialog extends JDialog {
 
@@ -122,6 +123,15 @@ final class ConnectionImportDialog extends JDialog {
      * The item of {@link #placeCombo} for the top level; the other items are group paths.
      */
     private static final String TOP_LEVEL = ""; //$NON-NLS-1$
+
+    /**
+     * The servers that the list shows.
+     */
+    private enum Filter {
+        ALL,
+        NEW,
+        CHANGED
+    }
 
     /**
      * A group or server of the file.
@@ -231,6 +241,12 @@ final class ConnectionImportDialog extends JDialog {
             if (row >= 0 && column >= 0 && getValueAt(row, column) instanceof ConnectionImportFiles.Mark mark) {
                 return CommonUtils.nullIfEmpty(mark.tip());
             }
+            if (row >= 0 && column >= 0 && convertColumnIndexToModel(column) == COLUMN_CONFLICT && shownRows.get(row).entry != null) {
+                String text = ConnectionImportChanges.getTip(shownRows.get(row).entry);
+                if (text != null) {
+                    return text;
+                }
+            }
             if (row >= 0 && column >= 0 && prepareRenderer(getCellRenderer(row, column), row, column) instanceof JLabel label) {
                 String text = String.valueOf(getValueAt(row, column));
                 if (!text.equals(label.getText()) || label.getPreferredSize().width > getCellRect(row, column, false).width) {
@@ -241,6 +257,7 @@ final class ConnectionImportDialog extends JDialog {
         }
     };
     private final JTextField searchField = new JTextField();
+    private final JComboBox<Filter> filterCombo = createCombo(Filter.values(), ConnectionImportDialog::getFilterText);
     private final JLabel countLabel = new JLabel();
     private final JComboBox<String> placeCombo = new JComboBox<>();
     /**
@@ -450,7 +467,7 @@ final class ConnectionImportDialog extends JDialog {
         table.getColumnModel().getColumn(COLUMN_CHECK).setCellRenderer(new CheckRenderer());
         table.getColumnModel().getColumn(COLUMN_NAME).setCellRenderer(new NameRenderer());
         // Room for 30 characters of a host, whose end often makes the difference
-        int[] widths = {32, 240, 225, 105, 190, 160, 80, 90, 125, 115};
+        int[] widths = {32, 240, 215, 105, 170, 140, 80, 90, 195, 115};
         for (int column = COLUMN_NAME; column < widths.length; column++) {
             TableColumn tableColumn = table.getColumnModel().getColumn(column);
             // Never narrower than its header
@@ -486,10 +503,12 @@ final class ConnectionImportDialog extends JDialog {
         placeCombo.addActionListener(e -> {
             stopEditing();
             update();
+            updateFilter();
         });
         foldersCombo.addActionListener(e -> {
             stopEditing();
             update();
+            updateFilter();
         });
         JButton newGroupButton = new JButton(ConnectionTransferMessages.transfer_import_new_group);
         newGroupButton.addActionListener(e -> addNewGroup());
@@ -542,6 +561,7 @@ final class ConnectionImportDialog extends JDialog {
                 table.changeSelection(0, COLUMN_NAME, false, false);
             }
         });
+        filterCombo.addActionListener(e -> applyFilter());
         JButton selectAllButton = new JButton(ConnectionTransferMessages.transfer_export_select_all);
         JButton selectNoneButton = new JButton(ConnectionTransferMessages.transfer_export_select_none);
         selectAllButton.addActionListener(e -> setAllChecked(true));
@@ -557,7 +577,10 @@ final class ConnectionImportDialog extends JDialog {
         selectPanel.add(countLabel);
 
         JPanel panel = new JPanel(new BorderLayout(0, 6));
-        panel.add(searchField, BorderLayout.NORTH);
+        JPanel filterPanel = new JPanel(new BorderLayout(6, 0));
+        filterPanel.add(searchField, BorderLayout.CENTER);
+        filterPanel.add(filterCombo, BorderLayout.EAST);
+        panel.add(filterPanel, BorderLayout.NORTH);
         panel.add(list, BorderLayout.CENTER);
         panel.add(selectPanel, BorderLayout.SOUTH);
         return panel;
@@ -665,7 +688,7 @@ final class ConnectionImportDialog extends JDialog {
     }
 
     /**
-     * Shows the rows whose name, host or group contains the search text, with the groups they are in.
+     * Shows the rows of the filter whose name, host or group contains the search text, with the groups they are in.
      */
     private void applyFilter() {
         stopEditing();
@@ -673,7 +696,7 @@ final class ConnectionImportDialog extends JDialog {
         Row selected = selectedIndex < 0 ? null : shownRows.get(selectedIndex);
         String text = searchField.getText().trim().toLowerCase(Locale.ROOT);
         for (Row row : rows) {
-            row.shown = row.searchText.contains(text);
+            row.shown = row.searchText.contains(text) && isInFilter(row);
         }
         for (Row row : rows) {
             for (Row group = row.shown ? row.parent : null; group != null; group = group.parent) {
@@ -691,6 +714,27 @@ final class ConnectionImportDialog extends JDialog {
         int index = selected == null ? -1 : shownRows.indexOf(selected);
         if (index >= 0) {
             table.changeSelection(index, COLUMN_NAME, false, false);
+        }
+    }
+
+    private boolean isInFilter(@NotNull Row row) {
+        Filter filter = (Filter) filterCombo.getSelectedItem();
+        ImportEntry entry = row.entry;
+        if (filter == null || filter == Filter.ALL || entry == null) {
+            return filter != Filter.NEW && filter != Filter.CHANGED;
+        }
+        // One that can't be compared may have changed
+        return filter == Filter.NEW ? entry.getConflict() == ConflictKind.NONE
+            : entry.getConflict() != ConflictKind.NONE && !entry.isExistingOfPolicy()
+            && (entry.getChanges() == null || !entry.getChanges().isEmpty());
+    }
+
+    /**
+     * Not in {@link #update}: a server must not leave the list when it is unchecked.
+     */
+    private void updateFilter() {
+        if (filterCombo.getSelectedItem() != Filter.ALL) {
+            applyFilter();
         }
     }
 
@@ -746,6 +790,7 @@ final class ConnectionImportDialog extends JDialog {
         stopEditing();
         if (ConnectionImportAccount.ask(this, importFile, getSelectedEntries())) {
             updateRows();
+            updateFilter();
         }
     }
 
@@ -792,6 +837,7 @@ final class ConnectionImportDialog extends JDialog {
             newGroupPaths.add(path);
             fillPlaces(path);
             update();
+            updateFilter();
         }
     }
 
@@ -837,6 +883,15 @@ final class ConnectionImportDialog extends JDialog {
     }
 
     @NotNull
+    private static String getFilterText(@NotNull Filter filter) {
+        return switch (filter) {
+            case ALL -> ConnectionTransferMessages.transfer_import_filter_all;
+            case NEW -> ConnectionTransferMessages.transfer_import_filter_new;
+            case CHANGED -> ConnectionTransferMessages.transfer_import_filter_changed;
+        };
+    }
+
+    @NotNull
     private static String getFolderModeText(@NotNull FolderMode mode) {
         return switch (mode) {
             case KEEP -> ConnectionTransferMessages.transfer_import_folders_keep;
@@ -879,6 +934,12 @@ final class ConnectionImportDialog extends JDialog {
     private static String getConflictText(@NotNull ImportEntry entry) {
         if (entry.isExistingOfPolicy()) {
             return ConnectionTransferMessages.transfer_import_conflict_policy;
+        }
+        if (entry.getChanges() != null) {
+            String text = ConnectionImportChanges.getText(entry.getChanges());
+            return entry.isExistingConnected() ? ConnectionTransferMessages.transfer_import_change_connected + " · " + text //$NON-NLS-1$
+                : entry.getConflict() == ConflictKind.SAME_NAME ? ConnectionTransferMessages.transfer_import_change_same_name + " · " + text //$NON-NLS-1$
+                : text;
         }
         return switch (entry.getConflict()) {
             case NONE -> ConnectionTransferMessages.transfer_import_conflict_none;
@@ -983,6 +1044,14 @@ final class ConnectionImportDialog extends JDialog {
         lines.add(entry.getName());
         entry.getCommands().forEach((event, command) -> addText(lines, event, command));
         entry.getInitQueries().forEach(query -> addText(lines, LifecycleMessages.sqlite_ext_queries, query));
+        return getTip(lines);
+    }
+
+    /**
+     * The first lines, for a tooltip.
+     */
+    @NotNull
+    static String getTip(@NotNull List<String> lines) {
         if (lines.size() > MAX_TIP_LINES) {
             lines.subList(MAX_TIP_LINES, lines.size()).clear();
             lines.add("…"); //$NON-NLS-1$
@@ -990,7 +1059,7 @@ final class ConnectionImportDialog extends JDialog {
         return String.join("\n", lines); //$NON-NLS-1$
     }
 
-    private static void addText(@NotNull List<String> lines, @NotNull String title, @NotNull String text) {
+    static void addText(@NotNull List<String> lines, @NotNull String title, @NotNull String text) {
         for (String line : (title + ": " + HiddenCharacters.escape(text)).split("\\R")) { //$NON-NLS-1$ //$NON-NLS-2$
             int start = 0;
             while (line.length() - start > MAX_TIP_COLUMNS) {
