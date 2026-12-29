@@ -21,6 +21,7 @@ import org.jkiss.code.NotNull;
 import org.jkiss.code.Nullable;
 import org.jkiss.dbeaver.DBException;
 import com.seizia.chromite.ext.mssql.SQLServerConstants;
+import com.seizia.chromite.ext.mssql.model.SQLServerIndexOptions;
 import com.seizia.chromite.ext.mssql.model.SQLServerTable;
 import com.seizia.chromite.ext.mssql.model.SQLServerTableBase;
 import com.seizia.chromite.ext.mssql.model.SQLServerTableIndex;
@@ -38,6 +39,7 @@ import com.seizia.chromite.model.struct.DBSObject;
 import com.seizia.chromite.model.struct.cache.DBSObjectCache;
 import com.seizia.chromite.model.struct.rdb.DBSIndexType;
 
+import java.util.List;
 import java.util.Map;
 
 /**
@@ -57,7 +59,8 @@ import java.util.Map;
  * 붙이지 않으면 비클러스터형 기본 키가 클러스터형으로 만들어져, 뒤따르는 테이블의 클러스터형 인덱스가 1902로 실패한다. 기본과 같은 키는
  * 쓰지 않아 대부분의 테이블 글은 전과 같다. 인덱스를 모르는 키(디자이너나 New가 새로 만든 키)는 서버의 기본을 따른다.
  * 저장된 키를 지우고 다른 열로 다시 만드는 키(테이블 디자이너의 PK 확인란: 그 키를 복사 원본으로 넘긴다, {@link #createDatabaseObject})는 옛 키의
- * 인덱스를 들고 있어, 클러스터형·놓인 곳({@code ON})·열 방향({@link SQLServerTableUniqueKey#addAttributeReference})이 옛 키와 같게 쓰인다.
+ * 인덱스를 들고 있어, 클러스터형·옵션({@code WITH})·놓인 곳({@code ON})·열 방향({@link SQLServerTableUniqueKey#addAttributeReference})이 옛 키와
+ * 같게 쓰인다. 옵션은 서버의 기본과 다른 것만 쓴다({@link SQLServerIndexOptions}).
  * 놓인 곳({@code SQLServerTable#getDataSpaces})은 처음 쓸 때 읽어 새로 고칠 때까지 두므로, 디자이너가 저장 전에 만드는 글이 읽은 것을 옛 키를
  * 지운 뒤 만드는 저장 글도 쓴다.
  *
@@ -70,11 +73,14 @@ import java.util.Map;
  *   다른 클러스터형 인덱스가 있는 테이블의 DDL이 1902로 실패했다 (결함 600, docs/chromite/mssql-schema-ddl.md "키의 클러스터형")
  * - 2026-12-20 Chromite: 저장된 키를 복사 원본으로 받은 새 키가 그 키의 인덱스를 들고, 그 키의 선언이 저장된 키처럼 {@code ON}을 씀. 테이블
  *   디자이너가 열을 바꾸며 다시 만든 키가 서버의 기본으로 만들어졌다 (결함 609, docs/chromite/mssql-schema-ddl.md "키의 클러스터형")
+ * - 2026-12-29 Chromite: 키의 옵션을 {@code WITH}로 씀. {@code IGNORE_DUP_KEY}를 잃은 키는 원본이 받는 중복된 행에서 넣기를 멈췄다
+ *   (작업 1064, docs/chromite/mssql-schema-ddl.md "인덱스와 키의 옵션")
  */
 public class SQLServerUniqueKeyManager extends SQLConstraintManager<SQLServerTableUniqueKey, SQLServerTableBase> {
 
     // What can't be read, in the error that stops the declaration
     private static final String PARTITION_SCHEME = "partition scheme"; //$NON-NLS-1$
+    private static final String INDEX_OPTIONS = "index options"; //$NON-NLS-1$
 
     @Nullable
     @Override
@@ -108,6 +114,15 @@ public class SQLServerUniqueKeyManager extends SQLConstraintManager<SQLServerTab
         SQLServerTableIndex index = key.getIndex();
         if (index == null || !(owner instanceof SQLServerTable table)) {
             return decl;
+        }
+        try {
+            SQLServerIndexOptions indexOptions = index.isPersisted() ? table.getIndexOptions(monitor, index.getObjectId()) : null;
+            List<String> keyOptions = indexOptions == null ? List.of() : indexOptions.getDeclarationOptions(options);
+            if (!keyOptions.isEmpty()) {
+                decl.append(" WITH (").append(String.join(", ", keyOptions)).append(")"); //$NON-NLS-1$ //$NON-NLS-2$ //$NON-NLS-3$
+            }
+        } catch (DBException e) {
+            throw SQLObjectEditor.ColumnsReadException.carry(INDEX_OPTIONS, key, e);
         }
         try {
             SQLServerTable.DataSpace tableSpace = table.getTableDataSpace(monitor);

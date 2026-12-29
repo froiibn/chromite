@@ -134,7 +134,9 @@ public class SQLServerIndexManager extends SQLIndexManager<SQLServerTableIndex, 
         if (index.isPersisted()) {
             // The definition has what the model has not (a filter, the options, the storage): written from the model
             // instead, the index would look complete without them
-            String indexDDL = index.getObjectDefinitionText(monitor, DBPScriptObject.EMPTY_OPTIONS);
+            Object target = options.get(DBPScriptObject.OPTION_DDL_TARGET);
+            String indexDDL = index.getObjectDefinitionText(monitor,
+                target == null ? DBPScriptObject.EMPTY_OPTIONS : Map.of(DBPScriptObject.OPTION_DDL_TARGET, target));
             if (!CommonUtils.isEmpty(indexDDL)) {
                 actions.add(
                     new SQLDatabasePersistAction(ModelMessages.model_jdbc_create_new_index, indexDDL)

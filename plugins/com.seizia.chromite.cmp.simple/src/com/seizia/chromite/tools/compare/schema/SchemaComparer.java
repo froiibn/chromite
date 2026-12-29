@@ -285,6 +285,8 @@ import java.util.stream.Stream;
  *   ({@link #withoutHistoryTables}). 보통 테이블이 되고도 같다고 나왔다 (작업 1212, docs/chromite/mssql-schema-ddl.md "시스템 버전 관리 테이블")
  * - 2026-12-29 정밀도 없는 Oracle NUMBER의 식별 열과 그 열로 이어지는 외래 키의 열도 MySQL과 MariaDB에서 BIGINT({@link #mapType}). 두 서버는 소수
  *   형식의 AUTO_INCREMENT를 거절한다 (작업 914, docs/chromite/schema-compare.md "소수 형식의 식별 열")
+ * - 2026-12-29 SQL Server 인덱스, 키, 테이블의 옵션을 비교함({@link #compareOptions}). 압축이나 IGNORE_DUP_KEY가 달라도 같다고 나왔다
+ *   (작업 1064, docs/chromite/mssql-schema-ddl.md "인덱스와 키의 옵션")
  */
 public final class SchemaComparer {
 
@@ -368,6 +370,10 @@ public final class SchemaComparer {
     private static final String PROP_INDEX_EXPRESSIONS = "keyExpressions"; //$NON-NLS-1$
     private static final String PROP_INDEX_COLUMN_INCLUDED = "included"; //$NON-NLS-1$
     private static final String PROP_INDEX_REMAKE_OBSTACLES = "remakeObstacles"; //$NON-NLS-1$
+    // The options of a SQL Server index or key, those that ALTER INDEX … SET takes, and those of a table without a clustered index
+    static final String PROP_INDEX_OPTIONS = "indexOptions"; //$NON-NLS-1$
+    static final String PROP_INDEX_SETTABLE_OPTIONS = "settableOptions"; //$NON-NLS-1$
+    static final String PROP_HEAP_OPTIONS = "heapOptions"; //$NON-NLS-1$
     private static final String PROP_COLUMN_ALTER_OBSTACLES = "alterObstacles"; //$NON-NLS-1$
     /**
      * What a SQL Server column is besides its type. The schema collection of an xml column belongs to the type.
@@ -1294,6 +1300,7 @@ public final class SchemaComparer {
         compareColumns(item, sourceTable, targetTable);
         if (sameDialect) {
             compareSystemVersioning(item, sourceTable, targetTable);
+            compareOptions(item, sourceTable, targetTable, PROP_HEAP_OPTIONS);
             compareStoredDefinitions(item, sourceTable, targetTable);
         }
         compareCheckConstraints(item, sourceTable, targetTable);
@@ -2577,6 +2584,35 @@ public final class SchemaComparer {
         }
     }
 
+    /**
+     * Compares the options that the driver lists for both objects (SQL Server: {@code DATA_COMPRESSION = PAGE}).
+     */
+    private void compareOptions(
+        @NotNull SchemaCompareItem item,
+        @Nullable DBSObject sourceObject,
+        @Nullable DBSObject targetObject,
+        @NotNull String property
+    ) throws DBException {
+        if (sameDialect && sourceObject != null && targetObject != null
+            && readHiddenProperty(sourceObject, property) instanceof List<?> sourceOptions
+            && readHiddenProperty(targetObject, property) instanceof List<?> targetOptions && !sourceOptions.equals(targetOptions)) {
+            item.addDifference(SchemaCompareItem.Property.OPTIONS, toOptionsText(sourceOptions), toOptionsText(targetOptions));
+        }
+    }
+
+    /**
+     * Whether a table's difference is that of its heap's options, not of its system versioning: a heap has these two only.
+     */
+    static boolean isHeapOptions(@NotNull SchemaCompareItem.Difference difference) {
+        return difference.property() == SchemaCompareItem.Property.OPTIONS && Stream.of(difference.sourceValue(), difference.targetValue())
+            .anyMatch(value -> value != null && (value.startsWith("DATA_COMPRESSION") || value.startsWith("XML_COMPRESSION"))); //$NON-NLS-1$ //$NON-NLS-2$
+    }
+
+    @NotNull
+    static String toOptionsText(@NotNull List<?> options) {
+        return options.stream().map(String::valueOf).collect(Collectors.joining(", ")); //$NON-NLS-1$
+    }
+
     private void comparePrimaryKeys(@NotNull SchemaCompareItem item, @NotNull DBSEntity sourceTable, @NotNull DBSEntity targetTable) throws DBException {
         DBSEntityConstraint sourceKey = getPrimaryKey(monitor, sourceTable);
         DBSEntityConstraint targetKey = getPrimaryKey(monitor, targetTable);
@@ -2591,6 +2627,7 @@ public final class SchemaComparer {
             SchemaCompareItem child = new SchemaCompareItem(SchemaCompareItem.Kind.PRIMARY_KEY, targetKey.getName(),
                 SchemaCompareItem.Status.DIFFERENT, sourceKey, targetKey);
             compareKeyClustering(child, sourceKey, targetKey);
+            compareOptions(child, getKeyIndex(sourceKey), getKeyIndex(targetKey), PROP_INDEX_OPTIONS);
             String sourceColumns = String.join(", ", getKeyColumns(sourceKey)); //$NON-NLS-1$
             String targetColumns = String.join(", ", getKeyColumns(targetKey)); //$NON-NLS-1$
             if (!sourceColumns.equalsIgnoreCase(targetColumns)) {
@@ -2694,6 +2731,7 @@ public final class SchemaComparer {
             SchemaCompareItem child = new SchemaCompareItem(SchemaCompareItem.Kind.UNIQUE_KEY, targetKey.getName(),
                 SchemaCompareItem.Status.DIFFERENT, sourceKey, targetKey);
             compareKeyClustering(child, sourceKey, targetKey);
+            compareOptions(child, getKeyIndex(sourceKey), getKeyIndex(targetKey), PROP_INDEX_OPTIONS);
             // Matched by the columns, the directions may differ; matched by the name, the columns differ
             String sourceColumns = String.join(", ", getKeyColumns(sourceKey)); //$NON-NLS-1$
             String targetColumns = String.join(", ", getKeyColumns(targetKey)); //$NON-NLS-1$
@@ -3316,6 +3354,7 @@ public final class SchemaComparer {
                 child.addDifference(SchemaCompareItem.Property.COLUMNS, sourceColumns, targetColumns);
             }
             compareConditions(child, sourceIndex, targetIndex);
+            compareOptions(child, sourceIndex, targetIndex, PROP_INDEX_OPTIONS);
             compareDescription(child, sourceIndex, targetIndex);
             if (!child.getDifferences().isEmpty()) {
                 item.addChild(child);

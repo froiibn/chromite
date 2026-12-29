@@ -399,6 +399,42 @@ CREATE TABLE db.s.cuq (
 - **Properties.** 키의 Properties와 테이블의 Unique Keys 목록에 Clustered(클러스터형)를 보인다. 인덱스를 모르는 키는 비어 있다.
 - **메모리 최적화 테이블.** `NONCLUSTERED HASH` 키의 인덱스는 모델에서 클러스터형도 비클러스터형도 아니어서(`OTHER`) 아무것도 붙이지 않는다.
 
+## 인덱스와 키의 옵션
+
+2026-12-29 작업 1064. 26.5.1까지는 인덱스의 DDL이 옵션 가운데 채움 비율, 잠금, `IGNORE_DUP_KEY`, 통계 갱신만 썼고, 키와 테이블의 DDL은 옵션을 쓰지 않았다. 스키마 비교는 옵션이 달라도
+같다고 했다. 고유 키에서 빠진 `IGNORE_DUP_KEY`가 가장 해롭다: 원본은 겹치는 행을 버리고 계속하는데, 만든 테이블은 그 행에서 넣기를 멈춘다.
+
+`SQLServerIndexOptions`가 테이블의 인덱스와 힙의 옵션을 한 번에 읽는다. 스키마 비교나 스키마 DDL처럼 여러 테이블(10개 넘게)의 것을 물으면 스키마의 것을 한 번에
+읽는다(`SQLServerSchema.readIndexOptions`): 테이블마다 물으면 테이블 150개의 비교가 11~24% 느려졌다. 서버의 기본과 다른 것만 가진다. 채움 비율 0과 100은 같은 뜻이라 기본으로 본다.
+
+| 놓이는 곳 | 쓰는 것 |
+|---|---|
+| 인덱스 | 전부터 쓰던 옵션에 더해 `DATA_COMPRESSION`, `XML_COMPRESSION`(파티션마다 다르면 `ON PARTITIONS`), `OPTIMIZE_FOR_SEQUENTIAL_KEY`, `STATISTICS_INCREMENTAL`, `IGNORE_DUP_KEY = ON ( SUPPRESS_MESSAGES = ON )`, columnstore의 `COLUMNSTORE_ARCHIVE` |
+| 꺼진 인덱스 | `CREATE` 뒤에 `ALTER INDEX … DISABLE`. 클러스터형이면 주석으로만 쓴다: 끄면 서버가 그 테이블의 다른 문장을 모두 거절한다 |
+| 기본 키, 고유 키 | 기본과 다른 옵션이 있을 때만 `WITH (…)` |
+| 클러스터형 인덱스가 없는 테이블 | `CREATE TABLE … WITH (DATA_COMPRESSION = …)`. 있으면 그 인덱스의 옵션이다 |
+
+**스키마 비교**는 이 목록을 옵션의 차이로 알린다.
+
+- 새 테이블, 새 인덱스, 새 키, 다시 만드는 인덱스에는 원본의 옵션을 쓴다.
+- 옵션만 다른 인덱스는 지우지 않는다. `ALTER INDEX … SET`이 받는 것(`ALLOW_ROW_LOCKS`, `ALLOW_PAGE_LOCKS`, `STATISTICS_NORECOMPUTE`, `IGNORE_DUP_KEY`, `OPTIMIZE_FOR_SEQUENTIAL_KEY`)은
+  그 문장으로 바꾼다.
+- 나머지(압축, 채움 비율, 꺼진 상태)와 키, 테이블의 옵션은 주석으로만 알린다. 인덱스를 다시 만들어야 해서 큰 테이블을 오래 잠글 수 있고, 언제 할지는 사용자가 정한다.
+- 대상 서버의 버전이 모르는 옵션은 빼고 만들며 주석으로 알린다(`DBPScriptObject.OPTION_DDL_TARGET`). 처음 받는 버전은 Microsoft 문서를 따랐다: `STATISTICS_INCREMENTAL` 2014,
+  `OPTIMIZE_FOR_SEQUENTIAL_KEY` 2019, `XML_COMPRESSION` 2022. `SUPPRESS_MESSAGES`는 `CREATE INDEX` 문서에 없고 `sys.indexes`의 열이 2017부터라고 되어 있어 2017로 본다. Azure SQL
+  Database는 모두 안다고 본다.
+- 형식을 바꾸는 열의 인덱스를 지웠다가 다시 만들 때 이 옵션들은 더는 걸림돌이 아니다(schema-compare.md "인덱스가 있는 열 바꾸기"). 꺼진 고유 인덱스는 그대로 걸림돌이다: 겹치는 행이 있을 수
+  있어 다시 만들지 못할 수 있다.
+
+알려진 한계: 꺼진 키의 상태는 DDL에 쓰지 않는다. 비교는 차이로 알린다. 메모리 최적화 테이블(카탈로그가 잠금을 꺼진 것으로 보여 주지만
+서버는 그 옵션을 받지 않는다), Babelfish, Synapse에서는 옵션을 쓰지 않는다. 대상 서버가 모르는 옵션은 빼고 만든 뒤에도 비교에 차이로 나온다. 꺼진 비클러스터형 인덱스는 서버가
+압축을 잊는다(`sys.partitions`에 행이 없고, 원본에서 다시 만들어도 압축이 없다). 그래서 DDL에도 없다. Azure SQL Managed Instance는 옛 버전 번호를 알려 주므로, 보통 드라이버로
+연결한 대상이면 아는 옵션도 모르는 것으로 보고 뺄 수 있다(코드로만 확인함).
+
+확인(SQL Server 2022): 압축(행, 페이지, 파티션마다 다름, columnstore, XML), 순차 키, `IGNORE_DUP_KEY`, 꺼진 인덱스가 있는 테이블을 DDL 탭의 글과 스키마 비교의 스크립트로 만들어 카탈로그의
+옵션이 원본과 같고, 다시 비교하면 차이가 없었다. 키의 `IGNORE_DUP_KEY`는 서버가 `ALTER INDEX`로 바꾸기를 거절한다(1979). 옛 버전의 대상은 버전 값만 바꾸어 글을 확인했고 옛
+서버에서 실행하지는 않았다.
+
 ## 인덱스의 순서
 
 테이블 DDL(DDL 탭, Generate SQL ▸ DDL, 여러 테이블, 스키마 DDL)은 키가 아닌 인덱스를 `CREATE TABLE` 다음에 `CREATE INDEX`로 하나씩 쓴다. 클러스터형
@@ -482,7 +518,6 @@ EXEC db.sys.sp_addextendedproperty 'MS_Description', N'…', 'schema', N'dbo', '
 - 사용하지 않게 한(DISABLE) 트리거도 트리거 정의(`sys.sql_modules`)만 쓰므로 사용하는 상태로 만들어진다(실행해 확인하지 않음).
 - 서버가 이름을 지은 기본값 제약 조건의 설명은 쓰지 않는다(위 "기본값 제약 조건의 이름").
 - 파티션 함수와 파티션 구성표는 스키마가 아니라 데이터베이스의 개체라 스키마 DDL에 없다. 파티션된 테이블의 DDL은 그것들이 있는 DB에서만 실행된다.
-- 파티션별 데이터 압축(`DATA_COMPRESSION`, columnstore의 `COLUMNSTORE_ARCHIVE` 포함)은 쓰지 않는다.
 - 선택적 XML 인덱스와 메모리 최적화 테이블의 해시 인덱스는 이 문법으로 쓰지 않는다(위 "XML·공간·columnstore 인덱스").
 
 ## CREATE를 ALTER로
@@ -648,3 +683,5 @@ upstream의 `CREATE`→`ALTER` 바꾸기는 정의 전체에서 처음 나오는
   영향받을 수 있는 기능: SQL Server의 테이블 목록 읽기, DDL 탭, 스키마 DDL, 스키마 비교.
 - 2026-12-29 작업 1076(`chromite/task-1076-column-attributes`): 열의 `MASKED`, `SPARSE`, `ROWGUIDCOL`, `COLUMN_SET`, XML 스키마 컬렉션을 테이블 DDL과 새 열에 씀(위 "열의 성질"). 회귀 테스트는 실행하지 않았다.
   영향받을 수 있는 기능: SQL Server의 DDL 탭, 스키마 비교, 데이터 전송의 새 테이블, 속성에서 열 바꾸기.
+- 2026-12-29 작업 1064(`chromite/task-1064-index-options`): 인덱스, 키, 테이블의 옵션을 DDL에 쓰고 비교함(위 "인덱스와 키의 옵션"). 회귀 테스트는 실행하지 않았다.
+  영향받을 수 있는 기능: SQL Server의 DDL 탭, 스키마 DDL, 스키마 비교, 테이블 디자이너에서 키 바꾸기.

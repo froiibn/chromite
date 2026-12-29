@@ -994,7 +994,7 @@ SQL Server 키의 클러스터형 여부(`CLUSTERED`/`NONCLUSTERED`), 열 방향
 - **만들지 않는 것.** 파티션 함수·구성표·파일 그룹은 스키마의 개체가 아니라 비교하지 않고 만들지 않는다. 대상 DB에 없으면 그 테이블의 `CREATE TABLE`이
   1921("Invalid partition scheme 'ps' specified", 파일 그룹은 "Invalid filegroup")로 실패한다. 주석을 미리 달지 않는다: 서버의 오류가 없는 이름을 말하고,
   쿼리 창의 실행은 그 문장에서 멈춰 그 뒤를 실행하지 않는다(아래 확인). 대상에 무엇이 있는지 보려면 비교 번들이 드라이버의 카탈로그를 알아야 한다.
-- **쓰지 않는 것.** `FILESTREAM_ON`, 데이터 압축(`DATA_COMPRESSION`), 테이블과 다른 파일 그룹에 둔 키(파티션과 관계없을 때, 결함 613과 같다: 테이블의
+- **쓰지 않는 것.** `FILESTREAM_ON`, 테이블과 다른 파일 그룹에 둔 키(파티션과 관계없을 때, 결함 613과 같다: 테이블의
   파일 그룹에 만들어진다). 메모리 최적화 테이블은 카탈로그에 놓인 곳이 없어(`data_space_id` 0) `ON`을 쓰지 않는다. 있는 테이블(다름)의 놓인 곳은 비교하지
   않는다(아래 "알려진 한계").
 - 확인(SQL Server 2022, 사설 작업 공간의 앱 사본, 앱 안 시험 에이전트가 비교하고 Generate Script로 연 쿼리 창의 Execute로 실행, 카탈로그 `sys.indexes`·
@@ -1448,9 +1448,8 @@ MySQL·MariaDB의 외래 키는 키나 인덱스의 앞 열만 가리킬 수 있
   - 스크립트가 다른 이유로 지우거나 바꾸는 인덱스와 키는 이미 없으므로 여기서 다시 만들지 않는다.
   - 다시 만드는 유니크 인덱스를 참조하는 외래 키는 지웠다가 다시 만든다. 외래 키가 있으면 `DROP INDEX`가 거부된다.
 - 인덱스를 잃는 것이 열을 바꾸지 않는 것보다 나쁘다. 그래서 다음은 열을 바꾸지 않고 주석으로 막는 것의 이름과 이유를 알린다. 형식과 NULL 허용만 그대로 두고 기본값과 설명은 바꾼다.
-  - 정의로 다시 만들면 달라지는 인덱스: 기본 키, `UNIQUE` 제약 조건, 클러스터형, columnstore, XML, 공간 인덱스와, 정의에 없는 옵션이 있는 인덱스. 드라이버가 숨은 속성
-    `SQLServerTableIndex.getRemakeObstacles`로 답한다. 옵션은 꺼진 인덱스, `DATA_COMPRESSION`, `XML_COMPRESSION`, `OPTIMIZE_FOR_SEQUENTIAL_KEY`, `SUPPRESS_MESSAGES`,
-    `STATISTICS_INCREMENTAL`, `PERSIST_SAMPLE_PERCENT`, 확장 속성(설명도), 전체 텍스트 인덱스의 키, 메모리 최적화 테이블, 자동으로 만든 인덱스다.
+  - 정의로 다시 만들면 달라지는 인덱스: 기본 키, `UNIQUE` 제약 조건, 클러스터형, columnstore, XML, 공간 인덱스와, 정의가 담지 못하는 것이 있는 인덱스. 드라이버가 숨은 속성
+    `SQLServerTableIndex.getRemakeObstacles`로 답한다. 꺼진 고유 인덱스, `PERSIST_SAMPLE_PERCENT`, 확장 속성(설명도), 전체 텍스트 인덱스의 키, 메모리 최적화 테이블, 자동으로 만든 인덱스다.
   - 새 형식으로 만들지 못할 수 있는 인덱스(`SQLServerColumnChange.canBeRemade`): 키가 될 수 없는 형식, 1700바이트를 넘을 수 있게 길어진 키, 다른 값이 같아질 수 있는 변환의 유니크 인덱스
     (`decimal(9,2)` → `decimal(9,1)`), 조건이 쓰는 열이 다른 종류의 형식이 되는 필터 인덱스, 사용자 정의 형식.
 - 서버가 다른 이유로 거부할 변경도 미리 알면 열을 바꾸지 않고 인덱스를 남긴 채 이유를 주석으로 알린다. 인덱스를 지운 뒤 ALTER가 거부되면 인덱스를 잃는다. 인덱스가 없는 열도 같다.
@@ -2224,3 +2223,5 @@ SQL Server 2022(`chr_schema_compare` DB의 `cmp_ms` 스키마). 화면 문구는
   실행하지 않았다. 영향받을 수 있는 기능: 원본이 Oracle, 대상이 MySQL이나 MariaDB인 스키마 비교.
 - 2026-12-29 작업 1041(`chromite/task-1041-mysql-unique-index`): MySQL과 MariaDB의 고유 키를 다른 종류의 DB의 고유 인덱스와 견주고, 외래 키에 필요한 인덱스를 알리지 않음(위
   "MySQL의 고유 키와 다른 종류의 고유 인덱스"). 회귀 테스트는 실행하지 않았다. 영향받을 수 있는 기능: MySQL이나 MariaDB와 다른 종류의 DB 사이의 스키마 비교(고유 키, 인덱스).
+- 2026-12-29 작업 1064(`chromite/task-1064-index-options`): SQL Server 인덱스, 키, 테이블의 옵션을 비교함(mssql-schema-ddl.md "인덱스와 키의 옵션"). 회귀 테스트는 실행하지 않았다.
+  영향받을 수 있는 기능: SQL Server 사이의 스키마 비교.

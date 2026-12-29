@@ -79,11 +79,14 @@ import java.util.Map;
  *   as an ordinary table without a word (task 1212, docs/chromite/mssql-schema-ddl.md "시스템 버전 관리 테이블").
  * - 2026-12-29 Chromite: a comment for a column whose XML schema collection can't be read or isn't in the target (task 1076,
  *   docs/chromite/mssql-schema-ddl.md "열의 성질").
+ * - 2026-12-29 Chromite: the compression of a table without a clustered index is in its {@code WITH} (task 1064,
+ *   docs/chromite/mssql-schema-ddl.md "인덱스와 키의 옵션").
  */
 public class SQLServerTableManager extends SQLServerBaseTableManager<SQLServerTableBase> {
 
     // What can't be read, in the error that stops the declaration
     private static final String PARTITION_SCHEME = "partition scheme"; //$NON-NLS-1$
+    private static final String HEAP_OPTIONS = "table options"; //$NON-NLS-1$
 
     private static final Class<? extends DBSObject>[] CHILD_TYPES = CommonUtils.array(
         SQLServerTableColumn.class,
@@ -135,9 +138,13 @@ public class SQLServerTableManager extends SQLServerBaseTableManager<SQLServerTa
             return;
         }
         appendDataSpace(monitor, sqlServerTable, ddl, options);
+        List<String> tableOptions = getHeapOptions(monitor, sqlServerTable, options);
         // A new table made like a saved one gets its versioning later: that needs the primary key
         if (table.isPersisted()) {
-            appendSystemVersioning(sqlServerTable, ddl);
+            addSystemVersioning(sqlServerTable, tableOptions);
+        }
+        if (!tableOptions.isEmpty()) {
+            ddl.append(" WITH (").append(String.join(", ", tableOptions)).append(")"); //$NON-NLS-1$ //$NON-NLS-2$ //$NON-NLS-3$
         }
     }
 
@@ -146,7 +153,7 @@ public class SQLServerTableManager extends SQLServerBaseTableManager<SQLServerTa
      * One it named itself gets such a name again where the DDL runs, as does one that can't be read, which gets a comment
      * ({@link #addHistoryTableComment}): the right to read a table doesn't include its history table.
      */
-    private static void appendSystemVersioning(@NotNull SQLServerTable table, @NotNull StringBuilder ddl) {
+    private static void addSystemVersioning(@NotNull SQLServerTable table, @NotNull List<String> tableOptions) {
         List<String> arguments = new ArrayList<>();
         try {
             SQLServerTable.SystemVersioning versioning = table.getSystemVersioning();
@@ -163,11 +170,34 @@ public class SQLServerTableManager extends SQLServerBaseTableManager<SQLServerTa
         if (table.getHistoryRetention() != null) {
             arguments.add("HISTORY_RETENTION_PERIOD = " + table.getHistoryRetention()); //$NON-NLS-1$
         }
-        ddl.append(" WITH (SYSTEM_VERSIONING = ON"); //$NON-NLS-1$
-        if (!arguments.isEmpty()) {
-            ddl.append(" (").append(String.join(", ", arguments)).append(")"); //$NON-NLS-1$ //$NON-NLS-2$ //$NON-NLS-3$
+        tableOptions.add("SYSTEM_VERSIONING = ON" //$NON-NLS-1$
+            + (arguments.isEmpty() ? "" : " (" + String.join(", ", arguments) + ")")); //$NON-NLS-1$ //$NON-NLS-2$ //$NON-NLS-3$ //$NON-NLS-4$
+    }
+
+    /**
+     * The options of the table's heap, or of the heap of the saved table that a new one is made like. None when a clustered
+     * index holds the rows: they are written with that index.
+     */
+    @NotNull
+    private static List<String> getHeapOptions(
+        @NotNull DBRProgressMonitor monitor,
+        @NotNull SQLServerTable table,
+        @NotNull Map<String, Object> options
+    ) {
+        SQLServerTable saved = table.isPersisted() ? table
+            : options.get(OPTION_STORAGE_SOURCE) instanceof SQLServerTable source && source.isPersisted() ? source : null;
+        List<String> tableOptions = new ArrayList<>();
+        if (saved != null) {
+            try {
+                SQLServerIndexOptions heap = saved.getIndexOptions(monitor, 0);
+                if (heap != null) {
+                    tableOptions.addAll(heap.getDeclarationOptions(options));
+                }
+            } catch (DBException e) {
+                throw SQLObjectEditor.ColumnsReadException.carry(HEAP_OPTIONS, saved, e);
+            }
         }
-        ddl.append(")"); //$NON-NLS-1$
+        return tableOptions;
     }
 
     /**
