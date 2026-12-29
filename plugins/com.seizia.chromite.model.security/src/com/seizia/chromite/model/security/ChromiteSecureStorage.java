@@ -34,10 +34,14 @@ import com.seizia.chromite.runtime.DBWorkbench;
 import com.seizia.chromite.utils.RuntimeUtils;
 import org.jkiss.utils.CommonUtils;
 
+import java.io.File;
+import java.io.FileInputStream;
 import java.io.IOException;
 import java.io.InputStream;
 import java.io.OutputStream;
 import java.net.URL;
+import java.net.URLConnection;
+import java.net.URLStreamHandler;
 import java.nio.channels.FileChannel;
 import java.nio.channels.FileLock;
 import java.nio.charset.StandardCharsets;
@@ -81,6 +85,8 @@ import java.util.Properties;
  *
  * 변경 이력:
  * - 2026-11-07 최초 작성: 연결 비밀번호와 작업 공간 비밀을 OS 보안 저장소로 옮김
+ * - 2026-12-29 {@link #getLocation}: 저장 파일의 경로에 빈칸 같은 글자가 있거나 네트워크 경로이면 읽는 파일과 다른 파일에 써서 비밀번호가 저장되지 않던 것을
+ *   고침 (작업 1220, docs/chromite/credential-storage.md "저장 파일의 주소")
  */
 public final class ChromiteSecureStorage {
 
@@ -99,6 +105,7 @@ public final class ChromiteSecureStorage {
     private static final String KEYRING_ARGUMENT = "-eclipse.keyring"; //$NON-NLS-1$
     private static final String KEYRING_ENVIRONMENT = "ECLIPSE_KEYRING"; //$NON-NLS-1$
     private static final String PATH_SEPARATOR = "/"; //$NON-NLS-1$
+    private static final String FILE_PROTOCOL = "file"; //$NON-NLS-1$
     private static final int SCOPE_KEY_LENGTH = 32;
 
     // Modification time of the storage file when this JVM last read or wrote it
@@ -298,7 +305,7 @@ public final class ChromiteSecureStorage {
     private static ISecurePreferences openRoot(boolean reload) throws DBException, IOException {
         Map<Object, Object> options = Map.of(IProviderHints.REQUIRED_MODULE_ID, getProviderId());
         Path file = getStorageFile();
-        URL location = file.toUri().toURL();
+        URL location = getLocation(file);
         ISecurePreferences root = SecurePreferencesFactory.open(location, options);
         long modified = getModified(file);
         if (root instanceof SecurePreferencesWrapper wrapper) {
@@ -313,6 +320,43 @@ public final class ChromiteSecureStorage {
         }
         loadedModified = modified;
         return root.node(ROOT_NODE);
+    }
+
+    /**
+     * The address of the storage file for Equinox, which takes a URL only. It reads through the URL, which decodes the path,
+     * but writes to the path of the URL as it is. With an encoded path (a space, a letter outside ASCII on macOS and Linux)
+     * it would write another file than it reads, and of a network path it would lose the server. With a path that is not
+     * encoded a {@code %} or {@code #} would name another file. So this URL holds the path as it is, and reads that file
+     * itself.
+     */
+    @NotNull
+    private static URL getLocation(@NotNull Path file) throws IOException {
+        String path = file.toString().replace(File.separatorChar, '/');
+        // As in the URLs of File: Windows takes /C:/folder for C:/folder
+        String urlPath = path.startsWith(PATH_SEPARATOR) ? path : PATH_SEPARATOR + path;
+        URLStreamHandler handler = new URLStreamHandler() {
+            @Override
+            protected void parseURL(URL url, String spec, int start, int limit) {
+                setURL(url, FILE_PROTOCOL, "", -1, null, null, urlPath, null, null); //$NON-NLS-1$
+            }
+
+            @Override
+            protected URLConnection openConnection(URL url) {
+                return new URLConnection(url) {
+                    @Override
+                    public void connect() {
+                        // Nothing to connect: the file is opened when it is read
+                    }
+
+                    @Override
+                    public InputStream getInputStream() throws IOException {
+                        return new FileInputStream(getURL().getPath());
+                    }
+                };
+            }
+        };
+        // URL.of does not take a handler for files
+        return new URL(null, FILE_PROTOCOL + ":", handler); //$NON-NLS-1$
     }
 
     private static void flush(@NotNull ISecurePreferences node) throws IOException {
