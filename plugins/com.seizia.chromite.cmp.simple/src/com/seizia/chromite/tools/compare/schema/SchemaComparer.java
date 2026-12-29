@@ -440,6 +440,8 @@ public final class SchemaComparer {
      * null when it can't be read or an ALTER TABLE can't make such a constraint. A driver without it has only the condition.
      */
     private static final String PROP_CHECK_STATE = "checkState"; //$NON-NLS-1$
+    // Whether a CHECK of MariaDB is in the definition of a column
+    private static final String PROP_CHECK_IN_COLUMN = "inColumn"; //$NON-NLS-1$
     /**
      * The databases whose CHECK constraints are items of their own, which the script makes, changes and drops: on each of them it
      * was measured that a constraint made from the server's text reads back as the same text.
@@ -1728,9 +1730,9 @@ public final class SchemaComparer {
     }
 
     /**
-     * Compares the CHECK constraints of drivers that read them for a whole schema. Different databases, MySQL and MariaDB too, write the same condition in different ways: between
-     * them the only difference is that one side has none. Where the script can write them they are items of their own
-     * ({@link #compareCheckItems}).
+     * Compares the CHECK constraints of drivers that read them for a whole schema. Different databases, MySQL and MariaDB too,
+     * write the same condition in different ways: between them the only difference is that one side has none. Where the script can
+     * write them they are items of their own ({@link #compareCheckItems}).
      */
     private void compareCheckConstraints(
         @NotNull SchemaCompareItem item,
@@ -1801,7 +1803,9 @@ public final class SchemaComparer {
             if (inherited && (sourceInherited || isInheriting(sourceTable)) && (targetInherited || isInheriting(targetTable))) {
                 continue;
             }
-            if (inherited || sourceCheck != null && sourceCheck.state() == null || targetCheck != null && targetCheck.state() == null) {
+            // One of a column and one of the table that only have the same name
+            boolean moved = sourceCheck != null && targetCheck != null && isInColumn(monitor, sourceCheck) != isInColumn(monitor, targetCheck);
+            if (inherited || moved || sourceCheck != null && sourceCheck.state() == null || targetCheck != null && targetCheck.state() == null) {
                 if (!sameCondition) {
                     sourceLeft.addAll(sourceCheck == null ? List.of() : List.of(sourceCheck));
                     targetLeft.addAll(targetCheck == null ? List.of() : List.of(targetCheck));
@@ -2001,7 +2005,30 @@ public final class SchemaComparer {
             return new Check(constraint, constraint.getName(), text, null);
         }
         ObjectPropertyDescriptor state = findHiddenProperty(null, constraint, PROP_CHECK_STATE);
-        return new Check(constraint, constraint.getName(), text, state == null ? "" : (String) readHiddenValue(monitor, constraint, state)); //$NON-NLS-1$
+        return new Check(constraint, constraint.getName(), text, state == null || getCheckColumn(monitor, constraint) != null ? "" //$NON-NLS-1$
+            : (String) readHiddenValue(monitor, constraint, state));
+    }
+
+    /**
+     * The column whose definition has the CHECK (MariaDB). Null for a CHECK of the table, and when it isn't clear which column it
+     * is: the server keeps the old name of a renamed column, which another one can have by now.
+     */
+    @Nullable
+    static DBSEntityAttribute getCheckColumn(@NotNull DBRProgressMonitor monitor, @NotNull DBSEntityConstraint constraint) throws DBException {
+        if (Boolean.TRUE.equals(readHiddenProperty(monitor, constraint, PROP_CHECK_IN_COLUMN))
+            && readProperty(monitor, constraint, List.of(PROP_CHECK_CLAUSE)) instanceof String clause
+            && isNameUsed(clause, constraint.getName())) {
+            for (DBSEntityAttribute column : getColumns(monitor, constraint.getParentObject())) {
+                if (column.getName().equalsIgnoreCase(constraint.getName())) {
+                    return column;
+                }
+            }
+        }
+        return null;
+    }
+
+    private static boolean isInColumn(@NotNull DBRProgressMonitor monitor, @NotNull Check check) throws DBException {
+        return check.constraint() != null && getCheckColumn(monitor, check.constraint()) != null;
     }
 
     private static boolean isJsonCheck(@NotNull DBRProgressMonitor monitor, @NotNull DBSEntity table, @NotNull String clause) throws DBException {
@@ -2767,7 +2794,7 @@ public final class SchemaComparer {
      * ({@link #unifyTextList}).
      */
     @NotNull
-    private static String normalizeExpression(@Nullable String text) {
+    static String normalizeExpression(@Nullable String text) {
         StringBuilder normalized = new StringBuilder();
         // The same text with a quote in place of all characters in quotes: a parenthesis there is none
         StringBuilder mask = new StringBuilder();

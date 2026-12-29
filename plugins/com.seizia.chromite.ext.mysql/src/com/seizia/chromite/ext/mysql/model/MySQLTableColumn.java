@@ -20,6 +20,7 @@ package com.seizia.chromite.ext.mysql.model;
 import org.jkiss.code.NotNull;
 import org.jkiss.code.Nullable;
 import org.jkiss.dbeaver.DBException;
+import com.seizia.chromite.DBDatabaseException;
 import com.seizia.chromite.Log;
 import com.seizia.chromite.ext.mysql.MySQLConstants;
 import com.seizia.chromite.ext.mysql.MySQLUtils;
@@ -48,6 +49,7 @@ import com.seizia.chromite.model.struct.rdb.DBSTableColumn;
 import org.jkiss.utils.CommonUtils;
 
 import java.sql.ResultSet;
+import java.sql.SQLException;
 import java.sql.Types;
 import java.util.ArrayList;
 import java.util.Collection;
@@ -98,6 +100,8 @@ import java.util.regex.Pattern;
  *   docs/chromite/swing-data-transfer.md "INVISIBLE 열")
  * - 2026-12-29 Chromite: 스키마 비교가 생성 열의 식과 종류를 {@link DBSAttributeGenerated}로 읽고 정함 (작업 853,
  *   docs/chromite/schema-compare.md "같은 제품의 생성 열")
+ * - 2026-12-29 Chromite: 열의 CHECK를 숨은 속성으로 읽고 정함({@link #getCheckCondition}). 스키마 비교의 스크립트만 쓴다 (작업 1154,
+ *   docs/chromite/schema-compare.md "MariaDB의 열에 붙은 CHECK")
  */
 public class MySQLTableColumn
     extends JDBCTableColumn<MySQLTableBase>
@@ -143,6 +147,11 @@ public class MySQLTableColumn
     private MySQLCollation storedCollation;
     private KeyType keyType;
     private String extraInfo;
+    // Only for getCheckCondition
+    @Nullable
+    private String serverCheckCondition;
+    @Nullable
+    private String newCheckCondition;
     private String genExpression;
     private long modifiers;
     private Integer srid;
@@ -531,6 +540,44 @@ public class MySQLTableColumn
     public String getDefaultValue()
     {
         return super.getDefaultValue();
+    }
+
+    /**
+     * The condition of the CHECK in the definition of a MariaDB column, empty for none. Asks the server each time until it is set:
+     * the list of the table's constraints doesn't say for sure which column one belongs to ({@link MySQLColumnCheck}).
+     */
+    @NotNull
+    @Property(hidden = true, editable = true, updatable = true)
+    public String getCheckCondition(@NotNull DBRProgressMonitor monitor) throws DBException {
+        if (newCheckCondition != null) {
+            return newCheckCondition;
+        }
+        if (!isPersisted() || !getDataSource().isMariaDBServer() || !getDataSource().isServerVersionAtLeast(10, 2)) {
+            return "";
+        }
+        try (JDBCSession session = DBUtils.openMetaSession(monitor, this, "Read the CHECK of the column")) {
+            MySQLColumnCheck check = MySQLColumnCheck.read(session, getTable().getContainer().getName(), getTable().getName(), getName());
+            serverCheckCondition = check == null ? "" : check.getExpression();
+        } catch (SQLException e) {
+            throw new DBDatabaseException(e, getDataSource());
+        }
+        return serverCheckCondition;
+    }
+
+    /**
+     * Undoing the change sets what the server said. That leaves nothing set, or a later change of the column would write a CHECK
+     * that is old by then.
+     */
+    public void setCheckCondition(@NotNull String checkCondition) {
+        newCheckCondition = checkCondition.equals(serverCheckCondition) ? null : checkCondition;
+    }
+
+    /**
+     * The condition that was set and is not on the server yet, null for none.
+     */
+    @Nullable
+    public String getNewCheckCondition() {
+        return newCheckCondition;
     }
 
     @Property(viewable = true, editable = true, updatable = true, order = 71)
