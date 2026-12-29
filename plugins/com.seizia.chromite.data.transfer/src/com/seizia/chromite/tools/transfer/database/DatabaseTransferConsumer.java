@@ -29,9 +29,11 @@ import com.seizia.chromite.model.data.DBDBitStringValueHandler;
 import com.seizia.chromite.model.data.DBDContent;
 import com.seizia.chromite.model.data.DBDContentStorage;
 import com.seizia.chromite.model.data.DBDContentValueHandler;
+import com.seizia.chromite.model.data.DBDDisplayFormat;
 import com.seizia.chromite.model.data.DBDInsertReplaceMethod;
 import com.seizia.chromite.model.data.DBDInstantValueHandler;
 import com.seizia.chromite.model.data.DBDNumberTextHandler;
+import com.seizia.chromite.model.data.DBDValue;
 import com.seizia.chromite.model.data.DBDValueHandler;
 import com.seizia.chromite.model.data.resultset.WholeNumberColumns;
 import com.seizia.chromite.model.edit.DBEPersistAction;
@@ -227,6 +229,8 @@ import java.util.regex.Pattern;
  *   "원본에서 사라진 열")
  * - 2026-12-29 대상이 한 이름으로 보는 두 열(a와 A)도 대상을 건드리기 전에 거절함({@link #checkTargetColumns}): "다시 만들기"가 기존 테이블을 지운 뒤
  *   CREATE TABLE이 거절되어 테이블이 없어졌다 (작업 1282, docs/chromite/swing-data-transfer.md "대상이 같은 이름으로 보는 두 열")
+ * - 2026-12-30 글을 받는 열에 드라이버의 객체를 넣을 때 원본 처리기의 글을 씀({@link #getDriverObjectText}). H2 기하의 SRID, Z, M이 말없이 빠졌다
+ *   (작업 1322, docs/chromite/swing-data-transfer.md "드라이버 객체의 글")
  */
 @DBSerializable(DatabaseTransferConsumer.NODE_ID)
 public class DatabaseTransferConsumer implements IDataTransferConsumer<DatabaseConsumerSettings, IDataTransferProcessor>,
@@ -706,6 +710,7 @@ public class DatabaseTransferConsumer implements IDataTransferConsumer<DatabaseC
                     // Else the column refuses the text
                     attrValue = number == null ? text : number;
                 }
+                attrValue = getDriverObjectText(column, targetType, attrValue);
                 attrValue = checkDateText(column, targetType, attrValue);
                 if (column.textZone != null) {
                     attrValue = getInstant(column, targetType, attrValue, session.getDataSource() instanceof StreamDataSource);
@@ -845,6 +850,39 @@ public class DatabaseTransferConsumer implements IDataTransferConsumer<DatabaseC
             throw DBValueFormatting.getTooLongError(text, target);
         }
         return new RefusedValue(text, DBValueFormatting.getTooLongError(text, target));
+    }
+
+    /**
+     * The source handler's text of an object of the driver, for a column that takes texts. The text of the object itself may
+     * leave a part of the value out: that of an H2 geometry has no SRID, Z and M. Numbers, truth values and times, standard Java
+     * values, arrays and the values that the model wraps have rules of their own.
+     *
+     * @return the value itself if the handler has no text of its own for it
+     */
+    @Nullable
+    private static Object getDriverObjectText(
+        @NotNull ColumnMapping column,
+        @NotNull DBSTypedObject targetType,
+        @Nullable Object value
+    ) {
+        if (value == null || value instanceof DBDValue || value.getClass().isArray() || value.getClass().getName().startsWith("java.")
+            || column.sourceValueHandler == null || isPlainValue(column.sourceAttr) || !takesTexts(targetType, column.targetValueHandler)
+        ) {
+            return value;
+        }
+        // The text that is typed into a cell: NATIVE may have quotes, and UI follows the formats of the grid
+        String text = column.sourceValueHandler.getValueDisplayString(column.sourceAttr, value, DBDDisplayFormat.EDIT);
+        return text.equals(DBValueFormatting.getDefaultValueDisplayString(value, DBDDisplayFormat.EDIT)) ? value : text;
+    }
+
+    /**
+     * Whether the column takes the text of an object. An object column takes the object itself. The geometry columns of SQL
+     * Server have long values and read a text.
+     */
+    private static boolean takesTexts(@NotNull DBSTypedObject type, @NotNull DBDValueHandler valueHandler) {
+        Class<?> valueType = valueHandler.getValueObjectType(type);
+        return DBDContent.class.isAssignableFrom(valueType)
+            || type.getDataKind() != DBPDataKind.OBJECT && valueType.isAssignableFrom(String.class);
     }
 
     /**
