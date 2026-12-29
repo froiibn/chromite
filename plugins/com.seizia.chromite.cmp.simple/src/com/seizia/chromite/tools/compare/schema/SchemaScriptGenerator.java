@@ -348,6 +348,8 @@ import java.util.regex.Pattern;
  *   (작업 1154, 같은 문서의 "MariaDB의 열에 붙은 CHECK")
  * - 2026-12-29 로그인이 원본 테이블의 CHECK를 볼 수 없으면 새 테이블에 주석을 씀({@link #noteChecks}) (작업 1154, 같은 문서의
  *   "SQL Server의 CHECK")
+ * - 2026-12-29 H2가 지은 이름의 키와 인덱스는 이름 없이 만듦({@link #isDeclaredName}): 대상에 그 이름이 있으면 스크립트가 멈췄다 (작업 1300,
+ *   docs/chromite/schema-compare.md "H2가 지은 이름")
  */
 public final class SchemaScriptGenerator {
 
@@ -4198,11 +4200,15 @@ public final class SchemaScriptGenerator {
     }
 
     /**
-     * Whether the source table's definition has {@code CONSTRAINT <name>} or {@code KEY <name>} (MySQL writes a unique
+     * Whether somebody named the key. Not for a name that H2 made up, which another table of the target can have already.
+     * Else whether the source table's definition has {@code CONSTRAINT <name>} or {@code KEY <name>} (MySQL writes a unique
      * key as {@code UNIQUE KEY `name` (…)}), the name plain or in one of the dialect's identifier quotes. A table without
      * a definition keeps its key names.
      */
     private boolean isDeclaredName(@NotNull DBSEntity sourceTable, @NotNull String name) {
+        if (SchemaComparer.isMadeName(sourceTable, name)) {
+            return false;
+        }
         if (!tableDefinitions.containsKey(sourceTable)) {
             String definition = null;
             try {
@@ -5037,8 +5043,9 @@ public final class SchemaScriptGenerator {
                 parts.add(column.isAscending() ? part : part + " DESC"); //$NON-NLS-1$
             }
         }
-        String sql = "CREATE " + (index.isUnique() ? "UNIQUE " : "") + "INDEX " //$NON-NLS-1$ //$NON-NLS-2$ //$NON-NLS-3$ //$NON-NLS-4$
-            + targetDataSource.getSQLDialect().getQuotedObjectName(getIndexName(sourceTable, index, replaced))
+        String sql = "CREATE " + (index.isUnique() ? "UNIQUE " : "") + "INDEX" //$NON-NLS-1$ //$NON-NLS-2$ //$NON-NLS-3$ //$NON-NLS-4$
+            + (result.isSameDialect() && SchemaComparer.isMadeName(index, index.getName()) ? "" //$NON-NLS-1$
+                : " " + targetDataSource.getSQLDialect().getQuotedObjectName(getIndexName(sourceTable, index, replaced))) //$NON-NLS-1$
             + " ON " + tableName + " (" + String.join(", ", parts) + ")"; //$NON-NLS-1$ //$NON-NLS-2$ //$NON-NLS-3$ //$NON-NLS-4$
         if (!included.isEmpty() && SchemaComparer.hasIncludedColumns(targetDataSource)) {
             sql += " INCLUDE (" + String.join(", ", included) + ")"; //$NON-NLS-1$ //$NON-NLS-2$ //$NON-NLS-3$

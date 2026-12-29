@@ -303,6 +303,8 @@ import java.util.stream.Stream;
  *   차이로 보지 않음 (작업 1154, 같은 문서의 "SQL Server의 CHECK")
  * - 2026-12-29 로그인이 정의를 볼 수 없는 SQL Server 테이블의 CHECK는 비교하지 않고 읽지 못했다고 함({@link #isChecksHidden}): 한쪽에 없는 것으로
  *   보여 대상의 것을 지우는 문장이 나올 수 있었다 (작업 1154, 같은 절)
+ * - 2026-12-29 H2가 지은 이름의 인덱스는 이름보다 열로 먼저 짝을 지음({@link #isMadeName}) (작업 1300, docs/chromite/schema-compare.md
+ *   "H2가 지은 이름")
  */
 public final class SchemaComparer {
 
@@ -354,6 +356,8 @@ public final class SchemaComparer {
      * in it. MySQL writes {@code CURRENT_TIMESTAMP}, MariaDB {@code current_timestamp()}, both the digits of the column's type.
      */
     static final String PROP_EXTRA_INFO = "extraInfo"; //$NON-NLS-1$
+    // What H2 calls a constraint or an index without a name: digits of the table name's hash, then a number
+    private static final Pattern H2_MADE_NAME = Pattern.compile("(?:CONSTRAINT|INDEX)_[0-9A-F]{1,8}(?:_\\d+)?"); //$NON-NLS-1$
     // The names in a CHECK of MariaDB, and a word that is no function, which is a name only in a text without quotes
     private static final Pattern NAME_IN_CHECK = Pattern.compile("`((?:[^`]|``)+)`|\"((?:[^\"]|\"\")+)\"|\\b(\\w+)\\b(?!\\s*\\()"); //$NON-NLS-1$
     private static final Pattern TEXT_IN_CHECK = Pattern.compile("'[^'\\\\]*+(?:(?:\\\\.|'')[^'\\\\]*+)*+'", Pattern.DOTALL); //$NON-NLS-1$
@@ -3612,7 +3616,9 @@ public final class SchemaComparer {
         for (DBSTableIndex index : targetIndexes) {
             signatures.put(index, getIndexSignature(index, false));
         }
-        List<Function<DBSTableIndex, String>> keys = new ArrayList<>(List.of(DBSObject::getName, i -> i.getName().toLowerCase(Locale.ROOT)));
+        // Names that H2 made up can be exchanged between the indexes of a table: those are paired by the columns first
+        List<Function<DBSTableIndex, String>> keys = new ArrayList<>(List.of(i -> isMadeName(i, i.getName()) ? signatures.get(i) : i.getName(),
+            i -> i.getName().toLowerCase(Locale.ROOT)));
         if (indexNames != null) {
             // Before the columns: a changed index is still found, and two with the same columns keep their own
             Map<DBSTableIndex, List<String>> madeNames = new IdentityHashMap<>();
@@ -3634,6 +3640,15 @@ public final class SchemaComparer {
             madeInTarget.addAll(getForeignKeyIndexNames(item, targetTable, targetRdb, onlyInTarget));
         }
         compareIndexes(item, sourceIndexes, targetIndexes, madeInTarget, keys, false);
+    }
+
+    /**
+     * Whether the name of a constraint or an index is one that H2 makes up. Its catalog doesn't tell, so a name of that form that
+     * somebody chose counts too.
+     */
+    static boolean isMadeName(@NotNull DBSObject object, @NotNull String name) {
+        return object.getDataSource() != null && SchemaScriptGenerator.DIALECT_H2.equals(object.getDataSource().getSQLDialect().getDialectId())
+            && H2_MADE_NAME.matcher(name).matches();
     }
 
     /**
