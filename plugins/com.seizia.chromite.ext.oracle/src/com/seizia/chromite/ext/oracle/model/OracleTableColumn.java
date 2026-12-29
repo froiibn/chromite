@@ -88,6 +88,8 @@ import java.util.regex.Pattern;
  * - 2026-12-29 Chromite: a number gets the digits typed with its name and no others ({@link #setNumberType}). NUMBER in a new column was
  *   NUMBER(38,0) and rounded later values without a word, NUMBER in place of NUMBER(10,2) changed nothing, and NUMBER(5,-1) was
  *   NUMBER(5) (task 1168, docs/chromite/swing-table-designer.md "Oracle의 NUMBER").
+ * - 2026-12-29 Chromite: INTEGER and NUMBER(*,s) tell that they hold numbers of 38 digits ({@link #getImpliedPrecision}): they were
+ *   copied as DOUBLE, which rounds keys of 17 digits (task 1206, docs/chromite/swing-data-transfer.md "Oracle의 INTEGER").
  */
 public class OracleTableColumn extends JDBCTableColumn<OracleTableBase> implements
     DBSTableColumn, DBSTypedObjectEx, DBSTypedObjectExt3, DBPHiddenObject, DBPNamedObject2, DBSTypedObjectExt4<OracleDataType>, DBPObjectWithLazyDescription, DBSDescriptionEditable,
@@ -405,6 +407,19 @@ public class OracleTableColumn extends JDBCTableColumn<OracleTableBase> implemen
         super.setScale(scale);
         scaleTens = scale != null && scale == SCALE_TENS;
         typedDigits = null;
+    }
+
+    /**
+     * 38 as the documentation says and the driver tells for the same column in a query, though Oracle takes longer values too.
+     */
+    @Nullable
+    @Override
+    public Integer getImpliedPrecision() {
+        Integer scale = getScale();
+        // A plain NUMBER has the scale of the type instead of one of its own
+        boolean scaleOnly = OracleConstants.TYPE_NUMBER.equals(getTypeName()) && getPrecision() == null &&
+            scale != null && type != null && scale != type.getMinScale();
+        return scaleOnly ? OracleConstants.NUMERIC_MAX_PRECISION : null;
     }
 
     @Property(viewable = true, editableExpr = "!object.table.view", updatableExpr = "!object.table.view", order = 50)

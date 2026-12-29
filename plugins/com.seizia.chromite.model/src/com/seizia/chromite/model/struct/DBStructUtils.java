@@ -125,6 +125,9 @@ import java.util.stream.Stream;
  * - 2026-12-29 Chromite: {@link #copyDigits} is the one place that gives a new column the digits of its source (task 914).
  * - 2026-12-29 Chromite: DECFLOAT is a decimal without precision ({@link #isDecimalWithoutPrecision}): H2 tells its digits with a
  *   scale of 0, so new columns were integers and 12.34 became 12 (task 914, docs/chromite/swing-data-transfer.md "정밀도 없는 수").
+ * - 2026-12-29 Chromite: a number declared with its scale only becomes a decimal of its digits instead of DOUBLE
+ *   ({@link DBSEntityAttribute#getImpliedPrecision}): keys of 17 digits in an Oracle INTEGER were rounded in MySQL, MariaDB and SQL
+ *   Server (task 1206, docs/chromite/swing-data-transfer.md "Oracle의 INTEGER").
  */
 public final class DBStructUtils {
 
@@ -155,6 +158,8 @@ public final class DBStructUtils {
     private static final String[] INTEGER_TYPE_NAMES = {"tinyint", "smallint", "int2", "integer", "int", "int4", "bigint", "int8"};
     private static final String[] FLOAT_TYPE_NAMES = {"double precision", "double", "float8", "binary_double", "float4", "real", "binary_float", "float"};
     private static final String[] DECIMAL_TYPE_NAMES = {"numeric", "decimal", "number"};
+    // MySQL takes no more decimals
+    private static final int MAX_COMMON_SCALE = 30;
     private static final String TYPE_NAME_DECFLOAT = "decfloat";
 
     private static final String INT_DATA_TYPE = "int";
@@ -703,6 +708,7 @@ public final class DBStructUtils {
                 return srcTypedObject.getFullTypeName();
             }
         }
+        Integer impliedPrecision = null;
         if (objectContainer != null && objectContainer.getDataSource() != null) {
             DBSEntityAttribute sourceColumn = srcTypedObject instanceof DBDAttributeBinding binding ? binding.getEntityAttribute()
                 : srcTypedObject instanceof DBSEntityAttribute attribute ? attribute : null;
@@ -710,6 +716,7 @@ public final class DBStructUtils {
             if (baseColumn != sourceColumn) {
                 srcTypedObject = baseColumn;
             }
+            impliedPrecision = baseColumn == null ? null : baseColumn.getImpliedPrecision();
         }
 
         {
@@ -753,6 +760,15 @@ public final class DBStructUtils {
             if (dataType != null && !DBPDataKind.canConsume(dataKind, dataType.getDataKind())) {
                 // Type mismatch
                 dataType = null;
+            }
+            if (impliedPrecision != null) {
+                Integer scale = srcTypedObject.getScale();
+                DBSDataType decimalType = findDecimalType(dataTypeProvider);
+                if (scale != null && scale >= 0 && scale <= MAX_COMMON_SCALE &&
+                    decimalType != null && CommonUtils.toInt(decimalType.getPrecision()) >= impliedPrecision
+                ) {
+                    return decimalType.getTypeName() + "(" + impliedPrecision + "," + scale + ")";
+                }
             }
             if (dataKind == DBPDataKind.NUMERIC) {
                 // Choose by the source JDBC type and value range. Guessing by name parts below picked the first
@@ -1083,13 +1099,7 @@ public final class DBStructUtils {
             if (typeID != Types.NUMERIC && typeID != Types.DECIMAL) {
                 return null;
             }
-            for (String name : DECIMAL_TYPE_NAMES) {
-                DBSDataType type = dataTypeProvider.getLocalDataType(name);
-                if (type != null && type.getDataKind() == DBPDataKind.NUMERIC) {
-                    return type;
-                }
-            }
-            return null;
+            return findDecimalType(dataTypeProvider);
         }
         DBSDataType bestType = null;
         int bestRank = Integer.MAX_VALUE;
@@ -1105,6 +1115,17 @@ public final class DBStructUtils {
             }
         }
         return bestType;
+    }
+
+    @Nullable
+    private static DBSDataType findDecimalType(@NotNull DBPDataTypeProvider dataTypeProvider) {
+        for (String name : DECIMAL_TYPE_NAMES) {
+            DBSDataType type = dataTypeProvider.getLocalDataType(name);
+            if (type != null && type.getDataKind() == DBPDataKind.NUMERIC) {
+                return type;
+            }
+        }
+        return null;
     }
 
     /**
