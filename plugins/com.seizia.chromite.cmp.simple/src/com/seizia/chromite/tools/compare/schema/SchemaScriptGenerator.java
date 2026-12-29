@@ -309,6 +309,8 @@ import java.util.regex.Pattern;
  *   "다른 스키마의 테이블을 가리키는 외래 키")
  * - 2026-12-29 새 테이블과 새 열이 받지 않는 CHECK를 주석으로 알림({@link #noteChecks}): 말없이 빠졌다 (작업 1154,
  *   docs/chromite/schema-compare.md "CHECK 제약 조건")
+ * - 2026-12-29 Oracle, MySQL, MariaDB가 언제나 거절하는 형식 변경은 문장 대신 주석({@link RefusedTypeChange}) (작업 1057,
+ *   docs/chromite/schema-compare.md "언제나 거부되는 형식 변경")
  * - 2026-12-29 읽지 못한 열·키·인덱스가 있는 테이블: 비교할 수 없는 것은 문장 대신 주석, 열을 읽지 못한 새 테이블은 만들지 않음 (작업 1083,
  *   docs/chromite/unread-table-parts.md)
  * - 2026-12-29 저장된 값이 바뀌는 열을 볼 때 도메인을 바탕 형식으로 봄({@link #keepStoredValues}) (작업 903, docs/chromite/swing-data-transfer.md
@@ -409,6 +411,11 @@ public final class SchemaScriptGenerator {
      * SQL Server's property of a columnstore index.
      */
     private static final String PROP_COLUMN_STORE = "columnStore"; //$NON-NLS-1$
+    /**
+     * The length of the part of the column in a MySQL or MariaDB index.
+     */
+    private static final String PROP_SUB_PART = "subPart"; //$NON-NLS-1$
+    private static final String INDEX_FULLTEXT = "FULLTEXT"; //$NON-NLS-1$
     private static final String CLAUSE_FOREIGN_KEY = "FOREIGN KEY"; //$NON-NLS-1$
     private static final String CLAUSE_INDEX = "INDEX"; //$NON-NLS-1$
     private static final String CLAUSE_ON_DELETE = " ON DELETE "; //$NON-NLS-1$
@@ -601,11 +608,10 @@ public final class SchemaScriptGenerator {
     private DBSEntity lookupTable;
     private boolean lookupTableMade;
     /**
-     * The target columns whose type the script changes, with the type they have before, made when first asked for
-     * ({@link #getTypesBefore}).
+     * The target columns whose type the script changes, made when first asked for ({@link #getColumnsOfChangedType}).
      */
     @Nullable
-    private Map<DBSObject, String> columnsOfChangedType;
+    private Set<DBSObject> columnsOfChangedType;
     /**
      * The target columns whose type and nullability the script leaves as they are, with the comment that says so
      * ({@link #keepStoredValues}, {@link #planColumnChanges}), and by target table the indexes it drops and makes again around the
@@ -2248,7 +2254,7 @@ public final class SchemaScriptGenerator {
             }
         }
         // The keys and indexes the script makes meet the type the column keeps
-        getTypesBefore().keySet().removeAll(keptColumns.keySet());
+        getColumnsOfChangedType().removeAll(keptColumns.keySet());
     }
 
     /**
@@ -2314,7 +2320,7 @@ public final class SchemaScriptGenerator {
     }
 
     /**
-     * Whether SQL Server changes this with an {@code ALTER COLUMN}. A collation gets a comment ({@link #changeCollation}).
+     * Whether this belongs to a column that stays as it is ({@link #keptColumns}). A collation gets a comment ({@link #changeCollation}).
      */
     private static boolean isColumnAltered(@NotNull SchemaCompareItem.Difference difference) {
         return difference.property() == SchemaCompareItem.Property.TYPE || difference.property() == SchemaCompareItem.Property.NULLABLE;
@@ -2339,9 +2345,13 @@ public final class SchemaScriptGenerator {
      * refused, the column stays and a comment names what is in the way. So does a column that the server refuses to change
      * for another reason ({@link #getAlterObstacles}): the script would stop with the indexes dropped. Before all
      * statements, as their making changes the model.
+     * <p>
+     * Oracle, MySQL and MariaDB change a column with its indexes, or never ({@link RefusedTypeChange}): then the column stays.
      */
     private void planColumnChanges() throws DBException {
-        if (!DIALECT_SQLSERVER.equals(targetDataSource.getSQLDialect().getDialectId())) {
+        String dialect = targetDataSource.getSQLDialect().getDialectId();
+        boolean sqlServer = DIALECT_SQLSERVER.equals(dialect);
+        if (!sqlServer && !DIALECT_ORACLE.equals(dialect) && !DIALECT_MYSQL.equals(dialect)) {
             return;
         }
         List<ColumnChange> changes = new ArrayList<>();
@@ -2358,6 +2368,10 @@ public final class SchemaScriptGenerator {
                     continue;
                 }
                 dropped = dropped != null ? dropped : getDroppedIndexes(item);
+                if (!sqlServer) {
+                    keepRefusedType(table, child, dropped);
+                    continue;
+                }
                 ColumnChange change = planColumnChange(table, item, child, dropped);
                 if (change != null) {
                     changes.add(change);
@@ -2371,7 +2385,66 @@ public final class SchemaScriptGenerator {
             }
         }
         // The keys and indexes the script makes meet the type the column keeps
-        getTypesBefore().keySet().removeAll(keptColumns.keySet());
+        getColumnsOfChangedType().removeAll(keptColumns.keySet());
+    }
+
+    /**
+     * Leaves a column of Oracle, MySQL or MariaDB as it is when the server always refuses its new type.
+     */
+    private void keepRefusedType(@NotNull DBSTable table, @NotNull SchemaCompareItem item, @NotNull Set<DBSObject> dropped) throws DBException {
+        if (item.getDifferences().stream().noneMatch(d -> d.property() == SchemaCompareItem.Property.TYPE)) {
+            return;
+        }
+        DBSEntityAttribute sourceColumn = (DBSEntityAttribute) requireSource(item);
+        DBSEntityAttribute targetColumn = (DBSEntityAttribute) requireTarget(item);
+        String type = getTargetType(sourceColumn);
+        String typeBefore = getPlainTypeName(targetColumn.getTypeName());
+        String typeAfter = getPlainTypeName(type);
+        List<String> refused = new ArrayList<>();
+        if (DIALECT_ORACLE.equals(targetDataSource.getSQLDialect().getDialectId())) {
+            if (RefusedTypeChange.isRefusedByOracle(typeBefore, typeAfter)) {
+                refused.add(targetColumn.getFullTypeName() + " -> " + type); //$NON-NLS-1$
+            }
+        } else {
+            for (DBSTableIndex index : CommonUtils.safeCollection(table.getIndexes(monitor))) {
+                RefusedTypeChange.Use use = dropped.contains(index) ? null : getMySQLUse(index, targetColumn, typeBefore);
+                if (use != null && RefusedTypeChange.isRefusedByMySQL(use, typeAfter, isMariaDB(targetDataSource))) {
+                    refused.add((index.isPrimary() ? CLAUSE_PRIMARY_KEY : CLAUSE_INDEX + " " + index.getName())); //$NON-NLS-1$
+                }
+            }
+        }
+        if (!refused.isEmpty()) {
+            keepColumn(table, targetColumn, type + " " + (isRequired(sourceColumn) ? CLAUSE_NOT_NULL : "NULL"), //$NON-NLS-1$ //$NON-NLS-2$
+                SchemaCompareMessages.script_column_change_refused, refused);
+        }
+    }
+
+    /**
+     * What a MySQL or MariaDB index has the column for, null when it doesn't use it. An expression that reads the column is not one:
+     * the server takes the new type.
+     */
+    @Nullable
+    private RefusedTypeChange.Use getMySQLUse(@NotNull DBSTableIndex index, @NotNull DBSEntityAttribute column, @NotNull String type)
+        throws DBException {
+        List<? extends DBSTableIndexColumn> indexColumns = CommonUtils.safeList(index.getAttributeReferences(monitor));
+        for (DBSTableIndexColumn indexColumn : indexColumns) {
+            if (indexColumn.getAttribute() != column) {
+                continue;
+            }
+            if (INDEX_FULLTEXT.equals(index.getIndexType().getId())) {
+                return RefusedTypeChange.Use.FULLTEXT;
+            }
+            if (RefusedTypeChange.isSpatial(type)) {
+                // Its only kind of index
+                return RefusedTypeChange.Use.SPATIAL;
+            }
+            if (SchemaComparer.readProperty(monitor, indexColumn, List.of(PROP_SUB_PART)) != null) {
+                return RefusedTypeChange.Use.PREFIX;
+            }
+            return index.isPrimary() ? RefusedTypeChange.Use.PRIMARY : index.isUnique() ? RefusedTypeChange.Use.UNIQUE
+                : indexColumns.size() == 1 ? RefusedTypeChange.Use.SINGLE : RefusedTypeChange.Use.COMPOSITE;
+        }
+        return null;
     }
 
     /**
@@ -2650,7 +2723,7 @@ public final class SchemaScriptGenerator {
             // One that the target can't have in its new form stays (keepTargetKey)
             switch (child.getKind()) {
                 case PRIMARY_KEY, UNIQUE_KEY -> {
-                    DBSTableIndex index = SchemaComparer.getKeyIndex((DBSEntityConstraint) child.getTarget());
+                    DBSTableIndex index = findKeyIndex((DBSEntityConstraint) child.getTarget());
                     if (index != null && (!changed || noteKeyNotIndexable(getSourceTable(child), (DBSEntityConstraint) requireSource(child),
                         child.getKind() == SchemaCompareItem.Kind.PRIMARY_KEY ? CLAUSE_PRIMARY_KEY : CLAUSE_UNIQUE, true) == null)) {
                         dropped.add(index);
@@ -2667,6 +2740,23 @@ public final class SchemaScriptGenerator {
             }
         }
         return dropped;
+    }
+
+    /**
+     * The index of a target key: the one the model knows, or that of its name (MySQL and MariaDB).
+     */
+    @Nullable
+    private DBSTableIndex findKeyIndex(@NotNull DBSEntityConstraint key) throws DBException {
+        DBSTableIndex known = SchemaComparer.getKeyIndex(key);
+        if (known != null || !(key.getParentObject() instanceof DBSTable table)) {
+            return known;
+        }
+        for (DBSTableIndex index : CommonUtils.safeCollection(table.getIndexes(monitor))) {
+            if (index.getName().equals(key.getName())) {
+                return index;
+            }
+        }
+        return null;
     }
 
     /**
@@ -3081,8 +3171,7 @@ public final class SchemaScriptGenerator {
     }
 
     /**
-     * The type a source column has in the target after the script: the target column's, when the script doesn't change it or
-     * Oracle refuses the change: it makes no LOB, XML or JSON column of another one (ORA-22858).
+     * The type a source column has in the target after the script: the target column's, when the script doesn't change it.
      */
     @NotNull
     private String getTypeInTarget(@NotNull DBSEntity sourceTable, @NotNull DBSEntityAttribute sourceColumn) throws DBException {
@@ -3090,17 +3179,13 @@ public final class SchemaScriptGenerator {
         if (targetColumn == null) {
             return getTargetType(sourceColumn);
         }
-        String typeBefore = getTypesBefore().get(targetColumn);
-        if (typeBefore == null) {
-            return targetColumn.getFullTypeName();
-        }
-        return DIALECT_ORACLE.equals(targetDataSource.getSQLDialect().getDialectId()) ? typeBefore : getTargetType(sourceColumn);
+        return getColumnsOfChangedType().contains(targetColumn) ? getTargetType(sourceColumn) : targetColumn.getFullTypeName();
     }
 
     @NotNull
-    private Map<DBSObject, String> getTypesBefore() {
+    private Set<DBSObject> getColumnsOfChangedType() {
         if (columnsOfChangedType == null) {
-            columnsOfChangedType = new IdentityHashMap<>();
+            columnsOfChangedType = Collections.newSetFromMap(new IdentityHashMap<>());
             for (SchemaCompareItem item : result.getItems()) {
                 for (SchemaCompareItem child : item.getChildren()) {
                     if (child.getKind() != SchemaCompareItem.Kind.COLUMN || !child.isSelected() || child.getTarget() == null) {
@@ -3108,7 +3193,7 @@ public final class SchemaScriptGenerator {
                     }
                     for (SchemaCompareItem.Difference difference : child.getDifferences()) {
                         if (difference.property() == SchemaCompareItem.Property.TYPE) {
-                            columnsOfChangedType.put(child.getTarget(), difference.targetValue());
+                            columnsOfChangedType.add(child.getTarget());
                         }
                     }
                 }
