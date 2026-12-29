@@ -22,12 +22,14 @@ import org.jkiss.code.Nullable;
 import com.seizia.chromite.Log;
 import com.seizia.chromite.model.data.DBDComplexValue;
 import com.seizia.chromite.model.data.DBDDisplayFormat;
+import com.seizia.chromite.model.data.DBDValue;
 import com.seizia.chromite.model.data.DBDValueHandler;
 import com.seizia.chromite.model.exec.DBCException;
 import com.seizia.chromite.model.exec.DBCSession;
 import com.seizia.chromite.model.exec.jdbc.JDBCPreparedStatement;
 import com.seizia.chromite.model.exec.jdbc.JDBCResultSet;
 import com.seizia.chromite.model.exec.jdbc.JDBCSession;
+import com.seizia.chromite.model.impl.jdbc.data.JDBCContentLOB;
 import com.seizia.chromite.model.struct.DBSTypedObject;
 
 import java.sql.SQLException;
@@ -45,6 +47,8 @@ import java.sql.SQLException;
  *   display text of a single value ({100,000} for a PostgreSQL numeric[] element 100000) or in their SQL text
  *   ('2020-05-17' in a PostgreSQL composite, TIMESTAMP '…' in an Oracle collection) (defect 457,
  *   docs/chromite/swing-value-editors.md).
+ * - 2026-12-29 Chromite: {@link #getDriverValue}: a LOB in an object that was already read was sent as NULL
+ *   (작업 1224, docs/chromite/oracle-new-types.md "객체 안의 LOB").
  *
  * @author Serge Rider
  */
@@ -71,6 +75,24 @@ public abstract class JDBCComplexValueHandler extends JDBCAbstractValueHandler {
     @NotNull
     public static DBDDisplayFormat getElementFormat(@NotNull DBDDisplayFormat format, @Nullable Object element) {
         return format == DBDDisplayFormat.UI && !(element instanceof DBDComplexValue) ? DBDDisplayFormat.EDIT : format;
+    }
+
+    /**
+     * An element of an array or an attribute of a structure as the driver takes it.
+     *
+     * @throws DBCException a LOB whose contents were read: the driver's LOB was given back then, and the driver takes no text
+     *     or bytes in its place
+     */
+    @Nullable
+    public static Object getDriverValue(@Nullable Object element) throws DBCException {
+        if (!(element instanceof DBDValue value)) {
+            return element;
+        }
+        Object rawValue = value.getRawValue();
+        if (rawValue == null && value instanceof JDBCContentLOB && !value.isNull()) {
+            throw new DBCException("A CLOB or BLOB inside an object or a collection can't be sent to the database");
+        }
+        return rawValue;
     }
 
     /**

@@ -32,8 +32,10 @@ import com.seizia.chromite.model.exec.DBCSession;
 import com.seizia.chromite.model.exec.jdbc.JDBCPreparedStatement;
 import com.seizia.chromite.model.exec.jdbc.JDBCSession;
 import com.seizia.chromite.model.impl.jdbc.data.*;
+import com.seizia.chromite.model.runtime.MissingObjectReadMonitor;
 import com.seizia.chromite.model.struct.DBSAttributeBase;
 import com.seizia.chromite.model.struct.DBSDataType;
+import com.seizia.chromite.model.struct.DBSEntity;
 import com.seizia.chromite.model.struct.DBSTypedObject;
 import com.seizia.chromite.utils.GeneralUtils;
 import org.jkiss.utils.CommonUtils;
@@ -58,6 +60,8 @@ import java.util.StringJoiner;
  * - 2026-12-19 표시 글자(UI)는 속성마다 그 처리기의 글자({@link #getAttributesDisplayString}). 전에는 속성 값의 Java 글자라 시각이
  *   {@code 2020-05-17 00:00:00.0}, 쉼표가 든 문자열이 따옴표 없이 보였다. 편집 글자(EDIT)와 SQL 글자(NATIVE)는 그대로 (결함 457,
  *   docs/chromite/swing-value-editors.md)
+ * - 2026-12-29 연결한 뒤에 만든 형식도 읽고, 형식의 속성 수가 값과 다르면 값의 속성을 모두 이름 없이 씀({@link #hasAttributesOf}): 값이
+ *   {@code []}이 되거나 뒤의 속성이 빠졌다 (작업 1224, docs/chromite/oracle-new-types.md)
  *
  * @author Serge Rider
  */
@@ -185,7 +189,11 @@ public class JDBCStructValueHandler extends JDBCComplexValueHandler implements D
         DBSDataType dataType = null;
         if (typeName != null) {
             try {
-                dataType = DBUtils.resolveDataType(session.getProgressMonitor(), session.getDataSource(), typeName);
+                // The type of a value is in the database, also when it was made after the types were read
+                dataType = DBUtils.resolveDataType(
+                    object == null ? session.getProgressMonitor() : new MissingObjectReadMonitor(session.getProgressMonitor()),
+                    session.getDataSource(),
+                    typeName);
             } catch (DBException e) {
                 log.debug("Error resolving data type '" + typeName + "'", e);
             }
@@ -201,10 +209,28 @@ public class JDBCStructValueHandler extends JDBCComplexValueHandler implements D
             // NULL: the type's attributes (an editor can fill them) without a fetched structure, so isNull() is true and
             // the value is shown and bound as NULL. A fetched structure whose attributes are all NULL stays a value.
             case null -> new JDBCCompositeStatic(session, dataType, null);
-            case Struct struct -> new JDBCCompositeStatic(session, dataType, struct);
+            case Struct struct -> hasAttributesOf(session, dataType, struct)
+                ? new JDBCCompositeStatic(session, dataType, struct)
+                : new JDBCCompositeDynamic(session, struct, null);
             case Map<?, ?> map -> new JDBCCompositeMap(session, dataType, map);
             default -> new JDBCCompositeUnknown(session, object);
         };
+    }
+
+    /**
+     * Whether the type has the attributes of the value. It doesn't when they could not be read, or when the type was changed
+     * after they were read: the value would be written without them.
+     */
+    private static boolean hasAttributesOf(@NotNull DBCSession session, @NotNull DBSDataType type, @NotNull Struct struct) throws DBCException {
+        try {
+            return type instanceof DBSEntity entity
+                && CommonUtils.safeCollection(entity.getAttributes(session.getProgressMonitor())).size() == struct.getAttributes().length;
+        } catch (SQLException e) {
+            throw new DBCException(e, session.getExecutionContext());
+        } catch (DBException e) {
+            log.debug("Error reading the attributes of '" + type.getTypeName() + "'", e);
+            return false;
+        }
     }
 
 }

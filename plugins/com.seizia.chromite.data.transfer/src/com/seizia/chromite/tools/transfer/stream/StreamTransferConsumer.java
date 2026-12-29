@@ -108,6 +108,8 @@ import java.util.zip.ZipOutputStream;
  *   docs/chromite/swing-data-transfer.md "SQL 내보내기가 빼는 열")
  * - 2026-12-29 가져온 행에서 표가 읽지 않은 값을 열마다 셈({@link #getUnreadCells}). SQL 형식이 화면의 글을 값으로 썼다 (작업 1190,
  *   docs/chromite/swing-data-transfer.md "읽지 않은 값")
+ * - 2026-12-29 배열과 구조체 안의 LOB를 읽음({@link #readNestedContents}). {@code '[CLOB]'}이 값으로 쓰였다 (작업 1224,
+ *   docs/chromite/oracle-new-types.md)
  */
 @DBSerializable(StreamTransferConsumer.NODE_ID)
 public class StreamTransferConsumer implements IDataTransferConsumer<StreamConsumerSettings, IStreamDataExporter> {
@@ -283,6 +285,15 @@ public class StreamTransferConsumer implements IDataTransferConsumer<StreamConsu
                     }
                     if (!processor.writesUnreadValues()) {
                         value = unread.text();
+                    }
+                }
+                if ((value instanceof DBDCollection || value instanceof DBDComposite) && !DBUtils.isNullValue(value)
+                    && processor.isColumnWritten(column) && DTUtils.ownsContents(resultSet)
+                ) {
+                    try {
+                        readNestedContents(session.getProgressMonitor(), value, contents);
+                    } catch (Exception e) {
+                        throw createReadError(session, column, e);
                     }
                 }
                 if (value instanceof DBDContent content) {
@@ -1274,6 +1285,58 @@ public class StreamTransferConsumer implements IDataTransferConsumer<StreamConsu
             }
         }
         return row;
+    }
+
+    /**
+     * Puts the text or the bytes of the LOBs in an array or a structure in their place: the display text, which the formats
+     * write, has only their kind ({@code [CLOB]}).
+     *
+     * @param contents receives the LOBs, to release them
+     */
+    private void readNestedContents(
+        @NotNull DBRProgressMonitor monitor,
+        @NotNull Object value,
+        @NotNull List<DBDContent> contents
+    ) throws DBCException {
+        if (value instanceof DBDCollection collection) {
+            for (int i = 0; i < collection.getItemCount(); i++) {
+                Object item = collection.getItem(i);
+                if (DBUtils.isNullValue(item)) {
+                    continue;
+                }
+                if (item instanceof DBDContent content && !(content instanceof DBDContentCached)) {
+                    collection.setItem(i, readNestedContent(monitor, content, contents));
+                } else {
+                    readNestedContents(monitor, item, contents);
+                }
+            }
+        } else if (value instanceof DBDComposite composite) {
+            for (DBSAttributeBase attribute : composite.getAttributes()) {
+                Object item = composite.getAttributeValue(attribute);
+                if (DBUtils.isNullValue(item)) {
+                    continue;
+                }
+                if (item instanceof DBDContent content && !(content instanceof DBDContentCached)) {
+                    composite.setAttributeValue(attribute, readNestedContent(monitor, content, contents));
+                } else {
+                    readNestedContents(monitor, item, contents);
+                }
+            }
+        }
+    }
+
+    @Nullable
+    private Object readNestedContent(
+        @NotNull DBRProgressMonitor monitor,
+        @NotNull DBDContent content,
+        @NotNull List<DBDContent> contents
+    ) throws DBCException {
+        contents.add(content);
+        if (ContentUtils.isTextContent(content)) {
+            return ContentUtils.getContentStringValue(monitor, content);
+        }
+        return settings.getLobExtractType() == StreamConsumerSettings.LobExtractType.SKIP ? null
+            : ContentUtils.getContentBinaryValue(monitor, content);
     }
 
     /**
