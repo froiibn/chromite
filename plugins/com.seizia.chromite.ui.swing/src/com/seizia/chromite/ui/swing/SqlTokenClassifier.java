@@ -82,6 +82,8 @@ import java.util.function.Supplier;
  *   기호부터 줄 끝까지가 주석 색이 되었다(앱 변경 #218 검토)
  * - 2026-12-15 같은 낱말 강조가 대소문자를 가리지 않음({@link ClassifyingTokenMaker#getOccurrenceMarker}, {@link SqlOccurrenceMarker}):
  *   SWT처럼 {@code Album}에서 {@code ALBUM}도 강조 (작업 412, SWT 대조 B-S35, docs/chromite/swing-sql-editor-ergonomics.md)
+ * - 2026-12-29 아주 긴 줄과 낱말은 조각으로 보임: 한 줄 30만 자에서 편집기가 멈췄다 ({@link LongLineTokenMaker}, 작업 1232,
+ *   docs/chromite/swing-sql-editor-ergonomics.md "아주 긴 줄")
  */
 final class SqlTokenClassifier {
 
@@ -258,7 +260,7 @@ final class SqlTokenClassifier {
 
         @Override
         protected TokenMaker getTokenMakerImpl(String key) {
-            return new ClassifyingTokenMaker(words);
+            return new LongLineTokenMaker(new ClassifyingTokenMaker(words));
         }
 
         @Override

@@ -58,6 +58,7 @@ import java.util.Set;
  *
  * 변경 이력:
  * - 2026-11-08 최초 작성: 코드 접기와 Outline (docs/chromite/swing-sql-editor-ergonomics.md)
+ * - 2026-12-29 조각으로 보이는 아주 긴 줄은 {@link LongLineTokenMaker#getTokens}로 진짜 토큰을 읽음 (작업 1232, docs/chromite/swing-sql-editor-ergonomics.md "아주 긴 줄")
  */
 final class SqlFoldParser implements FoldParser {
 
@@ -171,7 +172,7 @@ final class SqlFoldParser implements FoldParser {
 
         private void scanLine(int line) throws BadLocationException {
             List<Token> tokens = new ArrayList<>();
-            for (Token token = textArea.getTokenListForLine(line); token != null && token.isPaintable(); token = token.getNextToken()) {
+            for (Token token : LongLineTokenMaker.getTokens(textArea, line)) {
                 if (token.getType() == TokenTypes.COMMENT_MULTILINE) {
                     scanComment(token);
                 } else if (!token.isCommentOrWhitespace()) {
