@@ -49,13 +49,17 @@ import com.seizia.chromite.runtime.ui.UIServiceSystemAgent;
 import com.seizia.chromite.tasks.nativetool.messages.NativeToolMessages;
 import com.seizia.chromite.utils.GeneralUtils;
 import org.jkiss.utils.CommonUtils;
+import org.jkiss.utils.IOUtils;
 
+import com.sun.nio.file.ExtendedOpenOption;
 import java.io.*;
 import java.lang.reflect.InvocationTargetException;
+import java.nio.channels.FileChannel;
 import java.nio.file.FileSystemException;
 import java.nio.file.Files;
 import java.nio.file.Path;
 import java.nio.file.StandardCopyOption;
+import java.nio.file.StandardOpenOption;
 import java.nio.file.attribute.BasicFileAttributes;
 import java.nio.file.attribute.FileTime;
 import java.text.NumberFormat;
@@ -90,10 +94,13 @@ import java.util.concurrent.TimeUnit;
  *   때까지 멈춰 있거나 잘린 파일을 남기고 성공으로 끝났다 (작업 1023, docs/chromite/swing-backup-restore.md "끝까지 쓰지 못한 백업")
  * - 2026-12-29 Chromite: 실행 중에 바뀐 스크립트는 실패로 끝나고 그 끝을 보내지 않음({@link ScriptFile}). 다른 프로그램이 파일을 줄이면 줄어든 곳이 파일의
  *   끝이 되어, 잘린 {@code DELETE}가 모든 행을 지우고 작업은 성공이었다 (작업 1283, docs/chromite/swing-backup-restore.md "실행 중에 바뀐 스크립트")
+ * - 2026-12-29 Chromite: 스크립트 파일을 잡아 둘 수 있으면({@link #holdScript}) 클라이언트가 직접 읽게 함({@link #isScriptInput}). 앱이 강제로 끝나면 보내던
+ *   스크립트가 잘려, {@code WHERE} 없는 {@code DELETE}가 실행되었다 (작업 1273, docs/chromite/swing-backup-restore.md "클라이언트가 직접 읽는 스크립트")
  */
 public abstract class AbstractNativeToolHandler<SETTINGS extends AbstractNativeToolSettings<BASE_OBJECT>, BASE_OBJECT extends DBSObject, PROCESS_ARG> implements DBTTaskHandler, DBTTaskImportTransformer, DBTTaskInfoCollector {
 
     private static final int END_TIMEOUT_SECONDS = 10;
+    private static final int SCRIPT_BUFFER_SIZE = 100000;
     private static final String INCOMPLETE_FILE_SUFFIX = ".incomplete"; //$NON-NLS-1$
 
     private String taskErrorMessage;
@@ -101,6 +108,8 @@ public abstract class AbstractNativeToolHandler<SETTINGS extends AbstractNativeT
     private volatile FileJob fileJob;
     // The script or backup that the tool gets, as it was before anything read it. Null if it gets none
     private ScriptFile scriptFile;
+    // The input of the running tool is the script file itself
+    private volatile boolean scriptIsInput;
 
     @Override
     public boolean transformTaskState(@NotNull Map<String, Object> state, @NotNull Map<String, String> projectNames) {
@@ -176,6 +185,13 @@ public abstract class AbstractNativeToolHandler<SETTINGS extends AbstractNativeT
     @Nullable
     protected String getScriptFile(@NotNull SETTINGS settings) {
         return settings instanceof AbstractScriptExecuteSettings<?> script ? script.getInputFile() : null;
+    }
+
+    /**
+     * Whether the tool gets nothing but the script file through its input. It can read the file itself then.
+     */
+    protected boolean isScriptInput() {
+        return false;
     }
 
     protected boolean isNativeClientHomeRequired() {
@@ -272,6 +288,8 @@ public abstract class AbstractNativeToolHandler<SETTINGS extends AbstractNativeT
     ) throws IOException, InterruptedException {
         monitor.beginTask(task.getType().getName(), 1);
         fileJob = null;
+        scriptIsInput = false;
+        FileChannel scriptHold = null;
         Process process = null;
         Thread shutdownHook = null;
         try {
@@ -288,12 +306,18 @@ public abstract class AbstractNativeToolHandler<SETTINGS extends AbstractNativeT
                 processBuilder.redirectErrorStream(true);
             }
             setupProcessParameters(monitor, settings, arg, processBuilder);
+            scriptHold = holdScript();
+            if (scriptHold != null && isScriptInput()) {
+                readScript(monitor, log);
+                processBuilder.redirectInput(scriptFile.path.toFile());
+                scriptIsInput = true;
+            }
             process = processBuilder.start();
             Process tool = process;
             // Before the tool gets anything: when the application ends, the system closes the tool's input. A tool that gets no
-            // script from here, or has got all of it, may go on to its end.
+            // script from here, or has got all of it, may go on to its end. One that reads the script itself must not: nobody would see it.
             Thread hook = new Thread(() -> {
-                if (fileJob instanceof BinaryFileTransformerJob scriptJob && !scriptJob.complete) {
+                if (scriptIsInput || fileJob instanceof BinaryFileTransformerJob scriptJob && !scriptJob.complete) {
                     endTool(tool, log);
                 }
             }, "End native tool"); //$NON-NLS-1$
@@ -308,7 +332,7 @@ public abstract class AbstractNativeToolHandler<SETTINGS extends AbstractNativeT
             for (; ; ) {
                 Thread.sleep(100);
                 if (monitor.isCanceled() && process.isAlive()) {
-                    if (fileJob instanceof BinaryFileTransformerJob) {
+                    if (scriptIsInput || fileJob instanceof BinaryFileTransformerJob) {
                         endTool(process, log);
                     } else {
                         // On Linux and macOS a request to end: pg_dump and pg_restore then cancel their statement on the server
@@ -323,7 +347,7 @@ public abstract class AbstractNativeToolHandler<SETTINGS extends AbstractNativeT
                     final int exitCode = process.exitValue();
                     if (stopped && exitCode != 0) {
                         // The exit code of a tool that was stopped here is not an error of the tool
-                        if (fileJob instanceof BinaryFileTransformerJob scriptJob && scriptJob.sent) {
+                        if (scriptIsInput || fileJob instanceof BinaryFileTransformerJob scriptJob && scriptJob.sent) {
                             settings.getLogWriter().println(NativeToolMessages.native_tool_handler_log_script_stopped);
                         }
                         throw new InterruptedException();
@@ -353,6 +377,9 @@ public abstract class AbstractNativeToolHandler<SETTINGS extends AbstractNativeT
         } finally {
             if (process != null && process.isAlive()) {
                 endTool(process, log);
+            }
+            if (scriptHold != null) {
+                IOUtils.close(scriptHold);
             }
             if (fileJob instanceof DumpJob dumpJob && !dumpJob.dumpComplete) {
                 dumpJob.reportIncomplete(settings.getLogWriter());
@@ -392,6 +419,64 @@ public abstract class AbstractNativeToolHandler<SETTINGS extends AbstractNativeT
         } catch (IOException e) {
             log.debug("Can't close the input of the ended tool", e);
         }
+    }
+
+    /**
+     * Opens the script so that no other program can change, shorten or delete it until the tool has ended. Only Windows can do that,
+     * and not if another program has it open for writing.
+     *
+     * @return null if the file can't be held
+     */
+    @Nullable
+    private FileChannel holdScript() {
+        if (scriptFile == null || !scriptFile.regular || !IOUtils.isFileFromDefaultFS(scriptFile.path)) {
+            return null;
+        }
+        try {
+            return FileChannel.open(
+                scriptFile.path, StandardOpenOption.READ, ExtendedOpenOption.NOSHARE_WRITE, ExtendedOpenOption.NOSHARE_DELETE);
+        } catch (IOException | UnsupportedOperationException e) {
+            // Not logged: the script is sent as on other systems then, and the log of the run would show an error
+            return null;
+        }
+    }
+
+    /**
+     * Reads the held script to its end once: what can't be read must fail before the tool runs a part of it.
+     */
+    private void readScript(@NotNull DBRProgressMonitor monitor, @NotNull Log log) throws IOException, InterruptedException {
+        monitor.subTask("Read the script");
+        if (scriptFile.isChanged()) {
+            throw createChangedError(scriptFile.path, false);
+        }
+        try (InputStream stream = Files.newInputStream(scriptFile.path)) {
+            byte[] buffer = new byte[SCRIPT_BUFFER_SIZE];
+            while (stream.read(buffer) >= 0) {
+                if (monitor.isCanceled()) {
+                    throw new InterruptedException();
+                }
+            }
+        } catch (IOException e) {
+            log.debug("Can't read the script", e);
+            throw createReadError(scriptFile.path, e, false);
+        }
+    }
+
+    /**
+     * Has no cause: the user is shown the innermost error, which would hide what was executed.
+     */
+    @NotNull
+    private static IOException createReadError(@NotNull Path file, @NotNull Throwable e, boolean sent) {
+        return new IOException("Can't read the script '" + file + "' to its end: " + describe(e) + (sent
+            ? ". Statements before that place may already have been executed"
+            : ". Nothing of it was executed"));
+    }
+
+    @NotNull
+    private static IOException createChangedError(@NotNull Path file, boolean sent) {
+        return new IOException("The script '" + file + "' was changed during the run, so the run was stopped" + (sent
+            ? ". Statements of it may already have been executed"
+            : ". Nothing of it was executed"));
     }
 
     @NotNull
@@ -718,6 +803,21 @@ public abstract class AbstractNativeToolHandler<SETTINGS extends AbstractNativeT
     }
 
     /**
+     * Sends the script to the tool, unless the tool reads it itself.
+     */
+    protected final void sendScript(
+        @NotNull DBRProgressMonitor monitor,
+        @NotNull DBTTask task,
+        @NotNull Path inputFile,
+        @NotNull Process process,
+        @NotNull Log log
+    ) {
+        if (!scriptIsInput) {
+            new BinaryFileTransformerJob(monitor, task, inputFile, process.getOutputStream(), log).start();
+        }
+    }
+
+    /**
      * Sends a script to the tool. Closes the tool's input only after the whole script: see {@link #endTool}.
      */
     public class BinaryFileTransformerJob extends FileJob {
@@ -749,24 +849,19 @@ public abstract class AbstractNativeToolHandler<SETTINGS extends AbstractNativeT
                 // What was checked before the tool started must be what is sent
                 boolean changed = scriptFile.isChanged();
                 long read = 0;
-                byte[] buffer = new byte[100000];
+                byte[] buffer = new byte[SCRIPT_BUFFER_SIZE];
                 for (int size; !changed && (size = scriptStream.read(buffer)) >= 0; read += size) {
                     if (monitor.isCanceled() || !send(buffer, size)) {
                         return;
                     }
                 }
                 if (changed || read < scriptFile.size() || scriptFile.isChanged()) {
-                    error = new IOException("The script '" + inputFile + "' was changed during the run, so the run was stopped" + (sent
-                        ? ". Statements of it may already have been executed"
-                        : ". Nothing of it was executed"));
+                    error = createChangedError(inputFile, sent);
                     return;
                 }
             } catch (Throwable e) {
                 log.debug("Can't read the script", e);
-                // Without the cause: the user is shown the innermost error, which would hide what was executed
-                error = new IOException("Can't read the script '" + inputFile + "' to its end: " + describe(e) + (sent
-                    ? ". Statements before that place may already have been executed"
-                    : ". Nothing of it was executed"));
+                error = createReadError(inputFile, e, sent);
                 return;
             }
             complete = true;

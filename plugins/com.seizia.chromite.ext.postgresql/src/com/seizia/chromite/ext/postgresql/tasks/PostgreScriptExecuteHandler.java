@@ -35,6 +35,13 @@ import java.util.Collection;
 import java.util.Collections;
 import java.util.List;
 
+/**
+ * Runs a script with psql.
+ *
+ * 변경 이력:
+ * - 2026-12-29 Chromite: 파일을 잡아 둘 수 있으면 psql이 직접 읽음({@link #isScriptInput}, 작업 1273,
+ *   docs/chromite/swing-backup-restore.md "클라이언트가 직접 읽는 스크립트")
+ */
 public class PostgreScriptExecuteHandler extends PostgreNativeToolHandler<PostgreScriptExecuteSettings, DBSObject, PostgreDatabase> {
 
     @Override
@@ -85,6 +92,11 @@ public class PostgreScriptExecuteHandler extends PostgreNativeToolHandler<Postgr
     }
 
     @Override
+    protected boolean isScriptInput() {
+        return true;
+    }
+
+    @Override
     protected boolean isLogInputStream() {
         return true;
     }
@@ -104,7 +116,7 @@ public class PostgreScriptExecuteHandler extends PostgreNativeToolHandler<Postgr
             throw new IOException("File '" + inputFile + "' doesn't exist");
         }
         super.startProcessHandler(monitor, task, settings, arg, processBuilder, process, log);
-        new BinaryFileTransformerJob(monitor, task, inputFile, process.getOutputStream(), log).start();
+        sendScript(monitor, task, inputFile, process, log);
     }
 
 }

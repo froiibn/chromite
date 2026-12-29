@@ -63,6 +63,8 @@ import java.util.regex.Pattern;
  *   (작업 1079, docs/chromite/script-file-charset.md)
  * - 2026-12-29 클라이언트가 주석도 보내게 함. 루틴·트리거·이벤트의 본문이 주석 없이 저장되었다. 주석을 보내면 실행되지 않는 스크립트가 있어 먼저 살핌
  *   ({@link #checkComments}, 작업 1280, docs/chromite/swing-backup-restore.md "루틴 본문의 주석")
+ * - 2026-12-29 파일을 잡아 둘 수 있으면 클라이언트가 직접 읽음({@link #isScriptInput}, 작업 1273,
+ *   docs/chromite/swing-backup-restore.md "클라이언트가 직접 읽는 스크립트")
  */
 public class MySQLScriptExecuteHandler extends MySQLNativeToolHandler<MySQLScriptExecuteSettings, MySQLCatalog, MySQLCatalog> {
 
@@ -133,6 +135,11 @@ public class MySQLScriptExecuteHandler extends MySQLNativeToolHandler<MySQLScrip
     }
 
     @Override
+    protected boolean isScriptInput() {
+        return true;
+    }
+
+    @Override
     protected boolean isMergeProcessStreams() {
         return true;
     }
@@ -152,7 +159,7 @@ public class MySQLScriptExecuteHandler extends MySQLNativeToolHandler<MySQLScrip
             throw new IOException("File '" + inputFile + "' doesn't exist");
         }
         super.startProcessHandler(monitor, task, settings, arg, processBuilder, process, log);
-        new BinaryFileTransformerJob(monitor, task, inputFile, process.getOutputStream(), log).start();
+        sendScript(monitor, task, inputFile, process, log);
     }
 
     @Override
