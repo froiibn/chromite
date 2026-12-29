@@ -37,6 +37,5 @@ public class TaskConstants {
     static final String TAG_SCHEDULE = "schedule";
 
     static final String TAG_PARENT = "parent";
-    static final String TAG_MAX_EXEC_TIME = "maxExecutionTime";
 
 }

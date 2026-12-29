@@ -23,11 +23,8 @@ import com.google.gson.JsonElement;
 import com.google.gson.JsonObject;
 import com.google.gson.Strictness;
 import com.google.gson.stream.JsonWriter;
-import org.eclipse.core.runtime.IProgressMonitor;
 import org.eclipse.core.runtime.IStatus;
-import org.eclipse.core.runtime.Status;
 import org.eclipse.core.runtime.jobs.IJobChangeEvent;
-import org.eclipse.core.runtime.jobs.Job;
 import org.eclipse.core.runtime.jobs.JobChangeAdapter;
 import org.jkiss.code.NotNull;
 import org.jkiss.code.Nullable;
@@ -54,9 +51,7 @@ import java.io.StringReader;
 import java.nio.charset.StandardCharsets;
 import java.nio.file.Path;
 import java.text.SimpleDateFormat;
-import java.time.Duration;
 import java.util.*;
-import java.util.concurrent.CopyOnWriteArraySet;
 
 /**
  * TaskManagerImpl
@@ -68,6 +63,8 @@ import java.util.concurrent.CopyOnWriteArraySet;
  * - 2026-12-29 작업 파일을 읽지 못했으면 저장하지 않고, 읽지 못한 작업 하나는 파일에 있던 그대로 다시 씀. 손상된 파일이 시작을 막던 것도 고침
  *   (작업 1245, docs/chromite/settings-files.md)
  * - 2026-12-29 읽지 못한 작업의 이름({@link #getUnreadTaskNames}): 시작할 때 알린다 (작업 1262, docs/chromite/settings-files.md)
+ * - 2026-12-29 효과가 없던 시간 제한과, 그것을 살피려고 첫 실행부터 1초마다 깨던 작업을 없앰 (작업 1274,
+ *   docs/chromite/swing-database-tasks.md "없앤 시간 제한")
  */
 public class TaskManagerImpl implements DBTTaskManager {
 
@@ -82,7 +79,6 @@ public class TaskManagerImpl implements DBTTaskManager {
     final SimpleDateFormat systemDateFormat;
 
     private final Set<TaskRunJob> runningTasks = Collections.synchronizedSet(new HashSet<>());
-    private Job serviceJob;
     private final BaseProjectImpl projectMetadata;
     private final List<TaskImpl> tasks = new ArrayList<>();
     private final List<TaskFolderImpl> tasksFolders = new ArrayList<>();
@@ -370,10 +366,6 @@ public class TaskManagerImpl implements DBTTaskManager {
     public DBTTaskRunStatus runTask(@NotNull DBRProgressMonitor monitor, @NotNull DBTTask task, @NotNull DBTTaskExecutionListener listener) throws DBException {
         final TaskRunJob job = createJob((TaskImpl) task, listener);
         log.debug("Submitting " + job.getExecutionDescription() + " for direct execution");
-        if (serviceJob == null) {
-            serviceJob = new ServiceJob();
-            serviceJob.schedule();
-        }
         addRunningTask(job);
         final IStatus result;
         try {
@@ -406,10 +398,6 @@ public class TaskManagerImpl implements DBTTaskManager {
                 runningTasks.remove(runJob);
                 throw e;
             }
-        }
-        if (serviceJob == null) {
-            serviceJob = new ServiceJob();
-            serviceJob.schedule();
         }
         return runJob;
     }
@@ -479,7 +467,6 @@ public class TaskManagerImpl implements DBTTaskManager {
                     String taskFolderName = JSONUtils.getString(taskJSON, TaskConstants.TAG_TASK_FOLDER);
                     Date createTime = systemDateFormat.parse(JSONUtils.getString(taskJSON, TaskConstants.TAG_CREATE_TIME));
                     Date updateTime = systemDateFormat.parse(JSONUtils.getString(taskJSON, TaskConstants.TAG_UPDATE_TIME));
-                    Duration maxExecutionTime = Duration.ofSeconds(JSONUtils.getInteger(taskJSON, TaskConstants.TAG_MAX_EXEC_TIME));
                     Map<String, Object> state = JSONUtils.getObject(taskJSON, TaskConstants.TAG_STATE);
 
                     DBTTaskType taskDescriptor = getRegistry().getTaskType(task);
@@ -504,7 +491,6 @@ public class TaskManagerImpl implements DBTTaskManager {
                         state
                     );
 
-                    taskConfig.setMaxExecutionTime(maxExecutionTime);
                     taskConfig.setSchedule(JSONUtils.deserializeStringMap(taskJSON, TaskConstants.TAG_SCHEDULE));
 
                     if (taskFolder != null) {
@@ -625,10 +611,6 @@ public class TaskManagerImpl implements DBTTaskManager {
         saveConfiguration();
     }
 
-    protected void cancelJobIfNeeded(@NotNull TaskRunJob job) {
-        // does nothing.
-    }
-
     private void serializeTasks(@NotNull JsonWriter jsonWriter) throws IOException {
         jsonWriter.setIndent("\t");
         jsonWriter.beginObject();
@@ -657,9 +639,6 @@ public class TaskManagerImpl implements DBTTaskManager {
             }
             JSONUtils.field(jsonWriter, TaskConstants.TAG_CREATE_TIME, systemDateFormat.format(task.getCreateTime()));
             JSONUtils.field(jsonWriter, TaskConstants.TAG_UPDATE_TIME, systemDateFormat.format(task.getUpdateTime()));
-            if (task.getMaxExecutionTime().isPositive()) {
-                JSONUtils.field(jsonWriter, TaskConstants.TAG_MAX_EXEC_TIME, task.getMaxExecutionTime().toSeconds());
-            }
             JSONUtils.serializeProperties(jsonWriter, TaskConstants.TAG_STATE, task.getProperties(), true);
             JSONUtils.serializeProperties(jsonWriter, TaskConstants.TAG_SCHEDULE, task.getSchedule());
             jsonWriter.endObject();
@@ -670,27 +649,4 @@ public class TaskManagerImpl implements DBTTaskManager {
         }
         jsonWriter.endObject();
     }
-
-    private class ServiceJob extends Job {
-        private static final int TASK_SLEEP_TIME = 1000;
-
-        public ServiceJob() {
-            super("Task canceling job");
-            setSystem(true);
-        }
-
-        @Override
-        protected IStatus run(IProgressMonitor monitor) {
-            CopyOnWriteArraySet<TaskRunJob> copyOfRunningTasks = new CopyOnWriteArraySet<>(runningTasks);
-            for (TaskRunJob taskJob : copyOfRunningTasks) {
-                if (taskJob.isFinished() || taskJob.isCanceled()) {
-                    continue;
-                }
-                cancelJobIfNeeded(taskJob);
-            }
-            schedule(TASK_SLEEP_TIME);
-            return Status.OK_STATUS;
-        }
-    }
-
 }
