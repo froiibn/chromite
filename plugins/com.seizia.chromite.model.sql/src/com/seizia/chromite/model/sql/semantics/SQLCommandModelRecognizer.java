@@ -93,7 +93,7 @@ public class SQLCommandModelRecognizer {
         SQLCommandModel cmdModel = new SQLCommandModel(fakeTree, text);
         registerVariables(scriptContext, cmdText, start, symbolEntries, cmdModel);
         registerCommandParameter(text, symbolEntries);
-        return new SQLQueryModel(fakeTree, cmdModel, symbolEntries, Collections.emptyList());
+        return new SQLQueryModel(fakeTree, cmdModel, symbolEntries, Collections.emptyList(), SQLQueryVariablesSubset.EMPTY);
     }
 
     private static void registerVariables(

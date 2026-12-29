@@ -33,6 +33,10 @@ import java.util.Set;
 
 /**
  * Query model for recognition
+ *
+ * 변경 이력:
+ * - 2026-12-29 Chromite: 문장에서 보이는 스크립트 변수({@link #getScriptVariables})를 가짐. 의미 모델이 없는 문장에서도 자동완성이 변수를
+ *   제안한다 (작업 1170, docs/chromite/swing-sql-completion.md "본문 안의 문장")
  */
 public class SQLQueryModel extends SQLQueryNodeModel {
     @NotNull
@@ -41,22 +45,36 @@ public class SQLQueryModel extends SQLQueryNodeModel {
     private final SQLQueryModelContent queryContent;
     @NotNull
     private final List<SQLQueryLexicalScopeItem> lexicalItems;
+    @NotNull
+    private final SQLQueryVariablesSubset scriptVariables;
 
     public SQLQueryModel(
         @NotNull STMTreeNode syntaxNode,
         @Nullable SQLQueryModelContent queryContent,
         @NotNull Set<SQLQuerySymbolEntry> symbolEntries,
-        @NotNull List<SQLQueryLexicalScopeItem> lexicalItems
+        @NotNull List<SQLQueryLexicalScopeItem> lexicalItems,
+        @NotNull SQLQueryVariablesSubset scriptVariables
     ) {
         super(syntaxNode.getRealInterval(), syntaxNode, queryContent);
         this.queryContent = queryContent;
         this.symbolEntries = symbolEntries;
         this.lexicalItems = lexicalItems;
+        this.scriptVariables = scriptVariables;
     }
 
     @NotNull
     public Collection<SQLQuerySymbolEntry> getAllSymbols() {
         return symbolEntries;
+    }
+
+    /**
+     * The script variables visible in the statement, those it declares itself included. Unlike the contexts of the content, they
+     * are there also when the statement has no semantic model (T-SQL: IF, PRINT).
+     */
+    @NotNull
+    public SQLQueryVariablesSubset getScriptVariables() {
+        return this.queryContent instanceof SQLQueryVariableStatementModel declaring
+            ? declaring.getResultingVariables() : this.scriptVariables;
     }
 
     @Nullable

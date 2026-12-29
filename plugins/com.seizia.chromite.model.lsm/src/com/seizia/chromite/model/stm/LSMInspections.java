@@ -37,12 +37,26 @@ import java.util.regex.Pattern;
 import java.util.stream.Collectors;
 import java.util.stream.StreamSupport;
 
+/**
+ * 구문 트리의 한 자리에 무엇이 올 수 있는지 알아내는 검사(자동완성이 쓴다)
+ *
+ * 설계: 자리 앞의 마지막 인식된 토큰이 든 ATN 상태에서 시작해 다음에 올 토큰과 규칙을 모은다. 그런 토큰이 없으면 규칙의 처음부터 그 자리
+ * 앞의 토큰으로 ATN을 돌린다.
+ *
+ * 변경 이력:
+ * - 2026-12-29 Chromite: 문법이 인식한 첫 토큰보다 앞자리도 토큰으로 ATN을 돌림. 앞의 토큰이 없는데 그 상태를 찾다가 예외로 끝나, T-SQL의
+ *   {@code IF}·{@code WHILE} 조건에서 완성을 부르면 제안이 없었다 (작업 1170, docs/chromite/swing-sql-completion.md "본문 안의 문장")
+ */
 public class LSMInspections {
 
     private static final Pattern anyWordPattern = Pattern.compile("^[@\\w]+$");
     private static final Pattern anyWordHeadPattern = Pattern.compile("^[@\\w]+");
 
     private static final String VARIABLE_NAME_PREFIX = "@";
+
+    public static boolean isVariableNamePrefix(char c) {
+        return VARIABLE_NAME_PREFIX.indexOf(c) >= 0;
+    }
 
     public static boolean matchesAnyWord(String str) {
         return anyWordPattern.matcher(str).matches();
@@ -196,15 +210,17 @@ public class LSMInspections {
         Interval range = this.root.getRealInterval();
         if (position < range.a) {
             return null;
-        } else if (this.allNonErrorTerms.isEmpty()) {
+        } else if (this.allNonErrorTerms.isEmpty() || position < this.allNonErrorTerms.getFirst().getRealInterval().a) {
             if (this.allTerms.isEmpty()) {
                 return null;
             } else {
-                // assuming we have a tree but failed to really match anything due to small amount of terms presented,
-                // so don't bother about the ineffectiveness of naive ATN execution in the common case
+                // Nothing before the position was matched: the grammar failed at the first terms, and either never found its
+                // way (few terms) or only behind the position (T-SQL: IF 1 = 1 SELECT ...). No matched term gives a state to
+                // start from, so the naive ATN execution runs over the terms before the position, which are few.
 
                 // unwrap lexemes until the position of interest
                 List<Token> tokens = this.allTerms.stream()
+                    .takeWhile(t -> t.term() instanceof STMTreeTermErrorNode)
                     .map(t -> ((STMTreeTermErrorNode) t.term()).symbol)
                     .filter(s -> s.getStopIndex() < position)
                     .toList();
@@ -236,52 +252,33 @@ public class LSMInspections {
             } else {
                 index = STMUtils.binarySearchByKey(this.allNonErrorTerms, t -> t.getRealInterval().a, position, Comparator.comparingInt(k -> k));
                 if (index < 0) {
+                    // The last term that starts before the position: there is one, the first term does not start behind it
                     index = ~index - 1;
                 }
 
                 // TODO consider when to take previous term to get correct inspected keywords
 
-                node = this.allNonErrorTerms.isEmpty() || index >= this.allNonErrorTerms.size()
-                    ? null
-                    : this.allNonErrorTerms.get(index);
-                Interval nodeRange = node == null ? null : node.getRealInterval();
-                if (nodeRange != null && nodeRange.a <= position) {
-                    if (nodeRange.b + 1 >= position) {
-                        // containing term found
-                        STMTreeTermNode prevNode = index <= 0 ? null : this.allNonErrorTerms.get(index - 1);
-                        if (prevNode != null && isAnySomething(node) && !isAnySomething(prevNode)) {
-                            node = prevNode;
-                            initialState =  atn.states.get(node.getAtnState()).getTransitions()[0].target;
-                        } else if (KNOWN_SEPARATOR_TOKENS.contains(node.symbol.getType()) || (nodeRange.a == position && index > 0)) {
-                            // we need target state of the previous term
-                            node = this.allNonErrorTerms.get(index - 1);
-                            initialState = atn.states.get(node.getAtnState()).getTransitions()[0].target;
-                        } else {
-                            // we need its start state
-                            initialState = atn.states.get(node.getAtnState());
-                        }
-                    } else {
-                        // otherwise position is after its end, so we need its end state
+                node = this.allNonErrorTerms.get(index);
+                Interval nodeRange = node.getRealInterval();
+                if (nodeRange.b + 1 >= position) {
+                    // containing term found
+                    STMTreeTermNode prevNode = index <= 0 ? null : this.allNonErrorTerms.get(index - 1);
+                    if (prevNode != null && isAnySomething(node) && !isAnySomething(prevNode)) {
+                        node = prevNode;
+                        initialState =  atn.states.get(node.getAtnState()).getTransitions()[0].target;
+                    } else if (prevNode != null
+                        && (KNOWN_SEPARATOR_TOKENS.contains(node.symbol.getType()) || nodeRange.a == position)
+                    ) {
+                        // we need target state of the previous term
+                        node = prevNode;
                         initialState = atn.states.get(node.getAtnState()).getTransitions()[0].target;
-                    }
-                } else if (index > 0) {
-                    // use previous node, its rule end state
-                    if (node == null) {
-                        index = this.allNonErrorTerms.size() - 1;
-                    }
-                    node = this.allNonErrorTerms.get(index - 1);
-                    initialState = atn.states.get(node.getAtnState()).getTransitions()[0].target;
-                } else {
-                    if (node == null) {
-                        return SyntaxInspectionResult.EMPTY;
-                    }
-                    // subroot itself contains given position, use its rule start state
-                    STMTreeNode parent = node.getParentNode();
-                    if (parent != null) {
-                        initialState = atn.states.get(parent.getAtnState());
                     } else {
-                        return SyntaxInspectionResult.EMPTY;
+                        // we need its start state
+                        initialState = atn.states.get(node.getAtnState());
                     }
+                } else {
+                    // otherwise position is after its end, so we need its end state
+                    initialState = atn.states.get(node.getAtnState()).getTransitions()[0].target;
                 }
             }
 

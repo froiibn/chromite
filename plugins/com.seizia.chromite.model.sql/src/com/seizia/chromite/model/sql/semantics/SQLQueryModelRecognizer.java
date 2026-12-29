@@ -118,13 +118,13 @@ public class SQLQueryModelRecognizer {
         }
         if (tree.start == tree.stop && !LSMInspections.prepareOffquerySyntaxInspection().predictedTokenIds()
             .contains(tree.start.getType())) {
-            return new SQLQueryModel(tree, null, Collections.emptySet(), Collections.emptyList());
+            return new SQLQueryModel(tree, null, Collections.emptySet(), Collections.emptyList(), variables);
         }
         SQLQueryConnectionContext connectionContext = this.prepareConnectionContext(tree, variables);
         SQLQueryRowsSourceContext rootRowsContext = new SQLQueryRowsSourceContext(connectionContext);
         STMTreeNode queryBodyNode = tree.findFirstChildOfName(STMKnownRuleNames.sqlQueryBody);
         if (queryBodyNode == null && !hasVariableStatements) {
-            return new SQLQueryModel(tree, null, Collections.emptySet(), Collections.emptyList());
+            return new SQLQueryModel(tree, null, Collections.emptySet(), Collections.emptyList(), variables);
         }
         SQLQueryModelContent contents = hasVariableStatements
             ? SQLQueryVariableStatementModel.recognize(this, tree, forVariablesTracking)
@@ -135,7 +135,8 @@ public class SQLQueryModelRecognizer {
         }
 
         if (contents != null) {
-            SQLQueryModel model = new SQLQueryModel(tree, contents, this.symbolEntries, this.lexicalItems.values().stream().toList());
+            SQLQueryModel model = new SQLQueryModel(
+                tree, contents, this.symbolEntries, this.lexicalItems.values().stream().toList(), variables);
             if (!model.tryResolveRelations(rootRowsContext, this.recognitionContext)) {
                 return null;
             }
@@ -167,7 +168,8 @@ public class SQLQueryModelRecognizer {
             };
 
             if (this.classifySymbolsWithoutModel(connectionContext, tree, tryFallbackForStringLiteral, rootRowsContext)) {
-                return new SQLQueryModel(tree, null, this.symbolEntries, this.lexicalItems.values().stream().toList());
+                return new SQLQueryModel(
+                    tree, null, this.symbolEntries, this.lexicalItems.values().stream().toList(), variables);
             } else {
                 return null;
             }

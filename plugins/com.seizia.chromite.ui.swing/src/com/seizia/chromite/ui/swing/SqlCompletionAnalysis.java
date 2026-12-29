@@ -147,6 +147,8 @@ import java.util.stream.Collectors;
  *   분석하지 않음: 커서 문장이 모듈 전체가 되었는데, 문법은 {@code BEGIN} 없는 본문에서 이름을 읽지 못하고 3,000줄에 20초가 들었다 (작업 963)
  * - 2026-12-29 배치가 있는 방언의 모듈은 {@code BEGIN}이 있어도 전체를 분석하지 않음: 2,000줄에 4~8초가 들었다. 매개변수는 머리에서 읽어
  *   변수처럼 제안한다 (작업 984, docs/chromite/swing-sql-completion.md "본문 안의 문장")
+ * - 2026-12-29 배치가 있는 방언의 {@code DECLARE}는 테이블 변수를 지우고 읽음({@link SqlProceduralBlockText#withoutRelations}): 하나만 섞여도 같은
+ *   {@code DECLARE}의 변수가 모두 빠졌다 (작업 1170, docs/chromite/swing-sql-completion.md "본문 안의 문장")
  */
 final class SqlCompletionAnalysis {
 
@@ -278,15 +280,18 @@ final class SqlCompletionAnalysis {
         // have no block and is often long
         boolean batches = parserContext.getSyntaxManager().getBatchDelimiters().length > 0;
         SQLScriptElement variablesQuery = wholeBlock || batches ? activeQuery : editorQuery;
+        // The variables a T-SQL statement declares itself, without a ";" behind the DECLARE. In a block the text below has them.
+        SQLScriptElement readQuery = batches && activeQuery instanceof SQLQuery query && !inner.inBlock()
+            ? SqlProceduralBlockText.withoutRelations(parserContext, query, offset) : activeQuery;
         Result result = analyze(
-            monitor, parserContext, completionContext, executionContext, activeQuery, variablesQuery, block, contentType, request);
+            monitor, parserContext, completionContext, executionContext, readQuery, variablesQuery, block, contentType, request);
         if (result == null || wholeBlock || activeQuery == null || activeQuery == editorQuery) {
             return result;
         }
         if (batches && !inner.inBlock()) {
             return result;
         }
-        SQLScriptElement wholeQuery = batches ? SqlProceduralBlockText.asBlock(parserContext, inner) : editorQuery;
+        SQLScriptElement wholeQuery = batches ? SqlProceduralBlockText.asBlock(parserContext, inner, offset) : editorQuery;
         Result whole = analyze(
             monitor, parserContext, completionContext, executionContext, wholeQuery, variablesQuery, null, contentType, request);
         if (whole == null) {
@@ -722,6 +727,10 @@ final class SqlCompletionAnalysis {
                 relevantElements.add(parameters);
             }
             relevantElements.addAll(SqlProceduralBlockText.findInnerStatement(parserContext, module, query.getOffset()).declarations());
+        }
+        if (parserContext.getSyntaxManager().getBatchDelimiters().length > 0) {
+            relevantElements.replaceAll(element -> element instanceof SQLQuery declaration && declaration.hasVariableKeyword()
+                ? SqlProceduralBlockText.withoutRelations(parserContext, declaration, query.getOffset()) : element);
         }
         if (tracker.usesReconciledElements()) {
             // Positional: the tracker recognizes the variable statements itself when asked
