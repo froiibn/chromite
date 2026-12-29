@@ -22,6 +22,7 @@ import org.eclipse.osgi.util.NLS;
 import org.jkiss.code.NotNull;
 import org.jkiss.code.Nullable;
 import com.seizia.chromite.model.DBUtils;
+import com.seizia.chromite.model.DBValueFormatting;
 import com.seizia.chromite.model.data.aggregate.FunctionAvg;
 import com.seizia.chromite.model.data.aggregate.FunctionCount;
 import com.seizia.chromite.model.data.aggregate.FunctionCountDistinct;
@@ -38,6 +39,7 @@ import javax.swing.table.AbstractTableModel;
 import javax.swing.table.DefaultTableCellRenderer;
 import java.awt.*;
 import java.util.ArrayList;
+import java.util.Arrays;
 import java.util.EnumSet;
 import java.util.IdentityHashMap;
 import java.util.List;
@@ -64,6 +66,8 @@ import java.util.function.Supplier;
  * - 2026-11-08 최초 작성 (docs/chromite/swing-grid-navigation.md "집계 패널")
  * - 2026-11-28 Ctrl+C가 결과 표처럼 복사({@link ResultSetCopyFormats.TableCopyHandler}: 필요할 때 따옴표, 이스케이프한 HTML) (앱 변경 #189,
  *   docs/chromite/swing-grid-editing.md "엑셀로 붙여넣는 복사")
+ * - 2026-12-29 이진 값을 바이트로 비교하고({@link BinaryValue}) 전부 복사함. 화면의 글로 비교해 글이 같은 다른 값을 하나로 셌다
+ *   (작업 1253, docs/chromite/swing-result-viewer.md "표 밖의 복사")
  */
 final class ResultSetAggregatePanel extends JPanel {
 
@@ -170,7 +174,14 @@ final class ResultSetAggregatePanel extends JPanel {
         toolBar.add(byColumnCheck);
         add(toolBar, BorderLayout.NORTH);
         resultTable.setAutoResizeMode(JTable.AUTO_RESIZE_OFF);
-        resultTable.setTransferHandler(new ResultSetCopyFormats.TableCopyHandler());
+        resultTable.setTransferHandler(new ResultSetCopyFormats.TableCopyHandler() {
+            @Nullable
+            @Override
+            protected Object getCellValue(@NotNull JTable table, int row, int column) {
+                Object value = super.getCellValue(table, row, column);
+                return value instanceof Shown shown ? shown.getCopyText() : value;
+            }
+        });
         resultTable.setCellSelectionEnabled(true);
         resultTable.getTableHeader().setReorderingAllowed(false);
         resultTable.setDefaultRenderer(Object.class, new DefaultTableCellRenderer() {
@@ -249,6 +260,50 @@ final class ResultSetAggregatePanel extends JPanel {
     }
 
     /**
+     * The bytes of a cell, compared as databases compare them: the grid's text can be the same for different bytes.
+     *
+     * @param content the grid copies the value with {@code 0x} and shows it otherwise (a value of a binary column)
+     */
+    record BinaryValue(@NotNull byte[] bytes, boolean content) implements Comparable<BinaryValue> {
+        @Override
+        public int compareTo(@NotNull BinaryValue other) {
+            return Arrays.compareUnsigned(bytes, other.bytes);
+        }
+
+        @Override
+        public boolean equals(Object other) {
+            return other instanceof BinaryValue value && Arrays.equals(bytes, value.bytes);
+        }
+
+        @Override
+        public int hashCode() {
+            return Arrays.hashCode(bytes);
+        }
+
+        // The mode tries to read this as a number: no bytes in it
+        @Override
+        public String toString() {
+            return "binary"; //$NON-NLS-1$
+        }
+    }
+
+    /**
+     * A value of the selection as the grid shows it.
+     */
+    private record Shown(@NotNull String text, @NotNull Object value) {
+        @NotNull
+        String getCopyText() {
+            return value instanceof BinaryValue binary && binary.content() ? ResultSetExport.getBinaryText(binary.bytes(), binary.bytes().length)
+                : DBValueFormatting.getWholeDisplayString(value instanceof BinaryValue binary ? binary.bytes() : value, text);
+        }
+
+        @Override
+        public String toString() {
+            return text;
+        }
+    }
+
+    /**
      * The functions of one row of the panel.
      */
     private static final class Accumulator {
@@ -293,7 +348,7 @@ final class ResultSetAggregatePanel extends JPanel {
                 boolean counting = function == Function.COUNT || function == Function.NULLS || function == Function.COUNT_DISTINCT;
                 Object result = counts[i] == 0 && !counting ? null : instances[i].getResult(counts[i]);
                 String shown = result == null ? null : displays.get(result);
-                results[i] = shown != null ? shown : ResultSetAggregates.format(result);
+                results[i] = shown != null ? new Shown(shown, result) : ResultSetAggregates.format(result);
             }
             return results;
         }

@@ -37,7 +37,9 @@ import javax.swing.table.AbstractTableModel;
 import javax.swing.table.DefaultTableCellRenderer;
 import java.awt.*;
 import java.util.ArrayList;
+import java.util.HashMap;
 import java.util.List;
+import java.util.Map;
 
 /**
  * 커서 값(결과 집합이 든 칸: Oracle {@code SYS_REFCURSOR}·{@code CURSOR(...)})의 행을 읽기 전용 표로 보인다
@@ -69,6 +71,8 @@ import java.util.List;
  *   커서 보기의 동작은 같다 (docs/chromite/swing-sql-exec-safety.md "바뀔 행 미리 보기")
  * - 2026-12-26 PostgreSQL {@code refcursor}는 읽지 않고 행을 읽는 문장을 보임({@link #unread}): 읽고 닫은 커서에 사용자가 보낸 {@code FETCH}가
  *   실패해 트랜잭션이 중단되었다 (작업 763, docs/chromite/swing-value-editors.md "PostgreSQL 커서")
+ * - 2026-12-29 복사한 이진 값이 화면의 앞부분이 아니라 값 전체임({@link Snapshot#copyTexts})
+ *   (작업 1253, docs/chromite/swing-result-viewer.md "표 밖의 복사")
  */
 final class ResultSetCursorView {
 
@@ -88,6 +92,8 @@ final class ResultSetCursorView {
      * @param truncated the cursor had more rows than were read
      * @param error     why the rows could not be read, or null
      * @param statement the statement with which the user reads the rows, when the app does not read them; else null
+     * @param copyTexts what a copy has in place of the display string, by {@link ResultSetGrid#cellKey}: the values are
+     *                  released once the rows are read
      */
     record Snapshot(
         @NotNull String display,
@@ -95,7 +101,8 @@ final class ResultSetCursorView {
         @NotNull List<String[]> rows,
         boolean truncated,
         @Nullable String error,
-        @Nullable String statement
+        @Nullable String statement,
+        @NotNull Map<Long, String> copyTexts
     ) {
         /**
          * Tab-separated lines: the column labels, then the rows (NULL for NULL); the error or the statement when there are no rows.
@@ -151,7 +158,7 @@ final class ResultSetCursorView {
             return readRows(session, resultSet, display, maxRows > 0 ? maxRows : DEFAULT_MAX_ROWS);
         } catch (Throwable e) {
             log.debug("Can't read the rows of cursor " + display, e);
-            return new Snapshot(display, new String[0], List.of(), false, ErrorText.describeLine(e), null);
+            return new Snapshot(display, new String[0], List.of(), false, ErrorText.describeLine(e), null, Map.of());
         }
     }
 
@@ -162,7 +169,7 @@ final class ResultSetCursorView {
      */
     @NotNull
     static Snapshot unread(@NotNull String display, @NotNull String statement) {
-        return new Snapshot(display, new String[0], List.of(), false, null, statement);
+        return new Snapshot(display, new String[0], List.of(), false, null, statement, Map.of());
     }
 
     /**
@@ -174,6 +181,7 @@ final class ResultSetCursorView {
     static Snapshot readRows(@NotNull DBCSession session, @NotNull DBCResultSet resultSet, @NotNull String display, long limit)
         throws DBException {
         List<String[]> rows = new ArrayList<>();
+        Map<Long, String> copyTexts = new HashMap<>();
         List<? extends DBCAttributeMetaData> attributes = resultSet.getMeta().getAttributes();
         int count = attributes.size();
         String[] columns = new String[count];
@@ -185,7 +193,7 @@ final class ResultSetCursorView {
         }
         while (resultSet.nextRow()) {
             if (rows.size() >= limit) {
-                return new Snapshot(display, columns, rows, true, null, null);
+                return new Snapshot(display, columns, rows, true, null, null, copyTexts);
             }
             String[] row = new String[count];
             for (int i = 0; i < count; i++) {
@@ -194,13 +202,19 @@ final class ResultSetCursorView {
                 try {
                     value = handlers[i].fetchValueObject(session, resultSet, attribute, attribute.getOrdinalPosition());
                     row[i] = DBUtils.isNullValue(value) ? null : handlers[i].getValueDisplayString(attribute, value, DBDDisplayFormat.UI);
+                    if (row[i] != null) {
+                        String copyText = ResultSetCopyFormats.getCopyText(attribute, value, row[i]);
+                        if (!copyText.equals(row[i])) {
+                            copyTexts.put(ResultSetGrid.cellKey(rows.size(), i), copyText);
+                        }
+                    }
                 } finally {
                     DBUtils.releaseValue(value);
                 }
             }
             rows.add(row);
         }
-        return new Snapshot(display, columns, rows, false, null, null);
+        return new Snapshot(display, columns, rows, false, null, null, copyTexts);
     }
 
     /**
@@ -266,7 +280,14 @@ final class ResultSetCursorView {
                 return value == null ? ResultSetGrid.NULL_VALUE : value;
             }
         });
-        table.setTransferHandler(new ResultSetCopyFormats.TableCopyHandler());
+        table.setTransferHandler(new ResultSetCopyFormats.TableCopyHandler() {
+            @Nullable
+            @Override
+            protected Object getCellValue(@NotNull JTable rowsTable, int row, int column) {
+                String copyText = snapshot.copyTexts().get(ResultSetGrid.cellKey(row, column));
+                return copyText != null ? copyText : super.getCellValue(rowsTable, row, column);
+            }
+        });
         table.setFillsViewportHeight(true);
         table.setAutoResizeMode(snapshot.columns().length > 6 ? JTable.AUTO_RESIZE_OFF : JTable.AUTO_RESIZE_SUBSEQUENT_COLUMNS);
         table.setCellSelectionEnabled(true);

@@ -529,7 +529,7 @@ final class SqlConfirmDialog extends JDialog implements AffectedRowsDialog {
             }
         }
         return new ResultSetCursorView.Snapshot(rows.display(), Arrays.copyOf(rows.columns(), count),
-            rows.rows().stream().map(row -> Arrays.copyOf(row, count)).toList(), rows.truncated(), rows.error(), rows.statement());
+            rows.rows().stream().map(row -> Arrays.copyOf(row, count)).toList(), rows.truncated(), rows.error(), rows.statement(), rows.copyTexts());
     }
 
     // The message only for a user who chose to execute

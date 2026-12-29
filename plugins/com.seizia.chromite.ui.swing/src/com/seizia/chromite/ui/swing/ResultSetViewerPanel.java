@@ -102,6 +102,7 @@ import java.awt.event.MouseAdapter;
 import java.awt.event.MouseEvent;
 import java.nio.charset.StandardCharsets;
 import java.nio.file.Path;
+import java.sql.Types;
 import java.util.ArrayList;
 import java.util.Arrays;
 import java.util.Collections;
@@ -278,6 +279,8 @@ import java.util.function.Consumer;
  *   "NULL이 있는 키")
  * - 2026-12-29 값 전체가 아닌 칸의 내용을 내보내기에 줌(표의 {@code Host.getExportContent}) (작업 1209, docs/chromite/swing-data-transfer.md "잘린 글")
  * - 2026-12-29 CSV 내보내기에 칸의 값을 줌: 표가 줄여 보이는 소수 초를 쓴다 (작업 1184, docs/chromite/exact-times.md "CSV와 XML")
+ * - 2026-12-29 집계가 이진 값을 화면의 글이 아니라 바이트로 받음
+ *   (작업 1253, docs/chromite/swing-result-viewer.md "표 밖의 복사")
  */
 final class ResultSetViewerPanel extends JPanel {
 
@@ -2084,7 +2087,15 @@ final class ResultSetViewerPanel extends JPanel {
     @Nullable
     private Object getAggregateValue(int row, int column) {
         Object value = getCellValue(row, column);
-        if (value instanceof ResultSetCellContent || value instanceof ResultSetCursorView.Snapshot) {
+        if (value instanceof byte[] bytes) {
+            return new ResultSetAggregatePanel.BinaryValue(bytes, column < fetched.data().bindings().length && isLobColumn(column, false));
+        }
+        if (value instanceof ResultSetCellContent content) {
+            // A bit string is shown whole, and copied as it is shown
+            byte[] bytes = fetched.data().bindings()[column].getTypeID() == Types.BIT ? null : content.getBytesInMemory();
+            return bytes == null ? getDisplayValue(row, column) : new ResultSetAggregatePanel.BinaryValue(bytes, true);
+        }
+        if (value instanceof ResultSetCursorView.Snapshot) {
             return getDisplayValue(row, column);
         }
         return value;

@@ -231,3 +231,4 @@ LOB과 `BINARY_DOUBLE`·`BINARY_FLOAT`은 이렇게 확인할 수 없어 비교�
 - 2026-12-27 SQLite의 테이블에서 열면 원본이 비어 있던 것을 고침(같은 브랜치, [schema-compare.md](schema-compare.md) "화면").
 - 2026-12-28 작업 1055(`chromite/task-1055-oracle-xmltype`): Oracle의 `XMLTYPE`과 중첩 테이블 열을 대상의 쓸 수 있는 열로 봄. 값은 전과 같이 비교하지 않는다. 그런 열이 NOT NULL이고 기본값이 없으면 INSERT를 만들지 않고
   열의 이름을 알린다. 회귀 테스트는 실행하지 않았다. 영향받을 수 있는 기능: Oracle이 대상인 비교의 스크립트
+- 2026-12-29 작업 1253(`chromite/task-1253-copy-binary-tables`): 값 표의 Ctrl+C가 내부 표현이 아니라 값을 복사함([swing-result-viewer.md](swing-result-viewer.md) "표 밖의 복사"). 회귀 테스트는 실행하지 않았다. 영향받을 수 있는 기능: 값 표의 복사.
