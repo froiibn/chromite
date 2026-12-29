@@ -32,6 +32,11 @@ import org.jkiss.utils.CommonUtils;
 
 import java.sql.SQLException;
 
+/**
+ * 변경 이력:
+ * - 2026-12-29 Chromite: 서버의 이름은 따옴표로 싸인 것처럼 보여도 다시 쌈. 다른 객체를 가리켰다 (작업 869 PR 2,
+ *   docs/chromite/model-fixes.md "따옴표로 싸인 것처럼 보이는 이름")
+ */
 public class SQLServerLoginPasswordManager implements DBAUserPasswordManager {
 
     private final SQLServerDataSource dataSource;
@@ -44,7 +49,7 @@ public class SQLServerLoginPasswordManager implements DBAUserPasswordManager {
     public void changeUserPassword(@NotNull DBRProgressMonitor monitor, @NotNull String loginName, @NotNull String newPassword, @NotNull String oldPassword) throws DBException {
         try (JDBCSession session = DBUtils.openMetaSession(monitor, dataSource, "Change user login password")) {
             session.enableLogging(false);
-            JDBCUtils.executeSQL(session, "ALTER LOGIN " + DBUtils.getQuotedIdentifier(dataSource, loginName) + " WITH PASSWORD =" + SQLUtils.quoteString(dataSource, CommonUtils.notEmpty(newPassword)) +
+            JDBCUtils.executeSQL(session, "ALTER LOGIN " + dataSource.getSQLDialect().getQuotedObjectName(loginName) + " WITH PASSWORD =" + SQLUtils.quoteString(dataSource, CommonUtils.notEmpty(newPassword)) +
                 " OLD_PASSWORD =" + SQLUtils.quoteString(dataSource, CommonUtils.notEmpty(oldPassword)));
         } catch (SQLException e) {
             throw new DBCException(getPasswordPolicyErrorMessage(e), e);

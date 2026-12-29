@@ -79,6 +79,8 @@ import java.util.Map;
  *   docs/chromite/column-key-icons.md)
  * - 2026-12-28 {@code geometry}도 이진 값. 행 복제와 테이블 복사가 "Can't copy object value"로 실패했다 (작업 1056,
  *   docs/chromite/swing-data-transfer.md "SQL Server의 기하 열")
+ * - 2026-12-29 Chromite: 서버의 이름은 따옴표로 싸인 것처럼 보여도 다시 쌈. 다른 객체를 가리켰다 (작업 869 PR 2,
+ *   docs/chromite/model-fixes.md "따옴표로 싸인 것처럼 보이는 이름")
  */
 public class SQLServerDataType implements DBSDataType, SQLServerObject, DBPQualifiedObject, DBPScriptObject, DBSObjectWithScript, DBSEntity,
     SQLGeneratorKindLiteral, DBSAttributeKeyReader {
@@ -328,7 +330,7 @@ public class SQLServerDataType implements DBSDataType, SQLServerObject, DBPQuali
             return "-- CREATE TYPE " + typeName + " EXTERNAL NAME: the assembly of this CLR type can't be read\n";
         }
         // The class name holds its namespace's dots: always bracketed
-        return "CREATE TYPE " + typeName + "\nEXTERNAL NAME " + DBUtils.getQuotedIdentifier(getDataSource(), assemblyName) + "." +
+        return "CREATE TYPE " + typeName + "\nEXTERNAL NAME " + getDataSource().getSQLDialect().getQuotedObjectName(assemblyName) + "." +
             DBUtils.getQuotedIdentifier(getDataSource(), assemblyClass, true, true);
     }
 
@@ -460,7 +462,7 @@ public class SQLServerDataType implements DBSDataType, SQLServerObject, DBPQuali
     @Override
     public String getFullyQualifiedName(@NotNull DBPEvaluationContext context) {
         if (userType && context != DBPEvaluationContext.UI && !CommonUtils.isEmpty(schemaName)) {
-            return DBUtils.getQuotedIdentifier(getDataSource(), schemaName) + "." + DBUtils.getQuotedIdentifier(this);
+            return getDataSource().getSQLDialect().getQuotedObjectName(schemaName) + "." + DBUtils.getQuotedIdentifier(this);
         }
         return name;
     }

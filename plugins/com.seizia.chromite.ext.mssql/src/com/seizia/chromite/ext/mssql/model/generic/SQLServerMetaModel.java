@@ -111,6 +111,8 @@ import java.util.Map;
  *   ({@link #readDefaultConstraints}). JDBC 열 메타데이터는 기본값의 글만 준다 (결함 588, docs/chromite/model-fixes.md "일반 SQL Server 모델의 설명")
  * - 2026-12-29 Chromite: Microsoft 드라이버의 {@code decimal}과 {@code numeric}에 {@link SQLServerDecimalValueHandler}를 줌({@link #getValueHandler})
  *   (작업 1255, docs/chromite/swing-data-transfer.md "SQL Server에서 반올림되던 소수")
+ * - 2026-12-29 Chromite: 서버의 이름은 따옴표로 싸인 것처럼 보여도 다시 쌈. 다른 객체를 가리켰다 (작업 869 PR 2,
+ *   docs/chromite/model-fixes.md "따옴표로 싸인 것처럼 보이는 이름")
  */
 public class SQLServerMetaModel extends GenericMetaModel implements DBCQueryTransformProvider, DBDValueHandlerProvider
 {
@@ -403,7 +405,7 @@ public class SQLServerMetaModel extends GenericMetaModel implements DBCQueryTran
                 String typeSchema = typeSchemas.get(parameter.getOrdinalPosition());
                 if (typeSchema != null && !CommonUtils.isEmpty(parameter.getTypeName())) {
                     // The type name as read, as in a table column's DDL (SQLServerGenericTableColumn.getUserTypeSqlName)
-                    parameter.setTypeName(DBUtils.getQuotedIdentifier(dataSource, typeSchema) + "." + parameter.getTypeName());
+                    parameter.setTypeName(dataSource.getSQLDialect().getQuotedObjectName(typeSchema) + "." + parameter.getTypeName());
                 }
             }
             if (parameters instanceof List<GenericProcedureParameter> list) {

@@ -23,7 +23,6 @@ import org.jkiss.dbeaver.DBException;
 import com.seizia.chromite.ext.mssql.model.SQLServerExternalTable;
 import com.seizia.chromite.ext.mssql.model.SQLServerSchema;
 import com.seizia.chromite.ext.mssql.model.SQLServerTableColumn;
-import com.seizia.chromite.model.DBUtils;
 import com.seizia.chromite.model.edit.DBECommandContext;
 import com.seizia.chromite.model.exec.DBCException;
 import com.seizia.chromite.model.impl.sql.edit.SQLObjectEditor;
@@ -43,6 +42,8 @@ import java.util.Map;
  * 변경 이력:
  * - 2026-12-20 Chromite: 외부 테이블 정보를 읽지 못하면 DDL이 오류로 멈춤. 오류를 로그에만 남기고 {@code WITH (…)} 없이 썼다
  *   (결함 516, docs/chromite/table-ddl-read-errors.md)
+ * - 2026-12-29 Chromite: 서버의 이름은 따옴표로 싸인 것처럼 보여도 다시 쌈. 다른 객체를 가리켰다 (작업 869 PR 2,
+ *   docs/chromite/model-fixes.md "따옴표로 싸인 것처럼 보이는 이름")
  */
 public class SQLServerExternalTableManager extends SQLServerBaseTableManager<SQLServerExternalTable> {
 
@@ -96,7 +97,7 @@ public class SQLServerExternalTableManager extends SQLServerBaseTableManager<SQL
 
             ddl.append(delimiter)
                 .append(indent).append("DATA_SOURCE = ")
-                .append(DBUtils.getQuotedIdentifier(table.getDataSource(), info.getExternalDataSource()));
+                .append(table.getDataSource().getSQLDialect().getQuotedObjectName(info.getExternalDataSource()));
 
             if (CommonUtils.isNotEmpty(info.getExternalFileFormat())) {
                 ddl.append(",")
