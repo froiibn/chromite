@@ -17,6 +17,7 @@
  */
 package com.seizia.chromite.tools.transfer.stream.exporter;
 
+import org.jkiss.code.NotNull;
 import org.jkiss.code.Nullable;
 import org.jkiss.dbeaver.DBException;
 import com.seizia.chromite.model.DBUtils;
@@ -38,17 +39,24 @@ import org.jkiss.utils.CommonUtils;
 import java.io.IOException;
 import java.io.PrintWriter;
 import java.io.Reader;
+import java.io.Writer;
 import java.time.LocalTime;
 import java.time.format.DateTimeFormatter;
 import java.time.temporal.TemporalAccessor;
 import java.util.Date;
 import java.util.Map;
+import java.util.regex.Pattern;
 
 /**
+ * 설계: 글, 열 이름, 이진 값은 모두 {@link #getStringLiteral}로 PHP의 문자열이 된다. PHP의 이스케이프는 JSON과 다르다: 작은따옴표 안에서는
+ * {@code \\}와 {@code \'}뿐이고, 큰따옴표 안에서는 {@code $이름}이 변수로 바뀐다.
+ *
  * 변경 이력:
  * - 2026-12-28 Chromite: java.util.Date에 없는 시각도 ISO 형식으로 씀 (작업 983, docs/chromite/missing-times.md)
  * - 2026-12-28 Chromite: LocalTime(PostgreSQL time)도 소수 초의 모든 자리를 ISO 형식으로 씀 (작업 1009, docs/chromite/exact-times.md)
  * - 2026-12-28 Chromite: 오프셋이 있는 시각도 소수 초의 모든 자리를 씀 (작업 1025, docs/chromite/exact-times.md)
+ * - 2026-12-29 Chromite: 이진 값을 따옴표로 싸고, 문자열을 JSON이 아니라 PHP의 규칙으로 쓰고, 변수 이름에 쓸 수 없는 글자를 {@code _}로 바꿈.
+ *   이진 값이 있거나 쿼리를 내보낸({@code $SELECT * FROM t = array(}) 파일은 PHP가 읽지 못했고, 글의 {@code /} 앞에는 역슬래시가 남았다 (작업 1181, docs/chromite/swing-data-transfer.md "PHP 내보내기의 문자열")
  */
 public class DataExporterSourceCode extends StreamExporterAbstract implements IDocumentDataExporter {
 
@@ -59,6 +67,7 @@ public class DataExporterSourceCode extends StreamExporterAbstract implements ID
 
     private static final String ROW_DELIMITER_DEFAULT = "default";
     private static final String DEF_QUOTE_CHAR = "\"";
+    private static final Pattern NOT_IN_VARIABLE_NAME = Pattern.compile("[^a-zA-Z0-9_\\x{80}-\\x{10FFFF}]+");
 
     private DBDAttributeBinding[] columns;
     private int rowNum = 0;
@@ -107,10 +116,14 @@ public class DataExporterSourceCode extends StreamExporterAbstract implements ID
     @Override
     public void exportHeader(DBCSession session) throws DBException, IOException {
         columns = getSite().getAttributes();
-        String tableName = getSite().getSource().getName();
+        // The name of a query is its text
+        String variableName = NOT_IN_VARIABLE_NAME.matcher(getSite().getSource().getName()).replaceAll("_");
+        if (Character.isDigit(variableName.charAt(0))) {
+            variableName = "_" + variableName;
+        }
         PrintWriter out = getWriter();
         out.write("<?php" + rowDelimiter);
-        out.write("$" + tableName + " = ");
+        out.write("$" + variableName + " = ");
         if(language == ProgramLanguages.PHP_VERSION_LESS_5_and_4) {
             out.write("array(" + rowDelimiter);
         } else {
@@ -137,7 +150,7 @@ public class DataExporterSourceCode extends StreamExporterAbstract implements ID
             if (CommonUtils.isEmpty(columnName)) {
                 columnName = column.getName();
             }
-            out.write("\t\t" + quoteChar + JSONUtils.escapeJsonString(columnName) + quoteChar + " => ");
+            out.write("\t\t" + getStringLiteral(columnName) + " => ");
             Object cellValue = row[i];
             if (DBUtils.isNullValue(cellValue)) {
                 writeTextCell(null);
@@ -155,7 +168,7 @@ public class DataExporterSourceCode extends StreamExporterAbstract implements ID
                                 out.write(quoteChar);
                             }
                         } else {
-                            getSite().writeBinaryData(cs);
+                            writeBinaryCell(cs);
                         }
                     }
                 } finally {
@@ -203,7 +216,7 @@ public class DataExporterSourceCode extends StreamExporterAbstract implements ID
     private void writeTextCell(@Nullable String value)
     {
         if (value != null) {
-            getWriter().write(quoteChar + JSONUtils.escapeJsonString(value) + quoteChar);
+            getWriter().write(getStringLiteral(value));
         } else {
             getWriter().write("null");
         }
@@ -218,7 +231,62 @@ public class DataExporterSourceCode extends StreamExporterAbstract implements ID
             if (count <= 0) {
                 break;
             }
-            getWriter().write(JSONUtils.escapeJsonString(new String(buffer, 0, count)));
+            getWriter().write(escapeString(new String(buffer, 0, count)));
         }
+    }
+
+    private void writeBinaryCell(@NotNull DBDContentStorage cs) throws IOException {
+        PrintWriter out = getWriter();
+        out.write(quoteChar);
+        getSite().writeBinaryText(cs, new Writer() {
+            @Override
+            public void write(@NotNull char[] text, int offset, int length) {
+                out.write(escapeString(new String(text, offset, length)));
+            }
+
+            @Override
+            public void flush() {
+                // The export flushes its writer
+            }
+
+            @Override
+            public void close() {
+                // The export's writer stays open
+            }
+        }, false);
+        out.write(quoteChar);
+    }
+
+    @NotNull
+    private String getStringLiteral(@NotNull String value) {
+        return quoteChar + escapeString(value) + quoteChar;
+    }
+
+    @NotNull
+    private String escapeString(@NotNull String value) {
+        StringBuilder result = new StringBuilder(value.length());
+        for (int i = 0; i < value.length(); i++) {
+            char c = value.charAt(i);
+            if (c == quoteChar || c == '\\') {
+                result.append('\\').append(c);
+            } else if (quoteChar != '"') {
+                result.append(c);
+            } else {
+                switch (c) {
+                    case '$' -> result.append("\\$");
+                    case '\n' -> result.append("\\n");
+                    case '\r' -> result.append("\\r");
+                    case '\t' -> result.append("\\t");
+                    default -> {
+                        if (c < ' ') {
+                            result.append(String.format("\\x%02x", (int) c));
+                        } else {
+                            result.append(c);
+                        }
+                    }
+                }
+            }
+        }
+        return result.toString();
     }
 }

@@ -449,7 +449,7 @@ Oracle의 글자 리터럴 하나는 4,000**바이트**까지다(ORA-01704). `XM
     문장은 생성자로 써도 그런 형식에서는 실행되지 않는다.
 - 결과 칸의 SQL 값(결함 431)에서 확인했지만 고치지 않은 것(같은 변환이라 SQL 생성도 같다):
   - Oracle BINARY_DOUBLE의 큰 값(1.5E300)은 NUMBER 리터럴의 범위를 넘어 `ORA-01426`이다(`1.5E300D`가 필요).
-  - Oracle은 빈 문자열이 NULL이라 빈 CLOB·BLOB은 `''`로 써도 NULL이 된다(`EMPTY_CLOB()`·`EMPTY_BLOB()`가 필요). SQL 내보내기의 빈 CLOB은 작업 1055부터 `EMPTY_CLOB()`이다.  - PostgreSQL xml, Oracle BLOB·XMLTYPE처럼 그리드가 내용을 갖지 않는 칸은 복사에서 주석이 된다(복사는 DB를 읽지 않음). SQL 생성은 읽어서 쓴다.
+  - Oracle은 빈 문자열이 NULL이라 빈 CLOB·BLOB은 `''`로 써도 NULL이 된다(`EMPTY_CLOB()`·`EMPTY_BLOB()`가 필요). SQL 내보내기의 빈 CLOB은 작업 1055부터 `EMPTY_CLOB()`, 빈 BLOB은 작업 1181부터 `EMPTY_BLOB()`이다.  - PostgreSQL xml, Oracle BLOB·XMLTYPE처럼 그리드가 내용을 갖지 않는 칸은 복사에서 주석이 된다(복사는 DB를 읽지 않음). SQL 생성은 읽어서 쓴다.
 
 ## 변경 이력
 

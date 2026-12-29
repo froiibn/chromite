@@ -135,6 +135,8 @@ import java.util.Set;
  *   column for a text of a query result counts its length in characters (task 1150, docs/chromite/swing-data-transfer.md "Oracle 쿼리 결과의 형식").
  * - 2026-12-29 Chromite: {@link #getColumnTypeModifiers} writes (*,2) and FLOAT(20) as typed (task 1168,
  *   docs/chromite/swing-table-designer.md "Oracle의 NUMBER").
+ * - 2026-12-29 Chromite: {@link #escapeScriptValue} quotes both INTERVAL types in statements made from data. They were
+ *   {@code 1 2:3:4.0}, which Oracle can't read (task 1181, docs/chromite/swing-data-transfer.md "Oracle SQL 내보내기의 BLOB과 INTERVAL").
  */
 public class OracleSQLDialect extends JDBCSQLDialect
     implements SQLDataTypeConverter, SQLDialectDDLExtension, SQLDialectSchemaController, JDBCTransactionProbe,
@@ -142,6 +144,8 @@ public class OracleSQLDialect extends JDBCSQLDialect
     private static final Log log = Log.getLog(OracleSQLDialect.class);
 
     private static final String SQLITE_DIALECT_ID = "sqlite"; //$NON-NLS-1$
+    // INTERVAL DAY TO SECOND of a table's column, INTERVALDS of a query's
+    private static final String TYPE_NAME_PREFIX_INTERVAL = "INTERVAL"; //$NON-NLS-1$
     // In AL32UTF8
     private static final int MAX_CHARACTER_BYTES = 4;
     // A PL/SQL call: a SELECT of the function would itself begin a transaction in a SERIALIZABLE session
@@ -586,6 +590,10 @@ public class OracleSQLDialect extends JDBCSQLDialect
             // These special values should be quoted, as shown in the example below
             // https://docs.oracle.com/cd/B19306_01/server.102/b14200/functions090.htm
             return '\'' + String.valueOf(value) + '\'';
+        }
+        if (attribute.getTypeName().startsWith(TYPE_NAME_PREFIX_INTERVAL)) {
+            // An object of the driver, whose text is no literal: 1 2:3:4.0
+            return getQuotedString(strValue);
         }
         return super.escapeScriptValue(attribute, value, strValue);
     }
