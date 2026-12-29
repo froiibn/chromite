@@ -1431,7 +1431,7 @@ seq_no·rid가 있고 A·C의 nx NULL, `srcn`은 A·C의 seq_no·rid·nx NULL. `
 | MySQL·MariaDB `INSERT IGNORE` | 중복, CHECK, 외래 키 | NOT NULL 열의 NULL은 0 등으로, 긴 글은 잘라서 넣음 |
 | SQLite `INSERT OR IGNORE` | 중복, CHECK, NOT NULL | 오류 |
 | PostgreSQL `ON CONFLICT DO NOTHING` | 중복 | 오류 |
-| Oracle `IGNORE_ROW_ON_DUPKEY_INDEX` 힌트 | 중복(기본 키). JDBC 일괄 처리에서는 동작하지 않아 ORA-38911을 물음 | 오류 |
+| Oracle `IGNORE_ROW_ON_DUPKEY_INDEX` 힌트 | 중복(기본 키, 기본 키가 없으면 하나뿐인 고유 인덱스) | 오류 |
 
 - 수: 보낸 행 수에서 드라이버가 답한 영향 행 수를 뺀다. 문장마다(일괄 처리의 문장, 여러 행 INSERT, 한 행씩) `ExecuteBatchImpl.countRows`가 세고,
   행을 빼는 변형(`DBDInsertReplaceMethod.isLeavingRowsOut`)일 때만 `DBCStatistics.getRowsLeftOut`에 더한다. `REPLACE INTO`,
@@ -1444,6 +1444,21 @@ seq_no·rid가 있고 A·C의 nx NULL, `srcn`은 A·C의 seq_no·rid·nx NULL. `
   PostgreSQL 2(중복 둘), Oracle은 한 행씩에서 1. MariaDB 드라이버의 `rewriteBatchedStatements`·`useBulkStmts`를 켜도 같았다. `REPLACE INTO`, `ON DUPLICATE KEY UPDATE`,
   `INSERT OR REPLACE`, `ON CONFLICT DO UPDATE`는 수를 말하지 않았다. pgjdbc의 `reWriteBatchedInserts`를 켜면 드라이버가 수를 답하지 않아, 다시 쓴 묶음에서 빠진 행은 말하지 못한다(한 문장이
   답한 1행만 알 때 "1개 이상"). MySQL Connector/J로는 확인하지 못했다.
+- Oracle의 힌트(작업 1342): 힌트는 고유 인덱스 하나를 이름으로 받는다. 26.5.1까지는 기본 키 제약조건의 이름을 썼으므로, 인덱스의 이름이 다르면 모든 INSERT가
+  ORA-38913으로 실패했다. 이제 `OracleInsertReplaceMethodIgnore`가 문장을 만들 때마다 서버(`ALL_CONSTRAINTS`, `ALL_INDEXES`)에 묻는다.
+
+| 테이블 | 하는 일 |
+|---|---|
+| 기본 키를 고유 인덱스가 지킴(이름을 바꾼 인덱스, 따로 만든 인덱스, 다른 스키마의 인덱스, IOT) | 그 인덱스의 이름을 힌트에 씀 |
+| 기본 키가 없고 고유 인덱스가 하나 | 그 인덱스의 이름을 힌트에 씀 |
+| 기본 키도 고유 인덱스도 없음 | 중복이 없으므로 보통 INSERT |
+| 기본 키를 고유하지 않은 인덱스가 지킴(`DEFERRABLE` 등), 기본 키가 꺼짐, 고유 인덱스가 여럿이고 기본 키가 없음, 이름에 `*/`가 있음, 키를 읽지 못함 | 이유를 알리고 넣지 않음 |
+
+  - 이름은 스키마 없이 쓴다. 인덱스가 다른 스키마에 있어도 그렇게 해야 하고, 스키마를 붙이면 서버가 힌트를 오류 없이 버린다. 열 목록을 쓰는 형식은 열을 제약조건이
+    아니라 인덱스의 순서로 써야 맞으므로 쓰지 않는다.
+  - 행은 하나씩 보낸다(`DBDInsertReplaceMethod.isBatchSupported`). JDBC 일괄 처리에서 힌트가 행을 빼면 서버(26ai)가 ORA-38911과 내부 오류를 내고 연결을 끊는다.
+    그래서 "일괄 처리 사용 안 함"을 고르지 않아도 되지만, 일괄 처리보다 느리다.
+  - 꺼진 기본 키의 고유 인덱스를 남겨 둔 테이블(`DISABLE … KEEP INDEX`)도 넣지 않는다. 서버가 그 인덱스를 키의 것으로 말하지 않는다.
 - 바뀐 값의 수는 알리지 않는다. `getWarnings`가 행마다 1265·1048을 주지만, MySQL의 일괄 처리에서는 마지막 문장의 경고만 온다.
 
 ## 넣은 행의 수 (2026-12-27, 작업 921)
@@ -3972,3 +3987,5 @@ MySQL, MariaDB, Oracle은 사용자가 `INVISIBLE`로 선언한 열을 `SELECT *
   영향받을 수 있는 기능: 내보내기 마법사의 이진 인코딩 목록.
 - 2026-12-30 작업 1337(`chromite/task-1337-dbunit-era`): DbUnit 내보내기가 1년 전과 9999년 뒤의 날짜를 거절함(위 "DbUnit 내보내기가 거절하는 날짜"). 기원전 44년이 서기 44년으로 쓰였다. 회귀 테스트는 실행하지 않았다.
   영향받을 수 있는 기능: DbUnit 내보내기와 저장된 DbUnit 내보내기 작업.
+- 2026-12-30 작업 1342(`chromite/task-1342-dupkey-index`): Oracle의 중복 키를 건너뛰는 INSERT가 제약조건의 이름 대신 서버가 말하는 인덱스를 힌트에 쓰고, 행을 하나씩 보내고, 뺄 수 없는 키는 거절함(위 "INSERT 변형이 넣지 않은 행").
+  회귀 테스트는 실행하지 않았다. 영향받을 수 있는 기능: Oracle로 가는 "중복 키일 때" 전송과 저장된 작업, 결과의 SQL 생성 메뉴, 다른 DB의 INSERT 변형.

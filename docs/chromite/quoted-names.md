@@ -20,7 +20,7 @@
 | `ext.postgresql` | `PostgreTableColumnManager` | 정렬 규칙 |
 | `ext.postgresql` | `PostgreProcedure.generateFunctionDeclaration` | 언어, `SET` 절의 설정 매개변수 |
 | `ext.postgresql` | `PostgreMetaModel.createSequenceImpl`(일반 드라이버, PostgreSQL 10 전) | 시퀀스와 스키마 |
-| `ext.oracle` | `OracleInsertReplaceMethodIgnore` | 힌트 `IGNORE_ROW_ON_DUPKEY_INDEX`의 테이블과 키 |
+| `ext.oracle` | `OracleInsertReplaceMethodIgnore` | 힌트 `IGNORE_ROW_ON_DUPKEY_INDEX`의 테이블과 인덱스 |
 | `ext.oracle` | `OracleTableManager`, `OracleTableIndex.buildIndexDDL` | 테이블스페이스 |
 | `ext.oracle` | `OracleUtils.addSchemaChangeActions` | `ALTER SESSION SET CURRENT_SCHEMA`의 스키마 |
 
@@ -30,7 +30,7 @@
   `PostgreUtils.getAlwaysQuotedName`으로 계속 싸고, 이름 안의 따옴표를 두 번 쓴다.
 - **확장의 버전은 문자열로 쓴다.** 따옴표 없는 버전 번호는 서버가 문법 오류로 거절하므로, 확장의 DDL은 보통 이름에서도 실행되지 않았다.
 - **Oracle의 힌트는 따옴표로 싼 이름을 받는다.** 중복 키를 넣어 잰 결과다. 싸지 않은 이름이 맞지 않으면 서버는 힌트를 오류 없이 버리고, INSERT는
-  중복 키에서 ORA-00001로 실패한다. 이름에 `*/`가 있으면 힌트를 쓰지 않는다([script-comments.md](script-comments.md)).
+  중복 키에서 ORA-00001로 실패한다. 이름에 `*/`가 있으면 넣지 않는다([script-comments.md](script-comments.md)).
 - **설정 매개변수의 점은 이름의 일부다.** 확장의 매개변수는 스키마와 이름으로 나뉘지 않으므로, 싸야 하면 전체를 한 이름으로 싼다. PostgreSQL 14부터는
   서버가 그런 이름을 받지 않는다.
 
@@ -38,3 +38,5 @@
 
 - 2026-12-30 작업 1334(`chromite/task-1334-quote-names`): 처음 작성. 회귀 테스트는 실행하지 않았다. 영향받을 수 있는 기능: PostgreSQL의 도메인·확장·
   테이블·구체화된 뷰·인덱스·함수 DDL과 저장, Oracle의 INSERT 변형, 테이블·인덱스 만들기와 테이블스페이스 옮기기, 루틴·트리거 저장.
+- 2026-12-30 작업 1342(`chromite/task-1342-dupkey-index`): Oracle 힌트의 이름이 제약조건이 아니라 인덱스의 이름이고, 쓸 수 없는 이름이면 넣지 않음. 회귀 테스트는
+  실행하지 않았다.
