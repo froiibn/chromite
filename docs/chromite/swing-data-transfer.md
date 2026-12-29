@@ -1675,13 +1675,30 @@ XLSX로 내보낸 파일을 열어 바로 읽고, 거르고, 인쇄할 수 있�
   - SQLite의 정수 열: 64비트를 넘는 정수는 실수로 저장된다. 그 실수가 같은 수가 아니면 거절한다.
 - 참거짓 열: 0은 거짓, 다른 수는 모두 참이다. PostgreSQL의 형 변환과 SQL Server `bit`가 그렇게 한다. MySQL·MariaDB `BIT(1)`은 0과 1만 받는다.
 - 거절하는 글은 한 곳(`DBValueFormatting.getOutOfRangeError`)에서 만든다: `Value [5000000000] is out of the range of column 'v' (int)`.
-- 소수 자리는 전과 같다: MySQL·MariaDB·PostgreSQL·SQL Server의 정수 열에 2.7은 2로 들어가고 알림이 없다. Oracle은 서버가 3으로 반올림한다. 결과 표의 편집은 거절한다([swing-grid-editing.md](swing-grid-editing.md) "정수 열에 넣은 소수", 작업 981).
+- 소수는 아래 "정수 열로 옮기는 소수"(작업 1251)에서 다룬다.
 - 확인(MySQL 8.4, MariaDB 11.8, PostgreSQL, SQL Server 2022, Oracle, SQLite. MySQL과 MariaDB는 strict 모드와 `sql_mode=''` 모두):
   - 정수 열마다 경계 안팎의 수를 `NUMERIC`·정수·실수·글자로 넣고 다시 읽음. 바르게 저장되거나 거절된다.
   - 데이터 전송(한 행씩 묶음, 여러 행 INSERT, 값을 글자로 쓰기, 대량 적재, `INSERT IGNORE`), CSV 가져오기, 그리드의 칸 편집과 새 행, 필터 값 5000000000, 실행 취소 스크립트, Agent의 `insertRows`·`updateRows`·`importCsv`.
   - 속도(4000행): `long`만, `NUMERIC`만, 섞인 값의 차이는 PostgreSQL에 없다(`reWriteBatchedInserts`를 켜도 같다). MariaDB는 한 묶음에서 형식이 행마다 바뀌면 0.05초가 3.5초로, SQL Server는 10초가 57초로 늘었다. 형식이 바뀌는 것은 `NUMERIC`에서 `INT UNSIGNED`로 2^31 이상과 미만이 섞여 갈 때처럼 전에는 거절되던 값이 있을 때다.
 - 남은 것
   - 다른 형식의 열은 아래 "MySQL·MariaDB가 바꿔 저장하는 값"(작업 1081)에서 다룬다.
+
+## 정수 열로 옮기는 소수 (2026-12-29, 작업 1251)
+
+- 증상(26.5.1까지): 데이터 전송과 CSV 가져오기가 정수 열에 2.7을 알림 없이 다른 정수로 저장했다. 앱이 2로 잘라 보냈고, Oracle과 "값을 SQL에 직접 쓰기"에서는 서버가 3으로 반올림했다(SQL Server는 2로 자름).
+- 사용자 결정(2026-12-29): 거절한다. 그 행이 실패하고 글이 행, 열, 형식, 값을 말한다. 2.0과 1E3은 전처럼 2와 1000으로 저장된다. 2.0000000000000004는 소수다.
+- 고침(`DatabaseTransferConsumer.refuseFraction`): 값을 대상 형식으로 바꾸기 전에 확인한다. 한 행씩, 묶음, 여러 행 INSERT, 값을 글로 쓰기, 대량 적재가 모두 이 길을 지난다. 열 변환기가 있으면 그 결과를 확인한다.
+- **정수 열**(`DBStructUtils.isWholeNumberType`): `TINYINT`부터 `BIGINT`까지, 비트 두 개 이상의 비트 열, 그리고 소수 자리가 0 이하인 십진수(`numeric(10,0)`, Oracle `NUMBER(10)`과 `INTEGER`)다. 십진수도 넣은 것은
+  Oracle에는 그 밖의 정수 형식이 없고, 다른 서버도 말없이 반올림하기 때문이다.
+- 그대로 둔 것
+  - 참거짓 열(`boolean`, 비트 하나): 0이 아닌 수는 모두 참이다.
+  - SQLite의 정수 열은 2.7을 그대로 저장하므로 받는다. 잃는 것이 없다.
+  - `DECIMAL(10,2)`에 넣는 1.239는 서버가 반올림한다. NaN과 무한대는 전처럼 거절된다.
+  - 값 처리기(`JDBCNumberValueHandler`)는 바꾸지 않았다. 키와 검색 조건의 값도 이 처리기가 보낸다. 결과 표에서 `numeric(10,0)` 열에 넣은 2.7은 전처럼 서버가 3으로 반올림한다.
+- 대량 적재는 글을 보내는데 PostgreSQL이 `INT` 열의 `2.0`을 거절했다. 이제 정수 열에는 소수점 없이 보낸다.
+- **소수가 있는 값을 옮기려면**: 매핑에서 새 열의 형식을 `DECIMAL`로 고른다. 있는 테이블이면 열의 형식을 바꾼다. 그 행이 필요 없으면 오류 창에서 건너뛰기를 고른다. 반올림해서 넣으려면 원본을 쿼리(`ROUND(v)`)로 준다.
+- **저장한 작업과 예약 실행**: 소수를 잘라 넣던 작업은 이제 그 행에서 멈춘다. 앱에서 실행하면 중지, 다시 시도, 건너뛰기를 묻는다. 창이 없는 예약 실행은 묻지 못하므로 실패로 끝난다. 오류를 어떻게 할지 작업에 저장하는 설정은 없다. 대량 적재는 행
+  하나를 건너뛸 수 없어 늘 멈춘다.
 
 ## 참거짓 열에 넣는 글자 (2026-12-28, 작업 946)
 
@@ -3234,6 +3251,8 @@ MariaDB `items`·`tags`, SQL Server `dbo.customers`에 지울 행 2개). 한국�
 
 ## 변경 이력
 
+- 2026-12-29 작업 1251(`chromite/task-1251-refuse-fraction`): 정수 열로 가는 소수를 거절함("정수 열로 옮기는 소수"). `DatabaseTransferConsumer`, `DBStructUtils`, `WholeNumberColumns`. 회귀 테스트는 실행하지 않았다.
+  영향받을 수 있는 기능: 정수 열로 가는 데이터 전송과 CSV 가져오기, 저장한 전송 작업과 예약 실행, PostgreSQL 대량 적재.
 - 2026-12-29 작업 1241(`chromite/task-1241-export-place`): 저장된 쿼리를 저장된 DB나 연결의 기본 DB에서만 읽음("저장된 쿼리가 읽는 DB"). 회귀 테스트는 실행하지 않았다. 영향받을 수 있는 기능: 쿼리를 내보내거나
   복사하는 저장된 작업(예약 실행 포함), 단일 연결의 SQL 스크립트 작업(같은 검사를 씀).
 - 2026-11-06 최초 작성: Export Data(Object Explorer·결과 표, 모든 스트림 형식), Import Data(CSV → 기존 테이블).
