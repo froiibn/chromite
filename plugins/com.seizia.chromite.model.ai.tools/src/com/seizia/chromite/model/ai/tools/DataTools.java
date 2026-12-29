@@ -118,6 +118,7 @@ import java.util.TreeMap;
  * - 2026-12-29 열 이름을 서버의 이름으로 씀. 이름이 따옴표째 {@code "v"}인 열의 값이 열 {@code v}로 갔다 (작업 979, docs/chromite/ai-agent.md
  *   "이름이 따옴표째인 열")
  * - 2026-12-29 insertRows·updateRows가 DECIMAL(10,0) 열에 넣는 소수를 거절함({@link AgentValues#checkWholeNumber}) (작업 1299)
+ * - 2026-12-29 insertRows의 답이 넣은 번호보다 뒤처진 카운터를 알림({@link WrittenNumbers}) (작업 1298)
  */
 public class DataTools extends AgentTool implements AIToolOtherConnections, AIToolPreviewProvider {
 
@@ -523,14 +524,21 @@ public class DataTools extends AgentTool implements AIToolOtherConnections, AITo
     ) throws DBException {
         String table = AgentArgs.require(args, "table");
         JsonArray rows = rowsArgument(args);
+        WrittenNumbers numbers = new WrittenNumbers(family);
+        AgentNames.QName[] target = new AgentNames.QName[1];
         int inserted = AgentSql.run(context.getMonitor(), container, database, AgentSql.Mode.ATOMIC, (connection, runner) -> {
             AgentNames.QName name = AgentNames.resolve(connection, family, table);
+            target[0] = name;
             String quoted = name.quoted(dataSource);
             AgentValues.TableColumns columns = AgentValues.columns(connection, dataSource, name);
             int rowNumber = 0;
             for (JsonElement r : rows) {
                 rowNumber++;
                 checkValues(r.getAsJsonObject(), columns, rowNumber);
+                for (Map.Entry<String, JsonElement> e : r.getAsJsonObject().entrySet()) {
+                    String column = columns.column(e.getKey());
+                    numbers.add(column, columns.type(column), e.getValue());
+                }
             }
             int count = 0;
             rowNumber = 0;
@@ -543,6 +551,7 @@ public class DataTools extends AgentTool implements AIToolOtherConnections, AITo
         });
         JsonObject json = new JsonObject();
         json.addProperty("inserted", inserted);
+        numbers.addNote(context.getMonitor(), container, database, target[0], json);
         QueryTools.addTransactionState(context.getMonitor(), container, database, json);
         return json;
     }
