@@ -78,7 +78,7 @@ import java.util.*;
  *     {@code ####}로 보이기 때문이다.</li>
  *     <li>날짜 형식 {@value #DATE_FORMAT_BY_TYPE}(기본)은 값의 종류대로 날짜, 날짜와 시각, 시각을 나눠 쓴다. 형식 하나로는 시각이 사라지거나
  *     TIME이 1970년 날짜로 보인다. 저장된 작업에 남은 형식은 그대로 쓰되, 날짜가 든 형식은 TIME에 쓰지 않는다. 엑셀에 없는 1900년 전 날짜는
- *     결과 표나 CSV와 같은 글로 쓴다({@link #getValueDisplayString}): 두 자리 연도 형식으로 쓰면 1753년과 1953년이 같은 글이 된다.</li>
+ *     CSV와 같은 글로 쓴다({@link #getFileDisplayString}): 두 자리 연도 형식으로 쓰면 1753년과 1953년이 같은 글이 된다.</li>
  *     <li>엑셀은 수를 {@value #EXCEL_DIGITS}자리까지만 보이고 뒤를 0으로 채운다: 16자리 카드 번호가 정확해 보이는 틀린 수가 된다. 그래서 자릿수가 더 많은
  *     정수와 소수, NaN·무한대는 글로 쓰고({@link #setNumber}) 나머지는 합계를 낼 수 있게 수로 둔다. 평균이나 나눗셈처럼 자릿수를 선언하지 않은
  *     소수는 끝자리만 잃으므로 수다. 12자리부터는 "일반" 형식이 {@code 1.23457E+12}로 보이므로 모든 자리를 보이는 형식을 준다
@@ -109,6 +109,7 @@ import java.util.*;
  *   (앱 변경 1205, docs/chromite/swing-data-transfer.md "읽기 좋은 Excel 파일")
  * - 2026-12-29 Chromite: 칸의 글을 만드는 일을 하위 클래스가 바꿀 수 있게 함: 결과 표가 준 표시 글에 처리기가 {@code b'…'}를 한 번 더 붙였다
  *   (작업 1225, docs/chromite/swing-data-transfer.md "비트 열")
+ * - 2026-12-29 Chromite: 글로 쓰는 시각에 기본 화면 형식이 줄인 소수 초를 채움 (작업 1285, docs/chromite/exact-times.md "Excel")
  */
 public class DataExporterXLSX extends StreamExporterAbstract implements IAppendableDataExporter {
 
@@ -638,7 +639,7 @@ public class DataExporterXLSX extends StreamExporterAbstract implements IAppenda
 
             } else if (row[i] instanceof Date dateVal) {
                 if (dateVal.before(EXCEL_MIN_DATE)) {
-                    cell.setCellValue(cutDataText(super.getValueDisplayString(column, dateVal), column));
+                    cell.setCellValue(cutDataText(getFileDisplayString(column, dateVal), column));
                 } else if (dateVal instanceof Time) {
                     // The fraction of a day, without the day
                     cell.setCellValue(DateUtil.getExcelDate(dateVal) % 1);
@@ -655,7 +656,7 @@ public class DataExporterXLSX extends StreamExporterAbstract implements IAppenda
                 cell.setCellStyle(styleDateTime);
                 wsh.fitFormatted(cell, cell.getCellStyle().getDataFormatString().length());
             } else {
-                String stringValue = getValueDisplayString(column, row[i]);
+                String stringValue = getFileDisplayString(column, row[i]);
                 cell.setCellValue(getPreparedString(stringValue, column));
             }
             wsh.fitCell(cell);

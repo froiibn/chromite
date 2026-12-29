@@ -94,7 +94,7 @@ final class QueryHistoryExport {
     }
 
     static void exportXlsx(@NotNull Component parent, @NotNull List<QueryHistory.Entry> entries) {
-        ResultSetExport.exportXlsx(parent, FILE_NAME, createNote(), monitor -> createData(monitor, entries, XLSX_MAX_CELL_CHARACTERS), Map.of());
+        ResultSetExport.exportXlsx(parent, FILE_NAME, createNote(), monitor -> createData(monitor, entries, XLSX_MAX_CELL_CHARACTERS), Map.of(), List.of());
     }
 
     @NotNull
