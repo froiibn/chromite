@@ -79,6 +79,8 @@ import java.util.Map;
  *   docs/chromite/swing-data-transfer.md "가져온 이진 값")
  * - 2026-12-28 Chromite: 값을 거절하는 열에 쓰는 세션과 문장의 꼴을 실행마다 알려 줌({@link DBSAttributeValueGuard#getSessionGuard}) (작업 1091,
  *   docs/chromite/swing-data-transfer.md "sql_mode에 달린 값")
+ * - 2026-12-29 Chromite: 문장을 새로 준비할 NULL과 NULL의 쓰임을 열마다 물음({@link #isPreparedForNull}, {@link #getNullUse}). NULL을 보내는
+ *   INSERT는 NULL인 열이 달라도 같은 문장이다 (작업 1191, 같은 문서 "기본값이 있는 열의 NULL")
 */
 public abstract class ExecuteBatchImpl implements DBSDataManipulator.ExecuteBatch {
 
@@ -141,7 +143,7 @@ public abstract class ExecuteBatchImpl implements DBSDataManipulator.ExecuteBatc
         for (int i = 0; i < getWrittenAttributeCount(); i++) {
             DBSAttributeBase attribute = attributes[i] instanceof DBDAttributeBinding binding ? binding.getEntityAttribute() : attributes[i];
             if (attribute instanceof DBSAttributeValueGuard guard) {
-                result[i] = guard.getSessionGuard(session, getNullUse());
+                result[i] = guard.getSessionGuard(session, getNullUse(i));
             }
         }
         return result;
@@ -247,7 +249,8 @@ public abstract class ExecuteBatchImpl implements DBSDataManipulator.ExecuteBatc
         try {
             // Here we'll try to reuse prepared statement.
             // It makes a great sense in case of data transfer where we need millions of inserts.
-            // We must be aware of nulls because actual insert statements may differ depending on null values.
+            // We must be aware of nulls because actual insert statements may differ depending on null values
+            // (of the columns isPreparedForNull tells).
             // So if row nulls aren't the same as in previous row we need to prepare new statement and restart batch.
             // Quite complicated but works.
             boolean[] prevNulls = new boolean[attributes.length];
@@ -266,7 +269,7 @@ public abstract class ExecuteBatchImpl implements DBSDataManipulator.ExecuteBatc
                 boolean reuse = !skipBindValues && reuseStatement;
                 if (reuse) {
                     for (int i = 0; i < rowValues.length; i++) {
-                        nulls[i] = DBUtils.isNullValue(rowValues[i]);
+                        nulls[i] = DBUtils.isNullValue(rowValues[i]) && isPreparedForNull(i, handlers[i]);
                     }
                     // Checked against the prepared statement, not the batch: without batches (rows executed one by one,
                     // or a script) the statement of other NULL columns was reused, kept the previous row's value for the
@@ -371,8 +374,15 @@ public abstract class ExecuteBatchImpl implements DBSDataManipulator.ExecuteBatc
         return attributes.length;
     }
 
+    /**
+     * @return true if the statement for a NULL in the column is another one than for a value
+     */
+    protected boolean isPreparedForNull(int attributeIndex, @NotNull DBDValueHandler handler) {
+        return true;
+    }
+
     @NotNull
-    protected DBSAttributeValueGuard.NullUse getNullUse() {
+    protected DBSAttributeValueGuard.NullUse getNullUse(int attributeIndex) {
         return DBSAttributeValueGuard.NullUse.UPDATED;
     }
 

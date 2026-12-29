@@ -48,11 +48,12 @@ import java.util.Map;
  * 요청의 답에서 어느 행 수가 INSERT의 것이고 어느 것이 트리거의 것인지 알 수 없다. 오류가 없으면 보낸 행을 센다. 오류가 있으면 요청의 어느 행이 실패했는지도
  * 모르므로 요청 전체를 실패한 행으로 남긴다. 일괄 처리도 그렇다.
  *
- * NULL인 열은 한 행씩 넣을 때처럼 문장에서 빼므로(기본값이 들어감) NULL인 열이 같은 행만 한 요청에 싣는다. 요청의 행 수는 2의 거듭제곱이다. 서버가 요청의 글마다
+ * 문장에서 뺄 NULL인 열은 한 행씩 넣을 때와 같다({@link ExecuteInsertBatchImpl}). 뺀 열이 같은 행만 한 요청에 싣는다. 요청의 행 수는 2의 거듭제곱이다. 서버가 요청의 글마다
  * 계획을 만들어 두므로, 넣는 행의 수가 다르다고 새 글이 생기지 않아야 한다.
  *
  * 변경 이력:
  * - 2026-12-28 최초 작성 (작업 959, docs/chromite/swing-data-transfer.md "트리거가 결과를 내는 테이블")
+ * - 2026-12-29 보내는 NULL은 행을 나누지 않음 (작업 1191, 같은 문서 "기본값이 있는 열의 NULL")
  */
 public abstract class ExecuteBatchWithInsertRequests extends ExecuteInsertBatchImpl {
 
@@ -119,8 +120,8 @@ public abstract class ExecuteBatchWithInsertRequests extends ExecuteInsertBatchI
                 if (session.getProgressMonitor().isCanceled()) {
                     break;
                 }
-                boolean[] nulls = getNullColumns(values.get(applied));
-                int rows = getRequestRows(applied, nulls);
+                boolean[] nulls = getPreparedNulls(handlers, values.get(applied));
+                int rows = getRequestRows(handlers, applied, nulls);
                 for (int i = applied; i < applied + rows; i++) {
                     failFrom = i;
                     failTo = i + 1;
@@ -172,26 +173,27 @@ public abstract class ExecuteBatchWithInsertRequests extends ExecuteInsertBatchI
         return statement;
     }
 
-    private int getRequestRows(int from, @NotNull boolean[] nulls) {
+    private int getRequestRows(@NotNull DBDValueHandler[] handlers, int from, @NotNull boolean[] nulls) {
+        Object[] row = values.get(from);
         int parameters = 0;
-        for (boolean isNull : nulls) {
-            if (!isNull) {
+        for (int i = 0; i < row.length; i++) {
+            if (!isLeftOut(i, row[i])) {
                 parameters++;
             }
         }
         int limit = Math.min(Math.min(MAX_ROWS, values.size() - from), Math.max(1, maxParameters / Math.max(1, parameters)));
         int rows = 1;
-        while (rows < limit && Arrays.equals(nulls, getNullColumns(values.get(from + rows)))) {
+        while (rows < limit && Arrays.equals(nulls, getPreparedNulls(handlers, values.get(from + rows)))) {
             rows++;
         }
         return Integer.highestOneBit(rows);
     }
 
     @NotNull
-    private static boolean[] getNullColumns(@NotNull Object[] row) {
+    private boolean[] getPreparedNulls(@NotNull DBDValueHandler[] handlers, @NotNull Object[] row) {
         boolean[] nulls = new boolean[row.length];
         for (int i = 0; i < row.length; i++) {
-            nulls[i] = DBUtils.isNullValue(row[i]);
+            nulls[i] = DBUtils.isNullValue(row[i]) && isPreparedForNull(i, handlers[i]);
         }
         return nulls;
     }

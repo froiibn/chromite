@@ -76,7 +76,7 @@ public class ExecuteBatchWithMultipleInsert extends ExecuteInsertBatchImpl {
 
     @NotNull
     @Override
-    protected DBSAttributeValueGuard.NullUse getNullUse() {
+    protected DBSAttributeValueGuard.NullUse getNullUse(int attributeIndex) {
         return DBSAttributeValueGuard.NullUse.INSERTED;
     }
 
