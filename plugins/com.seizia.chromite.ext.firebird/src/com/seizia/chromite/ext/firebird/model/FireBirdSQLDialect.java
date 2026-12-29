@@ -32,6 +32,13 @@ import com.seizia.chromite.model.sql.SQLDialectFeatures;
 import java.util.Arrays;
 import java.util.Set;
 
+/**
+ * Firebird SQL dialect
+ *
+ * 변경 이력:
+ * - 2026-12-29 Chromite: INSERT 하나가 한 행만 받는다고 답함. SQL 내보내기의 파일이 실행되지 않는다 (작업 1075, docs/chromite/swing-data-transfer.md
+ *   "SQL 내보내기의 문장당 행 수")
+ */
 public class FireBirdSQLDialect extends GenericSQLDialect {
 
     private boolean supportsAsBeforeTableAlias = true;
@@ -352,5 +359,15 @@ public class FireBirdSQLDialect extends GenericSQLDialect {
     @Override
     public DBDBinaryFormatter getNativeBinaryFormatter() {
         return BinaryFormatterHexString.INSTANCE;
+    }
+
+    /**
+     * VALUES of an INSERT is one row, also in Firebird 5.0. The driver setting for multi-row INSERT may still say otherwise.
+     */
+    @NotNull
+    @Override
+    public MultiValueInsertMode getDefaultMultiValueInsertMode() {
+        MultiValueInsertMode mode = super.getDefaultMultiValueInsertMode();
+        return mode == MultiValueInsertMode.NOT_SUPPORTED ? MultiValueInsertMode.SINGLE_ROW : mode;
     }
 }

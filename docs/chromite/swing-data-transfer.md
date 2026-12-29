@@ -2168,7 +2168,7 @@ CSV의 글이 이진 열(`bytea`, `varbinary`, `BLOB`, `RAW` 등)로 가면 파�
 **문제.** SQL 내보내기의 기본은 INSERT 하나에 10행이다(`VALUES (…),(…)`). Oracle은 23ai 전에는 이 글을 받지 않고(문서로만 확인), 23ai부터도 `XMLTYPE` 열이 있으면 거절한다(26ai에서 확인, ORA-01465).
 기본 설정으로 만든 파일이 그 파일을 만든 DB에서 실행되지 않았다. 방언은 여러 행을 다른 방법(`INSERT ALL`)으로 넣는다고 알리고 있었지만(`getDefaultMultiValueInsertMode`), 내보내기는 아무도 넘기지 않는 설정이 있을 때만 물었다.
 
-**규칙.** 키워드가 `INSERT`이고 원본의 방언이 여러 행을 `INSERT ALL`로 넣는다고 하면(Oracle, YashanDB) "문당 데이터 행 수"와 상관없이 **행마다 문장 하나**다. 저장된 작업도 같다.
+**규칙.** 키워드가 `INSERT`이고 원본의 방언이 여러 행을 `INSERT ALL`로 넣는다고 하면(Oracle, YashanDB) "문당 데이터 행 수"와 상관없이 **행마다 문장 하나**다. 여러 행을 받지 않는다고 하는 방언도 같다(2026-12-29, 작업 1075). 저장된 작업도 같다.
 설정의 설명(도구 설명)이 이것을 알린다. 그 밖의 방언은 전과 같이 설정을 따른다.
 
 - 다른 키워드(`INSERT ALL`, `ON CONFLICT` 등)를 고르면 전과 같다. 파일을 읽을 DB가 원본과 다를 수 있어서 사용자가 고른 대로 쓴다.
@@ -2178,10 +2178,20 @@ CSV의 글이 이진 열(`bytea`, `varbinary`, `BLOB`, `RAW` 등)로 가면 파�
 |---|---|---|
 | `INSERT_ALL`: Oracle, YashanDB(Oracle 방언) | 설정대로, 파일이 실행되지 않을 수 있음 | 행마다 하나 |
 | `GROUP_ROWS`(받는다고 함): PostgreSQL, MySQL·MariaDB, SQLite, SQL Server 2008부터, DB2, H2, Snowflake 등 | 설정대로 | 같음 |
-| `NOT_SUPPORTED`(아무 말도 하지 않음): Hive, Doris, StarRocks, DuckDB, HSQLDB, CUBRID, Firebird, Sybase 등 | 설정대로 | 같음 |
+| `SINGLE_ROW`(받지 않는다고 함, 작업 1075): Firebird, SAP HANA, Sybase, Netezza, 2008 전의 SQL Server | 설정대로, 파일이 실행되지 않음 | 행마다 하나 |
+| `NOT_SUPPORTED`(아무 말도 하지 않음): Hive, Doris, StarRocks, DuckDB, HSQLDB, CUBRID 등 | 설정대로 | 같음 |
 
 `NOT_SUPPORTED`는 방언의 기본값이라 "받지 않는다"가 아니라 "말한 적이 없다"는 뜻이다. 그 가운데 여러 행을 받는 DB에서 행마다 문장 하나를 쓰면 느려지기만 하지 않는다. 문장마다 작업을 시작하거나(Hive) 데이터의 새 버전을
-만드는(Doris, StarRocks) DB에서는 잘 실행되던 파일이 끝까지 실행되지 않을 수 있다(실행해 보지 않음). 정말 받지 않는 DB의 파일은 전과 같이 실행되지 않으며, "문당 데이터 행 수"를 1로 하면 된다.
+만드는(Doris, StarRocks) DB에서는 잘 실행되던 파일이 끝까지 실행되지 않을 수 있다(실행해 보지 않음). 정말 받지 않는데 말하지 않는 DB의 파일은 전과 같이 실행되지 않으며, "문당 데이터 행 수"를 1로 하면 된다.
+
+**받지 않는다고 하는 방언 (작업 1075).** 만든 회사의 문서로 정했고, 서버에서 실행해 보지 않았다.
+
+- Firebird(5.0까지), SAP HANA(Cloud까지), SAP ASE, Netezza의 문서는 INSERT의 `VALUES`에 한 행만 적는다. SQL Server는 2008(버전 10)부터 여러 행을 받는다. 버전은 이미 읽어 둔 값을 보고, 읽지 못했으면 전과 같다.
+- Sybase 계열은 방언이 하나라서 여러 행을 받는 SAP IQ도 행마다 문장 하나다.
+- 드라이버 설정 "여러 행 INSERT 지원"을 켠 Firebird, SAP HANA, Netezza 드라이버는 그 설정을 따른다.
+- 넣지 않은 DB: Informix와 Access는 받지 않지만 자기 방언이 없어 여러 DB가 함께 쓰는 일반 방언이 답한다. Phoenix는 `INSERT`가 없고 `UPSERT`만 있어 한 행씩 써도 실행되지 않는다. Db2 for z/OS는 서버의
+  기능 수준에 따라 다르다. Teradata는 문서에서 확인하지 못했다.
+- 테이블 복사와 가져오기는 전에도 이 DB들에 한 행씩 넣었다("여러 행 INSERT를 쓰지 않는 대상"). Databend와 TiDB Lake의 드라이버는 여러 행을 받는다고 설정되어 있고, 그대로 두었다.
 
 Oracle 26ai에서 100,000행(열 4개)의 파일을 한 세션에서 실행해 쟀다. 원격 서버라 왕복 시간이 거의 전부이고, 문장 수가 시간을 정한다.
 
@@ -3261,3 +3271,5 @@ MariaDB `items`·`tags`, SQL Server `dbo.customers`에 지울 행 2개). 한국�
   영향받을 수 있는 기능: 이진 열을 글자 열로 옮기는 테이블·쿼리 복사와 저장된 전송 작업, 같은 연결 안의 큰 이진 값 복사, 행 건너뛰기와 대량 로드
 - 2026-12-29 여러 행 INSERT를 쓰지 않는 대상이면 그 선택을 끄고 까닭을 알림(작업 1075, `chromite/task-1075-multi-row-page`, 위 "여러 행 INSERT를 쓰지 않는 대상"). 회귀 테스트는 실행하지 않았다. 영향받을 수
   있는 기능: 테이블 복사와 파일 가져오기의 넣기 설정과 요약, 저장된 전송 작업을 열고 저장하기
+- 2026-12-29 여러 행 INSERT를 받지 않는 DB(Firebird, SAP HANA, Sybase, Netezza, 2008 전의 SQL Server)의 SQL 내보내기가 행마다 문장 하나를 씀(작업 1075, `chromite/task-1075-sql-export-single-row`, 위 "SQL
+  내보내기의 문장당 행 수"). 회귀 테스트는 실행하지 않았다. 영향받을 수 있는 기능: 그 DB들과 SQL Server의 SQL 내보내기, `SQLDialect.MultiValueInsertMode`를 읽는 테이블 복사와 가져오기

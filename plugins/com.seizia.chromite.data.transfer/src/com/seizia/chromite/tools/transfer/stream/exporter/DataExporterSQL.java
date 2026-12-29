@@ -60,7 +60,7 @@ import java.util.*;
  * 테이블에서 서버가 만드는 열이 아니고, 빼면 값이 말없이 사라진다.
  * INSERT의 테이블이 쿼리가 읽은 그 테이블이면 별칭이 아니라 테이블 열의 이름을 쓴다. 별칭이 다른 열의 이름이면({@code SELECT a AS b, b AS a})
  * 값이 말없이 바뀌어 들어간다. 그 밖에는(식, 지어낸 테이블, 사용자가 적은 다른 테이블) 별칭이 결과의 열 이름이다.
- * 원본의 방언이 여러 행을 INSERT ALL로 넣는다고 하면(Oracle) 문장당 행 수를 따르지 않고 행마다 문장 하나를 쓴다. INSERT ALL을 대신 쓰지 않는 것은
+ * 원본의 방언이 여러 행을 INSERT ALL로 넣거나(Oracle) 받지 않는다고 하면(Firebird, SAP HANA, Sybase, Netezza) 문장당 행 수를 따르지 않고 행마다 문장 하나를 쓴다. INSERT ALL을 대신 쓰지 않는 것은
  * 그 문장의 모든 행이 시퀀스 값 하나를 함께 써서, 뺀 identity 키가 겹치기 때문이다(ORA-00001). 아무 말도 하지 않는 방언에는 설정을 따른다: 받는 DB도 있고,
  * 행마다 문장 하나면 문장마다 작업이나 새 버전을 만드는 DB(Hive, Doris)에서 파일이 끝까지 실행되지 않을 수 있다.
  *
@@ -81,6 +81,8 @@ import java.util.*;
  * - 2026-12-29 Chromite: 별칭 대신 테이블 열의 이름을 씀({@link #getColumnName}). 드라이버마다 달랐고, 이름을 바꿔 읽은 두 열의 값이 서로
  *   바뀌어 들어갔다 (작업 1182, docs/chromite/swing-data-transfer.md "SQL 내보내기의 열 이름")
  * - 2026-12-29 Chromite: 읽지 않은 값의 자리에 화면의 글 대신 주석을 씀 (작업 1190, docs/chromite/swing-data-transfer.md "읽지 않은 값")
+ * - 2026-12-29 Chromite: 여러 행을 받지 않는다고 하는 방언에도 행마다 INSERT 하나를 씀. 기본 설정의 파일이 실행되지 않는다 (작업 1075,
+ *   docs/chromite/swing-data-transfer.md "SQL 내보내기의 문장당 행 수")
  */
 public class DataExporterSQL extends StreamExporterAbstract implements IAppendableDataExporter {
 
@@ -250,8 +252,10 @@ public class DataExporterSQL extends StreamExporterAbstract implements IAppendab
         }
 
         insertKeyword = InsertKeyword.fromValue(CommonUtils.toString(properties.get(PROP_UPSERT)));
-        if (insertKeyword == InsertKeyword.INSERT && dialect.getDefaultMultiValueInsertMode() == SQLDialect.MultiValueInsertMode.INSERT_ALL) {
-            // The source's database takes several rows another way than after VALUES. A dialect that says nothing
+        SQLDialect.MultiValueInsertMode multiRowMode = dialect.getDefaultMultiValueInsertMode();
+        if (insertKeyword == InsertKeyword.INSERT && (multiRowMode == SQLDialect.MultiValueInsertMode.INSERT_ALL
+            || multiRowMode == SQLDialect.MultiValueInsertMode.SINGLE_ROW)) {
+            // The source's database takes several rows another way than after VALUES, or not at all. A dialect that says nothing
             // (NOT_SUPPORTED) may take them. The other keywords are chosen for the database that reads the file, which may be
             // another one
             rowsInStatement = 1;

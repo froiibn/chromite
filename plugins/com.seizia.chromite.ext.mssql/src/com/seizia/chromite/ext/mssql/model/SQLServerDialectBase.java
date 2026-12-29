@@ -79,6 +79,8 @@ import java.util.*;
  * - 2026-12-28 Chromite: Babelfish인지를 드라이버가 아니라 서버의 답으로 (작업 954, docs/chromite/sqlserver-server-kind.md)
  * - 2026-12-28 Chromite: {@link #getColumnTypeModifiers}가 {@code xml}에 길이를 쓰지 않음. Oracle XMLTYPE 열을 옮길 때 원본의 길이가 붙은
  *   {@code xml(2000)}을 서버가 거절했다 (작업 903, docs/chromite/swing-data-transfer.md "원본에만 있는 형식")
+ * - 2026-12-29 Chromite: {@link #getDefaultMultiValueInsertMode}: Sybase와 2008 전의 SQL Server는 INSERT 하나가 한 행만 받는다고 답함. SQL 내보내기의
+ *   파일이 실행되지 않는다 (작업 1075, docs/chromite/swing-data-transfer.md "SQL 내보내기의 문장당 행 수")
  */
 public abstract class SQLServerDialectBase extends JDBCSQLDialect implements TPRuleProvider, SQLDialectDDLExtension, SQLDialectSchemaController {
 
@@ -255,14 +257,17 @@ public abstract class SQLServerDialectBase extends JDBCSQLDialect implements TPR
     @NotNull
     @Override
     public MultiValueInsertMode getDefaultMultiValueInsertMode() {
-        if (isSqlServer) {
-            if (dataSource.isServerVersionAtLeast(SQLServerConstants.SQL_SERVER_2008_VERSION_MAJOR, 0)) {
-                return MultiValueInsertMode.GROUP_ROWS;
-            }
-            return super.getDefaultMultiValueInsertMode();
-        } else {
+        if (dataSource == null) {
             return super.getDefaultMultiValueInsertMode();
         }
+        if (!isSqlServer) {
+            return MultiValueInsertMode.SINGLE_ROW;
+        }
+        if (dataSource.isServerVersionAtLeast(SQLServerConstants.SQL_SERVER_2008_VERSION_MAJOR, 0)) {
+            return MultiValueInsertMode.GROUP_ROWS;
+        }
+        // A version that could not be read is 0
+        return dataSource.isServerVersionAtLeast(1, 0) ? MultiValueInsertMode.SINGLE_ROW : super.getDefaultMultiValueInsertMode();
     }
 
     @Override

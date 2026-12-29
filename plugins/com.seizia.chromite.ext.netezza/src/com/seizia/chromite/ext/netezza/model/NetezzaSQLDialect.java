@@ -31,6 +31,13 @@ import com.seizia.chromite.model.struct.DBSTypedObject;
 import java.util.Arrays;
 import java.util.List;
 
+/**
+ * Netezza SQL dialect
+ *
+ * 변경 이력:
+ * - 2026-12-29 Chromite: INSERT 하나가 한 행만 받는다고 답함. SQL 내보내기의 파일이 실행되지 않는다 (작업 1075, docs/chromite/swing-data-transfer.md
+ *   "SQL 내보내기의 문장당 행 수")
+ */
 public class NetezzaSQLDialect extends GenericSQLDialect {
 
     NetezzaSQLDialect() {
@@ -131,5 +138,15 @@ public class NetezzaSQLDialect extends GenericSQLDialect {
         addFunctions(Arrays.asList(NETEZZA_FUNCTIONS_DATETIME));
         addFunctions(Arrays.asList(NETEZZA_FUNCTIONS));
         addKeywords(Arrays.asList(NETEZZA_KEYWORDS), DBPKeywordType.KEYWORD);
+    }
+
+    /**
+     * VALUES of an INSERT is one row. The driver setting for multi-row INSERT may still say otherwise.
+     */
+    @NotNull
+    @Override
+    public MultiValueInsertMode getDefaultMultiValueInsertMode() {
+        MultiValueInsertMode mode = super.getDefaultMultiValueInsertMode();
+        return mode == MultiValueInsertMode.NOT_SUPPORTED ? MultiValueInsertMode.SINGLE_ROW : mode;
     }
 }
