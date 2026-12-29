@@ -19,11 +19,18 @@ package com.seizia.chromite.ext.postgresql.model;
 
 import org.jkiss.code.NotNull;
 import org.jkiss.code.Nullable;
+import org.jkiss.dbeaver.DBException;
+import com.seizia.chromite.ext.postgresql.PostgreConstants;
 import com.seizia.chromite.model.DBPSystemInfoObject;
+import com.seizia.chromite.model.DBUtils;
+import com.seizia.chromite.model.runtime.DBRProgressMonitor;
 import com.seizia.chromite.model.struct.DBSObject;
 
 /**
  * PostgreSQL informational object
+ *
+ * 변경 이력:
+ * - 2026-12-30 Chromite: {@link #getSchemaPrefixInSQL} (작업 1343, docs/chromite/quoted-names.md)
  */
 public abstract class PostgreInformation implements DBSObject, DBPSystemInfoObject, PostgreObject {
 
@@ -52,6 +59,16 @@ public abstract class PostgreInformation implements DBSObject, DBPSystemInfoObje
     public PostgreDataSource getDataSource()
     {
         return database.getDataSource();
+    }
+
+    /**
+     * What a statement needs before the name of an object of this schema: the schema and a dot, or nothing for pg_catalog, which
+     * the server always searches. The list of schemas need not have the schema.
+     */
+    @NotNull
+    protected final String getSchemaPrefixInSQL(@NotNull DBRProgressMonitor monitor, long schemaId) throws DBException {
+        PostgreSchema schema = database.getTypeSchema(monitor, schemaId);
+        return schema == null || PostgreConstants.CATALOG_SCHEMA_NAME.equals(schema.getName()) ? "" : DBUtils.getQuotedIdentifier(schema) + ".";
     }
 
     @Nullable

@@ -237,6 +237,9 @@ PostgreSQL 계열 스키마의 DDL(안의 개체 포함: Generate SQL ▸ DDL의
 - **형식의 `DEFAULT`.** `pg_type.typdefault`는 `typdefaultbin`이 있으면(도메인) 식이고, 없으면(기본 형식) 형식의 입력 함수가 읽는 값의 글이다.
   pg_dump처럼 식은 그대로, 값의 글은 문자열 리터럴로 쓴다(`DEFAULT = 'it''s'`). 따옴표 없이 쓰면 따옴표·빈칸이 든 값은 실행되지 않고,
   `Q`는 이름으로 읽혀 `q`가 된다. 도메인의 글은 전과 같다.
+- **도메인의 `NOT NULL`.** PostgreSQL 17부터는 `pg_constraint`에 제약조건(`contype = 'n'`)으로 있어 다른 제약조건과 함께 이름을 붙여 쓴다. 17 전에는
+  `pg_type.typnotnull`에만 있으므로 `DEFAULT` 뒤에 `NOT NULL`로 쓴다. 서버의 버전이 아니라 읽은 제약조건에 있는지로 정하므로 두 번 쓰지 않는다. 26.5.1까지는
+  17 전 서버의 도메인 DDL에 `NOT NULL`이 빠졌다. 17 전의 카탈로그는 PostgreSQL 문서로만 확인했다.
 - **기본 형식의 다른 매개 변수.** 기본 형식 DDL이 실행되려면 `DEFAULT`만으로는 모자라, 같은 단락의 `ALIGNMENT`·`STORAGE`·`CATEGORY`도 `CREATE TYPE`이
   받는 낱말로 쓴다: `ALIGNMENT = char|int2|int4|double`(늘 씀: 빠지면 `int4`), `STORAGE = plain|external|main|extended`, `CATEGORY = 'U'`.
   속성 탭에 보이는 이름(`int`, `any`, `secondary`, `compressed`)은 그대로 둔다.
@@ -302,3 +305,4 @@ upstream은 표 형식·배열을 빼면서 독립 복합 형식까지 뺐고, �
   (결함 601, [schema-compare.md](schema-compare.md) "뷰 바꾸기")
 - 2026-12-21 일반 드라이버 연결에서 specific name에 OID가 없는 루틴은 그 이름의 루틴이 하나일 때만 이름으로 읽은 정의를 씀. 여럿이면 오류다.
   전에는 겹쳐 쓴 루틴마다 그 이름의 루틴 하나의 정의를 보였다(결함 664)
+- 2026-12-30 17 전 서버의 도메인 DDL에 `NOT NULL`을 씀(작업 1343, 위 "도메인의 `NOT NULL`"). 회귀 테스트는 실행하지 않았다. 영향받을 수 있는 기능: 도메인과 스키마의 DDL.
