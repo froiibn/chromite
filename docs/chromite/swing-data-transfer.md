@@ -2493,6 +2493,34 @@ strict 모드의 서버에는 전과 똑같이 보낸다.
 - "여러 행 INSERT 문 사용"은 전처럼 모든 열에 NULL을 쓴다. `NOT NULL` 열에 기본값이 있어도 서버가 거절한다.
 - 실행하지 못한 것: Manticore Search, StarRocks, ShardSphere(Altibase 계열), Hive.
 
+## SQL Server에서 반올림되던 소수 (2026-12-29, 작업 1255)
+
+- 증상(26.5.1까지): SQL Server로 테이블을 복사하거나 파일을 가져올 때 "여러 행 INSERT 문 사용"을 켜면 `decimal`·`numeric` 값의 소수가 반올림되어 저장되었다. 작업은 "성공"으로 끝났고 알리지 않았다.
+
+| 한 문장에 함께 든 값(대상 열) | 전 | 지금 |
+|---|---|---|
+| 4.125와 NULL(`decimal(12,3)`) | 4.000 | 4.125 |
+| 7.5와 NULL(`numeric(30,10)`) | 8 | 7.5 |
+| 4.125와 3. 원본이 PostgreSQL `numeric`이나 CSV 파일(`decimal(12,3)`) | 4.000 | 4.125 |
+| 0.0000000001과 7.5. 원본은 위와 같음(`numeric(30,10)`) | 0 | 0.0000000001 |
+| 값을 글로 쓰는 선택도 켬: 소수 38자리 값과 0. 원본이 CSV 파일(`decimal(38,38)`) | 끝자리가 달라짐 | 저장된 값 그대로 |
+
+- 원인: 드라이버는 값마다 `decimal(38, 그 값의 소수 자리 수)`로 알리고, NULL은 소수 자리 없이 알린다. 여러 행의 `VALUES`에서 서버는 한 열의 값들을 한 형식으로 맞춘다. 38자리를 넘으면 정수 자리를 지키고 소수 자리를 가장 적은 값에
+  맞춰 줄인다. 원본이 SQL Server이고 NULL이 없으면 모든 값의 자리 수가 같아서 드러나지 않았다. DBeaver에서 온 코드다.
+- 고친 것: `SQLServerDecimalValueHandler`가 값을 적어도 **대상 열의 소수 자리 수**로 보내고 NULL은 글 형식(`varchar`)으로 보낸다. 정수도 `bigint`가 아니라 이 형식으로 보낸다(`bigint`는 정수 자리 19개로 친다). 38자리에 들어가지 않는 값은 그대로 보내고 서버가 거절한다.
+  열보다 소수 자리가 많은 값은 전처럼 서버가 열에 맞춰 반올림한다.
+- 값을 글로 쓰는 문장에서 소수점 없는 수는 `int`이고 정수 자리 10개로 친다. 그래서 소수 자리가 28개를 넘는 열에서만 `0`을 `0.000…`으로 쓴다. 다른 열의 글은 그대로다. SQL 내보내기와 SQL 생성도 같은 글을 쓴다.
+- **Microsoft 드라이버에서만 바뀐다**(`SQLServerUtils.isDriverMicrosoft`). "MS SQL Server (Generic)" 아래에 이 드라이버로 직접 만든 항목은 일반 모델을 쓰므로 `SQLServerMetaModel`이 처리기를 준다. Sybase 드라이버도 같은 플러그인을 쓰지만 전과 같다. Sybase는 글을 십진수로 저절로 바꾸지 않아 글로 보낸 NULL을 거절할 수 있고, 시험할 서버가 없다.
+  jTDS로 SQL Server에 연결한 때도 전과 같다. 같은 결함이 있는지 확인하지 못했다. 거기서는 이 선택을 끄면 된다.
+- 이미 옮긴 데이터 찾기: 이 선택을 켜고 SQL Server로 옮긴 테이블의 `decimal`·`numeric` 열마다 `SUM`이나 값을 원본과 비교한다. 소수 자리가 0으로만 끝나는 값이 갑자기 많으면 의심한다.
+- 같은 원인을 찾아본 곳
+  - 다른 형식: `money`, `smallmoney`, `float`, `real`, `datetime2`, `datetime`, `date`, `time`, `datetimeoffset`, `varbinary`, `binary`, `varchar`, `nvarchar`, `char`, `sql_variant`, 별칭 형식(`CREATE TYPE … FROM`), 정수. 자리 수와 길이가 다른 값을 섞어 여러 행과 한 행씩을 비교했고 같았다.
+  - PostgreSQL `numeric`과 CSV의 소수 0·2·18자리 값, 정수 20자리 값, 0, NULL을 한 문장으로 `decimal(38,18)`에 넣은 결과도 원본과 같았다.
+  - 한 행씩, 묶음, 그리드 저장: 문장 하나에 한 행이라 해당하지 않는다. Agent의 `insertRows`·`importCsv`·`copyTable`은 MySQL·MariaDB에만 여러 행 문장을 쓴다. 둘은 코드로 확인했다.
+  - 키로 찾기(`IN (?, ?)`): 서버가 값마다 따로 비교한다. 자리 수가 다른 값을 섞어도 맞는 행만 찾았다.
+  - 다른 서버: PostgreSQL, MariaDB, H2는 값을 하나씩 대상 열의 형식으로 바꾼다. 같은 비교에서 네 방법이 모두 원본과 같았다. Oracle과 대량 로드는 여러 행 문장을 쓰지 않는다(대량 로드는 PostgreSQL `COPY`뿐).
+- 실행하지 못한 것: Azure, Fabric, Babelfish, jTDS 드라이버, 여러 행 INSERT를 쓰는 DB2, BigQuery, Snowflake, Vertica, Exasol.
+
 ## 읽지 못한 큰 값 (2026-12-29, 작업 1020)
 
 - 증상(26.5.1까지): 옮기는 동안 큰 값(LOB)을 읽지 못하면 다른 값이 저장되었고 작업은 "성공"으로 끝났다. 큰 값은 임시 파일을 거치므로, 파일이 지워지거나 디스크를 읽지 못하면 일어난다. 값을 글로 쓰는 문장에서는 메모리가 모자라도 같다.
@@ -3446,3 +3474,5 @@ MySQL, MariaDB, Oracle은 사용자가 `INVISIBLE`로 선언한 열을 `SELECT *
 - 2026-12-29 앱이 고른 형식이 담지 못하는 수를 거절함(작업 914, 같은 브랜치). 회귀 테스트는 실행하지 않았다. 영향받을 수 있는 기능: 새 테이블을 만드는 데이터 옮기기 가운데 정밀도 없는 수가 있는 것.
 - 2026-12-29 SQL Server `varchar`, `char`, `text` 열의 코드 페이지에 없는 글자를 거절함(작업 1242, `chromite/task-1242-varchar-code-page`, 위 "SQL Server varchar 열의 글자"). 회귀 테스트는
   실행하지 않았다. 영향받을 수 있는 기능: SQL Server가 대상인 데이터 옮기기와 CSV 가져오기, SQL Server 결과 표의 저장.
+- 2026-12-29 작업 1255(`chromite/task-1255-multi-row-decimals`): SQL Server로 옮길 때 여러 행 INSERT가 `decimal`·`numeric`의 소수를 반올림하던 것("SQL Server에서 반올림되던 소수"). 회귀 테스트는 실행하지 않았다.
+  영향받을 수 있는 기능: SQL Server의 `decimal`·`numeric` 열이 있는 데이터 전송, 가져오기, 그리드 저장과 필터, 소수 자리가 28개를 넘는 그런 열의 SQL 내보내기

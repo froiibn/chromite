@@ -20,6 +20,7 @@ package com.seizia.chromite.ext.mssql.model.data;
 import org.jkiss.code.NotNull;
 import org.jkiss.code.Nullable;
 import com.seizia.chromite.ext.mssql.SQLServerConstants;
+import com.seizia.chromite.ext.mssql.SQLServerUtils;
 import com.seizia.chromite.model.DBPDataSource;
 import com.seizia.chromite.model.data.DBDFormatSettings;
 import com.seizia.chromite.model.data.DBDValueHandler;
@@ -37,6 +38,7 @@ import java.sql.Types;
  * - 2026-12-28 {@code time}에 {@link SQLServerTimeValueHandler}를 줌 (작업 1001, docs/chromite/exact-times.md)
  * - 2026-12-28 {@code geometry}와 {@code geography}에 {@link SQLServerSpatialValueHandler}를 줌 (작업 1056,
  *   docs/chromite/swing-data-transfer.md "SQL Server의 기하 열")
+ * - 2026-12-29 {@code decimal}과 {@code numeric}에 {@link SQLServerDecimalValueHandler}를 줌 (작업 1255, 같은 문서 "SQL Server에서 반올림되던 소수")
  */
 public class SQLServerStandardValueHandlerProvider extends JDBCStandardValueHandlerProvider {
 
@@ -62,6 +64,11 @@ public class SQLServerStandardValueHandlerProvider extends JDBCStandardValueHand
             return new SQLServerTimeValueHandler(preferences);
         } else if (typedObject.getTypeID() == Types.FLOAT) {
             return new SQLServerFloatValueHandler(typedObject, preferences);
+        } else if (typedObject.getTypeID() == Types.DECIMAL || typedObject.getTypeID() == Types.NUMERIC) {
+            // Sybase doesn't convert a text to a decimal by itself, so it may refuse the NULL of the other handler
+            return SQLServerUtils.isDriverMicrosoft(dataSource.getContainer().getDriver())
+                ? new SQLServerDecimalValueHandler(typedObject, preferences)
+                : super.getValueHandler(dataSource, preferences, typedObject);
         } else {
             return null;
         }

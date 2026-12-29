@@ -29,9 +29,14 @@ import com.seizia.chromite.ext.mssql.SQLServerUtils;
 import com.seizia.chromite.ext.mssql.model.SQLServerObjectClass;
 import com.seizia.chromite.ext.mssql.model.SQLServerObjectType;
 import com.seizia.chromite.ext.mssql.model.ServerType;
+import com.seizia.chromite.ext.mssql.model.data.SQLServerDecimalValueHandler;
+import com.seizia.chromite.model.DBPDataSource;
 import com.seizia.chromite.model.DBPDataSourceContainer;
 import com.seizia.chromite.model.DBPErrorAssistant;
 import com.seizia.chromite.model.DBUtils;
+import com.seizia.chromite.model.data.DBDFormatSettings;
+import com.seizia.chromite.model.data.DBDValueHandler;
+import com.seizia.chromite.model.data.DBDValueHandlerProvider;
 import com.seizia.chromite.model.exec.DBCQueryTransformProvider;
 import com.seizia.chromite.model.exec.DBCQueryTransformType;
 import com.seizia.chromite.model.exec.DBCQueryTransformer;
@@ -46,6 +51,7 @@ import com.seizia.chromite.model.runtime.DBRProgressMonitor;
 import com.seizia.chromite.model.struct.DBSEntityConstraintType;
 import com.seizia.chromite.model.struct.DBSEntityReferrer;
 import com.seizia.chromite.model.struct.DBSObjectFilter;
+import com.seizia.chromite.model.struct.DBSTypedObject;
 import com.seizia.chromite.model.struct.rdb.DBSForeignKeyDeferability;
 import com.seizia.chromite.model.struct.rdb.DBSForeignKeyModifyRule;
 import com.seizia.chromite.model.struct.rdb.DBSIndexType;
@@ -103,8 +109,10 @@ import java.util.Map;
  *   docs/chromite/model-fixes.md "일반 SQL Server 모델의 설명")
  * - 2026-12-20 Chromite: 테이블 열의 기본값 제약 조건(이름, 서버가 지은 이름인지, 설명)을 DDL이 쓸 때 테이블마다 한 번 읽음
  *   ({@link #readDefaultConstraints}). JDBC 열 메타데이터는 기본값의 글만 준다 (결함 588, docs/chromite/model-fixes.md "일반 SQL Server 모델의 설명")
+ * - 2026-12-29 Chromite: Microsoft 드라이버의 {@code decimal}과 {@code numeric}에 {@link SQLServerDecimalValueHandler}를 줌({@link #getValueHandler})
+ *   (작업 1255, docs/chromite/swing-data-transfer.md "SQL Server에서 반올림되던 소수")
  */
-public class SQLServerMetaModel extends GenericMetaModel implements DBCQueryTransformProvider
+public class SQLServerMetaModel extends GenericMetaModel implements DBCQueryTransformProvider, DBDValueHandlerProvider
 {
     private static final Log log = Log.getLog(SQLServerMetaModel.class);
 
@@ -127,6 +135,22 @@ public class SQLServerMetaModel extends GenericMetaModel implements DBCQueryTran
 
     public boolean isSqlServer() {
         return sqlServer;
+    }
+
+    /**
+     * Only of decimals. The other types have the handlers of all drivers.
+     */
+    @Nullable
+    @Override
+    public DBDValueHandler getValueHandler(
+        @NotNull DBPDataSource dataSource,
+        @NotNull DBDFormatSettings preferences,
+        @NotNull DBSTypedObject typedObject
+    ) {
+        return (typedObject.getTypeID() == Types.DECIMAL || typedObject.getTypeID() == Types.NUMERIC)
+            && SQLServerUtils.isDriverMicrosoft(dataSource.getContainer().getDriver())
+            ? new SQLServerDecimalValueHandler(typedObject, preferences)
+            : null;
     }
 
     /**
