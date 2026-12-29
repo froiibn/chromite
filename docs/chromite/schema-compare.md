@@ -1756,14 +1756,14 @@ MySQL이 원본이면 이 인덱스를 전처럼 대상에 만든다. 다른 DB�
 - 확인: MariaDB 11.8과 MySQL 8.4 사이의 네 방향에서 새 테이블, 새 열, 바꾸는 열을 실행하고 다시 비교했다. JSON의 차이가 남지 않는다. 이름을 바꾼 JSON 열, 역따옴표와 한글이 든 이름, 다른 열의 CHECK에 열 이름이 글자로만 든 경우를 포함한다.
 - 남은 것
   - 대상의 `LONGTEXT` 열에 다른 CHECK가 있으면 JSON으로 바꿔도 차이가 남는다. 열 자신의 CHECK이면 서버가 `json_valid`를 더하지도 않는다. 그 CHECK를 지우고 다시 비교하면 된다.
-  - 새 테이블과 새 열의 CHECK는 옮기지 않으므로, 다른 CHECK도 있는 MariaDB의 JSON 열은 CHECK 없는 `LONGTEXT`가 된다.
+  - 다른 CHECK도 있는 MariaDB의 JSON 열은 `LONGTEXT`로 옮긴다. MariaDB끼리는 그 CHECK도 옮기고, MySQL로는 옮기지 않고 알린다.
   - 다른 종류의 DB와는 전과 같다. PostgreSQL의 `json`은 MariaDB에서 `LONGTEXT`가 된다.
 
 ### CHECK 제약 조건 (2026-12-29, 작업 1154)
 
 - 증상(26.4.4까지): 새 테이블과 새 열이 원본의 CHECK 없이 만들어졌고, 두 쪽에 있는 테이블의 CHECK가 달라도 같다고 나왔다. 그 말이 어디에도 없었다. SQLite 파일끼리만 비교하고 옮겼다.
 - 같은 종류의 DB끼리(PostgreSQL, MySQL, MariaDB, Oracle, H2, SQL Server)는 CHECK를 키나 인덱스처럼 테이블 아래의 항목으로 비교하고 스크립트가 만들고 바꾸고 지운다. MySQL과 MariaDB는 다른 종류다. 아래 "스크립트가 쓰는 CHECK"를 본다.
-- 스크립트가 쓰지 못하는 CHECK는 알리기만 한다. 다른 종류의 DB 사이, SQLite, MariaDB의 열에 붙은 CHECK(`a int CHECK (a > 0)`), 상태를 읽을 수 없는 CHECK가 그렇다.
+- 스크립트가 쓰지 못하는 CHECK는 알리기만 한다. 다른 종류의 DB 사이, SQLite, 상태를 읽을 수 없는 CHECK가 그렇다.
   - **새 테이블과 새 열:** 스크립트에 주석을 하나씩 쓴다. "orders.qty: CHECK를 복사하지 않았습니다: ck_qty (qty > 0). 필요하면 직접 더하세요." 새 열의 주석에는 그 열을 읽는 CHECK가 든다. 모든 DB 사이에서 같다.
   - **두 쪽에 있는 테이블:** 결과의 테이블에 차이 "CHECK"가 보이고, 고르면 스크립트에 주석이 들어간다. 이름은 비교하지 않는다. 한쪽에만 있는 열을 읽는 CHECK는 그 열의 것으로 본다.
 
@@ -1796,7 +1796,7 @@ MySQL이 원본이면 이 인덱스를 전처럼 대상에 만든다. 다른 DB�
 | MariaDB, H2 | 없음 | |
 
 - **식이나 상태가 바뀐 CHECK:** 새 CHECK가 거절돼도(맞지 않는 행이 있으면) 이전 CHECK가 남아야 한다.
-  - PostgreSQL, MySQL, MariaDB: `ALTER TABLE t DROP …, ADD …` 한 문장이다. ADD가 거절되면 DROP도 되지 않는다.
+  - PostgreSQL, MySQL, MariaDB 테이블의 CHECK: `ALTER TABLE t DROP …, ADD …` 한 문장이다. ADD가 거절되면 DROP도 되지 않는다.
   - Oracle, H2, SQL Server: 한 문장에 둘을 쓸 수 없다. 임시 이름(`CHROMITE_CHECK_1`)으로 새 CHECK를 더하고, 이전 것을 지우고, 이름을 바꾼다(SQL Server는 `sp_rename`). 임시 이름의 ADD가 거절되면 스크립트가 거기서 멈춰서(기본값) 이전 CHECK가 남는다. 설정에서 오류가 나도 계속 실행하도록 바꿨으면 이전 CHECK가 지워진다.
   - 스크립트가 지우는 열을 이전 CHECK가 읽으면 먼저 지울 수밖에 없다. 새 CHECK가 거절되면 CHECK가 남지 않는다는 주석을 쓴다.
 - **이미 쓰는 이름:** 이름이 겹치면 스크립트가 중간에 멈춘다. 겹치면 이름 없이 만들고 주석으로 알린다(`getFreeCheckName`).
@@ -1813,6 +1813,19 @@ MySQL이 원본이면 이 인덱스를 전처럼 대상에 만든다. 다른 DB�
 - **함수나 다른 객체를 쓰는 CHECK**는 만들지 않고 주석으로 남긴다. 대상에 그 함수가 없거나 다른 함수일 수 있다. 열의 메서드(`[g].[STIsValid]()`)는 함수로 보지 않는다.
 - **메모리 최적화 테이블의 CHECK**는 바꾸지 않고 알린다(위 "메모리 최적화 테이블").
 - Sybase ASE처럼 SQL Server의 방언만 쓰는 DB의 CHECK는 드라이버가 읽지 않아서 비교하지 않는다.
+
+#### MariaDB의 열에 붙은 CHECK
+
+`a int CHECK (a > 0)`의 CHECK는 열의 정의에 들어 있고 이름이 열의 이름과 같다. `ALTER TABLE`에 이것만 만들거나 지우는 말이 없다.
+
+- **새 테이블**은 열의 정의에 CHECK를 쓴다. 뒤에 오는 열을 읽어도 된다.
+- **있는 테이블**은 `MODIFY COLUMN`으로 열의 정의를 모두 다시 쓴다(`SchemaScriptGenerator.setColumnCheck`). 한 문장이라 거절되면 이전 CHECK가 남는다. 형식도 바뀌는 열은 형식을 바꾸는 문장이 이전 CHECK를 지키고, 뒤의 문장이 CHECK를 바꾼다.
+- **`ALGORITHM=COPY`:** 이 말이 없으면 서버가 이미 있는 행을 확인하지 않고 CHECK를 받는다. 테이블의 CHECK와 같게 하려고 붙인다. 테이블을 복사하므로 큰 테이블에서는 오래 걸린다. CHECK를 지울 때는 붙이지 않는다.
+- **어느 열의 것인지:** 서버의 목록은 `RENAME COLUMN` 뒤에도 옛 열 이름으로 알려 준다. 그래서 이름이 같은 열이 있고 식이 그 열을 읽을 때만 그 열의 것으로 본다(`SchemaComparer.getCheckColumn`). 아니면 바꾸지 않고 알린다. `b int CHECK (a > 0)`처럼 자기 열을 읽지 않는 CHECK도 그렇다.
+- **비교에 나오지 않은 CHECK를 지우지 않게:** 스크립트를 만들 때 바꿀 열의 정의를 서버에서 읽어, 알고 있는 CHECK와 다르면 문장 대신 주석을 쓴다(`isColumnCheck`). 바꿀 열마다 질의가 하나 늘고, 비교할 때는 늘지 않는다.
+- 같은 식이 한쪽은 열에, 다른 쪽은 테이블에 붙어 있으면 같다고 본다. 이름만 같고 식이 다르면 바꾸지 않고 알린다.
+- 열과 이름이 같은 제약 조건이 대상 테이블에 있으면 서버가 거절하므로 만들지 않고 주석으로 남긴다. 대상의 JSON 열도 그렇다(`json_valid`가 그 이름을 쓴다).
+- 상태를 알려 주지 않는 MariaDB 10.5.10보다 낮은 서버에서는 모든 CHECK를 알리기만 한다.
 - 남은 것
   - MariaDB는 이름을 바꾼 열의 CHECK를 옛 열 이름으로 알려 준다. 주석의 이름도 그렇다. 식은 맞다.
   - SQLite와 다른 종류의 DB 사이에서는 두 쪽에 있는 테이블의 CHECK를 알리지 않는다.
@@ -2110,7 +2123,7 @@ SQL Server 2022(`chr_schema_compare` DB의 `cmp_ms` 스키마). 화면 문구는
 ## 남은 것
 
 - SWT Simple compare(여러 객체의 속성 비교 보고서, HTML 파일 출력)는 옮기지 않았다. 구조 비교와 스크립트는 이 기능이 덮는다.
-- 다른 종류의 DB 사이의 CHECK와 MariaDB의 열에 붙은 CHECK를 만들고 바꾸는 스크립트(위 "CHECK 제약 조건").
+- 다른 종류의 DB 사이의 CHECK를 만들고 바꾸는 스크립트(위 "CHECK 제약 조건").
 - 비교 결과 저장·다시 열기, 비교 설정(무시할 종류·이름 규칙).
 
 ## 변경 이력
@@ -2377,3 +2390,4 @@ SQL Server 2022(`chr_schema_compare` DB의 `cmp_ms` 스키마). 화면 문구는
   회귀 테스트는 실행하지 않았다. 영향받을 수 있는 기능: 모든 DB의 스키마 비교 스크립트에서 인덱스에 관한 주석.
 - 2026-12-29 작업 1154(`chromite/task-1154-check-items`): 같은 종류의 DB끼리(PostgreSQL, MySQL, MariaDB, Oracle, H2) CHECK를 테이블 아래의 항목으로 비교하고 스크립트가 만들고 바꾸고 지운다("CHECK 제약 조건"). 26.5.1까지는 주석만 썼다. 회귀 테스트는 실행하지 않았다. 영향받을 수 있는 기능: 스키마 비교와 동기화 스크립트, MySQL·Oracle의 제약 조건 목록.
 - 2026-12-29 작업 1154(`chromite/task-1154-mssql-checks`): SQL Server끼리도 CHECK를 항목으로 비교하고 스크립트가 만들고 바꾸고 지운다("SQL Server의 CHECK"). SQL Server와 다른 종류의 DB 사이에서는 한쪽에만 CHECK가 있으면 알린다. 회귀 테스트는 실행하지 않았다. 영향받을 수 있는 기능: SQL Server의 스키마 비교와 동기화 스크립트, 테이블의 CHECK 목록.
+- 2026-12-29 작업 1154(`chromite/task-1154-mariadb-checks`): MariaDB끼리 열에 붙은 CHECK도 항목으로 비교하고 스크립트가 열의 정의로 만들고 바꾸고 지운다("MariaDB의 열에 붙은 CHECK"). 회귀 테스트는 실행하지 않았다. 영향받을 수 있는 기능: MariaDB의 스키마 비교와 동기화 스크립트, MySQL·MariaDB의 열을 만들고 바꾸는 문장.

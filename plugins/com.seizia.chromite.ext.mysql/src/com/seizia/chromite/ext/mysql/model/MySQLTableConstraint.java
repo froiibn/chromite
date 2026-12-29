@@ -43,12 +43,15 @@ import java.util.List;
  * 변경 이력:
  * - 2026-12-29 Chromite: CHECK가 켜져 있는지, 테이블의 것인지를 읽음({@link #getCheckState}): Schema Compare가 꺼진 CHECK를 켜거나
  *   ALTER TABLE로 바꿀 수 없는 열의 CHECK를 바꾸려 하지 않게 함 (작업 1154, docs/chromite/schema-compare.md "CHECK 제약 조건")
+ * - 2026-12-29 Chromite: 열에 붙은 CHECK인지 알려 줌({@link #isInColumn}): Schema Compare가 열을 고치는 문장으로 바꾼다 (작업 1154, 같은 문서의
+ *   "MariaDB의 열에 붙은 CHECK")
  */
 public class MySQLTableConstraint extends MySQLTableConstraintBase {
     private final List<MySQLTableConstraintColumn> columns = new ArrayList<>();
     private String checkClause;
     @Nullable
     private String checkState;
+    private boolean inColumn;
 
     public MySQLTableConstraint(MySQLTable table, String name, String remarks, DBSEntityConstraintType constraintType, boolean persisted) {
         super(table, name, remarks, constraintType, persisted);
@@ -58,7 +61,9 @@ public class MySQLTableConstraint extends MySQLTableConstraintBase {
         super(table, name, description, constraintType, persisted, resultSet);
         this.checkClause = JDBCUtils.safeGetString(resultSet, MySQLConstants.COL_CHECK_CLAUSE);
         if (constraintType == DBSEntityConstraintType.CHECK) {
-            this.checkState = readCheckState(resultSet, table.getDataSource().isMariaDBServer());
+            boolean mariaDB = table.getDataSource().isMariaDBServer();
+            this.checkState = readCheckState(resultSet, mariaDB);
+            this.inColumn = mariaDB && "Column".equalsIgnoreCase(JDBCUtils.safeGetString(resultSet, "LEVEL"));
         }
     }
 
@@ -112,6 +117,15 @@ public class MySQLTableConstraint extends MySQLTableConstraintBase {
     @Property(hidden = true)
     public String getCheckState() {
         return checkState;
+    }
+
+    /**
+     * Whether a CHECK is in the definition of a column (MariaDB). Its name is that of the column, or the one that the column had
+     * before {@code RENAME COLUMN}.
+     */
+    @Property(hidden = true)
+    public boolean isInColumn() {
+        return inColumn;
     }
 
     @Nullable

@@ -344,6 +344,8 @@ import java.util.regex.Pattern;
  *   한 문장으로, 또는 더한 뒤에 지움 (작업 1154, docs/chromite/schema-compare.md "CHECK 제약 조건")
  * - 2026-12-29 SQL Server의 CHECK도 그렇게 함. 꺼진 것은 만든 뒤에 끄고({@link #addDisabling}), 메모리 최적화 테이블의 것은 주석으로 남김
  *   (작업 1154, 같은 문서의 "SQL Server의 CHECK")
+ * - 2026-12-29 MariaDB의 열에 붙은 CHECK는 열을 고치는 문장으로 만들고 바꾸고 지움({@link #setColumnCheck}): ALTER TABLE에 그것만 바꾸는 말이 없다
+ *   (작업 1154, 같은 문서의 "MariaDB의 열에 붙은 CHECK")
  */
 public final class SchemaScriptGenerator {
 
@@ -454,6 +456,8 @@ public final class SchemaScriptGenerator {
     private static final String CLAUSE_NOCHECK = "NOCHECK"; //$NON-NLS-1$
     // Hidden property of the SQL Server driver's CHECK constraints
     private static final String PROP_SYSTEM_NAMED = "systemNamed"; //$NON-NLS-1$
+    // Hidden property of the MySQL driver's columns: the CHECK in the definition of a MariaDB column
+    private static final String PROP_CHECK_CONDITION = "checkCondition"; //$NON-NLS-1$
     // PostgreSQL knows it for a CHECK since version 18
     private static final String STATE_NOT_ENFORCED = "NOT ENFORCED"; //$NON-NLS-1$
     /**
@@ -682,6 +686,10 @@ public final class SchemaScriptGenerator {
     @Nullable
     private Set<String> schemaConstraintNames;
     private int lastCheckNumber;
+    // The new columns of the target's tables, by the source's columns
+    private final Map<DBSEntityAttribute, DBSEntityAttribute> addedColumns = new IdentityHashMap<>();
+    // The CHECK constraints of columns that are gone before the columns are changed (dropColumnCheck)
+    private final Set<DBSObject> droppedColumnChecks = Collections.newSetFromMap(new IdentityHashMap<>());
 
     private SchemaScriptGenerator(@NotNull DBRProgressMonitor monitor, @NotNull SchemaCompareResult result) throws DBException {
         this.monitor = monitor;
@@ -965,6 +973,11 @@ public final class SchemaScriptGenerator {
 
     private void change(@NotNull SchemaCompareItem item) throws DBException {
         if (item.getKind() == SchemaCompareItem.Kind.TABLE) {
+            for (SchemaCompareItem child : item.getChildren()) {
+                if (child.getKind() == SchemaCompareItem.Kind.CHECK && child.getTarget() instanceof DBSEntityConstraint check && isScripted(child)) {
+                    dropColumnCheck(child, check);
+                }
+            }
             int firstColumnChange = columns.size();
             // SQL Server takes a column set only while the table has no sparse column
             SchemaCompareItem columnSet = null;
@@ -1421,6 +1434,9 @@ public final class SchemaScriptGenerator {
     @SuppressWarnings({"unchecked", "rawtypes"})
     private void drop(@NotNull SchemaCompareItem.Kind kind, @NotNull DBSObject object) throws DBException {
         if (kind == SchemaCompareItem.Kind.CHECK) {
+            if (droppedColumnChecks.contains(object)) {
+                return;
+            }
             dropKeys.add(new SQLDatabasePersistAction("Drop CHECK", //$NON-NLS-1$
                 "ALTER TABLE " + getFullName(object.getParentObject()) + getDropCheckClause(object))); //$NON-NLS-1$
             return;
@@ -1633,6 +1649,11 @@ public final class SchemaScriptGenerator {
                 missingTypes.add(comment(NLS.bind(SchemaCompareMessages.script_type_not_found_table,
                     new Object[] {tableName, getTargetSchemaType(sourceColumn), sourceColumn.getName()})));
             }
+            DBSEntityConstraint columnCheck = checksScripted ? getColumnCheck(sourceTable, sourceColumn) : null;
+            if (columnCheck != null) {
+                setHiddenProperty(new PropertySourceEditable(context, column, column), column, PROP_CHECK_CONDITION,
+                    names.remap(SchemaComparer.readCheck(monitor, columnCheck).condition()));
+            }
             // Not cached by its command (see newContext); the table's managers read its columns from the cache
             DBSObjectCache<? extends DBSObject, DBSEntityAttribute> cache = columnManager.getObjectsCache(column);
             if (cache != null) {
@@ -1681,7 +1702,9 @@ public final class SchemaScriptGenerator {
         }
         if (checksScripted) {
             for (SchemaComparer.Check check : SchemaComparer.getWritableChecks(monitor, sourceTable)) {
-                addCheck(qualifiedName, null, sourceTable, check);
+                if (SchemaComparer.getCheckColumn(monitor, Objects.requireNonNull(check.constraint())) == null) {
+                    addCheck(qualifiedName, null, sourceTable, check);
+                }
             }
         }
         setAutoGenerationLater(table, pending);
@@ -2128,6 +2151,7 @@ public final class SchemaScriptGenerator {
         }
         render(context, options, phase);
         phase.addAll(notes);
+        addedColumns.put(sourceColumn, column);
         describeNew(targetTable, column, sourceColumn);
         setAutoGenerationLater(targetTable, pending);
     }
@@ -4217,6 +4241,11 @@ public final class SchemaScriptGenerator {
             addKeys.add(comment(NLS.bind(SchemaCompareMessages.script_check_not_copied, tableName, check.describe())));
             return;
         }
+        DBSEntityAttribute sourceColumn = SchemaComparer.getCheckColumn(monitor, constraint);
+        if (sourceColumn != null) {
+            addColumnCheck(tableName, Objects.requireNonNull(targetTable), sourceColumn, check);
+            return;
+        }
         // One that is off is turned off by its name
         String name = isCheckOff(check) || isDeclaredCheckName(sourceTable, constraint) ? constraint.getName() : null;
         if (name != null && isConstraintNameTaken(targetTable, name)) {
@@ -4230,6 +4259,109 @@ public final class SchemaScriptGenerator {
         addNew(constraint, addKeys, new SQLDatabasePersistAction("Add CHECK", //$NON-NLS-1$
             "ALTER TABLE " + tableName + getAddCheckClause(name, check))); //$NON-NLS-1$
         addDisabling(tableName, name, check);
+    }
+
+    /**
+     * Adds the CHECK of a MariaDB column to the column of that name. Its name is that of the column, so a constraint of the table
+     * can be in its way.
+     */
+    private void addColumnCheck(
+        @NotNull String tableName,
+        @NotNull DBSEntity targetTable,
+        @NotNull DBSEntityAttribute sourceColumn,
+        @NotNull SchemaComparer.Check check
+    ) throws DBException {
+        String name = names.getTargetName(sourceColumn.getName());
+        DBSEntityAttribute column = addedColumns.get(sourceColumn);
+        if (column == null) {
+            for (DBSEntityAttribute targetColumn : SchemaComparer.getColumns(monitor, targetTable)) {
+                if (targetColumn.getName().equalsIgnoreCase(name) && !isColumnDropped(targetColumn)) {
+                    column = targetColumn;
+                }
+            }
+        }
+        if (column == null || isConstraintNameTaken(targetTable, name) || !isColumnCheck(column, "")) { //$NON-NLS-1$
+            addKeys.add(comment(NLS.bind(SchemaCompareMessages.script_check_not_copied, tableName, check.describe())));
+            return;
+        }
+        setColumnCheck(column, names.remap(check.condition()), addKeys);
+    }
+
+    /**
+     * Takes away the CHECK of a MariaDB column that only the target has, or whose condition reads a column that the script drops.
+     * Before the columns are changed: the statement has the whole definition of the column, which must be the old one there.
+     */
+    private void dropColumnCheck(@NotNull SchemaCompareItem item, @NotNull DBSEntityConstraint check) throws DBException {
+        DBSEntityAttribute column = SchemaComparer.getCheckColumn(monitor, check);
+        if (column == null) {
+            return;
+        }
+        boolean dropped = item.getStatus() == SchemaCompareItem.Status.ONLY_IN_TARGET;
+        SchemaComparer.Check targetCheck = SchemaComparer.readCheck(monitor, check);
+        if (!dropped && !isColumnOfCheckDropped(getTargetTable(item), targetCheck)) {
+            return;
+        }
+        if (dropped && isColumnDropped(column)) {
+            // Goes with its column
+            droppedColumnChecks.add(check);
+            return;
+        }
+        if (!isColumnCheck(column, targetCheck.condition())) {
+            if (dropped) {
+                droppedColumnChecks.add(check);
+                dropKeys.add(comment(NLS.bind(SchemaCompareMessages.script_cannot_change_table, getNoteName(column), CLAUSE_CHECK)));
+            }
+            return;
+        }
+        droppedColumnChecks.add(check);
+        if (!dropped) {
+            dropKeys.add(comment(NLS.bind(SchemaCompareMessages.script_check_dropped_first, getTargetTableName(item), check.getName())));
+        }
+        setColumnCheck(column, "", dropKeys); //$NON-NLS-1$
+    }
+
+    /**
+     * Whether the definition of the column on the server has this CHECK, empty for none: the list of the constraints can have it
+     * under another name, and the statement would take away one that the user wasn't told of.
+     */
+    private boolean isColumnCheck(@NotNull DBSEntityAttribute column, @NotNull String condition) throws DBException {
+        try {
+            return SchemaComparer.readHiddenProperty(monitor, column, PROP_CHECK_CONDITION) instanceof String actual
+                && SchemaComparer.normalizeExpression(actual).equals(SchemaComparer.normalizeExpression(condition));
+        } catch (DBException e) {
+            SchemaComparer.checkRefused(monitor, e, column);
+            return false;
+        }
+    }
+
+    /**
+     * Writes the definition of a column with another CHECK, empty for none.
+     */
+    private void setColumnCheck(@NotNull DBSEntityAttribute column, @NotNull String condition, @NotNull List<DBEPersistAction> phase)
+        throws DBException {
+        // The script has made a new column by then
+        Map<DBPSaveableObject, String> marked = new IdentityHashMap<>();
+        try {
+            markPersisted(column, marked);
+            DBECommandContext context = newContext();
+            setHiddenProperty(new PropertySourceEditable(context, column, column), column, PROP_CHECK_CONDITION, condition);
+            render(context, new HashMap<>(), phase);
+        } finally {
+            unmarkPersisted(marked);
+        }
+    }
+
+    /**
+     * The CHECK in the definition of a MariaDB column that the script can write.
+     */
+    @Nullable
+    private DBSEntityConstraint getColumnCheck(@NotNull DBSEntity table, @NotNull DBSEntityAttribute column) throws DBException {
+        for (SchemaComparer.Check check : SchemaComparer.getWritableChecks(monitor, table)) {
+            if (check.constraint() != null && SchemaComparer.getCheckColumn(monitor, check.constraint()) == column) {
+                return check.constraint();
+            }
+        }
+        return null;
     }
 
     private static boolean isCheckOff(@NotNull SchemaComparer.Check check) {
@@ -4269,6 +4401,15 @@ public final class SchemaScriptGenerator {
         if (!isStateInTarget(check)) {
             addKeys.add(comment(NLS.bind(SchemaCompareMessages.script_check_not_copied, table, check.describe())));
             changeDescription(item, null);
+            return;
+        }
+        DBSEntityAttribute column = SchemaComparer.getCheckColumn(monitor, target);
+        if (column != null) {
+            if (droppedColumnChecks.contains(target) || isColumnCheck(column, SchemaComparer.readCheck(monitor, target).condition())) {
+                setColumnCheck(column, names.remap(check.condition()), addKeys);
+            } else {
+                addKeys.add(comment(NLS.bind(SchemaCompareMessages.script_cannot_change_table, getNoteName(column), CLAUSE_CHECK)));
+            }
             return;
         }
         String name = target.getName();

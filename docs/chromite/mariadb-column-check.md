@@ -45,10 +45,11 @@ ALTER TABLE shop.item MODIFY COLUMN price int(11) DEFAULT NULL NULL COMMENT 'KRW
 
 ## 남은 것
 
-- 스키마 비교는 CHECK를 새 테이블과 새 열에 옮기지 않는다. 스크립트의 주석으로 알린다([schema-compare.md](schema-compare.md) "CHECK 제약 조건").
+- 스키마 비교는 MariaDB끼리만 열의 CHECK를 만들고 바꾼다([schema-compare.md](schema-compare.md) "MariaDB의 열에 붙은 CHECK"). 다른 종류의 DB로는 스크립트의 주석으로 알린다.
 - `RENAME COLUMN` 뒤에는 개체 탐색기의 제약 조건 폴더에 CHECK가 옛 열 이름으로 보인다. 서버가 그렇게 알려 준다.
 
 ## 변경 이력
 
 - 2026-12-29 처음 만듦(작업 1149, `chromite/task-1149-column-check`). `ext.mysql`.
   회귀 테스트는 실행하지 않았다. 영향받을 수 있는 기능: MySQL·MariaDB의 테이블 디자이너와 개체 탐색기의 열 바꾸기·옮기기·이름 바꾸기, 스키마 비교의 `MODIFY COLUMN`.
+- 2026-12-29 작업 1154(`chromite/task-1154-mariadb-checks`): 스키마 비교가 열의 새 CHECK를 정할 수 있게 함(`MySQLTableColumn.getCheckCondition`). 회귀 테스트는 실행하지 않았다. 영향받을 수 있는 기능: MariaDB의 열을 바꾸는 문장.

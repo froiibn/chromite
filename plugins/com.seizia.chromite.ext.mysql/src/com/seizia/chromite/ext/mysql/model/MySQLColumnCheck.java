@@ -139,10 +139,23 @@ public final class MySQLColumnCheck {
     }
 
     /**
+     * The condition as the server writes it, empty for a column without a CHECK.
+     */
+    @NotNull
+    public String getExpression() {
+        return expression;
+    }
+
+    /**
      * What a statement has to repeat after the rest of the column's definition, empty for a column without a CHECK.
      */
     @NotNull
     public String getClause() {
+        return getClause(expression);
+    }
+
+    @NotNull
+    public static String getClause(@NotNull String expression) {
         return expression.isEmpty() ? "" : " CHECK (" + expression + ")"; //$NON-NLS-1$ //$NON-NLS-2$ //$NON-NLS-3$
     }
 

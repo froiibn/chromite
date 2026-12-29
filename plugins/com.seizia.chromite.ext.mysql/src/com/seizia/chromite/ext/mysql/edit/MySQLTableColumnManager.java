@@ -99,6 +99,8 @@ import java.util.regex.Pattern;
  *   쓰고 저장은 거절함. MariaDB 10.5부터 이름은 RENAME COLUMN으로 바꿈 (작업 1149, docs/chromite/mariadb-column-check.md)
  * - 2026-12-29 Chromite: 이름을 바꿀 때 옛 이름을 서버의 이름으로 쌈. 따옴표로 싸인 것처럼 보이는 이름은 다른 객체를 가리켰다 (작업 869 PR 2,
  *   docs/chromite/model-fixes.md "따옴표로 싸인 것처럼 보이는 이름")
+ * - 2026-12-29 Chromite: 스키마 비교가 정한 CHECK를 열의 정의에 씀. 새 CHECK는 ALGORITHM=COPY로 더함: 그러지 않으면 서버가 이미 있는 행을 확인하지
+ *   않는다 (작업 1154, docs/chromite/schema-compare.md "MariaDB의 열에 붙은 CHECK")
  */
 public class MySQLTableColumnManager extends SQLTableColumnManager<MySQLTableColumn, MySQLTableBase>
     implements DBEObjectRenamer<MySQLTableColumn>, DBEObjectReorderer<MySQLTableColumn>
@@ -113,6 +115,9 @@ public class MySQLTableColumnManager extends SQLTableColumnManager<MySQLTableCol
 
     // Types of text to the model that take no CHARACTER SET. A column that becomes one still has the one of its old type
     private static final Pattern TYPE_WITHOUT_CHARSET = Pattern.compile("(?:json|uuid|inet[46])\\b.*", Pattern.CASE_INSENSITIVE);
+
+    // MySQLTableColumn.getCheckCondition
+    private static final String PROP_CHECK_CONDITION = "checkCondition"; //$NON-NLS-1$
 
     private static final Set<String> REDEFINING_PROPERTIES = Set.of(
         "fullTypeName", "charset", DBConstants.PROP_ID_TYPE_NAME, DBConstants.PROP_ID_MAX_LENGTH, DBConstants.PROP_ID_REQUIRED); //$NON-NLS-1$ //$NON-NLS-2$
@@ -238,6 +243,10 @@ public class MySQLTableColumnManager extends SQLTableColumnManager<MySQLTableCol
         }
         if (!CommonUtils.isEmpty(column.getComment())) {
             decl.append(" COMMENT ").append(SQLUtils.quoteString(column, column.getComment())); //$NON-NLS-1$
+        }
+        if (!column.isPersisted() && column.getNewCheckCondition() != null) {
+            // The statements that change a column add the clause themselves (getCheckClause)
+            decl.append(MySQLColumnCheck.getClause(column.getNewCheckCondition()));
         }
         return decl;
     }
@@ -415,6 +424,13 @@ public class MySQLTableColumnManager extends SQLTableColumnManager<MySQLTableCol
         @NotNull DBCExecutionContext executionContext,
         @NotNull MySQLTableColumn column
     ) throws DBException {
+        String condition = column.getNewCheckCondition();
+        if (condition != null) {
+            if (condition.indexOf('\\') >= 0) {
+                requireBackslashEscapes(monitor, executionContext, "The CHECK of the column " + column.getName(), "the rule");
+            }
+            return MySQLColumnCheck.getClause(condition);
+        }
         MySQLColumnCheck check = readCheck(monitor, executionContext, column, column.getTable().getName(), column.getName());
         return check == null ? "" : check.getClause(); //$NON-NLS-1$
     }
@@ -519,6 +535,10 @@ public class MySQLTableColumnManager extends SQLTableColumnManager<MySQLTableCol
         } catch (DBException e) {
             actionList.add(makeRefusal(column, e));
             return;
+        }
+        if (!check.isEmpty() && command.hasProperty(PROP_CHECK_CONDITION)) {
+            // Else the server takes the CHECK without a look at the rows
+            check += ", ALGORITHM=COPY"; //$NON-NLS-1$
         }
         addNarrowingComment(monitor, executionContext, actionList, column, column.getName(),
             REDEFINING_PROPERTIES.stream().anyMatch(command::hasProperty));
