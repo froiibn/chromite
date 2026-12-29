@@ -54,6 +54,7 @@ import java.nio.file.StandardOpenOption;
 import java.security.MessageDigest;
 import java.security.NoSuchAlgorithmException;
 import java.util.ArrayList;
+import java.util.Arrays;
 import java.util.HexFormat;
 import java.util.List;
 import java.util.Locale;
@@ -93,6 +94,8 @@ import java.util.Properties;
  * - 2026-12-29 {@link #getLocation}: 저장 파일의 경로에 빈칸 같은 글자가 있거나 네트워크 경로이면 읽는 파일과 다른 파일에 써서 비밀번호가 저장되지 않던 것을
  *   고침 (작업 1220, docs/chromite/credential-storage.md "저장 파일의 주소")
  * - 2026-12-29 저장 파일과 상태 파일을 끊겨도 온전하게 씀({@link #change}, 작업 1207, docs/chromite/settings-files.md)
+ * - 2026-12-29 이름에 슬래시가 있고 그 앞에 ASCII 밖의 글자가 있는 비밀(예: 전역 네트워크 프로필)이 저장되지 않던 것을 고침
+ *   ({@link #splitPath}, 작업 1236, docs/chromite/credential-storage.md "항목의 이름")
  */
 public final class ChromiteSecureStorage {
 
@@ -413,7 +416,12 @@ public final class ChromiteSecureStorage {
         }
         Properties after = new Properties();
         after.load(new ByteArrayInputStream(Files.readAllBytes(temporary)));
-        String changed = PATH_SEPARATOR + ROOT_NODE + PATH_SEPARATOR + String.join(PATH_SEPARATOR, splitPath(path));
+        String[] names = splitPath(path);
+        String key = names[names.length - 1];
+        // As PersistedPath writes it: two separators before a key that has separators of its own
+        String changed = PATH_SEPARATOR + ROOT_NODE + PATH_SEPARATOR
+            + String.join(PATH_SEPARATOR, Arrays.copyOf(names, names.length - 1))
+            + (key.contains(PATH_SEPARATOR) ? PATH_SEPARATOR + PATH_SEPARATOR : PATH_SEPARATOR) + key;
         for (String name : before.stringPropertyNames()) {
             boolean isChanged = name.equals(changed) || name.startsWith(changed + PATH_SEPARATOR);
             if (!isChanged && !before.getProperty(name).equals(after.getProperty(name))) {
@@ -633,6 +641,11 @@ public final class ChromiteSecureStorage {
         }
     }
 
+    /**
+     * The node names of the path and, at the end, the key. Equinox takes only ASCII in the name of a node, but any text in a
+     * key: from the first name on that can't be a node, the rest of the path is the key, separators included. No other path
+     * has such a key.
+     */
     @NotNull
     private static String[] splitPath(@NotNull String path) {
         List<String> names = new ArrayList<>();
@@ -644,7 +657,21 @@ public final class ChromiteSecureStorage {
         if (names.isEmpty()) {
             throw new IllegalArgumentException("Empty secure storage path");
         }
+        for (int i = 0; i < names.size() - 1; i++) {
+            if (!isNodeName(names.get(i))) {
+                List<String> rest = names.subList(i, names.size());
+                String key = String.join(PATH_SEPARATOR, rest);
+                rest.clear();
+                names.add(key);
+                break;
+            }
+        }
         return names.toArray(String[]::new);
+    }
+
+    // The check of SecurePreferences.isValid
+    private static boolean isNodeName(@NotNull String name) {
+        return name.chars().allMatch(c -> c > 31 && c < 127);
     }
 
     /**
