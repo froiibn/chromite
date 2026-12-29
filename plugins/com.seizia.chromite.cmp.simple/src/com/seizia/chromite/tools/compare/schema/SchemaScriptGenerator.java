@@ -336,6 +336,8 @@ import java.util.regex.Pattern;
  *   않고 주석만 씀({@link #keepGeneratedColumns}) (작업 853, docs/chromite/schema-compare.md "같은 제품의 생성 열")
  * - 2026-12-29 다른 종류의 DB에 만드는 인덱스의 이름을 {@link SchemaIndexNames}로 정함. 원본에서 테이블마다 같은 이름이면 대상 서버가 거절했다 (작업 1059,
  *   docs/chromite/schema-compare.md "다른 종류의 DB의 인덱스 이름")
+ * - 2026-12-29 SQL Server의 메모리 최적화 테이블을 원본의 CREATE TABLE로 만듦({@link #createInMemory}). 말없이 디스크에 놓는 보통 테이블이 되었다
+ *   (작업 1270, docs/chromite/schema-compare.md "메모리 최적화 테이블")
  */
 public final class SchemaScriptGenerator {
 
@@ -741,7 +743,7 @@ public final class SchemaScriptGenerator {
      * Whether the script has a statement for the item, not only a comment that its object was left alone.
      */
     private static boolean isScripted(@NotNull SchemaCompareItem item) {
-        return item.isSelected() && !item.isUnread();
+        return item.isSelected() && !item.isUnread() && !item.isHeldInMemory();
     }
 
     private static boolean changesTable(@NotNull SchemaCompareItem child) {
@@ -824,9 +826,12 @@ public final class SchemaScriptGenerator {
             descriptions.add(comment(NLS.bind(SchemaCompareMessages.script_description_unread,
                 getNoteName(requireTarget(item)), item.getUnreadDescriptionReason())));
         }
-        if (item.isUnread() && item.getParent() != null && item.getParent().getDifferences().stream().anyMatch(SchemaScriptGenerator::isPartUnread)) {
+        boolean partUnread = item.isUnread() && item.getParent() != null
+            && item.getParent().getDifferences().stream().anyMatch(SchemaScriptGenerator::isPartUnread);
+        if (partUnread || item.isHeldInMemory()) {
             DBSObject object = item.getTarget() != null ? item.getTarget() : requireSource(item);
-            columns.add(comment(NLS.bind(SchemaCompareMessages.script_object_held, item.getKind() == SchemaCompareItem.Kind.COLUMN
+            columns.add(comment(NLS.bind(partUnread ? SchemaCompareMessages.script_object_held : SchemaCompareMessages.script_object_held_in_memory,
+                item.getKind() == SchemaCompareItem.Kind.COLUMN || item.getKind() == SchemaCompareItem.Kind.INDEX
                 ? getNoteName(object.getParentObject()) + "." + object.getName() : getNoteName(object)))); //$NON-NLS-1$
             return;
         }
@@ -872,7 +877,7 @@ public final class SchemaScriptGenerator {
     /**
      * Whether a key or index with this difference stays: its description, or its options ({@link #changeIndexOptions}).
      */
-    private static boolean isKeptWith(@NotNull SchemaCompareItem.Difference difference) {
+    static boolean isKeptWith(@NotNull SchemaCompareItem.Difference difference) {
         return isDescription(difference) || difference.property() == SchemaCompareItem.Property.OPTIONS;
     }
 
@@ -1055,7 +1060,8 @@ public final class SchemaScriptGenerator {
                 columns.add(comment(NLS.bind(SchemaCompareMessages.script_heap_options, new Object[]{table,
                     CommonUtils.isEmpty(difference.sourceValue()) ? "-" : difference.sourceValue(), //$NON-NLS-1$
                     CommonUtils.isEmpty(difference.targetValue()) ? "-" : difference.targetValue()}))); //$NON-NLS-1$
-            } else if (difference.property() == SchemaCompareItem.Property.OPTIONS && isBetweenSQLServers()) {
+            } else if (difference.property() == SchemaCompareItem.Property.OPTIONS && isBetweenSQLServers()
+                && !SchemaComparer.isMemoryOptions(difference)) {
                 columns.add(comment(NLS.bind(SchemaCompareMessages.script_cannot_change_table, table, SchemaComparer.CLAUSE_SYSTEM_VERSIONING)));
             } else if (difference.property() == SchemaCompareItem.Property.OPTIONS) {
                 columns.add(comment(NLS.bind(SchemaCompareMessages.script_cannot_change_options, new Object[]{table,
@@ -1600,6 +1606,18 @@ public final class SchemaScriptGenerator {
             return;
         }
         String qualifiedName = names.qualify(tableName);
+        String memoryDurability = SchemaComparer.getMemoryDurability(monitor, sourceTable);
+        if (memoryDurability != null && isBetweenSQLServers()) {
+            createInMemory(sourceTable, versioning);
+            createTables.addAll(notes);
+            createTriggers(sourceTable);
+            addForeignKeys(qualifiedName, sourceTable);
+            return;
+        }
+        if (memoryDurability != null) {
+            notes.add(comment(NLS.bind(SchemaComparer.DURABILITY_SCHEMA_ONLY.equals(memoryDurability)
+                ? SchemaCompareMessages.script_memory_table_schema_only : SchemaCompareMessages.script_memory_table, getNoteName(sourceTable))));
+        }
         if (keysInCreateTable) {
             NewTable newTable = new NewTable(sourceTable, table, context, options, newColumns, notes, pending);
             defineKeys(newTable);
@@ -1622,13 +1640,50 @@ public final class SchemaScriptGenerator {
         }
         setAutoGenerationLater(table, pending);
         createTableObjects(sourceTable, qualifiedName);
-        for (DBSEntityAssociation foreignKey : SchemaComparer.getForeignKeys(monitor, sourceTable)) {
-            if (!DBSPartiallyRead.isUnread(sourceTable, DBSPartiallyRead.Part.FOREIGN_KEY, foreignKey)) {
-                addNew(foreignKey, addForeignKeys, addForeignKey(qualifiedName, sourceTable, foreignKey));
-            }
-        }
+        addForeignKeys(qualifiedName, sourceTable);
         if (versioning != null) {
             addSystemVersioning(sourceTable, qualifiedName, versioning);
+        }
+    }
+
+    private void addForeignKeys(@NotNull String tableName, @NotNull DBSEntity sourceTable) throws DBException {
+        for (DBSEntityAssociation foreignKey : SchemaComparer.getForeignKeys(monitor, sourceTable)) {
+            if (!DBSPartiallyRead.isUnread(sourceTable, DBSPartiallyRead.Part.FOREIGN_KEY, foreignKey)) {
+                addNew(foreignKey, addForeignKeys, addForeignKey(tableName, sourceTable, foreignKey));
+            }
+        }
+    }
+
+    /**
+     * Makes a memory-optimized SQL Server table with the source's own {@code CREATE TABLE}, which has the keys, the indexes and the
+     * system versioning in it: the server makes no such table without an index, and takes no {@code CREATE INDEX} for it. As one
+     * statement it leaves nothing behind when the server refuses it (a database without a filegroup for such tables).
+     */
+    @SuppressWarnings("unchecked")
+    private void createInMemory(@NotNull DBSEntity sourceTable, @Nullable Map<String, String> versioning) throws DBException {
+        SQLTableManager<DBSEntity, DBSObjectContainer> sourceManager = getManager(sourceTable.getClass(), SQLTableManager.class);
+        if (sourceManager == null) {
+            createTables.add(comment(NLS.bind(SchemaCompareMessages.script_cannot_create, getFullName(sourceTable))));
+            return;
+        }
+        Map<String, Object> options = new HashMap<>();
+        options.put(DBPScriptObject.OPTION_DDL_SOURCE, true);
+        options.put(DBPScriptObject.OPTION_SKIP_DROPS, true);
+        options.put(DBPScriptObject.OPTION_DDL_SKIP_FOREIGN_KEYS, true);
+        DBPScriptObject.DDLTarget ddlTarget = addTarget(options);
+        boolean created = false;
+        for (DBEPersistAction action : sourceManager.getTableDDL(monitor, sourceTable, options)) {
+            if (action.getType() == DBEPersistAction.ActionType.COMMENT) {
+                createTables.add(action);
+            } else if (!created) {
+                // What follows are the CHECK constraints, which the script leaves to the user for every table (noteChecks)
+                createTables.add(new SQLDatabasePersistAction("Create table", names.remap(action.getScript()))); //$NON-NLS-1$
+                created = true;
+            }
+        }
+        noteOptionsLeftOut(sourceTable, ddlTarget, createTables);
+        if (versioning != null) {
+            noteHistoryIndexes(versioning);
         }
     }
 
@@ -1667,7 +1722,14 @@ public final class SchemaScriptGenerator {
                 versioning.containsKey(SchemaComparer.VERSIONING_SYSTEM_NAMED) ? null
                     // The server takes no database name here
                     : DBUtils.getQuotedIdentifier(result.getTarget()) + "." + targetDataSource.getSQLDialect().getQuotedObjectName(historyTable)) + ")")); //$NON-NLS-1$ //$NON-NLS-2$
-        if (result.getSource().getChild(monitor, historyTable) instanceof DBSTable sourceHistory) {
+        noteHistoryIndexes(versioning);
+    }
+
+    /**
+     * Says which indexes of the source's history table the new one doesn't get.
+     */
+    private void noteHistoryIndexes(@NotNull Map<String, String> versioning) throws DBException {
+        if (result.getSource().getChild(monitor, versioning.get(SchemaComparer.VERSIONING_TABLE)) instanceof DBSTable sourceHistory) {
             List<String> indexes = new ArrayList<>();
             for (DBSTableIndex index : SchemaComparer.getIndexes(monitor, sourceHistory, sourceHistory, true)) {
                 if (!SchemaComparer.isClustered(index)) {
@@ -1718,6 +1780,12 @@ public final class SchemaScriptGenerator {
             for (DBSTableIndex index : SchemaComparer.getIndexes(monitor, sourceTable, sourceRdb, result.isSameDialect())) {
                 noteDescription(index, addTableIndex(qualifiedName, sourceTable, index, null));
             }
+        }
+        createTriggers(sourceTable);
+    }
+
+    private void createTriggers(@NotNull DBSEntity sourceTable) throws DBException {
+        if (sourceTable instanceof DBSTable sourceRdb) {
             for (DBSTrigger trigger : SchemaComparer.getTriggers(monitor, sourceRdb)) {
                 createFromDefinition(trigger, createCode);
             }
@@ -3807,6 +3875,29 @@ public final class SchemaScriptGenerator {
     }
 
     /**
+     * Whether SQL Server refuses a foreign key between the tables as the target has them after the script: only one of them is
+     * memory-optimized, or the referenced one alone loses its rows ({@code SCHEMA_ONLY}).
+     */
+    private boolean isRefusedInMemory(@NotNull DBSEntity sourceTable, @NotNull DBSEntity referenced) throws DBException {
+        if (!isBetweenSQLServers()) {
+            return false;
+        }
+        String durability = getDurabilityInTarget(sourceTable);
+        String referencedDurability = getDurabilityInTarget(referenced);
+        return (durability == null) != (referencedDurability == null)
+            || SchemaComparer.DURABILITY_SCHEMA_ONLY.equals(referencedDurability) && !referencedDurability.equals(durability);
+    }
+
+    /**
+     * That of the matching table, which the script doesn't change, or of the source's table, which the script makes as it is.
+     */
+    @Nullable
+    private String getDurabilityInTarget(@NotNull DBSEntity sourceTable) throws DBException {
+        DBSEntity targetTable = result.getTargetTable(sourceTable);
+        return SchemaComparer.getMemoryDurability(monitor, targetTable != null ? targetTable : sourceTable);
+    }
+
+    /**
      * {@link #noteKeyNotIndexable} for a foreign key: its columns and the referenced ones, as the script leaves out a key of those.
      */
     @Nullable
@@ -3814,6 +3905,9 @@ public final class SchemaScriptGenerator {
         List<String> columnNames = SchemaComparer.getColumnNames(monitor, key);
         List<String> columns = new ArrayList<>(getNotIndexableColumns(sourceTable, columnNames, "", false)); //$NON-NLS-1$
         DBSEntity referenced = key.getAssociatedEntity();
+        if (referenced != null && isRefusedInMemory(sourceTable, referenced)) {
+            return comment(NLS.bind(SchemaCompareMessages.script_foreign_key_in_memory, getNoteName(key), referenced.getName()));
+        }
         // A table of another schema stays as it is, and its columns are not compared
         if (referenced != null && referenced.getParentObject() == result.getSource()) {
             columns.addAll(getNotIndexableColumns(referenced, SchemaComparer.getReferencedColumnNames(monitor, key), referenced.getName() + ".", false)); //$NON-NLS-1$
@@ -4463,7 +4557,9 @@ public final class SchemaScriptGenerator {
             Map<String, Object> options = new HashMap<>();
             DBPScriptObject.DDLTarget ddlTarget = addTarget(options);
             String definition = SchemaComparer.readDefinition(monitor, index, options);
-            if (definition != null && definition.regionMatches(true, 0, "CREATE", 0, 6)) { //$NON-NLS-1$
+            // That of a memory-optimized table is ALTER TABLE … ADD INDEX
+            if (definition != null
+                && (definition.regionMatches(true, 0, "CREATE", 0, 6) || SchemaComparer.getMemoryDurability(monitor, sourceTable) != null)) { //$NON-NLS-1$
                 noteOptionsLeftOut(index, ddlTarget, addIndexes);
                 return new SQLDatabasePersistAction("Create index", names.remap(definition)); //$NON-NLS-1$
             }

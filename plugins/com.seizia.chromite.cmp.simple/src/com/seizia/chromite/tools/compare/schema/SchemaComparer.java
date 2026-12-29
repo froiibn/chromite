@@ -294,6 +294,8 @@ import java.util.stream.Stream;
  *   docs/chromite/schema-compare.md "같은 제품의 생성 열")
  * - 2026-12-29 다른 종류의 DB에서 이름이 바뀐 인덱스를 다시 찾음({@link SchemaIndexNames}) (작업 1059,
  *   docs/chromite/schema-compare.md "다른 종류의 DB의 인덱스 이름")
+ * - 2026-12-29 SQL Server의 메모리 최적화 테이블인지를 비교하고 그 열·키·인덱스를 지우지 않음({@link #compareMemory}). 다르다는 말 없이 키를 지웠다가
+ *   만드는 문장이 비교할 때마다 나왔다 (작업 1270, docs/chromite/schema-compare.md "메모리 최적화 테이블")
  */
 public final class SchemaComparer {
 
@@ -397,6 +399,10 @@ public final class SchemaComparer {
     static final String PROP_PERIOD_CLAUSE = "periodClause"; //$NON-NLS-1$
     private static final String PROP_SYSTEM_VERSIONING = "systemVersioningOptions"; //$NON-NLS-1$
     private static final String PROP_HISTORY_TABLE = "historyTable"; //$NON-NLS-1$
+    // DURABILITY of a memory-optimized SQL Server table, null for a table on disk
+    private static final String PROP_MEMORY_DURABILITY = "memoryDurability"; //$NON-NLS-1$
+    static final String DURABILITY_SCHEMA_ONLY = "SCHEMA_ONLY"; //$NON-NLS-1$
+    private static final String CLAUSE_MEMORY_OPTIMIZED = "MEMORY_OPTIMIZED = ON"; //$NON-NLS-1$
     static final String VERSIONING_SCHEMA = "schema"; //$NON-NLS-1$
     static final String VERSIONING_TABLE = "table"; //$NON-NLS-1$
     static final String VERSIONING_SYSTEM_NAMED = "systemNamed"; //$NON-NLS-1$
@@ -695,6 +701,59 @@ public final class SchemaComparer {
         if (!sourceVersioning.equals(targetVersioning)) {
             item.addDifference(SchemaCompareItem.Property.OPTIONS, sourceVersioning, targetVersioning);
         }
+    }
+
+    /**
+     * {@code DURABILITY} of a SQL Server table that is memory-optimized, null for any other table.
+     */
+    @Nullable
+    static String getMemoryDurability(@NotNull DBRProgressMonitor monitor, @NotNull DBSEntity table) throws DBException {
+        return (String) readHiddenProperty(monitor, table, PROP_MEMORY_DURABILITY);
+    }
+
+    /**
+     * Compares whether the tables are memory-optimized, and holds the columns, keys and indexes that the script leaves alone then
+     * ({@link SchemaCompareItem#isHeldInMemory}). A table can't be changed from the one to the other: where the sides differ, their
+     * keys and indexes differ with them (a memory-optimized table has no clustered key), and a drop would lose what the other form
+     * of the table can't get back. Where both are the same, the server takes a new index and refuses the changes of one.
+     */
+    private void compareMemory(@NotNull SchemaCompareItem item, @NotNull DBSEntity sourceTable, @NotNull DBSEntity targetTable) throws DBException {
+        String sourceDurability = (String) readHiddenProperty(sourceTable, PROP_MEMORY_DURABILITY);
+        String targetDurability = (String) readHiddenProperty(targetTable, PROP_MEMORY_DURABILITY);
+        if (sourceDurability == null && targetDurability == null) {
+            return;
+        }
+        boolean same = Objects.equals(sourceDurability, targetDurability);
+        if (!same) {
+            item.addDifference(SchemaCompareItem.Property.OPTIONS, toMemoryOptions(sourceDurability), toMemoryOptions(targetDurability));
+        }
+        for (SchemaCompareItem child : item.getChildren()) {
+            boolean held = switch (child.getKind()) {
+                case PRIMARY_KEY, UNIQUE_KEY, INDEX -> switch (child.getStatus()) {
+                    case ONLY_IN_SOURCE -> !same;
+                    case ONLY_IN_TARGET -> true;
+                    case DIFFERENT -> !child.getDifferences().stream().allMatch(SchemaScriptGenerator::isKeptWith);
+                };
+                case COLUMN -> !same && child.getStatus() == SchemaCompareItem.Status.ONLY_IN_TARGET;
+                default -> false;
+            };
+            if (held) {
+                child.setHeldInMemory();
+            }
+        }
+    }
+
+    @NotNull
+    private static String toMemoryOptions(@Nullable String durability) {
+        return durability == null ? "" : CLAUSE_MEMORY_OPTIMIZED + ", DURABILITY = " + durability; //$NON-NLS-1$ //$NON-NLS-2$
+    }
+
+    /**
+     * Whether a table's difference is that of {@link #compareMemory}.
+     */
+    static boolean isMemoryOptions(@NotNull SchemaCompareItem.Difference difference) {
+        return difference.property() == SchemaCompareItem.Property.OPTIONS && Stream.of(difference.sourceValue(), difference.targetValue())
+            .anyMatch(value -> value != null && value.startsWith(CLAUSE_MEMORY_OPTIMIZED));
     }
 
     /**
@@ -1325,6 +1384,9 @@ public final class SchemaComparer {
         if (sourceTable instanceof DBSTable sourceRdb && targetTable instanceof DBSTable targetRdb) {
             compareIndexes(item, sourceTable, targetTable, sourceRdb, targetRdb, indexKeys);
             compareTriggers(item, sourceRdb, targetRdb);
+        }
+        if (sameDialect) {
+            compareMemory(item, sourceTable, targetTable);
         }
         holdUnread(item, sourceTable, targetTable);
         if (item.getChildren().isEmpty() && item.getDifferences().isEmpty()) {
