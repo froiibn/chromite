@@ -124,6 +124,8 @@ import java.util.regex.Pattern;
  *   엔진 에디션을 따로 읽던 두 쿼리를 하나로 해 첫 세션에서 읽음 (작업 954, docs/chromite/sqlserver-server-kind.md)
  * - 2026-12-28 Chromite: {@link #isAzureDatabaseServer}: 드라이버를 빼고 서버의 답만. {@link #readServerProperties}는 첫 세션의 번호를 읽기 전에 물음
  *   (작업 1038, docs/chromite/sqlserver-server-kind.md)
+ * - 2026-12-29 다른 연결이 만든 데이터베이스의 테이블도 결과에서 편집되게 함: 없는 이름이면 목록을 다시 읽음 (작업 1183,
+ *   docs/chromite/swing-grid-editing.md "다른 연결이 만든 테이블의 결과")
  */
 public class SQLServerDataSource
     extends JDBCDataSource
@@ -1002,6 +1004,11 @@ public class SQLServerDataSource
     public static class DatabaseCache extends JDBCObjectCache<SQLServerDataSource, SQLServerDatabase> {
         DatabaseCache() {
             setListOrderComparator(DBUtils.nameComparator());
+        }
+
+        @Override
+        protected boolean isReadAgainForMissingObject() {
+            return true;
         }
 
         @NotNull
