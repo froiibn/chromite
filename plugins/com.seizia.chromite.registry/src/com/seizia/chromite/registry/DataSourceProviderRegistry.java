@@ -76,6 +76,7 @@ import java.util.stream.Collectors;
  * - 2026-12-28 Chromite: 복사한 드라이버가 원본의 설정을 받음 (작업 954, docs/chromite/driver-copies.md)
  * - 2026-12-29 Chromite: 연결 유형을 저장하지 못하면 화면에 보임 (작업 1221, docs/chromite/settings-files.md)
  * - 2026-12-29 Chromite: 연결 유형 파일을 읽지 못했으면 저장하지 않음 (작업 1245, docs/chromite/settings-files.md)
+ * - 2026-12-29 Chromite: 드라이버 파일도 읽지 못했으면 저장하지 않음 (작업 1261, docs/chromite/settings-files.md)
  */
 public class DataSourceProviderRegistry implements DBPDataSourceProviderRegistry {
     private static final Log log = Log.getLog(DataSourceProviderRegistry.class);
@@ -105,6 +106,8 @@ public class DataSourceProviderRegistry implements DBPDataSourceProviderRegistry
     private final SaveErrorNotice typesSaveError = new SaveErrorNotice();
     // Saving would write only the types that were read
     private volatile Throwable typesReadError;
+    // The same for the drivers
+    private volatile Throwable driversReadError;
     private final Map<String, ExternalResourceDescriptor> resourceContributions = new LinkedHashMap<>();
 
     private final List<EditorContributionDescriptor> editorContributors = new ArrayList<>();
@@ -376,7 +379,7 @@ public class DataSourceProviderRegistry implements DBPDataSourceProviderRegistry
         }
 
         // Load user drivers
-        loadDrivers(DriverDescriptorSerializerLegacy.DRIVERS_FILE_NAME, false);
+        driversReadError = loadDrivers(DriverDescriptorSerializerLegacy.DRIVERS_FILE_NAME, false);
 
         // Resolve all driver replacements
         {
@@ -652,7 +655,13 @@ public class DataSourceProviderRegistry implements DBPDataSourceProviderRegistry
     //////////////////////////////////////////////
     // Persistence
 
-    private void loadDrivers(@NotNull String configFileName, boolean provided) {
+    /**
+     * Adds the drivers up to the damaged place if the file is damaged.
+     *
+     * @return why the file was not read or not read to its end
+     */
+    @Nullable
+    private Throwable loadDrivers(@NotNull String configFileName, boolean provided) {
         try {
             String driversConfig;
             if (provided) {
@@ -662,7 +671,7 @@ public class DataSourceProviderRegistry implements DBPDataSourceProviderRegistry
             }
 
             if (CommonUtils.isEmpty(driversConfig)) {
-                return;
+                return null;
             }
 
             try (StringReader is = new StringReader(driversConfig)) {
@@ -670,9 +679,12 @@ public class DataSourceProviderRegistry implements DBPDataSourceProviderRegistry
                     new DriverDescriptorSerializerLegacy.DriversParser(provided));
             } catch (XMLException ex) {
                 log.warn("Drivers config parse error", ex);
+                return new DBException("Error parsing configuration file '" + configFileName + "'", ex);
             }
+            return null;
         } catch (Exception ex) {
             log.warn("Error loading drivers from " + configFileName, ex);
+            return ex;
         }
     }
 
@@ -685,6 +697,10 @@ public class DataSourceProviderRegistry implements DBPDataSourceProviderRegistry
     }
 
     public void saveDriversConfigFile(@NotNull DBConfigurationController configurationController) throws DBException {
+        Throwable readError = driversReadError;
+        if (readError != null) {
+            throw new DBException(RegistryMessages.drivers_not_saved_unread, readError);
+        }
         try {
             ByteArrayOutputStream baos = new ByteArrayOutputStream();
             new DriverDescriptorSerializerLegacy().serializeDrivers(baos, this.dataSourceProviders);
