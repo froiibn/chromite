@@ -47,7 +47,7 @@ import java.time.temporal.Temporal;
 public class SQLServerDateTimeValueHandler extends JDBCDateTimeValueHandler {
 
     // The server refuses a text without seconds after a T, and one with more digits than datetime2 has
-    private static final DateTimeFormatter TEXT_FORMAT = new DateTimeFormatterBuilder()
+    static final DateTimeFormatter TEXT_FORMAT = new DateTimeFormatterBuilder()
         .appendPattern("uuuu-MM-dd'T'HH:mm:ss")
         .appendFraction(ChronoField.NANO_OF_SECOND, 0, 7, true)
         .toFormatter();

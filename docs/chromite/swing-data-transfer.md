@@ -2534,6 +2534,36 @@ strict 모드의 서버에는 전과 똑같이 보낸다.
   - 다른 서버: PostgreSQL, MariaDB, H2는 값을 하나씩 대상 열의 형식으로 바꾼다. 같은 비교에서 네 방법이 모두 원본과 같았다. Oracle과 대량 로드는 여러 행 문장을 쓰지 않는다(대량 로드는 PostgreSQL `COPY`뿐).
 - 실행하지 못한 것: Azure, Fabric, Babelfish, jTDS 드라이버, 여러 행 INSERT를 쓰는 DB2, BigQuery, Snowflake, Vertica, Exasol.
 
+## sql_variant의 값 (2026-12-29, 작업 1259)
+
+**증상(26.5.1까지).** SQL Server의 `sql_variant` 열로 옮긴 값은 모두 `nvarchar`가 되었고 작업은 "성공"으로 끝났다. 글이 된 `5`는 `5`와 같지 않아서 비교와 조인이 행을 찾지 못한다. UTF-8 글이 아닌 이진 값에서는 작업이 멈췄다.
+그렇게 옮긴 값은 원본에서 다시 옮겨야 한다.
+
+**원인.** `sql_variant`의 처리기에 `INSTANCE`가 없어서 `SQLServerSQLVariantValueHandler.INSTANCE`가 상속받은 글자 처리기였다. 그 처리기는 값을 글로 바꿔 글로 보낸다. 서버는 값을 보낸 형식을 값과 함께 저장한다.
+
+**지금.** 값을 드라이버가 준 Java 형식 그대로 보낸다. 행 묶음, 한 행씩, 여러 행 INSERT, 값을 글로 쓰는 INSERT의 결과가 같다.
+
+| 원본 값의 형식 | 저장되는 형식 |
+|---|---|
+| `int`, `smallint`, `bigint`, `bit`, `float`, `real`, `datetime2`, `date`, `time`, `datetimeoffset`, `varbinary`, `nvarchar`, NULL | 같음 |
+| `decimal(p, s)`, `money`, `smallmoney` | `decimal(38, s)`. 값은 같음 |
+| `tinyint` | `smallint`. 값은 같음 |
+| `smalldatetime` | `datetime2`. 값은 같음 |
+| `datetime` | `datetime2`. 보이는 글은 같지만 원본의 1/300초 단위 값과 같다고 비교되지 않을 수 있음(`.127`) |
+| `binary`, `char`, `varchar` | `varbinary`, `nvarchar`. 값은 같음 |
+| `uniqueidentifier` | `nvarchar`. 전과 같음 |
+
+- 표의 아래쪽은 드라이버가 저장된 형식의 이름을 알려 주지 않기 때문이다. Java 형식이 같으면 구별할 수 없다. 그 형식을 지켜야 하면 서버 안에서 `INSERT … SELECT`로 옮긴다.
+- 1582년 10월 5일부터 14일까지의 날짜는 드라이버가 `sql_variant`에서 10일 뒤로 읽는다. 고치지 못한다. 다른 열에서 온 그 날짜는 맞게 저장한다.
+- 다른 DB의 값도 형식대로 저장한다(수, 이진 값, 날짜, 시각, UUID, 참·거짓). 정수 열의 값은 `bigint`가 된다. 38자리가 넘는 소수, `NaN`, 무한대는 이 서버에 없으므로 글로 둔다. 표의 칸에 입력한 글과 CSV의 글은 전처럼 `nvarchar`다.
+- **`CAST(? AS sql_variant)`:** 여러 행의 VALUES에서 서버는 한 열의 값들을 한 형식으로 맞춘다. 그대로 쓰면 수와 글이 섞인 문장을 서버가 거절한다. 매개 변수와 리터럴마다 `sql_variant`로 바꾸면 맞추지 않는다. SQL 만들기와 SQL 내보내기의 글도 그렇다.
+  전에는 날짜와 참·거짓이 실행되지 않는 글이었고, 날짜만 있는 값(`2026-01-02`)은 뺄셈으로 계산되었다.
+- **시각:** 드라이버는 시각을 `datetime`으로 보낸다([exact-times.md](exact-times.md)). 글로 묶고 문장에서 `CAST(? AS time)`으로 형식을 정한다. `real`도 드라이버가 `float`로 보내므로 같게 한다. 소수 초는 드라이버의 `java.sql.Time`에 없어서 `LocalTime`으로 다시 읽는다.
+- **NULL:** NULL의 글이 값의 글과 다르면 행마다 문장을 새로 준비하므로 `DBDValueBinder.makeNullBind`를 두었다. NULL은 글 형식으로 묶는다. 글과 NULL이 번갈아 나오는 4,000행이 약 43초에서 1초가 되었다.
+- **속도:** 한 묶음 안에서 형식이 바뀔 때마다 드라이버가 요청을 따로 보낸다. 형식이 행마다 다른 4,000행은 왕복 11ms인 연결에서 45초, "여러 행 INSERT 문 사용"을 켜면 1.6초다.
+- 표에서 행을 지우거나 고칠 때 `sql_variant` 열이 조건에 들어가도 행을 찾는다. 전에는 글이 아닌 값은 찾지 못했다. `datetime`, `time`, `uniqueidentifier`는 지금도 찾지 못한다.
+- jTDS와 Sybase 드라이버는 값을 어떤 형식으로 보내는지 확인하지 않았으므로 전과 같다.
+
 ## 여러 행 INSERT와 NULL (2026-12-29, 작업 1228)
 
 증상(26.5.1까지): NULL이 있는 행을 옮기면 작업이 실패했다. 소수가 반올림되던 것은 위의 작업 1255다.
@@ -2606,7 +2636,7 @@ strict 모드의 서버에는 전과 똑같이 보낸다.
 - **다른 인코딩의 글:** `BLOB`에 든 EUC-KR이나 UTF-16 글도 거절한다. 바이트만으로는 어느 인코딩인지 알 수 없다. 원본 쿼리에서 글로 바꾸거나(MySQL `CONVERT(열 USING euckr)`, PostgreSQL `convert_from(열, 'EUC_KR')`) 이진 열로 옮긴다.
 - **저장된 전송 작업:** 지금까지 끝까지 가던 작업이 이런 값에서 멈출 수 있다. 그 전에 저장한 값은 이미 바뀌어 있으므로 다시 옮겨야 한다.
 - 원본 연결의 `content.hex.encoding`(Options > Binary and LOB)을 바꾸면 다른 연결의 `BLOB`은 그 인코딩의 글로 읽는다. 이 설정으로 옮기는 것은 앱에서 확인하지 않았다.
-- SQL Server `sql_variant`에 든 이진 값도 새 테이블에서 글자 열이 되므로 같은 규칙을 따른다.
+- SQL Server `sql_variant`에 든 이진 값도 다른 제품의 새 테이블에서 글자 열이 되므로 같은 규칙을 따른다. `sql_variant` 열로 옮기면 이진 값 그대로다(아래 "sql_variant의 값").
 
 ## SQL Server varchar 열의 글자 (2026-12-29, 작업 1242)
 
@@ -3563,3 +3593,5 @@ MySQL, MariaDB, Oracle은 사용자가 `INVISIBLE`로 선언한 열을 `SELECT *
 - 2026-12-29 이진 열의 NULL이 기하 열에서 거절되지 않게 함(작업 909, 같은 브랜치). `GISGeometryValueHandler`가 NULL을 "기하가 아닌 값"으로 보았다. 회귀 테스트는 실행하지 않았다. 영향받을 수 있는 기능: 기하 열로 가는 데이터 옮기기.
 - 2026-12-29 모든 열을 건너뛴 테이블을 대상을 건드리기 전에 거절함(작업 1269, `chromite/task-1269-no-mapped-column`, 위 "모든 열을 건너뛴 테이블"). 회귀 테스트는 실행하지 않았다. 영향받을 수 있는 기능:
   테이블 복사, 가져오기, 저장된 데이터 전송 작업.
+- 2026-12-29 SQL Server `sql_variant`로 옮긴 값이 모두 `nvarchar`가 되던 것(작업 1259, `chromite/task-1259-sql-variant`, 위 "sql_variant의 값"). 26.5.1까지 있던 결함이다. 회귀 테스트는 실행하지 않았다.
+  영향받을 수 있는 기능: `sql_variant` 열로 옮기기와 가져오기, 그 열의 표 편집, SQL 만들기와 SQL 내보내기. `DBDValueBinder`를 쓰는 기하 열의 INSERT.

@@ -114,8 +114,16 @@ public class SQLServerTimeValueHandler extends JDBCDateTimeValueHandler {
         if (isSentAsTime(session)) {
             statement.setObject(parameter, DBDExactTime.toLocalTime(value));
         } else {
-            statement.setString(parameter, getExactTimeText(value, SQLServerConstants.TIME_DIGITS));
+            statement.setString(parameter, toServerText(value));
         }
+    }
+
+    /**
+     * With all digits that the server has.
+     */
+    @NotNull
+    static String toServerText(@NotNull Time value) {
+        return getExactTimeText(value, SQLServerConstants.TIME_DIGITS);
     }
 
     private static boolean isSentAsTime(@NotNull DBCSession session) {

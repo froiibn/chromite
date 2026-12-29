@@ -86,6 +86,7 @@ import java.util.Map;
  *   끝났다 (작업 1020, 같은 문서 "읽지 못한 큰 값")
  * - 2026-12-29 Chromite: 값마다 다른 매개 변수의 글({@link DBDValueBinder})이 달라져도 문장을 새로 준비함({@link #getStatementForm}). 앞 행의 SRID로
  *   기하를 넣을 수 있었다. 글로 쓸 때 그 글도 함께 바꿈 (작업 1100, docs/chromite/swing-data-transfer.md "SQL Server의 기하 열")
+ * - 2026-12-29 Chromite: NULL의 매개 변수도 처리기의 글({@link DBDValueBinder#makeNullBind})로 씀 (작업 1259, 같은 문서 "sql_variant의 값")
 */
 public abstract class ExecuteBatchImpl implements DBSDataManipulator.ExecuteBatch {
 
@@ -396,7 +397,7 @@ public abstract class ExecuteBatchImpl implements DBSDataManipulator.ExecuteBatc
         String[] form = new String[rowValues.length];
         for (int i = 0; i < form.length; i++) {
             if (DBUtils.isNullValue(rowValues[i])) {
-                form[i] = isPreparedForNull(i) ? null : PARAMETER;
+                form[i] = isPreparedForNull(i) ? null : getParameterText(attributes[i], handlers[i], null);
             } else {
                 form[i] = i < getWrittenAttributeCount() ? getParameterText(attributes[i], handlers[i], rowValues[i]) : PARAMETER;
             }
@@ -410,7 +411,10 @@ public abstract class ExecuteBatchImpl implements DBSDataManipulator.ExecuteBatc
     @NotNull
     static String getParameterText(@NotNull DBSAttributeBase attribute, @NotNull DBDValueHandler handler, @Nullable Object value)
         throws DBCException {
-        return handler instanceof DBDValueBinder binder && !DBUtils.isNullValue(value) ? binder.makeQueryBind(attribute, value) : PARAMETER;
+        if (!(handler instanceof DBDValueBinder binder)) {
+            return PARAMETER;
+        }
+        return DBUtils.isNullValue(value) ? binder.makeNullBind(attribute) : binder.makeQueryBind(attribute, value);
     }
 
     @NotNull

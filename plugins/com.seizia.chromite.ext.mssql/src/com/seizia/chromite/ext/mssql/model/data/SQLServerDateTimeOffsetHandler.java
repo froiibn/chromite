@@ -140,7 +140,7 @@ public class SQLServerDateTimeOffsetHandler extends JDBCDateTimeValueHandler {
      * @return null if the value is not of this type
      */
     @Nullable
-    private static OffsetDateTime toOffsetDateTime(@Nullable Object value) {
+    static OffsetDateTime toOffsetDateTime(@Nullable Object value) {
         if (value == null || !value.getClass().getName().equals("microsoft.sql.DateTimeOffset")) {
             return null;
         }

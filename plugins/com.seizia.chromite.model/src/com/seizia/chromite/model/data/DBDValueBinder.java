@@ -24,10 +24,22 @@ import com.seizia.chromite.model.struct.DBSAttributeBase;
 
 /**
  * Provides possibility to override default SQL query binding
+ *
+ * 변경 이력:
+ * - 2026-12-29 Chromite: {@link #makeNullBind}. NULL의 글이 값의 글과 다르면 NULL이 섞인 행마다 문장을 새로 준비한다 (작업 1259,
+ *   docs/chromite/swing-data-transfer.md "sql_variant의 값")
  */
 public interface DBDValueBinder extends DBDValueHandler {
 
     @NotNull
     String makeQueryBind(@NotNull DBSAttributeBase attribute, @NotNull Object value) throws DBCException;
+
+    /**
+     * The text of the parameter that a NULL is bound to.
+     */
+    @NotNull
+    default String makeNullBind(@NotNull DBSAttributeBase attribute) {
+        return "?";
+    }
 
 }

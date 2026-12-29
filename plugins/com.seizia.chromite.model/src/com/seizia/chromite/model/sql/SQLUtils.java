@@ -1090,9 +1090,8 @@ public final class SQLUtils {
             }
         }
         if (value instanceof String text && text.equals(strValue) && !(dataKind == DBPDataKind.NUMERIC && isNumberLiteral(text))) {
-            // Text the driver gave for a value of another kind (PostgreSQL money and bit varying, MariaDB inet6, a SQL
-            // Server sql_variant string), whose handler did not make it a literal of its type (as the MySQL bit handler
-            // does, b'…'): a string literal, which the database converts to the column's type, as the text it gave.
+            // Text the driver gave for a value of another kind (PostgreSQL money and bit varying, MariaDB inet6), whose
+            // handler did not make it a literal of its type (as the MySQL bit handler does, b'…'): a string literal, which the database converts to the column's type, as the text it gave.
             // Written as it is, "$12.34", "101" or "2001:db8::1" is no literal or a different value, and "" leaves no value
             return sqlDialect.getQuotedString(text);
         }
