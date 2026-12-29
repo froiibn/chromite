@@ -72,6 +72,8 @@ import java.util.*;
  * - 2026-12-28 서버에 있는 개체를 고친 뒤 지우면 삭제만 남음 (작업 1103, docs/chromite/swing-table-designer.md "고친 열을 지우기")
  * - 2026-12-29 기록하지 않는 문장이 실패해도 세션의 기록을 다시 켬. 같은 저장에서 그 뒤에 실행한 문장과 롤백이 쿼리 관리자에 남지 않았다
  *   (작업 1310, docs/chromite/password-handling.md)
+ * - 2026-12-29 기록하지 않는 문장의 오류에서 문장을 뺌({@link DBExecUtils#withoutStatement}). Oracle이 거절한 문장의 비밀번호가 디버그 로그에 남았다
+ *   (작업 1316, docs/chromite/password-handling.md "거절된 문장의 오류")
  */
 public abstract class AbstractCommandContext implements DBECommandContext {
 
@@ -363,11 +365,12 @@ public abstract class AbstractCommandContext implements DBECommandContext {
                                         }
                                         persistInfo.executed = true;
                                     } catch (DBException e) {
-                                        persistInfo.error = e;
+                                        DBException shown = cmd.command.isDisableSessionLogging() ? DBExecUtils.withoutStatement(e) : e;
+                                        persistInfo.error = shown;
                                         persistInfo.executed = false;
                                         if (actionType == DBEPersistAction.ActionType.FINALIZER) {
                                             // The session stays where the command took it: the next command has to know
-                                            log.warn("Error putting the session back", e);
+                                            log.warn("Error putting the session back", shown);
                                             DBCExecutionContextDefaults<?, ?> contextDefaults = executionContext.getContextDefaults();
                                             if (contextDefaults != null) {
                                                 DBUtils.refreshContextDefaultsAndReflect(monitor, contextDefaults, executionContext);
@@ -375,7 +378,7 @@ public abstract class AbstractCommandContext implements DBECommandContext {
                                         }
                                         if (error == null && actionType != DBEPersistAction.ActionType.OPTIONAL) {
                                             error = DBExecUtils.isCanceledByUser(monitor, executionContext.getDataSource(), e)
-                                                ? createCancelError(e) : e;
+                                                ? createCancelError(shown) : shown;
                                         }
                                     }
                                 }

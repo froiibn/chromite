@@ -141,6 +141,8 @@ import java.util.function.UnaryOperator;
  * - 2026-12-29 {@link #isLoginRefused}: 여러 연결의 테스트가 쓰던 판단을 화면 번들에서 옮김. 연결도 쓴다 (작업 1252)
  * - 2026-12-29 SQL이 다른 열로 읽을 이름의 열은 읽기 전용이고 행을 찾는 키가 되지 않음({@link #getWriteRefusal}). 셀 "v"를 고치면 열 v가
  *   바뀌었다 (작업 979, docs/chromite/generic-keys.md "이름이 따옴표째인 열")
+ * - 2026-12-29 {@link #withoutStatement(DBException)}: 비밀번호가 든 문장의 오류를 로그에 남겨도 문장이 남지 않게 함 (작업 1316,
+ *   docs/chromite/password-handling.md "거절된 문장의 오류")
  */
 public class DBExecUtils {
 
@@ -256,6 +258,35 @@ public class DBExecUtils {
         }
 
         return DBPErrorAssistant.ErrorType.NORMAL;
+    }
+
+    /**
+     * The error of a statement that contains a password, without the statement. Oracle's driver puts it in the cause of its
+     * exception, and the log prints the causes. The driver's message, SQLState and error number stay.
+     */
+    @NotNull
+    public static SQLException withoutStatement(@NotNull SQLException error) {
+        // The type tells that the answer never came (isAnswerLost)
+        SQLException copy = error instanceof SQLTimeoutException
+            ? new SQLTimeoutException(error.getMessage(), error.getSQLState(), error.getErrorCode())
+            : new SQLException(error.getMessage(), error.getSQLState(), error.getErrorCode());
+        copy.setStackTrace(error.getStackTrace());
+        return copy;
+    }
+
+    /**
+     * {@link #withoutStatement(SQLException)} for an error that wraps the driver's.
+     */
+    @NotNull
+    public static DBException withoutStatement(@NotNull DBException error) {
+        for (Throwable cause = error.getCause(); cause != null && cause.getCause() != cause; cause = cause.getCause()) {
+            if (cause instanceof SQLException sql) {
+                SQLException copy = withoutStatement(sql);
+                DBCExecutionContext context = error instanceof DBCException dbc ? dbc.getExecutionContext() : null;
+                return context == null ? new DBCException(error.getMessage(), copy) : new DBCException(error.getMessage(), copy, context);
+            }
+        }
+        return error;
     }
 
     /**
