@@ -358,6 +358,8 @@ import java.util.regex.Pattern;
  *   만들었다 (작업 1307, docs/chromite/schema-compare.md)
  * - 2026-12-29 관리자의 동작을 {@link DBPScriptObject#OPTION_STATEMENTS_COMMIT}으로 만듦: SQL Server에서 실패한 열 바꾸기가 열의 기본값을 잃게
  *   했다 (작업 1074, docs/chromite/schema-compare.md "SQL Server 기본값 제약 조건")
+ * - 2026-12-30 정의에서 문자열과 이름 안의 공백, 줄 주석의 끝을 무시하지 않음({@link DefinitionText}): 하는 일이 다른 정의가 같다고 나왔다 (작업 1345,
+ *   docs/chromite/schema-compare.md "정의의 공백")
  */
 public final class SchemaScriptGenerator {
 
@@ -5399,9 +5401,9 @@ public final class SchemaScriptGenerator {
         options.put(DBPScriptObject.OPTION_DDL_ONLY_ATTACHED_OBJECTS, true);
         String sourceAttached = SchemaComparer.readDefinition(monitor, source, options);
         String targetAttached = SchemaComparer.readDefinition(monitor, target, new HashMap<>(options));
-        String sourceText = sourceAttached == null ? "" : SchemaComparer.normalizeDefinition(names.unqualify(names.remap(sourceAttached))); //$NON-NLS-1$
-        String targetText = targetAttached == null ? "" : SchemaComparer.normalizeDefinition(names.unqualify(targetAttached)); //$NON-NLS-1$
-        if (sourceText.equals(targetText)) {
+        String sourceText = sourceAttached == null ? "" : names.unqualify(names.remap(sourceAttached)); //$NON-NLS-1$
+        String targetText = targetAttached == null ? "" : names.unqualify(targetAttached); //$NON-NLS-1$
+        if (DefinitionText.isSame(targetDataSource, sourceText, targetText)) {
             return null;
         }
         for (DBSTrigger trigger : SchemaComparer.getTriggers(monitor, targetTable)) {

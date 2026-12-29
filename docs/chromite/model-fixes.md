@@ -3790,7 +3790,7 @@ SQL Server 세션의 문맥(`SQLServerExecutionContext`)은 현재 데이터베�
 - 고친 것: `SQLUtils.fixLineFeeds`가 CR을 LF로 바꾼다. 문장의 길이가 스크립트와 같아 글에서 잰 자리가 모두 맞는다. 자리를 하나씩 고쳐 재는 대신 원인을 없앴다. 줄 주석은 여섯
   서버 모두 LF에서 끝난다.
 - 확인(PostgreSQL 17, SQL Server 2022, MariaDB 11.8, Oracle 26ai, SQLite): `:이름`과 `${변수}`를 글로 채우는 길과 값으로 묶는 길, 문자열의 CR, CR 주석이 둘 이상인 스크립트.
-- 모듈 본문의 줄 끝 CR은 SQL Server, MariaDB, Oracle에 LF로 저장된다(전에는 CRLF). 컴파일되고 실행된다. Schema Compare는 공백을 같게 보고(`SchemaComparer.normalizeDefinition`),
+- 모듈 본문의 줄 끝 CR은 SQL Server, MariaDB, Oracle에 LF로 저장된다(전에는 CRLF). 컴파일되고 실행된다. Schema Compare는 CRLF와 LF를 같게 보고(`DefinitionText`),
   DDL 탭은 줄바꿈을 LF로 맞춰 보이므로 둘 다 CRLF로 저장한 본문과 같게 본다.
 - 오류 줄: 편집기는 LF만 줄로 센다. 문서에 홀로 있는 CR이 있을 때(앱의 여는 길과 붙여넣기는 넣지 않는다):
 
