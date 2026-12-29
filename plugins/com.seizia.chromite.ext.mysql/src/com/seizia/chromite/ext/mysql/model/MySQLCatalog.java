@@ -22,6 +22,7 @@ import org.jkiss.code.Nullable;
 import com.seizia.chromite.DBDatabaseException;
 import org.jkiss.dbeaver.DBException;
 import com.seizia.chromite.ModelPreferences;
+import com.seizia.chromite.Log;
 import com.seizia.chromite.ext.mysql.MySQLConstants;
 import com.seizia.chromite.model.*;
 import com.seizia.chromite.model.exec.DBCException;
@@ -77,12 +78,15 @@ import java.util.concurrent.ConcurrentHashMap;
  *   삭제할 수 있었다 (작업 1112, docs/chromite/swing-explorer-object-actions.md "바꿀 테이블을 서버에 묻기")
  * - 2026-12-29 {@link #cacheTablesAdditionalInfo}: 테이블의 상태를 읽고 데이터베이스의 정보까지 읽은 것으로 표시하지 않음. 그 뒤로 데이터베이스의 문자 집합과
  *   정렬 규칙이 빈 칸으로 보였다 (작업 1179, docs/chromite/model-fixes.md "MySQL·MariaDB 데이터베이스의 문자 집합이 비는 문제")
+ * - 2026-12-29 {@link #refreshObject}: 새로 고치면 문자 집합과 정렬 규칙도 다시 읽음. 밖에서 바꾼 뒤에도 앱이 만드는 테이블이 전의 문자 집합을 가졌다
+ *   (작업 1201, docs/chromite/model-fixes.md "MySQL·MariaDB 데이터베이스를 새로 고칠 때의 문자 집합")
  */
 public class MySQLCatalog implements
     DBSCatalog, DBPSaveableObject, DBPRefreshableObject, DBPSystemObject,
     DBSProcedureContainer, DBPObjectStatisticsCollector, DBPObjectStatistics,
     DBPScriptObject, DBPScriptObjectExt2
 {
+    private static final Log log = Log.getLog(MySQLCatalog.class);
 
     private final TableCache tableCache = new TableCache() {
         protected void detectCaseSensitivity(DBSObject object) {
@@ -183,6 +187,21 @@ public class MySQLCatalog implements
     // for internal use only
     public AdditionalInfo getAdditionalInfo() {
         return additionalInfo;
+    }
+
+    /**
+     * Read right away: marked as not read, a failed read would leave the database without the values it had.
+     */
+    private void refreshAdditionalInfo(@NotNull DBRProgressMonitor monitor) {
+        synchronized (additionalInfo) {
+            if (additionalInfo.loaded) {
+                try {
+                    loadAdditionalInfo(monitor);
+                } catch (DBCException e) {
+                    log.debug("Error refreshing the database properties", e);
+                }
+            }
+        }
     }
 
     protected void loadAdditionalInfo(DBRProgressMonitor monitor) throws DBCException
@@ -584,6 +603,7 @@ public class MySQLCatalog implements
         triggerCache.clearCache();
         eventCache.clearCache();
         sequenceCache.clearCache();
+        refreshAdditionalInfo(monitor);
         return this;
     }
 
