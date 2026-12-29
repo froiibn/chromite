@@ -122,6 +122,7 @@ import java.util.stream.Stream;
  *   읽지 않은 값은 쓰면서 셈 (작업 1209, 같은 문서 "잘린 글")
  * - 2026-12-29 CSV에 표가 줄여 보이는 소수 초를 씀. 칸이 많을 때 창이 멈추지 않도록 파일을 쓰는 스레드에서 값마다 채움 (작업 1184,
  *   docs/chromite/exact-times.md "CSV와 XML")
+ * - 2026-12-29 XLSX에 글로 쓰는 시각도 같게 함 (작업 1285, 같은 문서 "Excel")
  */
 final class ResultSetExport {
 
@@ -320,13 +321,15 @@ final class ResultSetExport {
      * Asks for the file and options, then writes the fetched rows as an Excel workbook.
      *
      * @param contents as in {@link #exportCsv}
+     * @param cellValues as in {@link #exportCsv}
      */
     static void exportXlsx(
         @NotNull Component parent,
         @NotNull ResultSetGrid.Data data,
-        @NotNull Map<Long, ResultSetCellContent> contents
+        @NotNull Map<Long, ResultSetCellContent> contents,
+        @NotNull List<Object[]> cellValues
     ) {
-        exportXlsx(parent, RESULTS_NAME, createFetchedRowsNote(data), monitor -> data, contents);
+        exportXlsx(parent, RESULTS_NAME, createFetchedRowsNote(data), monitor -> data, contents, cellValues);
     }
 
     /**
@@ -334,13 +337,15 @@ final class ResultSetExport {
      *
      * @param name the file name offered, without the extension
      * @param note what the user should know about the rows, under the options
+     * @param cellValues as in {@link #exportCsv}
      */
     static void exportXlsx(
         @NotNull Component parent,
         @NotNull String name,
         @NotNull JComponent note,
         @NotNull DataReader reader,
-        @NotNull Map<Long, ResultSetCellContent> contents
+        @NotNull Map<Long, ResultSetCellContent> contents,
+        @NotNull List<Object[]> cellValues
     ) {
         JCheckBox headersCheck = new JCheckBox(EditorMessages.editor_export_include_headers, lastXlsxHeaders);
         JPanel options = new JPanel(new GridBagLayout());
@@ -361,7 +366,7 @@ final class ResultSetExport {
         boolean headers = lastXlsxHeaders;
         try {
             reportLosses(EditorMessages.editor_export_xlsx_title, ProgressDialog.runTask(EditorMessages.editor_export_xlsx_title,
-                monitor -> writeXlsx(monitor, file, reader.read(monitor), headers, contents)));
+                monitor -> writeXlsx(monitor, file, reader.read(monitor), headers, contents, cellValues)));
         } catch (DBInterruptedException e) {
             // Canceled: the partial file was removed
         } catch (DBException e) {
@@ -390,14 +395,19 @@ final class ResultSetExport {
      * default application for .xlsx files.
      *
      * @param contents as in {@link #exportCsv}
+     * @param cellValues as in {@link #exportCsv}
      */
-    static void openXlsx(@NotNull ResultSetGrid.Data data, @NotNull Map<Long, ResultSetCellContent> contents) {
+    static void openXlsx(
+        @NotNull ResultSetGrid.Data data,
+        @NotNull Map<Long, ResultSetCellContent> contents,
+        @NotNull List<Object[]> cellValues
+    ) {
         Map.Entry<Path, Losses> written;
         try {
             written = ProgressDialog.runTask(EditorMessages.editor_grid_open_xlsx, monitor -> {
                 Path created = createOpenFile(monitor);
                 try {
-                    return Map.entry(created, writeXlsx(monitor, created, data, true, contents));
+                    return Map.entry(created, writeXlsx(monitor, created, data, true, contents, cellValues));
                 } catch (DBException e) {
                     // The empty file that took the name
                     created.toFile().delete();
@@ -458,7 +468,8 @@ final class ResultSetExport {
         @NotNull Path file,
         @NotNull ResultSetGrid.Data data,
         boolean headers,
-        @NotNull Map<Long, ResultSetCellContent> contents
+        @NotNull Map<Long, ResultSetCellContent> contents,
+        @NotNull List<Object[]> cellValues
     ) throws DBException {
         Losses losses = new Losses();
         List<Object[]> rows = data.rows();
@@ -468,7 +479,7 @@ final class ResultSetExport {
         try (ExportFile exportFile = ExportFile.open(file, false)) {
             // Closed before the commit: the stream writes its last bytes then
             try (OutputStream out = new BufferedOutputStream(exportFile.openStream(false))) {
-                writeXlsxRows(monitor, out, file, data, properties, contents, losses);
+                writeXlsxRows(monitor, out, file, data, properties, contents, cellValues, losses);
             }
             exportFile.commit();
             return losses;
@@ -486,6 +497,7 @@ final class ResultSetExport {
         @NotNull ResultSetGrid.Data data,
         @NotNull Map<String, Object> properties,
         @NotNull Map<Long, ResultSetCellContent> contents,
+        @NotNull List<Object[]> cellValues,
         @NotNull Losses losses
     ) throws DBException, IOException {
         List<Object[]> rows = data.rows();
@@ -495,7 +507,7 @@ final class ResultSetExport {
             // No session: the header has no column descriptions and the values hold no LOB content
             exporter.exportHeader(null);
             for (int rowIndex = 0; rowIndex < rows.size(); rowIndex++) {
-                exporter.exportRow(null, null, getExportValues(data, rowIndex, contents, losses));
+                exporter.exportRow(null, null, getExportValues(data, rowIndex, contents, cellValues, losses));
                 if ((rowIndex + 1) % PROGRESS_STEP == 0) {
                     if (monitor.isCanceled()) {
                         throw new DBInterruptedException("Export canceled");
@@ -519,6 +531,7 @@ final class ResultSetExport {
         @NotNull ResultSetGrid.Data data,
         int rowIndex,
         @NotNull Map<Long, ResultSetCellContent> contents,
+        @NotNull List<Object[]> cellValues,
         @NotNull Losses losses
     ) throws IOException {
         Object[] displayRow = data.rows().get(rowIndex);
@@ -534,7 +547,7 @@ final class ResultSetExport {
                 if (content != null && text == null) {
                     losses.addUnread(data.columns()[i]);
                 }
-                values[i] = text == null ? display.toString() : text;
+                values[i] = text == null ? getExactText(data, rowIndex, i, cellValues) : text;
             }
         }
         return values;
@@ -715,6 +728,24 @@ final class ResultSetExport {
         }
     }
 
+    /**
+     * The text of a cell in the grid, with the digits of a time's fraction that the default format leaves out.
+     */
+    @NotNull
+    private static String getExactText(
+        @NotNull ResultSetGrid.Data data,
+        int rowIndex,
+        int column,
+        @NotNull List<Object[]> cellValues
+    ) {
+        String text = data.rows().get(rowIndex)[column].toString();
+        if (rowIndex >= cellValues.size()) {
+            return text;
+        }
+        DBDAttributeBinding binding = data.bindings()[column];
+        return DBValueFormatting.getExactDisplayString(binding.getValueRenderer(), binding, cellValues.get(rowIndex)[column], text);
+    }
+
     @NotNull
     private static Losses writeCsv(
         @NotNull DBRProgressMonitor monitor,
@@ -785,11 +816,7 @@ final class ResultSetExport {
                     losses.addUnread(data.columns()[i]);
                 }
                 if (text == null) {
-                    text = value.toString();
-                    if (rowIndex < cellValues.size()) {
-                        DBDAttributeBinding binding = data.bindings()[i];
-                        text = DBValueFormatting.getExactDisplayString(binding.getValueRenderer(), binding, cellValues.get(rowIndex)[i], text);
-                    }
+                    text = getExactText(data, rowIndex, i, cellValues);
                 }
                 if (i >= data.numeric().length || !data.numeric()[i]) {
                     text = escapeFormula(text, options);

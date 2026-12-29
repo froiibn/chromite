@@ -2313,8 +2313,8 @@ final class ResultSetGrid extends JPanel {
                 }
             });
         Action exportCsvAction = createAction(EditorMessages.editor_grid_export_csv, null, () -> ResultSetExport.exportCsv(table, getCurrentData(), getExportContents(), host.getCellValues()));
-        Action exportXlsxAction = createAction(EditorMessages.editor_grid_export_xlsx, null, () -> ResultSetExport.exportXlsx(table, getCurrentData(), getExportContents()));
-        Action openXlsxAction = createAction(EditorMessages.editor_grid_open_xlsx, null, () -> ResultSetExport.openXlsx(getCurrentData(), getExportContents()));
+        Action exportXlsxAction = createAction(EditorMessages.editor_grid_export_xlsx, null, () -> ResultSetExport.exportXlsx(table, getCurrentData(), getExportContents(), host.getCellValues()));
+        Action openXlsxAction = createAction(EditorMessages.editor_grid_open_xlsx, null, () -> ResultSetExport.openXlsx(getCurrentData(), getExportContents(), host.getCellValues()));
         openXlsxAction.putValue(Action.SHORT_DESCRIPTION, EditorMessages.editor_grid_open_xlsx_tip);
         ContextMenus.setApplies(openXlsxAction, ResultSetExport.canOpenXlsx());
         Action exportDataAction = createAction(EditorMessages.editor_grid_export_data, null, () -> {
