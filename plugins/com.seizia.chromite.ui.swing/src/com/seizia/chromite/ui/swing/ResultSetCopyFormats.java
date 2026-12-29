@@ -32,6 +32,7 @@ import com.seizia.chromite.model.sql.SQLUtils;
 import com.seizia.chromite.model.struct.DBSEntity;
 import com.seizia.chromite.model.struct.DBSEntityAttribute;
 import com.seizia.chromite.model.struct.DBSTypedObject;
+import com.seizia.chromite.tools.transfer.stream.UnreadValue;
 import com.seizia.chromite.runtime.DBWorkbench;
 
 import javax.swing.*;
@@ -92,6 +93,7 @@ import java.util.function.Supplier;
  * - 2026-12-28 SQL INSERT 형식이 별칭 대신 테이블 열의 이름을 씀. {@code SELECT u AS i}를 복사해 실행하면 {@code u}의 값이 열 {@code i}에
  *   들어갔다 (작업 1021, docs/chromite/swing-result-generate-sql.md "열의 이름")
  * - 2026-12-28 격자 밖의 표(레코드 보기)도 오류를 보이는 칸을 NULL로 복사 (작업 1026, docs/chromite/swing-saved-filters-virtual-columns.md "식의 결과")
+ * - 2026-12-29 읽지 않은 값의 주석을 가져온 행의 SQL 내보내기와 함께 씀({@link UnreadValue#toSQLComment}) (작업 1190, docs/chromite/swing-data-transfer.md "읽지 않은 값")
  */
 final class ResultSetCopyFormats {
 
@@ -143,13 +145,6 @@ final class ResultSetCopyFormats {
      * The statement value of a LOB that only the database has (not read, or read in part).
      */
     static final Object NOT_READ = new Object();
-
-    /**
-     * Written in place of a {@link #NOT_READ} value: a comment, so the statement fails there instead of storing the cell's
-     * placeholder ("[BLOB]") as the value. Like the model's comment for a structure without a type
-     * ({@code SQLUtils.convertTypeConstructorToSQL}).
-     */
-    private static final String NOT_READ_COMMENT = "/* %s value not read: %s */"; //$NON-NLS-1$
 
     private static final String[] DELIMITERS = {"\\t", ",", ";", "|"}; //$NON-NLS-1$ //$NON-NLS-2$ //$NON-NLS-3$ //$NON-NLS-4$
     /**
@@ -473,7 +468,8 @@ final class ResultSetCopyFormats {
         DBDAttributeBinding binding = data.bindings()[column];
         Object value = dataSource == null ? null : values.get(data, row, column);
         if (value == NOT_READ) {
-            return String.format(NOT_READ_COMMENT, binding.getFullTypeName(), shown.toString().replace("/*", "/ *").replace("*/", "* /")); //$NON-NLS-1$ //$NON-NLS-2$ //$NON-NLS-3$ //$NON-NLS-4$
+            // The statement fails there instead of storing the cell's placeholder ("[BLOB]") as the value
+            return UnreadValue.toSQLComment(binding.getFullTypeName(), shown.toString());
         }
         // A value object holding no value under a cell that is not NULL (a geometry the driver did not give) has no literal
         if (value != null && !DBUtils.isNullValue(value)) {

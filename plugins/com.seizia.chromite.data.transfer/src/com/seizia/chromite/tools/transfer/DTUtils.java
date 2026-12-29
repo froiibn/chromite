@@ -63,6 +63,7 @@ import java.util.*;
  * - 2026-12-26 Chromite: 그 실행이 실패해도 결과 창의 열린 트랜잭션이 중단되지 않게 저장점을 둠 (작업 759, docs/chromite/transactions.md "앱이 보낸 문장의 실패")
  * - 2026-12-28 Chromite: 전송의 결과에 적는, 옮기지 못한 것의 글({@link #describeLosses})에 오류라 NULL로 쓴 칸을 더함 (작업 1026, docs/chromite/swing-saved-filters-virtual-columns.md "식의 결과")
  * - 2026-12-29 Chromite: {@link #makeLeafAttributeBindings}가 드라이버가 테이블을 알리지 않는 열도 이을 수 있음 (작업 1169, docs/chromite/swing-data-transfer.md "SQL 내보내기가 빼는 열")
+ * - 2026-12-29 Chromite: {@link #describeLosses}에 결과 표가 읽지 않은 값을 더함 (작업 1190, docs/chromite/swing-data-transfer.md "읽지 않은 값")
  */
 public class DTUtils {
 
@@ -471,22 +472,33 @@ public class DTUtils {
 
     /**
      * What a transfer that succeeded did not carry over, for its result: rows left out ({@link DatabaseTransferConsumer#describeRowsLeftOut})
-     * and cells written as NULL because of an error.
+     * cells written as NULL because of an error, and cells whose values the result grid had not read.
      *
      * @return null when there is nothing to say
      */
     @Nullable
     public static String describeLosses(@NotNull List<DataTransferPipe> pipes) {
         Map<String, Long> errorCells = new LinkedHashMap<>();
+        Map<String, Long> unreadCells = new LinkedHashMap<>();
         for (DataTransferPipe pipe : pipes) {
             if (pipe.getConsumer() instanceof StreamTransferConsumer consumer) {
                 String source = pipes.size() > 1 && pipe.getProducer() != null ? pipe.getProducer().getObjectName() + "." : "";
                 consumer.getErrorCells().forEach((column, cells) -> errorCells.merge(source + column, cells, Long::sum));
+                consumer.getUnreadCells().forEach((column, cells) -> unreadCells.merge(source + column, cells, Long::sum));
             }
         }
-        String rows = DatabaseTransferConsumer.describeRowsLeftOut(pipes);
-        String cells = describeErrorCells(errorCells);
-        return rows == null ? cells : cells == null ? rows : rows + ", " + cells;
+        StringJoiner losses = new StringJoiner(", ");
+        losses.setEmptyValue("");
+        for (String loss : new String[]{
+            DatabaseTransferConsumer.describeRowsLeftOut(pipes),
+            describeErrorCells(errorCells),
+            describeCells(DTMessages.stream_transfer_consumer_unread_cells, unreadCells)
+        }) {
+            if (loss != null) {
+                losses.add(loss);
+            }
+        }
+        return losses.length() == 0 ? null : losses.toString();
     }
 
     /**
@@ -495,12 +507,17 @@ public class DTUtils {
      */
     @Nullable
     public static String describeErrorCells(@NotNull Map<String, Long> errorCells) {
-        if (errorCells.isEmpty()) {
+        return describeCells(DTMessages.stream_transfer_consumer_error_cells, errorCells);
+    }
+
+    @Nullable
+    private static String describeCells(@NotNull String message, @NotNull Map<String, Long> cellsByColumn) {
+        if (cellsByColumn.isEmpty()) {
             return null;
         }
         StringJoiner columns = new StringJoiner(", ");
-        errorCells.forEach((column, cells) -> columns.add(column + " (" + cells + ")"));
-        return NLS.bind(DTMessages.stream_transfer_consumer_error_cells, columns);
+        cellsByColumn.forEach((column, cells) -> columns.add(column + " (" + cells + ")"));
+        return NLS.bind(message, columns);
     }
 
     private static class MetadataReceiver implements DBDDataReceiver {
