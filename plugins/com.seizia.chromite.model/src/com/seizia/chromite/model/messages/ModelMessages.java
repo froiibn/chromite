@@ -55,6 +55,7 @@ import org.eclipse.osgi.util.NLS;
  *   (작업 1127, docs/chromite/swing-table-designer.md "열·키·인덱스의 새 이름도 저장까지 디자이너에만")
  * - 2026-12-29 SQL이 다른 열로 읽을 이름의 열을 거절하는 글(column_written_as_other) 추가 (작업 979, docs/chromite/generic-keys.md "이름이 따옴표째인 열")
  * - 2026-12-29 읽지 못한 설정 파일의 문구(settings_unread*) 추가, 둘은 registry에서 옮김 (작업 1281, docs/chromite/settings-files.md)
+ * - 2026-12-29 저장하기 직전에 파일을 읽지 못할 때의 문구(settings_not_saved) 추가 (작업 1286, docs/chromite/settings-files.md)
  */
 public class ModelMessages extends NLS {
     public static final String BUNDLE_NAME = "com.seizia.chromite.model.messages.ModelResources"; //$NON-NLS-1$
@@ -236,6 +237,7 @@ public class ModelMessages extends NLS {
     public static String tasks_restore_confirmation_message;
     public static String tasks_restore_readonly_message;
 
+    public static String settings_not_saved;
     public static String settings_unread_title;
     public static String settings_unread;
     public static String settings_unread_agent;
