@@ -67,6 +67,8 @@ import java.util.StringJoiner;
  *   (작업 1228, 같은 문서 "여러 행 INSERT와 NULL")
  * - 2026-12-29 Chromite: 매개 변수의 글은 {@link ExecuteBatchImpl#getParameterText}가 만듦. 값을 글로 쓰는 문장에 매개 변수가 남던 것도 고침
  *   (작업 1100, docs/chromite/swing-data-transfer.md "SQL Server의 기하 열")
+ * - 2026-12-29 Chromite: 넣을 열이 없는 행도 기본값의 행을 넣음. "/ by zero"로 멈췄다 (작업 1269,
+ *   docs/chromite/swing-data-transfer.md "모든 열을 건너뛴 테이블")
  */
 public class ExecuteInsertBatchImpl extends ExecuteBatchImpl {
 
@@ -244,6 +246,13 @@ public class ExecuteInsertBatchImpl extends ExecuteBatchImpl {
     }
 
     /**
+     * How many rows the values of a statement are. A row without columns has a statement of its own.
+     */
+    final int getRowCount(@NotNull Object[] attributeValues) {
+        return attributes.length == 0 ? 1 : attributeValues.length / attributes.length;
+    }
+
+    /**
      * Called before an INSERT of other columns than the last one is prepared.
      *
      * @param firstRow values of the statement's first row; all its rows are without the same columns
@@ -262,8 +271,8 @@ public class ExecuteInsertBatchImpl extends ExecuteBatchImpl {
         allColumnsDefault = false;
         
         Assert.isLegal(attributes.length == handlers.length);
-        // One row, or several rows of the same columns one after another
-        Assert.isLegal(attributeValues.length % attributes.length == 0);
+        // One row, or several rows of the same columns one after another. A row without columns gets the defaults
+        Assert.isLegal(attributes.length == 0 || attributeValues.length % attributes.length == 0);
 
         // Make query
         String tableName = DBUtils.getEntityScriptName(table, options);
@@ -327,7 +336,7 @@ public class ExecuteInsertBatchImpl extends ExecuteBatchImpl {
 
         StringJoiner valuesPart = new StringJoiner(",");
         boolean skipBindValues = CommonUtils.toBoolean(options.get(DBSDataManipulator.OPTION_SKIP_BIND_VALUES));
-        for (int i = 0; i < attributeValues.length / attributes.length; i++) {
+        for (int i = 0; i < getRowCount(attributeValues); i++) {
             StringJoiner rowValuesPart = new StringJoiner(",", "(", ")");
             for (int j : usedAttributesArr) {
                 DBSAttributeBase attribute = attributes[j];

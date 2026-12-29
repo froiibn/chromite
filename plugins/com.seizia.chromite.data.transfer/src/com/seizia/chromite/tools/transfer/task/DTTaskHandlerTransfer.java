@@ -90,6 +90,8 @@ import java.util.stream.Collectors;
  *   docs/chromite/swing-data-transfer.md "저장된 쿼리가 읽는 DB")
  * - 2026-12-29 다시 만들 대상을 하나라도 지우기 전에 원본 테이블의 열을 모두 확인함({@link DatabaseTransferConsumer#checkSourceColumns})
  *   (작업 1249, docs/chromite/swing-data-transfer.md "결과에 없는 원본 열")
+ * - 2026-12-29 모든 열을 건너뛴 테이블이 하나라도 있으면 대상을 준비하기 전에 거절함({@link DatabaseTransferConsumer#checkMappedColumns})
+ *   (작업 1269, docs/chromite/swing-data-transfer.md "모든 열을 건너뛴 테이블")
  */
 public class DTTaskHandlerTransfer implements DBTTaskHandler, DBTTaskInfoCollector, DBTTaskImportTransformer {
     private static final Log log = Log.getLog(DTTaskHandlerTransfer.class);
@@ -268,6 +270,9 @@ public class DTTaskHandlerTransfer implements DBTTaskHandler, DBTTaskInfoCollect
                             pipe.initPipe(settings, i, dataPipes.size());
                             consumer.checkSourceColumns(monitor, producerSettings);
                         }
+                    }
+                    if (pipe.getConsumer() instanceof DatabaseTransferConsumer consumer) {
+                        consumer.checkMappedColumns(monitor);
                     }
                 }
                 for (int i = 0; i < dataPipes.size(); i++) {
