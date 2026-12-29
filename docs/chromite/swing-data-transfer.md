@@ -2204,7 +2204,9 @@ CSV의 글이 이진 열(`bytea`, `varbinary`, `BLOB`, `RAW` 등)로 가면 파�
 **규칙.** 키워드가 `INSERT`이고 원본의 방언이 여러 행을 `INSERT ALL`로 넣는다고 하면(Oracle, YashanDB) "문당 데이터 행 수"와 상관없이 **행마다 문장 하나**다. 여러 행을 받지 않는다고 하는 방언도 같다(2026-12-29, 작업 1075). 저장된 작업도 같다.
 설정의 설명(도구 설명)이 이것을 알린다. 그 밖의 방언은 전과 같이 설정을 따른다.
 
-- 다른 키워드(`INSERT ALL`, `ON CONFLICT` 등)를 고르면 전과 같다. 파일을 읽을 DB가 원본과 다를 수 있어서 사용자가 고른 대로 쓴다.
+- 키워드가 `UPDATE OR`이면 원본과 상관없이 행마다 문장 하나다(2026-12-29, 작업 1240). `UPDATE OR INSERT INTO`는 Firebird의 문장이고, Firebird 문서는 `VALUES`에 한 행만 적는다. 26.5.1까지는 설정대로
+  여러 행을 써서 기본 설정(10행)의 파일을 Firebird가 읽을 수 없었다. Firebird 서버가 없어 실행해 보지는 않았다. 같은 문장을 쓰는 Altibase에서도 한 행짜리 문장은 뜻이 같다.
+- 그 밖의 키워드(`INSERT ALL`, `ON CONFLICT` 등)를 고르면 전과 같다. 파일을 읽을 DB가 원본과 다를 수 있어서 사용자가 고른 대로 쓴다.
 - Oracle에서 `INSERT ALL`을 저절로 쓰지 않는다. 그 문장의 모든 행이 시퀀스 값 하나를 함께 써서, 내보내기가 빼는 identity 키가 겹친다(ORA-00001). 빠르기가 중요하고 그런 키가 없으면 사용자가 고를 수 있다.
 
 | 원본의 방언 | 전 | 후 |
@@ -3512,3 +3514,5 @@ MySQL, MariaDB, Oracle은 사용자가 `INVISIBLE`로 선언한 열을 `SELECT *
   회귀 테스트는 실행하지 않았다. 영향받을 수 있는 기능: 테이블 복사·가져오기의 여러 행 INSERT(중복 키일 때 갱신 포함), SQL Server로 옮기기, 그리드에서 SQL Server `time`을 NULL로 저장, MariaDB의 두 형식 열 편집
 - 2026-12-29 "SQL Server의 기하 열"(작업 1100, `chromite/task-1100-mssql-geometry-srid`): 다른 DB의 기하를 SRID와 함께 저장하고, 글자 열과 CSV의 WKT를 받음. 매개 변수를 식으로 감싸는 열은 식이 다르면 문장을 새로 준비함.
   회귀 테스트는 실행하지 않았다. 영향받을 수 있는 기능: SQL Server의 `geometry`와 `geography` 열, 모든 DB의 묶음 INSERT와 UPDATE, Altibase 계열의 기하 열, Hive의 이진 열
+- 2026-12-29 작업 1240(`chromite/task-1240-update-or-one-row`): SQL 내보내기의 키워드 `UPDATE OR`는 행마다 문장 하나를 씀("SQL 내보내기의 문장당 행 수"). 회귀 테스트는 실행하지 않았다.
+  영향받을 수 있는 기능: 키워드를 `UPDATE OR`로 고른 SQL 내보내기
