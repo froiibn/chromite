@@ -90,6 +90,8 @@ import java.util.function.Consumer;
  *   지웠다가 정의로 다시 만든다 (작업 1040, docs/chromite/schema-compare.md "인덱스가 있는 열 바꾸기")
  * - 2026-12-29 Chromite: 정의에 압축, {@code OPTIMIZE_FOR_SEQUENTIAL_KEY}, {@code SUPPRESS_MESSAGES}, {@code STATISTICS_INCREMENTAL}과 꺼진 상태를 씀
  *   ({@link SQLServerIndexOptions}). 말없이 빠졌다 (작업 1064, docs/chromite/mssql-schema-ddl.md "인덱스와 키의 옵션")
+ * - 2026-12-29 Chromite: 서버의 이름은 따옴표로 싸인 것처럼 보여도 다시 쌈. 다른 객체를 가리켰다 (작업 869 PR 2,
+ *   docs/chromite/model-fixes.md "따옴표로 싸인 것처럼 보이는 이름")
  */
 public class SQLServerTableIndex extends JDBCTableIndex<SQLServerSchema, SQLServerTableBase>
     implements SQLServerObject, DBSTableConstraint, DBPNamedObject2, DBSObjectWithScript
@@ -560,7 +562,7 @@ public class SQLServerTableIndex extends JDBCTableIndex<SQLServerSchema, SQLServ
                 .append(getTable().getFullyQualifiedName(DBPEvaluationContext.DDL))
                 .append(" ( ").append(dbResult.getString("column_name")).append(" ) ");
             if (xmlIndexType == 1) {
-                ddl.append("\n\t USING XML INDEX ").append(DBUtils.getQuotedIdentifier(getDataSource(), dbResult.getString("primary_name")))
+                ddl.append("\n\t USING XML INDEX ").append(getDataSource().getSQLDialect().getQuotedObjectName(dbResult.getString("primary_name")))
                     .append(" FOR ").append(dbResult.getString("secondary_type_desc")).append(' ');
             }
             appendStoredOptions(ddl, dbResult, definitionOptions);

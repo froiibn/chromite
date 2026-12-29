@@ -80,6 +80,8 @@ import java.util.Map;
  *   값이 가려지지 않았다. SPARSE, MASKED, ROWGUIDCOL만 바꾸는 문장도 만든다 (작업 1076, docs/chromite/mssql-schema-ddl.md "열의 성질")
  * - 2026-12-29 Chromite: 시스템 버전 관리 테이블의 기간 열을 {@code GENERATED ALWAYS AS ROW START|END [HIDDEN]}으로 씀 (작업 1212,
  *   docs/chromite/mssql-schema-ddl.md "시스템 버전 관리 테이블")
+ * - 2026-12-29 Chromite: 이름을 바꿀 때 옛 이름을 서버의 이름으로 쌈. 따옴표로 싸인 것처럼 보이는 이름은 다른 객체를 가리켰다 (작업 869 PR 2,
+ *   docs/chromite/model-fixes.md "따옴표로 싸인 것처럼 보이는 이름")
  */
 public class SQLServerTableColumnManager extends SQLTableColumnManager<SQLServerTableColumn, SQLServerTableBase> implements DBEStructEditor<SQLServerTableColumn>, DBEObjectRenamer<SQLServerTableColumn> {
 
@@ -232,7 +234,7 @@ public class SQLServerTableColumnManager extends SQLTableColumnManager<SQLServer
         }
         if (!column.isPersisted() || ddlSource) {
             if (ddlSource && isDefaultConstraintNamedInDDL(column, ((DBECommandWithOptions) command).getOptions())) {
-                sql.append(" CONSTRAINT ").append(DBUtils.getQuotedIdentifier(column.getDataSource(), column.getDefaultConstraintName())); //$NON-NLS-1$
+                sql.append(" CONSTRAINT ").append(column.getDataSource().getSQLDialect().getQuotedObjectName(column.getDefaultConstraintName())); //$NON-NLS-1$
             }
             DefaultModifier.appendModifier(monitor, column, sql, command);
         }
@@ -437,7 +439,7 @@ public class SQLServerTableColumnManager extends SQLTableColumnManager<SQLServer
                 String constraintName = column.getDefaultConstraintName();
                 if (constraintName != null) {
                     // The re-created constraint keeps its name; without one SQL Server makes up DF__<table>__<column>__<hash>
-                    sql.append(" CONSTRAINT ").append(DBUtils.getQuotedIdentifier(column.getDataSource(), constraintName)); //$NON-NLS-1$
+                    sql.append(" CONSTRAINT ").append(column.getDataSource().getSQLDialect().getQuotedObjectName(constraintName)); //$NON-NLS-1$
                 }
                 DefaultModifier.appendModifier(monitor, column, sql, command);
                 sql.append(" FOR ").append(DBUtils.getQuotedIdentifier(column)); //$NON-NLS-1$
@@ -527,7 +529,7 @@ public class SQLServerTableColumnManager extends SQLTableColumnManager<SQLServer
                 "Rename column",
                     "EXEC " + SQLServerUtils.getSystemTableName(column.getTable().getDatabase(), "sp_rename") + " " +
                     SQLUtils.quoteString(column, column.getTable().getFullyQualifiedName(DBPEvaluationContext.DML) + "." +
-                        DBUtils.getQuotedIdentifier(column.getDataSource(), command.getOldName())) +
+                        column.getDataSource().getSQLDialect().getQuotedObjectName(command.getOldName())) +
                     ", " + SQLUtils.quoteString(column, DBUtils.getUnQuotedIdentifier(column.getDataSource(), command.getNewName())) + ", 'COLUMN'")
         );
     }
@@ -536,7 +538,7 @@ public class SQLServerTableColumnManager extends SQLTableColumnManager<SQLServer
         if (column.getDefaultConstraintName() != null) {
             actions.add(new SQLDatabasePersistAction(
                 "Drop default constraint",
-                "ALTER TABLE " + column.getTable().getFullyQualifiedName(DBPEvaluationContext.DDL) + " DROP CONSTRAINT " + DBUtils.getQuotedIdentifier(column.getDataSource(), column.getDefaultConstraintName())
+                "ALTER TABLE " + column.getTable().getFullyQualifiedName(DBPEvaluationContext.DDL) + " DROP CONSTRAINT " + column.getDataSource().getSQLDialect().getQuotedObjectName(column.getDefaultConstraintName())
             ));
         }
     }

@@ -81,6 +81,8 @@ import java.util.Map;
  *   (결함 574, docs/chromite/mssql-schema-ddl.md "설명")
  * - 2026-12-20 Chromite: 설계에서 "Agent의 DDL 도구는 시퀀스를 이름으로 찾지 못한다"를 지움. 그 도구는 froiibn/chromite#757부터
  *   {@code SQLServerSchema.getChild}에 없는 개체를 Object Explorer 폴더의 개체에서 찾는다 (결함 580)
+ * - 2026-12-29 Chromite: 서버의 이름은 따옴표로 싸인 것처럼 보여도 다시 쌈. 다른 객체를 가리켰다 (작업 869 PR 2,
+ *   docs/chromite/model-fixes.md "따옴표로 싸인 것처럼 보이는 이름")
  */
 public class SQLServerSequence implements DBSSequence, DBPQualifiedObject, DBPScriptObject
 {
@@ -282,7 +284,7 @@ public class SQLServerSequence implements DBSSequence, DBPQualifiedObject, DBPSc
             return null;
         }
         if (typeSchemaName != null) {
-            return DBUtils.getQuotedIdentifier(dataSource, typeSchemaName) + '.' + DBUtils.getQuotedIdentifier(dataSource, typeName);
+            return dataSource.getSQLDialect().getQuotedObjectName(typeSchemaName) + '.' + dataSource.getSQLDialect().getQuotedObjectName(typeName);
         }
         if (precision > 0 && isDecimalType(typeName)) {
             // The scale of a sequence's type is 0

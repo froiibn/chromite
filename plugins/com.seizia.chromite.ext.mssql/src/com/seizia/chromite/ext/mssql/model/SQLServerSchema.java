@@ -116,6 +116,8 @@ import java.util.concurrent.atomic.AtomicInteger;
 * - 2026-12-29 {@link #isObjectNameUsed} (작업 1122, docs/chromite/swing-table-designer.md "테이블의 새 이름은 저장까지 디자이너에만")
 * - 2026-12-29 모델에 없는 열이나 인덱스를 쓰는 키와 인덱스를 테이블에 적음 (작업 1083, docs/chromite/unread-table-parts.md)
 * - 2026-12-29 인덱스의 옵션을 여러 테이블이 물으면 한 번에 읽음({@link #readIndexOptions}) (작업 1064, docs/chromite/mssql-schema-ddl.md "인덱스와 키의 옵션")
+ * - 2026-12-29 Chromite: 서버의 이름은 따옴표로 싸인 것처럼 보여도 다시 쌈. 다른 객체를 가리켰다 (작업 869 PR 2,
+ *   docs/chromite/model-fixes.md "따옴표로 싸인 것처럼 보이는 이름")
 */
 public class SQLServerSchema implements DBSSchema, DBPSaveableObject, DBPQualifiedObject, DBPRefreshableObject, DBPSystemObject, SQLServerObject, DBSProcedureContainer, DBSObjectWithScript, DBPObjectStatisticsCollector {
 
@@ -461,7 +463,7 @@ public class SQLServerSchema implements DBSSchema, DBPSaveableObject, DBPQualifi
                 String owner = readOwnerName(monitor);
                 // dbo owns a schema created without AUTHORIZATION by a member of db_owner
                 if (owner != null && !SQLServerConstants.DBO_USER_NAME.equalsIgnoreCase(owner)) {
-                    schemaDDL.append(" AUTHORIZATION ").append(DBUtils.getQuotedIdentifier(getDataSource(), owner));
+                    schemaDDL.append(" AUTHORIZATION ").append(getDataSource().getSQLDialect().getQuotedObjectName(owner));
                 }
             } catch (DBException e) {
                 ownerError = makeReadErrorComment(PART_OWNER, e);

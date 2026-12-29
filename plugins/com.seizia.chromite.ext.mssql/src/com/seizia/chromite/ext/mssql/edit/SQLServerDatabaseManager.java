@@ -64,6 +64,8 @@ import java.util.Map;
  *   "이름을 바꾼 현재 데이터베이스")
  * - 2026-12-27 Chromite: 복원 중(RESTORING)인 데이터베이스는 접근 모드를 바꾸지 않고 삭제함. 그 상태에서는 ALTER가 거절되어(5052)
  *   "기존 연결 닫기"를 켜면 삭제할 수 없었다 (작업 851, docs/chromite/swing-backup-restore.md "끝내지 못한 복원")
+ * - 2026-12-29 Chromite: 이름을 바꿀 때 옛 이름을 서버의 이름으로 쌈. 따옴표로 싸인 것처럼 보이는 이름은 다른 객체를 가리켰다 (작업 869 PR 2,
+ *   docs/chromite/model-fixes.md "따옴표로 싸인 것처럼 보이는 이름")
  */
 public class SQLServerDatabaseManager extends SQLObjectEditor<SQLServerDatabase, SQLServerDataSource> implements DBEObjectRenamer<SQLServerDatabase> {
 
@@ -168,7 +170,7 @@ public class SQLServerDatabaseManager extends SQLObjectEditor<SQLServerDatabase,
     @Override
     protected void addObjectRenameActions(@NotNull DBRProgressMonitor monitor, @NotNull DBCExecutionContext executionContext, @NotNull List<DBEPersistAction> actions, @NotNull ObjectRenameCommand command, @NotNull Map<String, Object> options) {
         final SQLServerDataSource source = command.getObject().getDataSource();
-        final String oldName = DBUtils.getQuotedIdentifier(source, command.getOldName());
+        final String oldName = source.getSQLDialect().getQuotedObjectName(command.getOldName());
         final String newName = DBUtils.getQuotedIdentifier(source, command.getNewName());
 
         actions.add(new SQLDatabasePersistAction(

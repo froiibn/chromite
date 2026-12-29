@@ -94,6 +94,8 @@ import java.util.Set;
  *   풀려 했다 (작업 1212, docs/chromite/mssql-schema-ddl.md "암호화한 열")
  * - 2026-12-29 Chromite: varchar, char, text 열의 코드 페이지에 없는 글자를 거절함({@link #getSessionGuard}). 서버가 {@code 가}를 {@code ?}로,
  *   {@code é}를 {@code e}로 말없이 저장했다 (작업 1242, docs/chromite/swing-data-transfer.md "SQL Server varchar 열의 글자")
+ * - 2026-12-29 Chromite: 서버의 이름은 따옴표로 싸인 것처럼 보여도 다시 쌈. 다른 객체를 가리켰다 (작업 869 PR 2,
+ *   docs/chromite/model-fixes.md "따옴표로 싸인 것처럼 보이는 이름")
  */
 public class SQLServerTableColumn extends JDBCTableColumn<SQLServerTableBase> implements
     DBSTableColumn, DBSTypedObjectEx, DBPNamedObject2, DBPOrderedObject, DBPHiddenObject,
@@ -614,7 +616,7 @@ public class SQLServerTableColumn extends JDBCTableColumn<SQLServerTableBase> im
 
     @NotNull
     private String getEncryptionClause(int type, @NotNull String algorithm, @NotNull String key) {
-        return "ENCRYPTED WITH (COLUMN_ENCRYPTION_KEY = " + DBUtils.getQuotedIdentifier(getDataSource(), key) + ", ENCRYPTION_TYPE = "
+        return "ENCRYPTED WITH (COLUMN_ENCRYPTION_KEY = " + getDataSource().getSQLDialect().getQuotedObjectName(key) + ", ENCRYPTION_TYPE = "
             + (type == ENCRYPTED_DETERMINISTIC ? "DETERMINISTIC" : "RANDOMIZED") + ", ALGORITHM = '" + algorithm + "')";
     }
 

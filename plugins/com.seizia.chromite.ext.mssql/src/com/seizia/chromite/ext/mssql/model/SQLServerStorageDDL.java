@@ -43,6 +43,8 @@ import java.util.List;
  *
  * 변경 이력:
  * - 2026-11-15 최초 작성: 파일·파일 그룹 관리(앱 변경 #128, docs/chromite/mssql-storage.md)
+ * - 2026-12-29 Chromite: 이름을 바꿀 때 옛 이름을 서버의 이름으로 쌈. 따옴표로 싸인 것처럼 보이는 이름은 다른 객체를 가리켰다 (작업 869 PR 2,
+ *   docs/chromite/model-fixes.md "따옴표로 싸인 것처럼 보이는 이름")
  */
 public final class SQLServerStorageDDL {
 
@@ -101,7 +103,7 @@ public final class SQLServerStorageDDL {
     @NotNull
     public static String renameFilegroup(@NotNull SQLServerFilegroup filegroup, @NotNull String oldName, @NotNull String newName) {
         SQLServerDataSource dataSource = filegroup.getDataSource();
-        return alterDatabase(filegroup.getDatabase()) + " MODIFY FILEGROUP " + DBUtils.getQuotedIdentifier(dataSource, oldName)
+        return alterDatabase(filegroup.getDatabase()) + " MODIFY FILEGROUP " + dataSource.getSQLDialect().getQuotedObjectName(oldName)
             + " NAME = " + DBUtils.getQuotedIdentifier(dataSource, newName);
     }
 

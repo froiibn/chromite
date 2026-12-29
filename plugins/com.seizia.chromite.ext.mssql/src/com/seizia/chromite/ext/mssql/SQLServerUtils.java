@@ -99,6 +99,8 @@ import java.util.regex.Pattern;
  *   Fabric 확인은 지움 (작업 954, docs/chromite/sqlserver-server-kind.md)
  * - 2026-12-28 Chromite: 부르는 곳이 없던 {@code isDriverGeneric}을 지움 (작업 1038)
  * - 2026-12-29 Chromite: {@link #isDriverMicrosoft} (작업 1255, docs/chromite/swing-data-transfer.md "SQL Server에서 반올림되던 소수")
+ * - 2026-12-29 Chromite: 서버의 이름은 따옴표로 싸인 것처럼 보여도 다시 쌈. 다른 객체를 가리켰다 (작업 869 PR 2,
+ *   docs/chromite/model-fixes.md "따옴표로 싸인 것처럼 보이는 이름")
  */
 public class SQLServerUtils {
 
@@ -175,14 +177,14 @@ public class SQLServerUtils {
 
     public static void setCurrentDatabase(JDBCSession session, String schema) throws SQLException {
         JDBCUtils.executeSQL(session,
-            "use " + DBUtils.getQuotedIdentifier(session.getDataSource(), schema));
+            "use " + session.getDataSource().getSQLDialect().getQuotedObjectName(schema));
     }
 
     public static void setCurrentSchema(JDBCSession session, String currentUser, String schema) throws SQLException {
         if (!CommonUtils.isEmpty(currentUser)) {
             JDBCUtils.executeSQL(session,
-                "alter user " + DBUtils.getQuotedIdentifier(session.getDataSource(), currentUser) +
-                    " with default_schema = " + DBUtils.getQuotedIdentifier(session.getDataSource(), schema));
+                "alter user " + session.getDataSource().getSQLDialect().getQuotedObjectName(currentUser) +
+                    " with default_schema = " + session.getDataSource().getSQLDialect().getQuotedObjectName(schema));
         }
     }
 
@@ -258,7 +260,7 @@ public class SQLServerUtils {
         @NotNull String systemSchema
     ) {
         return catalog != null && supportsCrossDatabaseQueries(dataSource) ?
-                DBUtils.getQuotedIdentifier(dataSource, catalog) + "." + systemSchema :
+                dataSource.getSQLDialect().getQuotedObjectName(catalog) + "." + systemSchema :
                 systemSchema;
     }
 

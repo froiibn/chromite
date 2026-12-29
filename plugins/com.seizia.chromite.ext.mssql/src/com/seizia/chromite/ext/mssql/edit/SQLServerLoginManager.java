@@ -39,6 +39,11 @@ import org.jkiss.utils.CommonUtils;
 import java.util.List;
 import java.util.Map;
 
+/**
+ * 변경 이력:
+ * - 2026-12-29 Chromite: 이름을 바꿀 때 옛 이름을 서버의 이름으로 쌈. 따옴표로 싸인 것처럼 보이는 이름은 다른 객체를 가리켰다 (작업 869 PR 2,
+ *   docs/chromite/model-fixes.md "따옴표로 싸인 것처럼 보이는 이름")
+ */
 public class SQLServerLoginManager extends SQLObjectEditor<SQLServerLogin, SQLServerDataSource> implements DBEObjectRenamer<SQLServerLogin> {
 
     @Override
@@ -72,7 +77,7 @@ public class SQLServerLoginManager extends SQLObjectEditor<SQLServerLogin, SQLSe
         if (command.hasProperty("disabled")) {
             actionList.add(new SQLDatabasePersistAction(
                     "Alter login",
-                    "ALTER LOGIN " + DBUtils.getQuotedIdentifier(login.getDataSource(), login.getName()) + (login.isDisabled() ? " DISABLE" : " ENABLE") //$NON-NLS-2$
+                    "ALTER LOGIN " + DBUtils.getQuotedIdentifier(login) + (login.isDisabled() ? " DISABLE" : " ENABLE") //$NON-NLS-2$
             ));
         }
     }
@@ -102,7 +107,7 @@ public class SQLServerLoginManager extends SQLObjectEditor<SQLServerLogin, SQLSe
 
         actions.add(new SQLDatabasePersistAction(
                 "Rename login",
-                "ALTER LOGIN " + DBUtils.getQuotedIdentifier(dataSource, command.getOldName()) + " WITH NAME = " + DBUtils.getQuotedIdentifier(dataSource, command.getNewName()) //$NON-NLS-2$
+                "ALTER LOGIN " + dataSource.getSQLDialect().getQuotedObjectName(command.getOldName()) + " WITH NAME = " + DBUtils.getQuotedIdentifier(dataSource, command.getNewName()) //$NON-NLS-2$
         ));
     }
 

@@ -81,6 +81,8 @@ import java.util.Map;
  *   docs/chromite/mssql-schema-ddl.md "열의 성질").
  * - 2026-12-29 Chromite: the compression of a table without a clustered index is in its {@code WITH} (task 1064,
  *   docs/chromite/mssql-schema-ddl.md "인덱스와 키의 옵션").
+ * - 2026-12-29 Chromite: 서버의 이름은 따옴표로 싸인 것처럼 보여도 다시 쌈. 다른 객체를 가리켰다 (작업 869 PR 2,
+ *   docs/chromite/model-fixes.md "따옴표로 싸인 것처럼 보이는 이름")
  */
 public class SQLServerTableManager extends SQLServerBaseTableManager<SQLServerTableBase> {
 
@@ -161,8 +163,8 @@ public class SQLServerTableManager extends SQLServerBaseTableManager<SQLServerTa
                 return;
             }
             if (!versioning.systemNamed()) {
-                arguments.add("HISTORY_TABLE = " + DBUtils.getQuotedIdentifier(table.getDataSource(), versioning.schema()) //$NON-NLS-1$
-                    + "." + DBUtils.getQuotedIdentifier(table.getDataSource(), versioning.table())); //$NON-NLS-1$
+                arguments.add("HISTORY_TABLE = " + table.getDataSource().getSQLDialect().getQuotedObjectName(versioning.schema()) //$NON-NLS-1$
+                    + "." + table.getDataSource().getSQLDialect().getQuotedObjectName(versioning.table())); //$NON-NLS-1$
             }
         } catch (DBException e) {
             // addHistoryTableComment says it

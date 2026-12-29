@@ -69,6 +69,8 @@ import java.sql.Statement;
  * - 2026-12-29 Chromite: {@link #refreshDefaults}: 세션이 답하지 못하면 현재 DB를 드라이버에 물음. NOEXEC, FMTONLY에서 전의 DB가 남고
  *   SHOWPLAN에서는 계획의 글이 DB 이름이 되었다 (작업 1238, docs/chromite/swing-sql-editor-session-ui.md "읽지 못한 현재 DB")
  * - 2026-12-29 Chromite: {@link #getIdentityInsert} (작업 1228, docs/chromite/swing-data-transfer.md "여러 행 INSERT와 NULL")
+ * - 2026-12-29 연결 설정에 친 기본 데이터베이스의 따옴표를 벗김: {@code USE}가 이름을 다시 싼다 (작업 869 PR 2,
+ *   docs/chromite/model-fixes.md "따옴표로 싸인 것처럼 보이는 이름")
  */
 public class SQLServerExecutionContext extends JDBCExecutionContext implements DBCExecutionContextDefaults<SQLServerDatabase, SQLServerSchema> {
     private static final Log log = Log.getLog(SQLServerExecutionContext.class);
@@ -396,8 +398,11 @@ public class SQLServerExecutionContext extends JDBCExecutionContext implements D
             }
             if (useBootstrapSettings) {
                 DBPConnectionBootstrap bootstrap = getBootstrapSettings();
-                if (!CommonUtils.isEmpty(bootstrap.getDefaultCatalogName()) && supportsCatalogChange() && !CommonUtils.equalObjects(bootstrap.getDefaultCatalogName(), activeDatabaseName)) {
-                    setCurrentDatabase(monitor, bootstrap.getDefaultCatalogName());
+                // What the user typed in the connection settings, maybe in quotes
+                String databaseName = CommonUtils.isEmpty(bootstrap.getDefaultCatalogName())
+                    ? null : DBUtils.getUnQuotedIdentifier(getDataSource(), bootstrap.getDefaultCatalogName());
+                if (databaseName != null && supportsCatalogChange() && !CommonUtils.equalObjects(databaseName, activeDatabaseName)) {
+                    setCurrentDatabase(monitor, databaseName);
                     refreshed = true;
                 }
 /*

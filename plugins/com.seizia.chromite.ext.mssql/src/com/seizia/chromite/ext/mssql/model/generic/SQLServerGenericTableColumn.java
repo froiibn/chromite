@@ -22,7 +22,6 @@ import org.jkiss.code.Nullable;
 import org.jkiss.dbeaver.DBException;
 import com.seizia.chromite.ext.generic.model.GenericTableBase;
 import com.seizia.chromite.ext.generic.model.GenericTableColumn;
-import com.seizia.chromite.model.DBUtils;
 import com.seizia.chromite.model.runtime.DBRProgressMonitor;
 
 /**
@@ -38,6 +37,8 @@ import com.seizia.chromite.model.runtime.DBRProgressMonitor;
  *   빈 DB에서 2715로 실패하거나 같은 이름의 dbo 형식이 되었다(결함 547, docs/chromite/model-fixes.md "일반 SQL Server 모델의 사용자 정의 형식 열")
  * - 2026-12-20 Chromite: 데이터베이스 기본값과 다른 정렬 규칙을 DDL에 씀. 형식 이름을 바꾸면 쓰지 않음(결함 551, docs/chromite/model-fixes.md
  *   "일반 SQL Server 모델의 열 길이와 정렬 규칙")
+ * - 2026-12-29 Chromite: 서버의 이름은 따옴표로 싸인 것처럼 보여도 다시 쌈. 다른 객체를 가리켰다 (작업 869 PR 2,
+ *   docs/chromite/model-fixes.md "따옴표로 싸인 것처럼 보이는 이름")
  */
 public class SQLServerGenericTableColumn extends GenericTableColumn {
 
@@ -70,7 +71,7 @@ public class SQLServerGenericTableColumn extends GenericTableColumn {
         if (userTypeSchema == null) {
             return null;
         }
-        return DBUtils.getQuotedIdentifier(getDataSource(), userTypeSchema) + "." + getTypeName();
+        return getDataSource().getSQLDialect().getQuotedObjectName(userTypeSchema) + "." + getTypeName();
     }
 
     /**
