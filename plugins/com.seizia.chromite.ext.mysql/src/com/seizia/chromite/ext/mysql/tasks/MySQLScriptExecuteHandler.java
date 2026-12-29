@@ -32,11 +32,14 @@ import com.seizia.chromite.model.runtime.DBRRunnableContext;
 import com.seizia.chromite.model.task.DBTTask;
 import com.seizia.chromite.registry.task.TaskPreferenceStore;
 import org.jkiss.utils.CommonUtils;
+import org.jkiss.utils.IOUtils;
 
 import java.io.BufferedInputStream;
 import java.io.File;
+import java.io.FilterInputStream;
 import java.io.IOException;
 import java.io.InputStream;
+import java.io.InterruptedIOException;
 import java.nio.ByteBuffer;
 import java.nio.CharBuffer;
 import java.nio.charset.CharsetDecoder;
@@ -58,6 +61,8 @@ import java.util.regex.Pattern;
  * 변경 이력:
  * - 2026-12-29 스크립트를 UTF-8로 읽어 다시 쓰지 않고 바이트 그대로 보냄. UTF-8이 아닌 글자와 BLOB 바이트가 대체 문자로 저장되는데도 실행은 성공이었다
  *   (작업 1079, docs/chromite/script-file-charset.md)
+ * - 2026-12-29 클라이언트가 주석도 보내게 함. 루틴·트리거·이벤트의 본문이 주석 없이 저장되었다. 주석을 보내면 실행되지 않는 스크립트가 있어 먼저 살핌
+ *   ({@link #checkComments}, 작업 1280, docs/chromite/swing-backup-restore.md "루틴 본문의 주석")
  */
 public class MySQLScriptExecuteHandler extends MySQLNativeToolHandler<MySQLScriptExecuteSettings, MySQLCatalog, MySQLCatalog> {
 
@@ -67,6 +72,10 @@ public class MySQLScriptExecuteHandler extends MySQLNativeToolHandler<MySQLScrip
         "^\\s*(/\\*!\\d*\\s*)?SET\\s+(NAMES|CHARACTER\\s+SET|CHARSET)\\s+(?!DEFAULT\\b)['\"]?\\w", Pattern.CASE_INSENSITIVE); //$NON-NLS-1$
     private static final int MAX_STATEMENT_START = 200;
     private static final int CHECK_BUFFER_SIZE = 64 * 1024;
+    // A client that doesn't know the option goes on with a warning: MySQL is going to remove it
+    private static final String ARG_KEEP_COMMENTS = "--loose-comments"; //$NON-NLS-1$
+
+    private boolean commentsKept;
 
     @Override
     public Collection<MySQLCatalog> getRunInfo(MySQLScriptExecuteSettings settings) {
@@ -117,6 +126,9 @@ public class MySQLScriptExecuteHandler extends MySQLNativeToolHandler<MySQLScrip
         if (settings.isNoBeep()) {
             cmd.add("--no-beep"); //$NON-NLS-1$
         }
+        if (commentsKept) {
+            cmd.add(ARG_KEEP_COMMENTS);
+        }
         settings.addExtraCommandArgs(cmd);
     }
 
@@ -146,10 +158,10 @@ public class MySQLScriptExecuteHandler extends MySQLNativeToolHandler<MySQLScrip
     @Override
     protected boolean doExecute(DBRProgressMonitor monitor, DBTTask task, MySQLScriptExecuteSettings settings, Log log)
         throws DBException, InterruptedException {
-        if (!settings.isImport()) {
+        Path inputFile = DBFUtils.resolvePathFromString(monitor, task.getProject(), settings.getInputFile());
+        if (Files.exists(inputFile)) {
             // Before the client starts: nothing of a script that would be stored wrong may reach the server
-            Path inputFile = DBFUtils.resolvePathFromString(monitor, task.getProject(), settings.getInputFile());
-            if (Files.exists(inputFile) && !CommonUtils.notEmpty(settings.getExtraCommandArgs()).contains(ARG_CHARACTER_SET)) {
+            if (!settings.isImport() && !CommonUtils.notEmpty(settings.getExtraCommandArgs()).contains(ARG_CHARACTER_SET)) {
                 monitor.subTask("Check the encoding of the script"); //$NON-NLS-1$
                 try {
                     checkEncoding(monitor, inputFile);
@@ -157,8 +169,70 @@ public class MySQLScriptExecuteHandler extends MySQLNativeToolHandler<MySQLScrip
                     throw new DBException("Can't run the script '" + inputFile + "': " + e.getMessage(), e);
                 }
             }
+            checkComments(monitor, inputFile, settings, log);
         }
         return super.doExecute(monitor, task, settings, log);
+    }
+
+    /**
+     * Decides whether the client sends the comments. By itself it leaves them out, except that of MySQL since 8.1. If they can't be
+     * sent for certain it is started as before, without any option about them: to turn them off would lose them with that one.
+     */
+    private void checkComments(
+        @NotNull DBRProgressMonitor monitor,
+        @NotNull Path file,
+        @NotNull MySQLScriptExecuteSettings settings,
+        @NotNull Log log
+    ) throws InterruptedException {
+        String arguments = CommonUtils.notEmpty(settings.getExtraCommandArgs());
+        if (arguments.contains("comments")) { //$NON-NLS-1$
+            // The user decided
+            return;
+        }
+        String problem;
+        if (!IOUtils.isLocalPath(file)) {
+            problem = "the file is not on this computer and was not checked"; //$NON-NLS-1$
+        } else {
+            monitor.subTask("Check the comments of the script"); //$NON-NLS-1$
+            try (InputStream stream = new CancelableStream(monitor, Files.newInputStream(file))) {
+                MySQLCommentChecker checker = new MySQLCommentChecker(stream, arguments);
+                checker.read();
+                if (!checker.isCommentStored()) {
+                    return;
+                }
+                problem = checker.getProblem();
+            } catch (IOException | RuntimeException e) {
+                if (monitor.isCanceled()) {
+                    throw new InterruptedException();
+                }
+                log.debug("Can't check the comments of the script", e);
+                problem = "the file could not be checked: " + e.getMessage(); //$NON-NLS-1$
+            }
+        }
+        commentsKept = problem == null;
+        if (problem != null) {
+            log.info("Comments in the bodies of routines, triggers and events may not be kept: " + problem); //$NON-NLS-1$
+        }
+    }
+
+    /**
+     * Stops reading with an error when the task is canceled.
+     */
+    private static final class CancelableStream extends FilterInputStream {
+        private final DBRProgressMonitor monitor;
+
+        private CancelableStream(@NotNull DBRProgressMonitor monitor, @NotNull InputStream input) {
+            super(input);
+            this.monitor = monitor;
+        }
+
+        @Override
+        public int read(@NotNull byte[] bytes, int offset, int length) throws IOException {
+            if (monitor.isCanceled()) {
+                throw new InterruptedIOException();
+            }
+            return super.read(bytes, offset, length);
+        }
     }
 
     /**
