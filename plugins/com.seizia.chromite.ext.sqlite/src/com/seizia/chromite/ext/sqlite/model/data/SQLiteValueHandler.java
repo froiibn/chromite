@@ -71,6 +71,9 @@ import java.util.regex.Pattern;
  * - 2026-12-28 Chromite: 이진 값을 어느 열에나 이진 값으로 저장함. 글자 열에는 그리드에 보이는 글자가, 긴 값은 앞부분만 저장되었다 (작업 992, 같은 문서)
  * - 2026-12-29 Chromite: 다른 DB의 배열과 복합 값을 그 DB의 글로 저장함 (작업 1199, docs/chromite/swing-data-transfer.md
  *   "글자 열에 넣는 배열과 복합 값")
+ * - 2026-12-29 Chromite: 수 열의 칸에 친 글을 사용자의 수 형식으로 읽음({@link #toNumberText}). 독일어 형식의 {@code 1.234,5}가 글로 저장되었다
+ *   (작업 918, docs/chromite/swing-grid-editing.md
+ *   "글자를 그대로 보내는 열의 수 형식")
  */
 public class SQLiteValueHandler extends JDBCAbstractValueHandler implements DBDValueHandlerConfigurable {
 
@@ -139,6 +142,9 @@ public class SQLiteValueHandler extends JDBCAbstractValueHandler implements DBDV
             if (number != null) {
                 return number;
             }
+        } else if (validateValue && object instanceof String text && type.getDataKind() == DBPDataKind.NUMERIC) {
+            // Only what the user typed: a text that is stored in the column stays as it is when it is read, copied or looked for
+            return toNumberText(type, text);
         }
 
         if (object instanceof DBDContent content) {
@@ -157,10 +163,21 @@ public class SQLiteValueHandler extends JDBCAbstractValueHandler implements DBDV
     }
 
     /**
+     * A text that the user's number format reads as SQL writes the number, any other text as typed. SQLite itself makes a
+     * number of a text that is written like one in SQL.
+     */
+    @NotNull
+    private synchronized String toNumberText(@NotNull DBSTypedObject column, @NotNull String text) throws DBCException {
+        return !text.isEmpty() && !NUMBER_LITERAL.matcher(text.trim()).matches()
+            && DBValueFormatting.convertStringToNumber(text, BigDecimal.class, getNumberFormatter(column), column, false) instanceof BigDecimal number
+            ? number.toPlainString() : text;
+    }
+
+    /**
      * The number whose text this is, or null: 007, 1.50, 1e3 and numbers with more digits than SQLite keeps are other texts.
      */
     @Nullable
-    private static Number getWrittenNumber(@NotNull String text) {
+    public static Number getWrittenNumber(@NotNull String text) {
         if (!NUMBER_LITERAL.matcher(text).matches()) {
             return null;
         }
@@ -198,6 +215,19 @@ public class SQLiteValueHandler extends JDBCAbstractValueHandler implements DBDV
     }
 
     @NotNull
+    private DBDDataFormatter getNumberFormatter(@NotNull DBSTypedObject column) {
+        if (numberFormatter == null) {
+            try {
+                numberFormatter = formatSettings.getDataFormatterProfile().createFormatter(DBDDataFormatter.TYPE_NAME_NUMBER, column);
+            } catch (Exception e) {
+                log.error("Can't create numberFormatter for number value handler", e); //$NON-NLS-1$
+                numberFormatter = DefaultDataFormatter.INSTANCE;
+            }
+        }
+        return numberFormatter;
+    }
+
+    @NotNull
     public synchronized String getValueDisplayString(@NotNull DBSTypedObject column, @Nullable Object value, @NotNull DBDDisplayFormat format)
     {
         if (value instanceof Number) {
@@ -206,15 +236,7 @@ public class SQLiteValueHandler extends JDBCAbstractValueHandler implements DBDV
                     (Number) value,
                     formatSettings.isUseScientificNumericFormat());
             } else {
-                if (numberFormatter == null) {
-                    try {
-                        numberFormatter = formatSettings.getDataFormatterProfile().createFormatter(DBDDataFormatter.TYPE_NAME_NUMBER, column);
-                    } catch (Exception e) {
-                        log.error("Can't create numberFormatter for number value handler", e); //$NON-NLS-1$
-                        numberFormatter = DefaultDataFormatter.INSTANCE;
-                    }
-                }
-                return numberFormatter.formatValue(value);
+                return getNumberFormatter(column).formatValue(value);
             }
         } else if (value instanceof Date) {
 

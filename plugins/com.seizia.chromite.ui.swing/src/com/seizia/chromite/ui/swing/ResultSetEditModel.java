@@ -19,6 +19,7 @@ package com.seizia.chromite.ui.swing;
 import com.seizia.chromite.Log;
 import com.seizia.chromite.ext.oracle.model.OracleDataSource;
 import com.seizia.chromite.ext.postgresql.model.data.PostgreStructValueHandler;
+import com.seizia.chromite.ext.sqlite.model.data.SQLiteValueHandler;
 import com.seizia.chromite.ui.swing.internal.EditorMessages;
 import com.seizia.chromite.ui.swing.internal.ValueEditMessages;
 import org.eclipse.osgi.util.NLS;
@@ -147,6 +148,8 @@ import java.util.Set;
  *   값이 없는 칸의 배열 대화상자는 빈 배열로 엶({@link #makeEmptyArray}) (작업 1260, docs/chromite/array-text.md)
  * - 2026-12-29 SQL이 다른 열로 읽을 이름의 열은 읽기 전용인 까닭을 말함({@link #getCellReadOnlyText})
  *   (작업 979, docs/chromite/generic-keys.md "이름이 따옴표째인 열")
+ * - 2026-12-29 형식 없는 SQLite 열에서 숫자가 든 칸에 친 수는 숫자로 둠({@link #setTypedValue}): 글이 되었다 (작업 918,
+ *   docs/chromite/sqlite-untyped-columns.md "친 글과 숫자")
  */
 final class ResultSetEditModel implements DBDResultSetModel {
 
@@ -946,6 +949,22 @@ final class ResultSetEditModel implements DBDResultSetModel {
         try (DBCSession session = executionContext.openSession(new VoidProgressMonitor(), DBCExecutionPurpose.UTIL, "Make cell value from editor")) {
             return binding.getValueHandler().getValueFromObject(session, binding, object, false, true);
         }
+    }
+
+    /**
+     * Sets a cell from a text that was typed, pasted or replaced. A value copied from another cell keeps its kind and goes
+     * to {@link #setValue} directly.
+     */
+    void setTypedValue(int rowIndex, int column, @Nullable Object value) {
+        Row row = rows.get(rowIndex);
+        Object read = row.originalValues.containsKey(column) ? row.originalValues.get(column) : row.values[column];
+        if (value instanceof String text && read instanceof Number && bindings[column].getDataKind() != DBPDataKind.NUMERIC
+            && bindings[column].getValueHandler() instanceof SQLiteValueHandler
+        ) {
+            // A SQLite column without a type keeps what it gets: a number would become its text
+            value = text.equals(read.toString()) ? read : CommonUtils.notNull(SQLiteValueHandler.getWrittenNumber(text), value);
+        }
+        setValue(rowIndex, column, value);
     }
 
     /**
