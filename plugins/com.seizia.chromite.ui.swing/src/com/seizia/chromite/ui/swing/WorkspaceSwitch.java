@@ -75,6 +75,7 @@ import java.util.List;
  *   다시 넘겨도 새 시작이 그 파일을 또 열지 않게 (앱 변경 402, SWT 이식 P36, docs/chromite/single-instance.md)
  * - 2026-12-29 Windows에서 경로에 빈칸 같은 글자가 있거나 네트워크 경로인 작업 영역이 다른 이름의 폴더에 열리던 것을 고침
  *   ({@link #lock}). 이미 그 폴더에 있는 기본 작업 영역은 계속 연다({@link #getDefaultWorkspace}, 작업 1222)
+ * - 2026-12-29 경로에 {@code #}이 있는 폴더는 고르지 못하게 함: Equinox가 {@code #} 앞까지의 다른 폴더를 연다 (작업 1227)
  */
 final class WorkspaceSwitch {
 
@@ -293,7 +294,7 @@ final class WorkspaceSwitch {
      */
     static void switchTo(@NotNull JFrame frame, @NotNull Path workspace) {
         Path target = workspace.toAbsolutePath().normalize();
-        if (target.equals(getCurrent())) {
+        if (target.equals(getCurrent()) || !checkPath(frame, target)) {
             return;
         }
         if (isLocked(target)) {
@@ -312,7 +313,8 @@ final class WorkspaceSwitch {
     }
 
     /**
-     * A folder for a workspace, or null. An existing folder or a new name the user typed (created by the start).
+     * A folder for a workspace, or null. An existing folder or a new name the user typed (created by the start). A folder that
+     * can't be a workspace is told and asked again.
      *
      * @param start where the chooser opens: its parent folder is shown
      */
@@ -322,11 +324,27 @@ final class WorkspaceSwitch {
         chooser.setDialogTitle(CoreMessages.workspace_choose_title);
         chooser.setFileSelectionMode(JFileChooser.DIRECTORIES_ONLY);
         chooser.setAcceptAllFileFilterUsed(false);
-        if (chooser.showOpenDialog(parent) != JFileChooser.APPROVE_OPTION) {
-            return null;
+        while (chooser.showOpenDialog(parent) == JFileChooser.APPROVE_OPTION && chooser.getSelectedFile() != null) {
+            Path folder = chooser.getSelectedFile().toPath().toAbsolutePath().normalize();
+            if (checkPath(parent, folder)) {
+                return folder;
+            }
         }
-        File folder = chooser.getSelectedFile();
-        return folder == null ? null : folder.toPath().toAbsolutePath().normalize();
+        return null;
+    }
+
+    /**
+     * Tells the user when Equinox would open another folder than {@code workspace}: it keeps only the part of the path before
+     * a {@code #}, whatever URL it gets.
+     */
+    private static boolean checkPath(@Nullable Component parent, @NotNull Path workspace) {
+        if (workspace.toString().indexOf('#') < 0) {
+            return true;
+        }
+        JOptionPane.showMessageDialog(parent,
+            new Object[]{CoreMessages.app_cant_open_title, NLS.bind(CoreMessages.workspace_path_hash, workspace)},
+            GeneralUtils.getProductName(), JOptionPane.WARNING_MESSAGE);
+        return false;
     }
 
     /**
