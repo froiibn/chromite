@@ -88,6 +88,8 @@ import java.util.stream.Collectors;
  *   docs/chromite/swing-data-transfer.md "가져온 이진 값")
  * - 2026-12-29 저장된 쿼리를 읽을 주 세션이 다른 DB에 있으면 대상을 준비하기 전에 거절함({@link DatabaseTransferProducer#checkTransfer}) (작업 1241,
  *   docs/chromite/swing-data-transfer.md "저장된 쿼리가 읽는 DB")
+ * - 2026-12-29 다시 만들 대상을 하나라도 지우기 전에 원본 테이블의 열을 모두 확인함({@link DatabaseTransferConsumer#checkSourceColumns})
+ *   (작업 1249, docs/chromite/swing-data-transfer.md "결과에 없는 원본 열")
  */
 public class DTTaskHandlerTransfer implements DBTTaskHandler, DBTTaskInfoCollector, DBTTaskImportTransformer {
     private static final Log log = Log.getLog(DTTaskHandlerTransfer.class);
@@ -259,7 +261,13 @@ public class DTTaskHandlerTransfer implements DBTTaskHandler, DBTTaskInfoCollect
                             settings.getProcessor() == null ? null : settings.getProcessor().getInstance(),
                             (StreamProducerSettings) settings.getNodeSettings(producer));
                     } else if (pipe.getProducer() instanceof DatabaseTransferProducer producer) {
-                        producer.checkTransfer(monitor, (DatabaseProducerSettings) settings.getNodeSettings(producer));
+                        DatabaseProducerSettings producerSettings = (DatabaseProducerSettings) settings.getNodeSettings(producer);
+                        producer.checkTransfer(monitor, producerSettings);
+                        if (pipe.getConsumer() instanceof DatabaseTransferConsumer consumer) {
+                            // Likewise before the first target is dropped
+                            pipe.initPipe(settings, i, dataPipes.size());
+                            consumer.checkSourceColumns(monitor, producerSettings);
+                        }
                     }
                 }
                 for (int i = 0; i < dataPipes.size(); i++) {
