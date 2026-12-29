@@ -1766,6 +1766,21 @@ aborted it at the error"라고 적어, 커밋할 수 있는 트랜잭션을 롤�
 - 고정 길이 열(`CHAR(5)`)에 넣은 글의 끝 빈칸은 전처럼 남지 않는다. 그 형식은 빈칸을 구별하지 않는다.
 - `runSql`과 `runScript`의 문장은 사용자가 쓴 SQL이라 거절하지 않는다. 데이터 전송과 표의 저장은 [swing-data-transfer.md](swing-data-transfer.md) "MySQL·MariaDB가 바꿔 저장하는 값"에서 다룬다.
 
+### 배열 열에 넣는 값 (2026-12-29, 작업 1294, 1306)
+
+- 증상(26.5.1까지, 26.5.1은 코드로 확인): `sampleRows`는 배열을 `[1, null, 3]`으로 보이는데 같은 값을 `insertRows`나 `updateRows`에 주면 PostgreSQL이 거절했다(`malformed array literal`).
+  H2의 `VARCHAR ARRAY` 열은 성공이라고 답하고 `["a","b"]`라는 글 하나를 원소로 갖는 배열을 저장했다. H2의 `copyTable`과 내보내기는 배열을 드라이버 객체의 글(`ar3: ARRAY [1, 2]`)로 옮겼다.
+- 원인: JSON 배열을 글로 바꿔 보냈다. PostgreSQL은 `{1,NULL,3}`으로 된 글만 읽고, H2는 어떤 글이든 원소 하나인 배열로 만든다.
+- 규칙: 배열은 원소마다 들어가거나 거절된다. 처리는 한곳에서 한다(`AgentValues.getArray`, `getArrayElements`). PostgreSQL에는 원소로 만든 `{…}` 글을, H2에는 드라이버의 배열(`createArrayOf`)을 보낸다.
+  - 원소는 글로 보내고 서버가 열의 형식으로 읽는다. H2는 수로 받은 2.7을 `INTEGER` 원소에서 3으로 반올림하지만 글은 거절한다.
+  - NULL, 빈 글, 쉼표·따옴표·역빗금이 든 글, 배열의 배열, 빈 배열을 그대로 넣는다. `bytea`와 `BINARY VARYING`의 원소는 `0x00FF`로 주고, 다른 글은 거절한다.
+  - 글로 준 JSON 배열도 같다. `importCsv`의 칸과 `copyTable`이 넘기는 배열에는 다른 표현이 없다. PostgreSQL에는 전처럼 `{1,2}`도 줄 수 있다. H2에서 JSON 배열이 아닌 글은 거절한다.
+  - H2의 배열은 `copyTable`과 `exportData`에서 JSON 배열이 된다. 글자 열로 복사하면 그 글이 들어간다.
+- 남은 것
+  - 원소의 소수: `numeric(10,0)[]`에 넣는 2.7은 서버가 3으로 반올림한다.
+  - PostgreSQL의 배열을 H2의 배열 열로 복사하면 거절된다. PostgreSQL의 배열은 `{1,2}`로 읽힌다.
+  - 다른 DB의 배열 열(DuckDB의 `LIST`, ClickHouse의 `Array`)은 전처럼 JSON 글을 보내고 서버가 읽는다. DuckDB 드라이버가 없어 확인하지 못했다.
+
 ### 감사 기록
 
 모든 도구 호출(거부·막힘 포함)을 작업 공간 `.metadata/chromite-ai/audit.jsonl`에 JSON 한 줄씩 덧붙인다.
@@ -5132,6 +5147,7 @@ SQL Server와 PostgreSQL의 문장은 스키마까지만 말한다. 26.5.1까지
 - 2026-12-29 작업 1060(`chromite/task-904-agent-copy-types`): `exportData`가 파일의 확장자를 봄(위 "내보내는 파일의 형식"). `model.ai.tools`의 `TransferTools`. 회귀 테스트는 실행하지 않았다. 영향받을 수 있는 기능: `exportData`.
 - 2026-12-29 작업 1059(`chromite/task-904-agent-copy-types`): SQL Server의 `varchar` 열이 담지 못하는 글자를 쓰기 전에 거절함(위 "SQL Server의 varchar 열"). `ext.mssql`, `model.ai.tools`의 `AgentValues`. 회귀 테스트는 실행하지 않았다.
   영향받을 수 있는 기능: SQL Server에 쓰는 `insertRows`, `updateRows`, `importCsv`, `copyTable`, 그리드와 데이터 전송의 같은 확인.
+- 2026-12-29 작업 1294, 1306(`chromite/task-1294-array-columns`): 행을 쓰는 도구가 PostgreSQL과 H2의 배열 열에 JSON 배열을 원소마다 넣음(위 "배열 열에 넣는 값"). `AgentValues`, `AgentJson`, `TransferTools`. 회귀 테스트는 실행하지 않았다.
 - 2026-12-29 작업 1299(`chromite/task-1299-fraction-everywhere`): `insertRows`, `updateRows`, `importCsv`, `copyTable`이 `DECIMAL(10,0)` 열에 넣는 소수를 거절함(위 "서버가 바꿔 저장한 값"). `AgentValues`, `DataTools`, `TransferTools`. 회귀 테스트는 실행하지 않았다.
 - 2026-12-29 작업 904(`chromite/task-904-agent-copy-types`): `copyTable`의 `createTarget`이 소수를 정수로 반올림하던 것(위 "copyTable이 만드는 수와 시각의 열"). `model.ai.tools`의 `CopyTypes`, `TransferTools`, `ext.oracle`, `ext.sqlite`.
   회귀 테스트는 실행하지 않았다. 영향받을 수 있는 기능: `copyTable`의 `createTarget`(채팅과 MCP).

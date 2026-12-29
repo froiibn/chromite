@@ -117,6 +117,7 @@ import java.util.regex.Pattern;
  *   행을 찾지 못했다. 배열의 요소도 같다 (작업 1214, docs/chromite/bc-dates.md "H2")
  * - 2026-12-29 PostgreSQL 배열의 요소를 열의 값처럼 읽고, 배열의 배열과 Oracle 객체를 JSON 배열로 씀({@link #toJson}): 시각의 소수부와
  *   오프셋이 빠지고, 드라이버 객체의 이름이 나가고, {@code money[]}가 있는 질의는 실패했다 (작업 1257, docs/chromite/ai-agent.md "배열과 객체")
+ * - 2026-12-29 {@link #isH2Array}를 복사와 내보내기가 씀 (작업 1306)
  */
 public final class AgentJson {
 
@@ -725,6 +726,10 @@ public final class AgentJson {
             // A driver before 1.4.193 does not know java.time
             return value;
         }
+    }
+
+    static boolean isH2Array(@NotNull Object value) {
+        return value.getClass().getName().equals(H2_ARRAY_CLASS);
     }
 
     /**

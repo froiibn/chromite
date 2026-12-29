@@ -16,9 +16,14 @@
  */
 package com.seizia.chromite.model.ai.tools;
 
+import com.google.gson.JsonArray;
 import com.google.gson.JsonElement;
+import com.google.gson.JsonNull;
 import com.google.gson.JsonObject;
+import com.google.gson.JsonParseException;
 import com.google.gson.JsonPrimitive;
+import com.google.gson.stream.JsonReader;
+import com.google.gson.stream.JsonToken;
 import org.jkiss.code.NotNull;
 import org.jkiss.code.Nullable;
 import org.jkiss.dbeaver.DBException;
@@ -50,6 +55,8 @@ import org.jkiss.utils.CommonUtils;
 import org.locationtech.jts.io.ParseException;
 import org.locationtech.jts.io.WKBReader;
 
+import java.io.IOException;
+import java.io.StringReader;
 import java.math.BigDecimal;
 import java.math.BigInteger;
 import java.math.RoundingMode;
@@ -89,6 +96,7 @@ import java.util.List;
 import java.util.Locale;
 import java.util.Map;
 import java.util.Set;
+import java.util.StringJoiner;
 import java.util.TimeZone;
 import java.util.regex.Pattern;
 
@@ -173,6 +181,8 @@ import java.util.regex.Pattern;
  *   (작업 1081, docs/chromite/ai-agent.md "SQLite의 기본 키")
  * - 2026-12-29 서버가 반올림하는 DECIMAL(10,0) 열에 넣는 소수를 INT 열처럼 거절함({@link #checkWholeNumber}). 키는 전과 같음 (작업 1299,
  *   docs/chromite/swing-grid-editing.md "정수 열에 넣은 소수")
+ * - 2026-12-29 PostgreSQL과 H2의 배열 열에 JSON 배열을 받음({@link #getArray}): 읽는 도구가 보이는 대로 넣으면 PostgreSQL은 거절했고, H2는 그 글 하나를
+ *   원소로 저장했다 (작업 1294, 1306, docs/chromite/ai-agent.md "배열 열에 넣는 값")
  */
 final class AgentValues {
 
@@ -205,6 +215,9 @@ final class AgentValues {
     // A byte of the type "char" as the server writes it
     private static final Pattern POSTGRESQL_CHAR_OCTAL = Pattern.compile("\\\\[0-7]{3}");
     private static final String DECFLOAT = "DECFLOAT";
+    private static final String POSTGRESQL_BYTEA_ARRAY = "_bytea";
+    // INTEGER ARRAY, INTEGER ARRAY[10]
+    private static final Pattern SQL_ARRAY = Pattern.compile("(?i) ARRAY(\\[\\d+])?$");
     private static final String SQLITE_MAIN = "main";
     private static final Pattern SQLITE_NUMERIC = Pattern.compile("(?i)^(num|dec)");
 
@@ -223,6 +236,7 @@ final class AgentValues {
      *                   its own for it, such as /1/ for a hierarchyid of SQL Server
      * @param spatial    geometry or geography for a column of these types of SQL Server, else null
      * @param wholeNumber whether the server rounds a fraction for this DECIMAL column (10,0)
+     * @param array      how an array column of PostgreSQL or H2 takes its values, null for every other column
      * @param limit      the longest text of the column, null for a column whose texts the server refuses itself or has no limit for
      * @param characters refuses a text whose characters SQL Server would store as other ones, null for a column that holds all
      */
@@ -239,6 +253,7 @@ final class AgentValues {
         boolean ownText,
         @Nullable String spatial,
         boolean wholeNumber,
+        @Nullable ArrayForm array,
         @Nullable TextLimit limit,
         @Nullable DBSAttributeValueGuard characters
     ) {
@@ -252,8 +267,15 @@ final class AgentValues {
 
         @NotNull
         ColumnType withShown(boolean shown) {
-            return sqliteType == null ? this : new ColumnType(jdbcType, precision, mysqlType, sqliteType, driverDate, shown, oracle, postgresql, sqlServer, ownText, spatial, wholeNumber, limit, characters);
+            return sqliteType == null ? this : new ColumnType(jdbcType, precision, mysqlType, sqliteType, driverDate, shown, oracle, postgresql, sqlServer, ownText, spatial, wholeNumber, array, limit, characters);
         }
+    }
+
+    /**
+     * @param literal whether the server reads the text {1,NULL,3} of PostgreSQL. H2 makes an array of one element of any text
+     * @param bytes   whether the elements are bytes
+     */
+    record ArrayForm(boolean literal, boolean bytes) {
     }
 
     /**
@@ -305,7 +327,7 @@ final class AgentValues {
 
         @NotNull
         ColumnType type(@NotNull String column) {
-            return types.getOrDefault(column, new ColumnType(Types.VARCHAR, 0, null, null, false, false, false, false, false, false, null, false, null, null));
+            return types.getOrDefault(column, new ColumnType(Types.VARCHAR, 0, null, null, false, false, false, false, false, false, null, false, null, null, null));
         }
     }
 
@@ -362,6 +384,7 @@ final class AgentValues {
                     !BINARY_NAME.matcher(CommonUtils.notEmpty(meta.getColumnTypeName(i))).find(),
                     spatial,
                     !sqlite && isRoundedDecimal(meta, i),
+                    getArrayForm(meta, i, postgresql),
                     sqlite ? null : getTextLimit(connection, meta, i, postgresql),
                     characters.get(meta.getColumnName(i))
                 ));
@@ -406,6 +429,18 @@ final class AgentValues {
             log.debug("Can't read the collations of " + quotedTable, e);
         }
         return guards;
+    }
+
+    @Nullable
+    private static ArrayForm getArrayForm(@NotNull ResultSetMetaData meta, int column, boolean postgresql) throws SQLException {
+        if (meta.getColumnType(column) != Types.ARRAY) {
+            return null;
+        }
+        String type = CommonUtils.notEmpty(meta.getColumnTypeName(column));
+        if (postgresql) {
+            return new ArrayForm(true, type.equals(POSTGRESQL_BYTEA_ARRAY));
+        }
+        return SQL_ARRAY.matcher(type).find() ? new ArrayForm(false, SQLITE_BINARY.matcher(type).find()) : null;
     }
 
     private static boolean isRoundedDecimal(@NotNull ResultSetMetaData meta, int column) throws SQLException {
@@ -601,6 +636,18 @@ final class AgentValues {
      */
     static void bind(@NotNull PreparedStatement statement, int index, @Nullable Object value, @NotNull ColumnType type) throws SQLException {
         int sqlType = type.jdbcType();
+        if (type.array() != null && value != null && !(value instanceof JsonNull)) {
+            JsonArray array = getArray(value);
+            if (type.array().literal()) {
+                value = array == null ? value : getArrayLiteral(getArrayElements(array, type.array()));
+            } else if (array == null) {
+                throw new SQLException("Value '" + shorten(value instanceof JsonElement json ? getText(json) : value.toString()) +
+                    "' does not fit an array column: Give a JSON array such as [1, null]");
+            } else {
+                statement.setArray(index, statement.getConnection().createArrayOf("VARCHAR", getArrayElements(array, type.array())));
+                return;
+            }
+        }
         if (value instanceof JsonElement json && !json.isJsonNull() && holdsBytes(type)) {
             // A key of SQLite can be a number
             if (!type.shown() || !(json instanceof JsonPrimitive primitive && primitive.isNumber())) {
@@ -760,6 +807,83 @@ final class AgentValues {
     @NotNull
     private static String getMisfit(@NotNull String text, int sqlType, @Nullable String reason) {
         return "Value '" + shorten(text) + "' does not fit column type " + sqlType + (reason == null ? "" : ": " + reason);
+    }
+
+    /**
+     * The array that the model gives as the read tools show it, {@code [1, null, "a"]}, also as a text: a CSV file and the copy of a
+     * table have no other form.
+     *
+     * @return null if the value is no JSON array
+     */
+    @Nullable
+    private static JsonArray getArray(@NotNull Object value) {
+        if (value instanceof JsonArray array) {
+            return array;
+        }
+        String text = value instanceof JsonElement json ? getText(json) : value.toString();
+        if (!text.trim().startsWith("[")) {
+            return null;
+        }
+        // Not JsonParser: it takes [a, b] too
+        try (JsonReader reader = new JsonReader(new StringReader(text))) {
+            JsonElement json = AgentJson.GSON.getAdapter(JsonElement.class).read(reader);
+            return reader.peek() == JsonToken.END_DOCUMENT && json instanceof JsonArray array ? array : null;
+        } catch (IOException | JsonParseException | IllegalStateException e) {
+            return null;
+        }
+    }
+
+    /**
+     * The elements as texts, which the server reads for the type of the column: it refuses 2.7 for an integer, but H2 rounds it
+     * when it is a number.
+     *
+     * @return texts, bytes, nulls and arrays of these
+     */
+    @NotNull
+    private static Object[] getArrayElements(@NotNull JsonArray array, @NotNull ArrayForm form) throws SQLException {
+        Object[] elements = new Object[array.size()];
+        for (int i = 0; i < elements.length; i++) {
+            JsonElement item = array.get(i);
+            if (item instanceof JsonArray inner) {
+                elements[i] = getArrayElements(inner, form);
+            } else if (!item.isJsonNull()) {
+                elements[i] = form.bytes() ? getHexBytes(getText(item)) : getText(item);
+            }
+        }
+        return elements;
+    }
+
+    /**
+     * The text that PostgreSQL reads for an array. Texts are always quoted: one can be NULL or empty, or have commas and braces.
+     */
+    @NotNull
+    private static String getArrayLiteral(@NotNull Object[] elements) {
+        StringJoiner text = new StringJoiner(",", "{", "}");
+        for (Object element : elements) {
+            text.add(switch (element) {
+                case null -> "NULL";
+                case Object[] inner -> getArrayLiteral(inner);
+                case byte[] bytes -> "\"\\\\x" + HexFormat.of().formatHex(bytes) + '"';
+                default -> '"' + element.toString().replace("\\", "\\\\").replace("\"", "\\\"") + '"';
+            });
+        }
+        return text.toString();
+    }
+
+    @NotNull
+    private static byte[] getHexBytes(@NotNull String text) throws SQLException {
+        String hex = text.trim();
+        if (hex.endsWith(AgentJson.CUT)) {
+            throw notBytes(text, "This is only the start of the value, as a read tool showed it. Give all bytes");
+        }
+        try {
+            if (hex.regionMatches(true, 0, HEX_PREFIX, 0, HEX_PREFIX.length())) {
+                return HexFormat.of().parseHex(hex, HEX_PREFIX.length(), hex.length());
+            }
+        } catch (IllegalArgumentException e) {
+            // Not bytes either
+        }
+        throw notBytes(text, "Give bytes");
     }
 
     // SQLite: by the name, as its driver tells no type for LONGBLOB. A column without a type keeps any text
