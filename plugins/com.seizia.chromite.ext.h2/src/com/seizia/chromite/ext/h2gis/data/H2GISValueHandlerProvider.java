@@ -19,16 +19,19 @@ package com.seizia.chromite.ext.h2gis.data;
 
 import org.jkiss.code.NotNull;
 import org.jkiss.code.Nullable;
+import com.seizia.chromite.ext.h2.data.H2ValueHandlerProvider;
 import com.seizia.chromite.model.DBPDataSource;
 import com.seizia.chromite.model.data.DBDFormatSettings;
 import com.seizia.chromite.model.data.DBDValueHandler;
-import com.seizia.chromite.model.data.DBDValueHandlerProvider;
 import com.seizia.chromite.model.struct.DBSTypedObject;
 
 /**
  * H2GIS data types provider
+ *
+ * 변경 이력:
+ * - 2026-12-29 Chromite: the other types have the handlers of H2 (task 1214, docs/chromite/bc-dates.md "H2").
  */
-public class H2GISValueHandlerProvider implements DBDValueHandlerProvider {
+public class H2GISValueHandlerProvider extends H2ValueHandlerProvider {
 
     @Nullable
     @Override
@@ -40,7 +43,7 @@ public class H2GISValueHandlerProvider implements DBDValueHandlerProvider {
         if (typedObject.getTypeName().toUpperCase().startsWith("GEOMETRY")) {
             return H2GISGeometryValueHandler.INSTANCE;
         } else {
-            return null;
+            return super.getValueHandler(dataSource, preferences, typedObject);
         }
     }
 

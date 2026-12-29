@@ -20,6 +20,8 @@ package com.seizia.chromite.ext.h2.model;
 import org.jkiss.code.NotNull;
 import org.jkiss.code.Nullable;
 import org.jkiss.dbeaver.DBException;
+import org.osgi.framework.Version;
+import com.seizia.chromite.Log;
 import com.seizia.chromite.ext.generic.model.GenericDataSource;
 import com.seizia.chromite.ext.generic.model.GenericExecutionContext;
 import com.seizia.chromite.ext.h2.util.H2InitScriptValidator;
@@ -29,15 +31,22 @@ import com.seizia.chromite.model.DBPDataSourceContainer;
 import com.seizia.chromite.model.connection.DBPConnectionConfiguration;
 import com.seizia.chromite.model.exec.DBCException;
 import com.seizia.chromite.model.exec.DBCExecutionPurpose;
+import com.seizia.chromite.model.exec.jdbc.JDBCFactory;
+import com.seizia.chromite.model.exec.jdbc.JDBCObjectSupplier;
+import com.seizia.chromite.model.exec.jdbc.JDBCPreparedStatement;
+import com.seizia.chromite.model.exec.jdbc.JDBCSession;
 import com.seizia.chromite.model.impl.jdbc.JDBCExecutionContext;
 import com.seizia.chromite.model.impl.jdbc.JDBCRemoteInstance;
 import com.seizia.chromite.model.impl.jdbc.exec.JDBCConnectionImpl;
+import com.seizia.chromite.model.impl.jdbc.exec.JDBCFactoryDefault;
 import com.seizia.chromite.model.runtime.DBRProgressMonitor;
 import com.seizia.chromite.model.struct.DBSDataType;
 import com.seizia.chromite.runtime.DBWorkbench;
 import com.seizia.chromite.runtime.ui.UIServiceConnectionInit;
 import com.seizia.chromite.utils.GeneralUtils;
 
+import java.sql.PreparedStatement;
+import java.sql.SQLException;
 import java.util.List;
 import java.util.Properties;
 import java.util.function.Predicate;
@@ -49,16 +58,26 @@ import java.util.function.Predicate;
  * - 2026-12-28 Chromite: 글자 형식의 최대 길이를 알림 (작업 1088, docs/chromite/swing-data-transfer.md "최대 형식 길이")
  * - 2026-12-29 Chromite: H2 2.x가 형식 목록에 넣지 않는 DECIMAL, DEC, NUMBER를 수로 앎({@link #resolveDataKind}). 새 DECIMAL(12,2) 열이
  *   자릿수 없는 DECIMAL이 되어 소수를 말없이 잃었음 (작업 1151, docs/chromite/swing-data-transfer.md "H2의 DECIMAL")
+ * - 2026-12-29 Chromite: 날짜와 시각을 java.time의 값으로 보내는 문장을 씀({@link H2PreparedStatementImpl}) (작업 1214,
+ *   docs/chromite/bc-dates.md "H2")
  */
 public class H2DataSource extends GenericDataSource {
+
+    private static final Log log = Log.getLog(H2DataSource.class);
 
     public static final String H2_URL_PREFIX_TCP = "jdbc:h2:tcp:";
     public static final String H2_URL_PREFIX_SSL = "jdbc:h2:ssl:";
     public static final String H2_URL_PREFIX = "jdbc:h2:";
     public static final String H2_DB_FILE_EXTENSION = ".mv.db";
 
+    // DataType.convertToValue knows java.time from this version of the driver
+    private static final Version JAVA_TIME_DRIVER_VERSION = new Version(1, 4, 193);
+
     @Nullable
     private H2InitScriptValidator initScriptValidator;
+    // No initial value here: the superclass constructor sends statements
+    @Nullable
+    private volatile Boolean javaTimeSupported;
 
     public H2DataSource(@NotNull DBRProgressMonitor monitor, @NotNull DBPDataSourceContainer container) throws DBException {
         super(monitor, container, new H2MetaModel(), new H2SQLDialect());
@@ -166,6 +185,41 @@ public class H2DataSource extends GenericDataSource {
             initScriptValidator = new H2InitScriptValidator();
         }
         return initScriptValidator;
+    }
+
+    @NotNull
+    @Override
+    protected JDBCFactory createJdbcFactory() {
+        return new JDBCFactoryDefault() {
+            @Override
+            public JDBCPreparedStatement createPreparedStatement(
+                @NotNull JDBCSession session,
+                @NotNull JDBCObjectSupplier<PreparedStatement> stmtSupplier,
+                @Nullable String sql,
+                boolean disableLogging
+            ) throws SQLException {
+                return new H2PreparedStatementImpl(session, stmtSupplier, sql, disableLogging);
+            }
+        };
+    }
+
+    /**
+     * Whether the driver takes java.time values. An older one makes serialized Java objects of them, not dates.
+     */
+    public boolean isJavaTimeSupported(@NotNull JDBCSession session) {
+        Boolean supported = javaTimeSupported;
+        if (supported == null) {
+            try {
+                // 2.2.220 (2023-07-04)
+                String version = session.getMetaData().getDriverVersion();
+                supported = Version.parseVersion(version.split(" ")[0]).compareTo(JAVA_TIME_DRIVER_VERSION) >= 0; //$NON-NLS-1$
+            } catch (SQLException | IllegalArgumentException e) {
+                log.debug("Can't read the version of the H2 driver", e);
+                supported = false;
+            }
+            javaTimeSupported = supported;
+        }
+        return supported;
     }
 
     @NotNull

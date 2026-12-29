@@ -222,6 +222,19 @@
 
     <extension point="com.seizia.chromite.dataTypeProvider">
         <provider
+                class="com.seizia.chromite.ext.h2.data.H2ValueHandlerProvider"
+                description="H2 data types provider"
+                id="H2ValueHandlerProvider"
+                parent="GenericValueHandlerProvider"
+                label="H2 data types provider">
+
+            <datasource id="h2"/>
+
+            <type kind="DATETIME"/>
+            <type kind="ARRAY"/>
+
+        </provider>
+        <provider
                 class="com.seizia.chromite.ext.h2gis.data.H2GISValueHandlerProvider"
                 description="H2GIS data types provider"
                 id="H2GISValueHandlerProvider"
