@@ -87,11 +87,14 @@ import java.time.OffsetDateTime;
 import java.time.ZoneId;
 import java.util.ArrayList;
 import java.util.Arrays;
+import java.util.Collections;
 import java.util.HashMap;
+import java.util.IdentityHashMap;
 import java.util.List;
 import java.util.Locale;
 import java.util.Map;
 import java.util.Set;
+import java.util.TreeSet;
 import java.util.regex.Pattern;
 
 /**
@@ -195,6 +198,8 @@ import java.util.regex.Pattern;
  *   (작업 1013, docs/chromite/swing-data-transfer.md "글자 열에 넣는 이진 값")
  * - 2026-12-29 새 열의 형식이 첫 행의 값으로 정해졌고 뒤 행의 값이 그 형식에 맞지 않으면 거절함({@link #refuseInexactValue}). SQLite 쿼리의
  *   글 '007'이 7로 저장되었다 (작업 1004, docs/chromite/sqlite-untyped-columns.md "쿼리 결과의 새 열")
+ * - 2026-12-29 매핑한 원본 열이 결과에 없으면 쓰기 전에 멈춤({@link #checkMappedColumns}). 그 열의 값이 말없이 빠졌다 (작업 1229,
+ *   docs/chromite/swing-data-transfer.md "결과에 없는 원본 열")
  */
 @DBSerializable(DatabaseTransferConsumer.NODE_ID)
 public class DatabaseTransferConsumer implements IDataTransferConsumer<DatabaseConsumerSettings, IDataTransferProcessor>,
@@ -221,6 +226,7 @@ public class DatabaseTransferConsumer implements IDataTransferConsumer<DatabaseC
     private DatabaseMappingContainer containerMapping;
     private ColumnMapping[] columnMappings;
     private DBDAttributeBinding[] sourceBindings;
+    private boolean selectedColumnsOnly;
     private DBCExecutionContext targetContext;
     private DBCSession targetSession;
     private DBSDataManipulator.ExecuteBatch executeBatch;
@@ -362,6 +368,18 @@ public class DatabaseTransferConsumer implements IDataTransferConsumer<DatabaseC
 
         AbstractExecutionSource executionSource = new AbstractExecutionSource(containerMapping.getSource(), targetContext, this);
 
+        boolean dynamicTarget = targetContext.getDataSource().getInfo().isDynamicMetadata();
+        DBSDataContainer sourceObject = getSourceObject();
+        if (dynamicTarget) {
+            // Document-based datasource
+            rsAttributes = DBUtils.getAttributeBindings(session, sourceObject, resultSet.getMeta());
+        } else {
+            rsAttributes = DTUtils.makeLeafAttributeBindings(session, sourceObject, resultSet);
+            if (!selectedColumnsOnly && !(sourceObject instanceof DBSDocumentContainer)) {
+                checkMappedColumns();
+            }
+        }
+
         DBSDataManipulator targetObject = getTargetObject();
         if (targetObject != null && !isPreview && offset <= 0 && settings.isTruncateBeforeLoad() && (containerMapping == null || containerMapping.getMappingType() == DatabaseMappingType.existing)) {
             // Truncate target tables
@@ -385,14 +403,6 @@ public class DatabaseTransferConsumer implements IDataTransferConsumer<DatabaseC
             }
         }
 
-        boolean dynamicTarget = targetContext.getDataSource().getInfo().isDynamicMetadata();
-        DBSDataContainer sourceObject = getSourceObject();
-        if (dynamicTarget) {
-            // Document-based datasource
-            rsAttributes = DBUtils.getAttributeBindings(session, sourceObject, resultSet.getMeta());
-        } else {
-            rsAttributes = DTUtils.makeLeafAttributeBindings(session, sourceObject, resultSet);
-        }
         columnMappings = new ColumnMapping[rsAttributes.length];
         sourceBindings = rsAttributes;
         targetAttributes = new ArrayList<>(columnMappings.length);
@@ -502,6 +512,38 @@ public class DatabaseTransferConsumer implements IDataTransferConsumer<DatabaseC
         } else {
             previewRows = new ArrayList<>();
             executeBatch = new PreviewBatch();
+        }
+    }
+
+    /**
+     * Whether the user sends the selected columns of a result only: the mapping has the others too.
+     */
+    void setSelectedColumnsOnly(boolean selectedColumnsOnly) {
+        this.selectedColumnsOnly = selectedColumnsOnly;
+    }
+
+    /**
+     * Stops when a mapped column of the source isn't in what was read, before a row is written or the target is truncated: the
+     * rows would have the target's default there. By name, as two columns of one name share the first one's mapping.
+     */
+    private void checkMappedColumns() throws DBCException {
+        Set<String> names = new TreeSet<>(String.CASE_INSENSITIVE_ORDER);
+        Set<DatabaseMappingAttribute> found = Collections.newSetFromMap(new IdentityHashMap<>());
+        for (DBDAttributeBinding attribute : rsAttributes) {
+            names.add(CommonUtils.notNull(attribute.getLabel(), attribute.getName()));
+            found.add(containerMapping.getAttributeMapping(attribute));
+        }
+        List<String> missing = new ArrayList<>();
+        for (DatabaseMappingAttribute mapping : containerMapping.getAttributeMappings()) {
+            String name = mapping.getSourceLabelOrName(mapping.getSource(), false, false);
+            if (mapping.getMappingType() != DatabaseMappingType.skip && mapping.getMappingType() != DatabaseMappingType.unspecified
+                && !found.contains(mapping) && !names.contains(name)) {
+                missing.add(name);
+            }
+        }
+        if (!missing.isEmpty()) {
+            throw new DBCException(NLS.bind(DTMessages.database_transfer_consumer_columns_missing,
+                containerMapping.getSource().getName(), String.join(", ", missing))); //$NON-NLS-1$
         }
     }
 

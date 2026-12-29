@@ -119,6 +119,8 @@ import java.util.Map;
  * - 2026-12-29 저장된 쿼리를 저장된 DB에서만 읽음({@link SavedTransferQuery}). 새 연결 없이 읽으면 저장된 DB를 보지 않았고, DB가 저장되지 않았으면 새 연결도
  *   주 세션이 옮겨 간 DB에서 시작했다. 작업의 실행 문맥은 새 세션에만 적용함: 사용자의 세션을 옮겼다 (작업 1241,
  *   docs/chromite/swing-data-transfer.md "저장된 쿼리가 읽는 DB")
+ * - 2026-12-29 다른 테이블로 옮길 때 원본의 열을 하나씩 읽음({@link DBSDataContainer#FLAG_SEPARATE_COLUMNS}) (작업 1229,
+ *   docs/chromite/swing-data-transfer.md "결과에 없는 원본 열")
  */
 @DBSerializable("databaseTransferProducer")
 public class DatabaseTransferProducer implements IDataTransferProducer<DatabaseProducerSettings>, IDataTransferNodePrimary {
@@ -289,6 +291,10 @@ public class DatabaseTransferProducer implements IDataTransferProducer<DatabaseP
                 if (useFetchedRows.selectedColumnsOnly()) {
                     readFlags |= DBSDataContainer.FLAG_USE_SELECTED_COLUMNS;
                 }
+            }
+            if (consumer instanceof DatabaseTransferConsumer target) {
+                readFlags |= DBSDataContainer.FLAG_SEPARATE_COLUMNS;
+                target.setSelectedColumnsOnly(useFetchedRows != null && useFetchedRows.selectedColumnsOnly());
             }
 
             boolean newConnection = isReadInNewConnection(settings);
