@@ -80,8 +80,6 @@ import java.util.Set;
  *   (작업 914, docs/chromite/swing-data-transfer.md "정밀도 없는 수")
  * - 2026-12-29 Chromite: 배열을 {@code ARRAY[…]}로, NaN과 무한대를 CAST로 씀({@link #escapeScriptValue}). {@code {1,2}}와 {@code NaN}은 H2가
  *   거절했음 (작업 1204, docs/chromite/swing-result-generate-sql.md "H2의 배열")
- * - 2026-12-29 Chromite: 배열의 JSON 요소는 글이 되어 {@code JSON '…'}로 씀. 따옴표만 쓰면 H2가 JSON 문자열로 저장한다
- *   (작업 1244, docs/chromite/swing-value-editors.md "H2 배열의 글")
  */
 public class H2SQLDialect extends GenericSQLDialect {
 
@@ -93,7 +91,6 @@ public class H2SQLDialect extends GenericSQLDialect {
     private static final String TYPE_TIMESTAMP = "TIMESTAMP";
     private static final String TYPE_ARRAY = "ARRAY";
     private static final String TYPE_UUID = "UUID";
-    private static final String TYPE_JSON = "JSON";
     private static final int TIMESTAMP_DEFAULT_DIGITS = 6;
     private static final int MAX_FRACTION_DIGITS = 9;
     private static final int INTERVAL_DEFAULT_LEADING_DIGITS = 2;
@@ -174,8 +171,7 @@ public class H2SQLDialect extends GenericSQLDialect {
                 item, DBDDisplayFormat.NATIVE, false);
             // The NaN of a DECFLOAT, which the driver gives as a text: among numbers H2 reads it as a number of their type
             boolean textOfNumber = item instanceof String && elementType.getDataKind() == DBPDataKind.NUMERIC;
-            boolean json = item instanceof String && TYPE_JSON.equals(elementType.getTypeName());
-            literal.add(json ? TYPE_JSON + " " + element : textOfNumber ? "CAST(" + element + " AS " + elementType.getTypeName() + ")" : element);
+            literal.add(textOfNumber ? "CAST(" + element + " AS " + elementType.getTypeName() + ")" : element);
         }
         return literal.toString();
     }

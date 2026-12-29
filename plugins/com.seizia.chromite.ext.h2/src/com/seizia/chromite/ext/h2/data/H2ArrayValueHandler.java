@@ -36,7 +36,6 @@ import com.seizia.chromite.model.struct.DBSTypedObject;
 import org.jkiss.code.NotNull;
 import org.jkiss.code.Nullable;
 
-import java.nio.charset.StandardCharsets;
 import java.sql.Array;
 import java.sql.SQLException;
 import java.sql.Types;
@@ -56,13 +55,15 @@ import java.util.regex.Pattern;
  * 설계: {@code Array.getArray()}는 날짜와 시각을 java.sql의 값으로 준다. 그 값은 옛 날짜를 옮긴다({@link H2DateTimeValueHandler}). 배열의 결과 집합은
  * 열처럼 java.time으로 읽을 수 있어서, 날짜와 시각의 배열과 배열의 배열만 요소를 그것으로 다시 읽는다. 보낼 때도 요소를 java.time으로 바꾼다.
  * 배열의 글은 {@link H2ArrayTextReader}가 나누고, 요소는 열의 형식 이름({@code INTEGER ARRAY})이 말하는 요소 형식으로 바꾼다. 바꿀 수 없으면 거절한다. 모델의 공통 코드는
- * 읽지 못한 글을 요소 하나로 넣어, 글자와 JSON의 배열에 말없이 저장되었다.
+ * 읽지 못한 글을 요소 하나로 넣어, 글자와 JSON의 배열에 말없이 저장되었다. JSON과 ROW의 요소도 열처럼 그 형식의 처리기가 읽는다.
  *
  * 변경 이력:
  * - 2026-12-29 최초 작성 (작업 1214, docs/chromite/bc-dates.md "H2")
  * - 2026-12-29 칸이 보이는 글({@code {a,b}})을 요소로 나누고 읽지 못하는 글은 거절함: 글 전부가 요소 하나로 저장되었다. JSON 요소는 글로 읽고 JSON으로 보냄
  *   (작업 1244, docs/chromite/swing-value-editors.md "H2 배열의 글")
  * - 2026-12-29 {@code TIME}의 배열은 글로 보냄: 드라이버가 밀리초 뒤를 잘랐다 (작업 1244)
+ * - 2026-12-29 JSON 요소를 열과 같은 처리기로 읽음({@link H2JSONValueHandler}). ROW 요소를 드라이버 객체의 이름 대신 그 값으로 읽음 (작업 909,
+ *   docs/chromite/swing-data-transfer.md "H2의 JSON과 ROW")
  */
 public class H2ArrayValueHandler extends JDBCArrayValueHandler {
 
@@ -70,9 +71,8 @@ public class H2ArrayValueHandler extends JDBCArrayValueHandler {
 
     public static final H2ArrayValueHandler INSTANCE = new H2ArrayValueHandler();
 
-    static final String TYPE_JSON = "JSON";
     private static final String TYPE_GEOMETRY = "GEOMETRY";
-    // The driver gives both as objects of its own, whose text is not the value
+    // The text of a Java object is not its value, and H2 can't make a row of a text
     private static final Set<String> TYPES_WITHOUT_TEXT = Set.of("ROW", "JAVA_OBJECT");
 
     // INTEGER ARRAY, CHARACTER VARYING(20) ARRAY[5] ARRAY: the type of the elements is before the last ARRAY
@@ -97,19 +97,20 @@ public class H2ArrayValueHandler extends JDBCArrayValueHandler {
         Object value = super.getValueFromObject(session, type, object, copy, validateValue);
         if (object instanceof Array array && value instanceof JDBCCollection collection && !collection.isNull()) {
             DBPDataKind elementKind = collection.getComponentType().getDataKind();
-            if (elementKind == DBPDataKind.DATETIME || elementKind == DBPDataKind.ARRAY) {
+            DBDValueHandler elementHandler = collection.getComponentValueHandler();
+            if (elementKind == DBPDataKind.DATETIME || elementKind == DBPDataKind.ARRAY
+                || elementHandler instanceof H2JSONValueHandler || elementHandler instanceof H2RowValueHandler
+            ) {
                 try {
                     return readElements((JDBCSession) session, array, collection);
                 } catch (SQLException | RuntimeException e) {
                     log.debug("Can't read the elements of an array: " + e.getMessage());
                 }
             }
-            String elementTypeName = collection.getComponentType().getTypeName();
-            if (TYPE_JSON.equals(elementTypeName) || TYPE_GEOMETRY.equals(elementTypeName)) {
+            if (TYPE_GEOMETRY.equals(collection.getComponentType().getTypeName())) {
                 Object[] elements = new Object[collection.getItemCount()];
                 for (int i = 0; i < elements.length; i++) {
-                    elements[i] = H2ElementValueHandler.INSTANCE.getValueFromObject(
-                        session, collection.getComponentType(), collection.getItem(i), false, false);
+                    elements[i] = collection.getItem(i);
                 }
                 return new JDBCCollection(
                     session.getProgressMonitor(), collection.getComponentType(), H2ElementValueHandler.INSTANCE, elements);
@@ -150,7 +151,7 @@ public class H2ArrayValueHandler extends JDBCArrayValueHandler {
         if (elementType == null) {
             elementType = dataSource.getLocalDataType(dataSource.getDefaultDataTypeName(DBPDataKind.STRING));
         }
-        DBDValueHandler elementHandler = TYPE_JSON.equals(elementType.getTypeName()) || TYPE_GEOMETRY.equals(elementType.getTypeName())
+        DBDValueHandler elementHandler = TYPE_GEOMETRY.equals(elementType.getTypeName())
             ? H2ElementValueHandler.INSTANCE : DBUtils.findValueHandler(session, elementType);
         Object[] elements = new Object[texts.size()];
         for (int i = 0; i < elements.length; i++) {
@@ -183,7 +184,7 @@ public class H2ArrayValueHandler extends JDBCArrayValueHandler {
         String typeName = type.getTypeName();
         DBPDataKind kind = type.getDataKind();
         if (TYPES_WITHOUT_TEXT.contains(typeName) || kind == DBPDataKind.CONTENT && LOB_LABELS.contains(text)) {
-            throw new DBCException("An array of " + typeName + " can't be edited as a text: the text doesn't have the values");
+            throw new DBCException("An array of " + typeName + " can't be edited as a text");
         }
         if (kind == DBPDataKind.NUMERIC && NOT_FINITE_NUMBERS.contains(text)) {
             return switch (type.getTypeID()) {
@@ -230,27 +231,49 @@ public class H2ArrayValueHandler extends JDBCArrayValueHandler {
         @Nullable Object value
     ) throws DBCException, SQLException {
         Object sent = value;
+        List<H2RowValue> rows = new ArrayList<>();
         if (value instanceof JDBCCollection collection && !collection.isNull()) {
             String elementTypeName = paramType.getFullTypeName();
             for (Matcher matcher = ARRAY_TYPE.matcher(elementTypeName); matcher.matches(); matcher = ARRAY_TYPE.matcher(elementTypeName)) {
                 elementTypeName = matcher.group(1);
             }
-            sent = toDriverValues(session, collection, TYPE_JSON.equals(elementTypeName));
+            sent = toDriverValues(session, collection, H2ValueHandlerProvider.TYPE_JSON.equals(elementTypeName), rows);
         }
-        super.bindParameter(session, statement, paramType, paramIndex, sent);
+        rows.forEach(row -> row.lock().lock());
+        try {
+            for (H2RowValue row : rows) {
+                // The driver reads from where the cursor is, and leaves it at the end
+                row.driverValue().beforeFirst();
+            }
+            super.bindParameter(session, statement, paramType, paramIndex, sent);
+        } finally {
+            rows.forEach(row -> row.lock().unlock());
+        }
     }
 
+    /**
+     * @param rows gets the rows among the elements
+     */
     @NotNull
-    private static JDBCCollection toDriverValues(@NotNull JDBCSession session, @NotNull JDBCCollection collection, boolean json) {
+    private static JDBCCollection toDriverValues(
+        @NotNull JDBCSession session,
+        @NotNull JDBCCollection collection,
+        boolean json,
+        @NotNull List<H2RowValue> rows
+    ) {
         Object[] elements = new Object[collection.getItemCount()];
         // The NaN of a DECFLOAT is a text. Among numbers the driver makes a number of it, which it can't be
         boolean numbersAsTexts = collection.getComponentType().getDataKind() == DBPDataKind.NUMERIC
             && Arrays.stream((Object[]) collection.getRawValue()).anyMatch(String.class::isInstance);
         for (int i = 0; i < elements.length; i++) {
             Object element = collection.getItem(i);
-            elements[i] = element instanceof JDBCCollection inner && !inner.isNull() ? toDriverValues(session, inner, json)
+            if (element instanceof H2RowValue row) {
+                rows.add(row);
+            }
+            elements[i] = element instanceof JDBCCollection inner && !inner.isNull() ? toDriverValues(session, inner, json, rows)
                 // The driver makes a JSON string of a text and reads bytes as JSON
-                : json && element instanceof String text ? text.getBytes(StandardCharsets.UTF_8)
+                : json && element instanceof String text ? H2JSONValueHandler.toBytes(text)
+                : element instanceof H2RowValue row ? row.driverValue()
                 : numbersAsTexts && element instanceof Number ? element.toString()
                 // The common code does it for the outer array only
                 : element instanceof DBDContent content ? content.getRawValue()

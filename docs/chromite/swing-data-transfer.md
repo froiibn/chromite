@@ -1060,7 +1060,7 @@ SWT 대조 C-36·C-37·C-40의 남은 것(감사 P10). 브랜치 `chromite/port-
   | 1만 자 이상인 `CLOB`·`NCLOB`: Excel로 내보내기, Excel에서 열기 | 앞 10,000자와 `...` | 글 전부. 엑셀 칸 한도 32,767자를 넘으면 자르고 "Excel 칸 잘림" 알림 |
   | 250자 이하의 JSON·XML 글: 위와 같음 | 빈칸을 하나로 줄인 글 | 원래 글 |
   | 이진 값: 표 메뉴의 CSV, Excel, Excel에서 열기 | `ab`, 32바이트를 넘으면 `abab…...`. SQL Server는 `6162` | `0x6162` 전부. 내보내기 마법사의 CSV와 같은 형식이고, Excel은 칸 한도까지와 알림 |
-  | 처리기가 없는 이진 값(SQL Server `sql_variant`, H2 `JSON`)의 2,000바이트 뒤: 모든 내보내기 | 16진수 4,000자와 `...` | 16진수 전부 |
+  | 처리기가 없는 이진 값(SQL Server `sql_variant`, 26.5.1까지의 H2 `JSON`)의 2,000바이트 뒤: 모든 내보내기 | 16진수 4,000자와 `...` | 16진수 전부 |
   | `content.cache.maxsize`를 올렸을 때 100만 자가 넘는 `CLOB`: 표 메뉴의 CSV | 앞부분과 `...`, 알림 없음 | 같은 글, 읽지 않은 값으로 알림 |
 
   - 이진 값은 짧아도, 표의 이진 형식이 무엇이든 `0x…`다. 글자로 쓰면 제어 문자가 빈칸이 되고, `ab`가 두 글자인지 두 바이트인지 파일만 보고 알 수 없고, 빈 값이 NULL과 같아진다(지금은 `0x`). CSV 가져오기는 `0x…`를 바이트로 읽는다("가져온 이진 값").
@@ -2675,7 +2675,7 @@ strict 모드의 서버에는 전과 똑같이 보낸다.
 | MySQL·MariaDB `YEAR` | 날짜시각 열이 되어 수 `2024`를 거절 | `smallint`, PostgreSQL `int2`, Oracle `NUMBER(4)` |
 | MySQL·MariaDB `bit(n)`, n > 1 | SQL Server가 `bit(8)`을 거절 | SQL Server `varchar(n)`. 다른 곳은 그대로 |
 | MySQL·MariaDB `BIGINT UNSIGNED` | SQL Server `bigint`가 9223372036854775807이 넘는 값을 거절 | SQL Server `decimal(20,0)`. IDENTITY와 외래 키에도 쓸 수 있다 |
-| MySQL `JSON` | H2 `JSON`에는 앱이 값을 넣지 못함 | H2 `CLOB` |
+| MySQL `JSON` | H2 `JSON`에는 앱이 값을 넣지 못했음 | H2 `CLOB` |
 | MariaDB `INET4`, `INET6` | 100자까지의 글, H2는 `INTERVAL YEAR` | 글 15자, 45자 |
 | PostgreSQL `interval` | 날짜시각 열이 되어 거절 | 글 100자 |
 | PostgreSQL `inet`·`cidr`, `macaddr`, `macaddr8`, `"char"`, `xid`·`cid`, `xid8`, `tid`, `pg_lsn` | 100자까지의 글, H2는 `INTERVAL YEAR` | 글 49, 17, 23, 4, 10, 20, 18, 17자 |
@@ -2692,7 +2692,7 @@ strict 모드의 서버에는 전과 똑같이 보낸다.
 - 글의 길이는 형식의 규칙에서 센 가장 긴 값이다. `interval`은 서버의 출력 형식 가운데 가장 긴 것이 92자다.
 - **달라지는 점**: 범위 형식과 `sql_variant`가 키인 테이블은 MySQL·MariaDB, SQL Server, Oracle, H2에서 키가 만들어지지 않는다. 까닭과 방법은 위의 배열과 같다.
 - MySQL·MariaDB의 공간 형식은 그대로다. 앱이 읽는 글에는 SRID가 없고 좌표의 순서도 저장된 것과 다를 수 있어서(`POINT(1 2)`, SRID 4326이 `POINT (2 1)`), 긴 글 열을 만들지 않는다.
-- 새 열은 맞지만 앱이 아직 값을 넣지 못하는 것: H2 `JSON`을 MySQL `JSON`(3144)과 PostgreSQL `jsonb`(42804)에. 매핑에서 `LONGTEXT`, `text`를 고른다.
+- H2 `JSON`의 값을 MySQL `JSON`(3144)과 PostgreSQL `jsonb`(42804)에 넣지 못하던 것은 고쳤다(아래 "H2의 JSON과 ROW").
 
 ### Oracle의 자릿수가 이름 안에 있는 형식
 
@@ -2802,7 +2802,7 @@ strict 모드의 서버에는 전과 똑같이 보낸다.
 - **26.5.1까지 만든 복사본은 자릿수를 이미 잃었다.** 스키마 비교는 그런 열을 `TIMESTAMP(9) | TIMESTAMP`로 보여 준다. 그 버전에서는 테이블을 먼저 만들고 그 테이블로 복사한다.
 - 그대로 둔 것
   - H2의 `INTERVAL`과 `ENUM` 열에 값을 넣는 복사는 전처럼 메시지와 함께 멈춘다("binding not supported").
-  - `TIME(9)` 열은 만들어지지만 앱이 `TIME` 값을 밀리초까지만 읽는다(작업 909).
+  - `TIME(9)`의 값도 소수까지 옮긴다(작업 1001, 1214). 대상이 담는 자리까지다(SQL Server 7자리, MySQL·MariaDB·PostgreSQL 6자리).
   - `DECFLOAT(10)`은 더 넓은 `DECFLOAT`가 되고 값은 그대로다. H2의 저장된 열은 앱이 형식을 바꾸지 못한다.
   - H2 1.x는 서버가 없어 확인하지 못했다. 드라이버가 말하는 소수 자릿수가 9보다 크면 쓰지 않는다.
   - 새 `TIMESTAMP` 열의 소수 자릿수 칸은 쓰이지 않는다. 형식에 `TIMESTAMP(9)`로 적는다.
@@ -2823,6 +2823,20 @@ strict 모드의 서버에는 전과 똑같이 보낸다.
   - 앞뒤의 글자가 그 두 글과 다르면 수로 읽지 않는다. 그 행은 전처럼 거절된다.
   - 표와 내보내기, 글자 열로 가는 복사는 전처럼 서버의 글이다. PostgreSQL의 `money` 열로 갈 때도 글을 그대로 보낸다. 두 서버의 `lc_monetary`가 다르면 서버가 거절하거나 다른
     금액으로 읽을 수 있다. 그때는 매핑에서 형식을 `numeric(19,2)`처럼 고른다.
+### H2의 JSON과 ROW
+
+- 증상(26.5.1도 같다):
+  - `ROW` 값은 표, 내보내기, 다른 DB로 가는 복사에서 Java 객체의 이름(`rs71: org.h2.result.SimpleResult@…`)이 되었다. 복사는 성공으로 끝났다.
+  - `JSON` 값은 표와 내보내기에서 16진수였다. SQLite의 `TEXT` 열에는 blob으로 저장되고, MySQL `JSON`과 PostgreSQL `jsonb`는 거절했다. 표에서 고친 값은 저장되지 않았다.
+- 고침: 두 형식에 값 처리기를 두었다(`H2JSONValueHandler`, `H2RowValueHandler`).
+  - `JSON`은 드라이버의 `getString`이 주는 글이다. 보낼 때는 UTF-8 바이트로 보낸다. H2는 글로 받으면 값 전체를 JSON 문자열 하나로 저장한다. SQL에는 `JSON '…'`로 쓴다.
+  - `ROW`는 요소마다 형식에 맞게 쓴 글(`ROW (1, 'a')`)이다. H2가 스스로 주는 글에는 따옴표가 없다(`ROW (null, x,y)`).
+  - SQL에는 요소의 형식까지 적는다(`ROW (CAST(5 AS BIGINT), 'a')`). H2 2.2.220은 행을 열의 형식으로 바꿀 때 형식이 다른 요소를 만나면 그 뒤의 요소를 모두 그 요소의 형식으로 바꾼다.
+    `ROW ('NaN', 1)`을 `ROW(a DOUBLE PRECISION, b INT)`에 넣으면 `(NaN, 1.0)`이 된다.
+  - `ROW` 열에 매개변수로 넣기는 전처럼 거절한다. 표에서 고치기와 H2 사이의 복사가 그렇다. 드라이버가 준 행을 그대로 보내면 `SMALLINT`가 `INTEGER`가 되어 위의 문제로 뒤의 값이 바뀔 수
+    있다. 복사는 "여러 행 INSERT 문에 값을 직접 쓰기"를 켜면 된다.
+  - `JSON`과 `ROW`의 배열도 요소를 같은 방법으로 읽는다. `ROW` 배열을 H2로 보낼 때는 전처럼 드라이버가 준 행을 쓴다. 위의 H2 문제는 여기에 남아 있다.
+- 그대로 둔 것: 새 테이블을 만들 때 다른 DB의 JSON은 H2에서 전처럼 `CLOB`이 된다. 이미 있는 H2 `JSON` 열에는 이제 들어간다.
 
 ### 정밀도 없는 수
 
@@ -3527,3 +3541,4 @@ MySQL, MariaDB, Oracle은 사용자가 `INVISIBLE`로 선언한 열을 `SELECT *
 - 2026-12-29 작업 1240(`chromite/task-1240-update-or-one-row`): SQL 내보내기의 키워드 `UPDATE OR`는 행마다 문장 하나를 씀("SQL 내보내기의 문장당 행 수"). 회귀 테스트는 실행하지 않았다.
   영향받을 수 있는 기능: 키워드를 `UPDATE OR`로 고른 SQL 내보내기
 - 2026-12-29 PostgreSQL `money`를 다른 DB의 수 열에 수로 넣음(작업 909, `chromite/task-909-transfer-value-rest`, 위 "PostgreSQL의 money"). 회귀 테스트는 실행하지 않았다. 영향받을 수 있는 기능: `money` 열의 데이터 옮기기.
+- 2026-12-29 H2의 `JSON`과 `ROW`를 글로 읽음(작업 909, `chromite/task-909-h2-json-row`, 위 "H2의 JSON과 ROW"). 회귀 테스트는 실행하지 않았다. 영향받을 수 있는 기능: H2의 그 열을 보이는 표, 내보내기, SQL 만들기, 데이터 옮기기.

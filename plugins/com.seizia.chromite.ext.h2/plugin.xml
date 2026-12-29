@@ -232,6 +232,7 @@
 
             <type kind="DATETIME"/>
             <type kind="ARRAY"/>
+            <type kind="OBJECT"/>
 
         </provider>
         <provider
