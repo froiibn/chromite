@@ -424,6 +424,8 @@ final class RegisteredServersPanel extends JPanel {
             popupMenu.addSeparator();
             popupMenu.add(menuItem(ConnectionTransferMessages.transfer_menu_import, null, () -> importConnections(folder)));
             popupMenu.add(menuItem(ConnectionTransferMessages.transfer_menu_export, null, () -> ConnectionTransferCommands.exportConnections(this, folder)));
+            popupMenu.addSeparator();
+            popupMenu.add(menuItem(ConnectionMessages.test_servers_menu, null, () -> testConnections(folder)));
         } else {
             popupMenu.add(new JMenuItem(newServerAction));
             popupMenu.add(new JMenuItem(newGroupAction));
@@ -433,6 +435,8 @@ final class RegisteredServersPanel extends JPanel {
             popupMenu.addSeparator();
             popupMenu.add(menuItem(ConnectionTransferMessages.transfer_menu_import, null, () -> importConnections(null)));
             popupMenu.add(menuItem(ConnectionTransferMessages.transfer_menu_export, null, () -> ConnectionTransferCommands.exportConnections(this, null)));
+            popupMenu.addSeparator();
+            popupMenu.add(menuItem(ConnectionMessages.test_servers_menu, null, () -> testConnections(null)));
         }
     }
 
@@ -496,6 +500,12 @@ final class RegisteredServersPanel extends JPanel {
      */
     private void importConnections(@Nullable DBPDataSourceFolder folder) {
         showImported(ConnectionTransferCommands.importConnections(this, folder));
+    }
+
+    private void testConnections(@Nullable DBPDataSourceFolder folder) {
+        if (registry != null) {
+            ConnectionTestDialog.open(this, registry, folder);
+        }
     }
 
     /**

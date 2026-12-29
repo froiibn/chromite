@@ -18,6 +18,7 @@ package com.seizia.chromite.ui.swing;
 
 import com.seizia.chromite.Log;
 import com.seizia.chromite.model.runtime.DBRQuestionRefusedException;
+import com.seizia.chromite.ui.swing.internal.ConnectionMessages;
 import com.seizia.chromite.ui.swing.internal.DatabaseTasksMessages;
 import org.eclipse.core.runtime.jobs.IJobChangeEvent;
 import org.eclipse.core.runtime.jobs.Job;
@@ -33,7 +34,7 @@ import java.util.concurrent.ConcurrentHashMap;
 import java.util.concurrent.CopyOnWriteArrayList;
 
 /**
- * Runs nobody watches (scheduled saved tasks): no question is shown and none is answered by itself.
+ * Runs that ask nothing (scheduled saved tasks, a test of many connections): no question is shown and none is answered by itself.
  *
  * 설계:
  * <ul>
@@ -56,6 +57,7 @@ import java.util.concurrent.CopyOnWriteArrayList;
  *   사용자의 연결은 스스로 연결하며 묻는다(결함 726, docs/chromite/connection-lifecycle.md "함께 온 연결 요청")
  * - 2026-12-27 거절한 질문, 승인으로 본 명령, 건너뛴 화면의 글을 {@link DatabaseTasksMessages}로 옮김: 한국어 화면에 영어로 나왔다
  *   (작업 895, docs/chromite/task-scheduling.md "무인 실행")
+ * - 2026-12-29 여러 연결의 테스트({@link ConnectionTestRun})도 묻지 않는 실행으로 표시함. 승인된 것으로 보는 명령은 없다 (작업 1164)
  */
 final class UnattendedRuns {
 
@@ -69,11 +71,29 @@ final class UnattendedRuns {
         // Approval scope of the task's own command line (UIServiceShellCommands.getTaskScope)
         @Nullable
         private final String taskScope;
+        // False: a test of connections, which has no command of its own
+        private final boolean task;
+        // What a refused question says, with {0} for the question
+        private final String refusal;
         private final List<String> notes = new CopyOnWriteArrayList<>();
 
         Run(@NotNull String name, @Nullable String taskScope) {
+            this(name, taskScope, true, DatabaseTasksMessages.tasks_schedule_question_refused);
+        }
+
+        private Run(@NotNull String name, @Nullable String taskScope, boolean task, @NotNull String refusal) {
             this.name = name;
             this.taskScope = taskScope;
+            this.task = task;
+            this.refusal = refusal;
+        }
+
+        /**
+         * The connect of one server in a test of many ({@link ConnectionTestRun}).
+         */
+        @NotNull
+        static Run forConnectionTest(@NotNull String name) {
+            return new Run(name, null, false, ConnectionMessages.test_servers_question);
         }
 
         @NotNull
@@ -140,9 +160,9 @@ final class UnattendedRuns {
         if (run == null) {
             return;
         }
-        String message = NLS.bind(DatabaseTasksMessages.tasks_schedule_question_refused, describe(title, question));
+        String message = NLS.bind(run.refusal, describe(title, question));
         run.notes.add(message);
-        log.warn("Scheduled run '" + run.name + "': " + message); //$NON-NLS-1$ //$NON-NLS-2$
+        log.warn("Unattended run '" + run.name + "': " + message); //$NON-NLS-1$ //$NON-NLS-2$
         throw new DBRQuestionRefusedException(message);
     }
 
@@ -152,11 +172,11 @@ final class UnattendedRuns {
      * the user turned on is the consent to run it; the command is noted in the run's log.
      *
      * @param scope the approval scope of the command
-     * @return false outside an unattended run or for any other command (a connection event command)
+     * @return false outside a scheduled run or for any other command (a connection event command)
      */
     static boolean acceptTaskCommand(@Nullable String scope, @NotNull String command) {
         Run run = current();
-        if (run == null || scope != null && !scope.equals(run.taskScope)) {
+        if (run == null || !run.task || scope != null && !scope.equals(run.taskScope)) {
             return false;
         }
         String text = NLS.bind(DatabaseTasksMessages.tasks_schedule_command_accepted, command);
@@ -177,7 +197,7 @@ final class UnattendedRuns {
         }
         String text = NLS.bind(DatabaseTasksMessages.tasks_schedule_not_shown, describe(title, message));
         run.notes.add(text);
-        log.warn("Scheduled run '" + run.name + "': " + text); //$NON-NLS-1$ //$NON-NLS-2$
+        log.warn("Unattended run '" + run.name + "': " + text); //$NON-NLS-1$ //$NON-NLS-2$
         return true;
     }
 

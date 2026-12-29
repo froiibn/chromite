@@ -627,6 +627,26 @@ public class ConnectionMessages extends NLS {
     public static String tunnels_busy;
     public static String tunnels_close_error;
 
+    public static String test_servers_menu;
+    public static String test_servers_title;
+    public static String test_servers_choose;
+    public static String test_servers_result;
+    public static String test_servers_button;
+    public static String test_servers_stop;
+    public static String test_servers_close;
+    public static String test_servers_waiting;
+    public static String test_servers_running;
+    public static String test_servers_connected;
+    public static String test_servers_failed;
+    public static String test_servers_not_tested;
+    public static String test_servers_stopped;
+    public static String test_servers_no_password;
+    public static String test_servers_browser;
+    public static String test_servers_question;
+    public static String test_servers_refused_before;
+    public static String test_servers_tunnel_before;
+    public static String test_servers_summary;
+
     static {
         NLS.initializeMessages(BUNDLE_NAME, ConnectionMessages.class);
     }
