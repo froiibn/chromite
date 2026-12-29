@@ -70,6 +70,8 @@ import java.util.*;
  *   전에 거절함({@link #createValidateOptions}). 디자이너의 이름 바꾸기가 모두 저장의 끝으로 가서, 이름 바꾸기를 하위 개체의 명령보다 앞에 두던 규칙
  *   (작업 1092)은 지움 (작업 1127·1080, docs/chromite/swing-table-designer.md "열·키·인덱스의 새 이름도 저장까지 디자이너에만")
  * - 2026-12-28 서버에 있는 개체를 고친 뒤 지우면 삭제만 남음 (작업 1103, docs/chromite/swing-table-designer.md "고친 열을 지우기")
+ * - 2026-12-29 기록하지 않는 문장이 실패해도 세션의 기록을 다시 켬. 같은 저장에서 그 뒤에 실행한 문장과 롤백이 쿼리 관리자에 남지 않았다
+ *   (작업 1310, docs/chromite/password-handling.md)
  */
 public abstract class AbstractCommandContext implements DBECommandContext {
 
@@ -350,9 +352,12 @@ public abstract class AbstractCommandContext implements DBECommandContext {
                                             if (disableSessionLogging) {
                                                 session.enableLogging(false);
                                             }
-                                            queue.objectManager.executePersistAction(session, cmd.command, persistInfo.action);
-                                            if (disableSessionLogging) {
-                                                session.enableLogging(true);
+                                            try {
+                                                queue.objectManager.executePersistAction(session, cmd.command, persistInfo.action);
+                                            } finally {
+                                                if (disableSessionLogging) {
+                                                    session.enableLogging(true);
+                                                }
                                             }
                                             commandApplied.add(persistInfo.action);
                                         }
