@@ -97,7 +97,6 @@ Eclipse 환경 설정(`.prefs`)은 Eclipse가 스스로 임시 파일을 거쳐 
 
 | 파일 | 쓰는 곳 | 이유 |
 |---|---|---|
-| 데이터 내보내기가 따로 저장하는 LOB 파일 | `StreamTransferConsumer.saveContentToFile` | 행마다 파일이 생겨 파일마다 디스크에 내리면 느려진다. 덮어쓸 파일만 가릴지는 정하지 않았다 |
 | 진단 정보, 설정 가져오기의 백업 | `DiagnosticBundle`, `SettingsBackup.save` | 옆에 다 쓴 뒤 바꾼다. Windows에서는 옛 것을 먼저 지우므로 그 순간에 끊기면 옛 파일이 없지만, 앱이 다시 만드는 파일이다 |
 | 최근 작업 공간 목록 | `WorkspaceSwitch.remember` | 앱의 파일이고, 잃으면 목록만 빈다 |
 | Agent의 MCP 토큰 | `AIMcpSettings` | 앱의 파일이고, 다시 만들 수 있다 |

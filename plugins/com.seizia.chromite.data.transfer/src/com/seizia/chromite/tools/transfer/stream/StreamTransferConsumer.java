@@ -70,7 +70,7 @@ import java.io.*;
 import java.nio.charset.StandardCharsets;
 import java.nio.file.Files;
 import java.nio.file.Path;
-import java.nio.file.StandardCopyOption;
+import java.nio.file.StandardOpenOption;
 import java.sql.SQLException;
 import java.text.SimpleDateFormat;
 import java.util.*;
@@ -110,6 +110,8 @@ import java.util.zip.ZipOutputStream;
  *   docs/chromite/swing-data-transfer.md "읽지 않은 값")
  * - 2026-12-29 배열과 구조체 안의 LOB를 읽음({@link #readNestedContents}). {@code '[CLOB]'}이 값으로 쓰였다 (작업 1224,
  *   docs/chromite/oracle-new-types.md)
+ * - 2026-12-29 따로 저장하는 LOB 파일도 다 쓴 것만 남김({@link #saveContentToFile}): 값을 읽다가 실패하거나 취소하면 덮어쓰려던 옛 파일이
+ *   없어지고 잘린 파일이 남았다 (작업 1318, docs/chromite/swing-data-transfer.md "실패한 내보내기는 다 된 것처럼 보이지 않음")
  */
 @DBSerializable(StreamTransferConsumer.NODE_ID)
 public class StreamTransferConsumer implements IDataTransferConsumer<StreamConsumerSettings, IStreamDataExporter> {
@@ -475,15 +477,45 @@ public class StreamTransferConsumer implements IDataTransferConsumer<StreamConsu
         }
         
         try (InputStream cs = contents.getContentStream()) {
-            Files.copy(cs, lobFile, StandardCopyOption.REPLACE_EXISTING);
-            // Check for cancel
-            if (monitor.isCanceled()) {
-                // Delete output file
-                Files.delete(lobFile);
+            if (Files.exists(lobFile)) {
+                // Only for an old file: syncing a file for every row would make the export slow
+                try (ExportFile file = ExportFile.open(lobFile, false)) {
+                    try (OutputStream out = file.openStream(false)) {
+                        cs.transferTo(out);
+                    }
+                    if (!monitor.isCanceled()) {
+                        file.commit();
+                    }
+                }
+            } else {
+                writeNewLobFile(monitor, cs, lobFile);
             }
         }
 
         return lobFile;
+    }
+
+    /**
+     * Writes a file that does not exist yet. Nothing stays of one that was not written to its end: it would look complete.
+     */
+    private static void writeNewLobFile(@NotNull DBRProgressMonitor monitor, @NotNull InputStream content, @NotNull Path lobFile)
+        throws IOException {
+        OutputStream out = Files.newOutputStream(lobFile, StandardOpenOption.CREATE_NEW, StandardOpenOption.WRITE);
+        boolean complete = false;
+        try {
+            try (out) {
+                content.transferTo(out);
+            }
+            complete = !monitor.isCanceled();
+        } finally {
+            if (!complete) {
+                try {
+                    Files.delete(lobFile);
+                } catch (IOException e) {
+                    log.warn("Can't delete " + lobFile + ", which holds a part of a value", e);
+                }
+            }
+        }
     }
 
     private Path makeLobFileName(String suffix, String fileExt) {
