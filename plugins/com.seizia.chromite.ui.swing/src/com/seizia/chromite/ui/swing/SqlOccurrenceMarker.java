@@ -39,6 +39,7 @@ import java.lang.reflect.Method;
  *
  * 변경 이력:
  * - 2026-12-15 최초 작성 (작업 412, SWT 대조 B-S35, docs/chromite/swing-sql-editor-ergonomics.md "같은 낱말 강조")
+ * - 2026-12-29 20만 자가 넘는 줄과 긴 낱말의 조각은 이름이 아니므로 강조하지 않음 ({@link LongLineTokenMaker}, 작업 1232, docs/chromite/swing-sql-editor-ergonomics.md "아주 긴 줄")
  */
 final class SqlOccurrenceMarker implements OccurrenceMarker {
 
@@ -73,7 +74,7 @@ final class SqlOccurrenceMarker implements OccurrenceMarker {
 
     @Override
     public boolean isValidType(RSyntaxTextArea textArea, Token token) {
-        return base.isValidType(textArea, token);
+        return !LongLineTokenMaker.isPart(token) && base.isValidType(textArea, token);
     }
 
     @Override
@@ -89,7 +90,8 @@ final class SqlOccurrenceMarker implements OccurrenceMarker {
         try {
             for (int line = 0; line < lineCount; line++) {
                 for (Token t = document.getTokenListForLine(line); t != null && t.isPaintable(); t = t.getNextToken()) {
-                    if (t.getType() == type && t.length() == lexeme.length() && t.getLexeme().equalsIgnoreCase(lexeme)) {
+                    if (t.getType() == type && t.length() == lexeme.length() && !LongLineTokenMaker.isPart(t)
+                        && t.getLexeme().equalsIgnoreCase(lexeme)) {
                         addHighlight.invoke(highlighter, t.getOffset(), t.getEndOffset(), painter);
                     }
                 }

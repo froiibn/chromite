@@ -119,6 +119,7 @@ import java.util.function.Consumer;
  *   못한다 (작업 878, docs/chromite/swing-sql-completion.md "본문 안의 문장")
  * - 2026-12-28 {@code BEGIN} 없는 T-SQL 모듈은 안쪽 문장에서만 찾음: 커서 문장이 모듈 전체가 되었는데, 문법은 그런 본문에서 이름을 읽지 못하고 긴
  *   본문에는 몇십 초가 든다 (작업 963)
+ * - 2026-12-29 아주 긴 줄에서도 이름을 진짜 토큰으로 찾음 ({@link LongLineTokenMaker}, 작업 1232, docs/chromite/swing-sql-editor-ergonomics.md "아주 긴 줄")
  */
 final class SqlObjectNavigation implements ToolTipSupplier, LinkGenerator {
 
@@ -695,7 +696,7 @@ final class SqlObjectNavigation implements ToolTipSupplier, LinkGenerator {
         if (offset < 0 || offset >= textArea.getDocument().getLength()) {
             return null;
         }
-        Token token = textArea.modelToToken(offset);
+        Token token = LongLineTokenMaker.getTokenAt(textArea, offset);
         if (token == null || offset < token.getOffset() || offset >= token.getEndOffset()) {
             return null;
         }

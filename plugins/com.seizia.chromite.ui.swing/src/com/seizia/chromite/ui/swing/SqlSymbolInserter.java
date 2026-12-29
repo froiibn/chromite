@@ -52,6 +52,7 @@ import java.util.function.Consumer;
  *
  * 변경 이력:
  * - 2026-12-15 최초 작성 (작업 412, SWT 대조 B-S45, docs/chromite/swing-sql-editor-ergonomics.md "코드 편집 설정")
+ * - 2026-12-29 아주 긴 줄에서도 문자열과 주석 안인지 진짜 토큰으로 봄 ({@link LongLineTokenMaker}, 작업 1232, docs/chromite/swing-sql-editor-ergonomics.md "아주 긴 줄")
  */
 final class SqlSymbolInserter {
 
@@ -291,7 +292,7 @@ final class SqlSymbolInserter {
         if (offset == 0) {
             return false;
         }
-        Token token = textArea.modelToToken(offset - 1);
+        Token token = LongLineTokenMaker.getTokenAt(textArea, offset - 1);
         if (token == null) {
             return false;
         }

@@ -81,6 +81,7 @@ import java.util.function.UnaryOperator;
  *   (앱 변경 406, docs/chromite/swing-data-transfer.md "클립보드로 내보낸 HTML")
  * - 2026-12-15 소스 코드로 복사 옵션({@link #showCopyAsSourceDialog}, {@link SourceOptions}: 서식 유지, 줄 구분, StringBuilder·TStringList)
  *   (작업 412, SWT 대조 B-S37, docs/chromite/swing-sql-editor-ergonomics.md "소스 코드로 복사")
+ * - 2026-12-29 서식 없는 복사가 아주 긴 줄을 진짜 토큰으로 읽음 ({@link LongLineTokenMaker}, 작업 1232, docs/chromite/swing-sql-editor-ergonomics.md "아주 긴 줄")
  */
 final class SqlTextTools {
 
@@ -695,7 +696,7 @@ final class SqlTextTools {
         boolean lastWhitespace = false;
         Element root = textArea.getDocument().getDefaultRootElement();
         for (int line = root.getElementIndex(start); line <= root.getElementIndex(end); line++) {
-            for (Token token = textArea.getTokenListForLine(line); token != null && token.isPaintable(); token = token.getNextToken()) {
+            for (Token token : LongLineTokenMaker.getTokens(textArea, line)) {
                 int tokenStart = Math.max(start, token.getOffset());
                 int tokenEnd = Math.min(end, token.getEndOffset());
                 if (tokenStart >= tokenEnd) {

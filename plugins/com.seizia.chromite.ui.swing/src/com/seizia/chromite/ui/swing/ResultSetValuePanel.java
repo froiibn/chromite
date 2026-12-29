@@ -122,6 +122,8 @@ import java.util.Locale;
  * - 2026-12-27 글 칸은 초점을 받기 전에는 캐럿을 보이지 않음(작업 791, docs/chromite/ai-agent.md "초점 없는 편집 영역의 캐럿")
  * - 2026-12-29 배열과 구조체 안의 긴 이진 값은 표의 짧은 글을 읽기 전용으로 보임: 한 줄로 긴 글에서 앱이 멈췄다
  *   (작업 1209, docs/chromite/swing-data-transfer.md "잘린 글")
+ * - 2026-12-29 아주 긴 줄을 조각으로 보임: 공백 없는 20만 자 값에서 앱이 40초 넘게 멈췄다 ({@link LongLineTokenMaker}, 작업 1232,
+ *   docs/chromite/swing-sql-editor-ergonomics.md "아주 긴 줄")
  */
 final class ResultSetValuePanel extends JPanel {
 
@@ -887,6 +889,7 @@ final class ResultSetValuePanel extends JPanel {
      */
     private static final class ValueTextArea extends RSyntaxTextArea {
         ValueTextArea() {
+            LongLineTokenMaker.install(this);
             applyTheme();
             // Each selected cell: read-only or not and the language change with the cell
             putClientProperty(ContextMenus.VARYING_TEXT, Boolean.TRUE);

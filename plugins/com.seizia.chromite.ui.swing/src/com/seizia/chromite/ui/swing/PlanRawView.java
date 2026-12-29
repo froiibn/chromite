@@ -91,6 +91,7 @@ import java.util.Locale;
  *   docs/chromite/swing-sql-editor-plus.md "보이지 못하는 계획")
  * - 2026-12-21 결과 집합 글의 칸(열 너비)을 두 반쪽 문자(UTF-16 서로게이트 쌍) 사이에서 자르지 않음(결함 656, docs/chromite/swing-frontend.md "화면 글을 자르는 곳의 두 반쪽 문자")
  * - 2026-12-27 원문 보기는 초점을 받기 전에는 캐럿을 보이지 않음(작업 791, docs/chromite/ai-agent.md "초점 없는 편집 영역의 캐럿")
+ * - 2026-12-29 한 줄로 온 긴 계획을 조각으로 보임 ({@link LongLineTokenMaker}, 작업 1232, docs/chromite/swing-sql-editor-ergonomics.md "아주 긴 줄")
  */
 final class PlanRawView {
 
@@ -383,6 +384,7 @@ final class PlanRawView {
      */
     private static final class PlanTextArea extends RSyntaxTextArea {
         PlanTextArea() {
+            LongLineTokenMaker.install(this);
             // Token widths measured again when the window moves to a screen of another scale
             TextAreaScale.follow(this);
             // The constructor of RTextArea turns the caret on, also without the focus (see SqlEditorPanel.SqlTextArea)
