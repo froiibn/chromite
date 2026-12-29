@@ -1789,7 +1789,8 @@ MySQL·MariaDB의 외래 키는 키나 인덱스의 앞 열만 가리킬 수 있
 - 이미 있는 소수 형식의 대상 열은 `BIGINT | decimal(38,0)`으로 나오고, 스크립트가 바꾼다. `BIGINT`보다 큰 값이 있으면 서버가 그 문장을 거절하고 값은 그대로다. `sql_mode`가
   strict가 아니면 서버가 값을 바꾸므로 스크립트가 전부터 하던 대로 주석으로 알린다.
 - 테이블 복사는 자동 증가를 옮기지 않으므로 전처럼 소수 형식으로 만든다. 그 테이블을 비교하면 위의 차이가 나온다.
-- 알려진 한계: 정밀도 없는 Oracle `NUMBER` 식별 열은 `DOUBLE`이다. MariaDB는 자동 증가를 받고 MySQL 8.4는 거절한다. Oracle은 이 열에 1.5도 넣게 해 준다.
+- 정밀도 없는 Oracle `NUMBER` 식별 열도 `BIGINT`다(2026-12-29, 작업 914). 전에는 `DOUBLE`이었고 MySQL 8.4가 자동 증가를 거절했다. 시퀀스는 정수만 만들지만 Oracle은 이 열에 손으로 1.5를 넣게
+  해 준다. 그런 소수는 데이터를 옮길 때 잘린다(1.5가 1). 지금의 모든 정수 열과 같다([swing-data-transfer.md](swing-data-transfer.md) "정수 열에 들어가지 않는 수").
 
 ### 대상에 없는 형식 (2026-12-27, 작업 887)
 
@@ -2199,3 +2200,5 @@ SQL Server 2022(`chr_schema_compare` DB의 `cmp_ms` 스키마). 화면 문구는
 - 2026-12-29 작업 1212(`chromite/task-1212-temporal-tables`): SQL Server의 시스템 버전 관리 테이블을 이력까지 만들고 비교함([mssql-schema-ddl.md](mssql-schema-ddl.md) "시스템 버전 관리 테이블"). 회귀 테스트는 실행하지 않았다.
 - 2026-12-29 작업 1076(`chromite/task-1076-column-attributes`): SQL Server 열의 `MASKED`, `SPARSE`, `ROWGUIDCOL`, `COLUMN_SET`, XML 스키마 컬렉션을 비교하고 씀(위 "SQL Server 열의 성질"). 회귀 테스트는 실행하지 않았다.
   영향받을 수 있는 기능: SQL Server가 원본이거나 대상인 스키마 비교.
+- 2026-12-29 정밀도 없는 Oracle `NUMBER` 식별 열과 그 열로 이어지는 외래 키의 열을 MySQL과 MariaDB에서 `BIGINT`로 만듦(작업 914, `chromite/task-914-decimal-limits`, 위 "소수 형식의 식별 열"). 회귀 테스트는
+  실행하지 않았다. 영향받을 수 있는 기능: 원본이 Oracle, 대상이 MySQL이나 MariaDB인 스키마 비교.
