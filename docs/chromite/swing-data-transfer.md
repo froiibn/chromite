@@ -2644,7 +2644,7 @@ strict 모드의 서버에는 전과 똑같이 보낸다.
 - 긴 글은 MySQL·MariaDB `LONGTEXT`, SQL Server `nvarchar(MAX)`(비트는 `varchar(MAX)`), PostgreSQL `text`, Oracle과 H2 `CLOB`이다.
 - PostgreSQL에서 `BIGINT UNSIGNED`를 `numeric(20)`으로 하지 않은 까닭: 자동 증가 열은 `smallint`, `integer`, `bigint`여야 하고, `numeric` 열은 `bigint` 키를 가리키는 외래 키가 될 수
   없다. 9223372036854775807이 넘는 값은 서버가 거절하므로 말없이 바뀌지 않는다. 그런 값이 있으면 매핑에서 `numeric(20)`을 고른다.
-- PostgreSQL `money`의 값은 새 형식에서도 아직 거절된다. 드라이버가 수가 아니라 `$12.34`라는 글로 주기 때문이다(작업 909). SQLite는 글로 받는다.
+- PostgreSQL `money`의 값은 수로 읽는다(아래 "PostgreSQL의 money"). SQLite는 글로 받는다.
 - H2의 `CLOB`에는 원본 열에 길이가 있으면 `(1073741823)`을 쓴다. 길이가 없는 형식에는 새 테이블의 문장이 원본 열의 길이를 붙이는데, Oracle `JSON`은 8200, 객체 형식은 1이라 값이
   거절된다. H2의 `TIME`은 이제 소수 자릿수를 보인다. 전에는 `TIME(6)` 열이 `TIME`으로 보이고 새 테이블에도 그렇게 쓰였다.
 - 문자 집합은 다른 글과 같다(위 "새 열의 문자 집합과 정렬 규칙"): `latin1` 데이터베이스에 만드는 `LONGTEXT`는 `가`를 거절한다. 전에 `LONGBLOB`이던 XML도 이제 그렇다.
@@ -2813,6 +2813,16 @@ strict 모드의 서버에는 전과 똑같이 보낸다.
   되었다. 26.5.1까지의 앱도 같은 코드다.
 - 원인: H2 드라이버는 이 값을 수로 주지 않아 앱이 글로 읽는다. 그 글을 소수 열의 값으로 바꾸는 `BigDecimal`에는 무한대가 없다. 실수 열은 `Double`이라 전부터 받았다.
 - 고침: `DBValueFormatting`이 소수 열에서도 `Infinity`를 실수 열처럼 읽는다. 그리드, 붙여 넣기, CSV 가져오기도 이 길을 쓴다. 담지 못하는 서버는 저장할 때 거절한다.
+
+### PostgreSQL의 money
+
+- 증상: `money` 열을 MySQL, MariaDB, SQL Server, Oracle로 옮기면 모든 행이 거절되었다. 26.5.1도 같다.
+- 원인: 서버는 `money`를 `lc_monetary`의 형식으로 쓴 글로만 준다(`$1,234.50`, `1.234,50 €`). 앱은 그 글을 그대로 수 열에 넣으려 했다.
+- 고침: 대상이 수 열이면 글을 수로 읽는다(`DBDNumberTextHandler`, `PostgreMoneyValueHandler.getNumberReader`). 구분 기호는 해석하지 않는다. 글에 금액의 숫자가 모두 있으므로,
+  소수 자릿수와 음수 표시만 알면 된다. 그 둘은 같은 세션에서 서버가 1과 -1을 쓴 글로 한 번 알아 낸다.
+  - 앞뒤의 글자가 그 두 글과 다르면 수로 읽지 않는다. 그 행은 전처럼 거절된다.
+  - 표와 내보내기, 글자 열로 가는 복사는 전처럼 서버의 글이다. PostgreSQL의 `money` 열로 갈 때도 글을 그대로 보낸다. 두 서버의 `lc_monetary`가 다르면 서버가 거절하거나 다른
+    금액으로 읽을 수 있다. 그때는 매핑에서 형식을 `numeric(19,2)`처럼 고른다.
 
 ### 정밀도 없는 수
 
@@ -3516,3 +3526,4 @@ MySQL, MariaDB, Oracle은 사용자가 `INVISIBLE`로 선언한 열을 `SELECT *
   회귀 테스트는 실행하지 않았다. 영향받을 수 있는 기능: SQL Server의 `geometry`와 `geography` 열, 모든 DB의 묶음 INSERT와 UPDATE, Altibase 계열의 기하 열, Hive의 이진 열
 - 2026-12-29 작업 1240(`chromite/task-1240-update-or-one-row`): SQL 내보내기의 키워드 `UPDATE OR`는 행마다 문장 하나를 씀("SQL 내보내기의 문장당 행 수"). 회귀 테스트는 실행하지 않았다.
   영향받을 수 있는 기능: 키워드를 `UPDATE OR`로 고른 SQL 내보내기
+- 2026-12-29 PostgreSQL `money`를 다른 DB의 수 열에 수로 넣음(작업 909, `chromite/task-909-transfer-value-rest`, 위 "PostgreSQL의 money"). 회귀 테스트는 실행하지 않았다. 영향받을 수 있는 기능: `money` 열의 데이터 옮기기.
