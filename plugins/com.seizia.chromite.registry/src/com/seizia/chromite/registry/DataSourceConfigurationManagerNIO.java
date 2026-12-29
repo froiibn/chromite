@@ -23,6 +23,7 @@ import com.seizia.chromite.Log;
 import com.seizia.chromite.model.DBPDataSourceConfigurationStorage;
 import com.seizia.chromite.model.app.DBPProject;
 import com.seizia.chromite.model.app.DBPDataSourceRegistry;
+import com.seizia.chromite.model.security.ChromiteSecureStorage;
 import com.seizia.chromite.utils.ContentUtils;
 import com.seizia.chromite.utils.WholeFileWriter;
 import org.jkiss.dbeaver.DBException;
@@ -30,11 +31,13 @@ import org.jkiss.dbeaver.DBException;
 import java.io.IOException;
 import java.io.InputStream;
 import java.nio.file.Files;
+import java.nio.file.NoSuchFileException;
 import java.nio.file.Path;
 import java.util.ArrayList;
 import java.util.Collection;
 import java.util.List;
 import java.util.Map;
+import java.util.Set;
 import java.util.stream.Stream;
 
 /**
@@ -46,6 +49,8 @@ import java.util.stream.Stream;
  * - 2026-12-26 자격 증명의 읽기와 쓰기를 직렬화기에서 옮겨 옴: 회사 정책의 연결({@link CompanyPolicyConnections})이 달리 한다
  *   (작업 740, docs/chromite/company-policy.md "회사가 주는 연결")
  * - 2026-12-29 쓰다가 끊겨도 옛 파일이나 새 파일이 온전하게 {@link WholeFileWriter}로 씀 (작업 1207, docs/chromite/settings-files.md)
+ * - 2026-12-29 연결 파일 없이 남은 비밀번호({@link #getPasswordsWithoutFile}). 프로젝트 폴더가 없으면 연결이 없는 것이 아니라 읽지 못한 것으로 봄
+ *   (작업 1217, docs/chromite/connection-files.md)
  */
 public class DataSourceConfigurationManagerNIO implements DataSourceConfigurationManager {
 
@@ -106,6 +111,10 @@ public class DataSourceConfigurationManagerNIO implements DataSourceConfiguratio
         Path path = getConfigurationPath(false).resolve(name);
         WholeFileWriter.deleteLeftover(path);
         if (Files.notExists(path)) {
+            if (Files.notExists(project.getAbsolutePath())) {
+                // A drive that is not there now: the file may be on it
+                throw new NoSuchFileException(project.getAbsolutePath().toString());
+            }
             return null;
         }
         return Files.newInputStream(path);
@@ -126,6 +135,27 @@ public class DataSourceConfigurationManagerNIO implements DataSourceConfiguratio
             }
         } else {
             WholeFileWriter.write(configFile, data);
+        }
+    }
+
+    /**
+     * The data source and profile IDs that passwords are saved for while the default connection file is missing. Empty when
+     * the file is there, and for a folder Chromite has not used yet (a new project in the place of an old one).
+     */
+    @NotNull
+    Set<String> getPasswordsWithoutFile() {
+        Path folder = project.getMetadataFolder(false);
+        Path file = folder.resolve(DataSourceRegistry.MODERN_CONFIG_FILE_NAME);
+        if (!Files.notExists(file) || !Files.exists(folder.resolve(ChromiteSecureStorage.STATE_FILE))) {
+            return Set.of();
+        }
+        try {
+            Map<String, Map<String, Map<String, String>>> credentials = loadCredentials(new DataSourceFileStorage(file, true));
+            return credentials == null ? Set.of() : Set.copyOf(credentials.keySet());
+        } catch (DBException e) {
+            // Then they are not overwritten either (ProjectCredentialsStorage.save)
+            log.debug("Can't read the passwords saved without a connection file", e);
+            return Set.of();
         }
     }
 

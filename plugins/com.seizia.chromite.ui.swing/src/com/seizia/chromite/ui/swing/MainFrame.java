@@ -1218,6 +1218,7 @@ final class MainFrame extends JFrame implements SqlEditorPanel.Host, ObjectExplo
                     for (DBPDataSourceRegistry registry : listenedRegistries) {
                         if (registry instanceof DataSourceRegistry<?> files) {
                             files.showDamagedConnections();
+                            files.askAboutMissingFile();
                         }
                     }
                 });
