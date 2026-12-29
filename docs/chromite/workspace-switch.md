@@ -73,6 +73,23 @@ SWT 제품(삭제 직전 `263b8ddb45`)이 한 것:
   `CHROMITE_WORKSPACE`는 사용자가 정한 값이라 그대로 우선한다.
 - 고치기 전 작업 공간 복사(`WorkspaceLocationMigration`, [workspace-location.md](workspace-location.md))는 기본 작업 영역에만 한다. 사용자가 고른 작업 영역은 그대로 쓴다.
 
+### 작업 영역의 경로
+
+Equinox는 작업 영역의 위치를 URL로 받고, Windows에서는 URL의 경로를 풀지 않고 그대로 폴더 이름으로 쓴다(`BasicLocation.set`. 그 폴더가 없고 푼
+이름의 폴더가 있을 때만 푼 이름을 쓴다). 26.5.0까지는 인코딩한 URL(`Path.toUri`)을 주어, 경로에 빈칸이나 `%`, `^`, 대괄호 같은 글자가 있으면 이름이
+인코딩된 옆 폴더에 작업 영역을 만들었다. 계정 폴더 이름에 빈칸이 있으면 `C:\Users` 바로 아래에 새 폴더를 만들 권한이 없어 처음 시작이 되지 않았다.
+네트워크 경로(`\\서버\공유`)는 서버 이름이 빠져 현재 드라이브의 폴더가 되었다.
+
+- `WorkspaceSwitch.getLocation`은 인코딩한 URL이 다른 폴더를 가리킬 때만 인코딩하지 않은 URL(`File.toURL`)을 준다. 보통 경로, macOS, Linux는
+  전과 같은 URL이다(macOS와 Linux에서는 Equinox가 경로를 푼다. 소스로 확인했고 실행하지 않았다). 시작(`lock`)과 잠금 확인(`isLocked`)이 함께 쓴다.
+- 그런 경로의 폴더는 `lock`이 먼저 만든다. Equinox가 쓰는 `File.mkdirs`는 닿지 않는 네트워크 폴더에서 끝없이 자신을 부른다(JDK 25에서 확인).
+- `#`이 있는 경로는 어느 URL로도 Equinox가 `#` 앞까지만 쓰므로 전과 같이 둔다.
+- 이미 인코딩된 폴더에 있는 작업 영역은 계속 연다. 옮기거나 합치거나 지우지 않는다.
+  - 최근 목록 첫 줄의 작업 영역은 적힌 폴더 그대로 연다. 목록에는 실제로 연 폴더가 적혀 있다.
+  - 적힌 것이 없거나, 그 폴더가 없거나, `CHROMITE_WORKSPACE`가 있으면 전 버전이 쓰던 폴더에 Chromite 작업 영역이 있을 때 그것을 열고, 없으면 제 폴더를
+    연다(`getDefaultWorkspace`). 둘 다 있으면 모든 전 버전처럼 인코딩된 쪽이다. 작업 영역인지는 `WorkspaceLocationMigration.isChromiteWorkspace`로
+    본다: 실패한 시작이 남긴 잠금 파일이나 빈 `.metadata`는 작업 영역이 아니다.
+
 ### 잠긴 작업 영역
 
 - 잠그지 못하면 먼저 그 작업 영역을 쓰는 Chromite에 넘겨 본다: 받으면 그 Chromite가 앞으로 오고(파일 인수가 있으면 열고) 이 시작은 안내 없이 끝난다.
@@ -100,3 +117,4 @@ SWT 제품(삭제 직전 `263b8ddb45`)이 한 것:
 - 2026-12-15 최초 작성(앱 변경 394, SWT 이식 P35, `chromite/port-switch-workspace`).
 - 2026-12-15 `-data`로만 연 작업 영역은 최근 목록에 적지 않음(SWT와 같게), 다시 실행이 기대는 런처 동작과 실행 확인을 적음(앱 변경 394 검토).
 - 2026-12-15 잠긴 작업 영역은 먼저 떠 있는 Chromite에 넘겨 봄, Switch Workspace의 다시 실행에 `--chromite.switchedWorkspace`(앱 변경 402, [single-instance.md](single-instance.md)).
+- 2026-12-29 Windows에서 경로에 빈칸 같은 글자가 있거나 네트워크 경로인 작업 영역을 제 폴더에 엶, 전 버전이 만든 폴더의 작업 영역은 계속 엶(작업 1222). 회귀 테스트는 실행하지 않았다.

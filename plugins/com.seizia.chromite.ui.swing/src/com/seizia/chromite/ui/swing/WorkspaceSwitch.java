@@ -36,6 +36,7 @@ import java.awt.event.KeyEvent;
 import java.awt.event.WindowEvent;
 import java.io.File;
 import java.io.IOException;
+import java.net.URL;
 import java.nio.charset.StandardCharsets;
 import java.nio.file.Files;
 import java.nio.file.InvalidPathException;
@@ -72,6 +73,8 @@ import java.util.List;
  * - 2026-12-15 {@code -data}로만 연 작업 영역은 최근 목록에 적지 않음(SWT와 같게, 앱 변경 394 검토)
  * - 2026-12-15 File &gt; Switch Workspace의 다시 실행은 종료 데이터에 {@link StartFiles#ARG_SWITCHED}를 붙임: 런처가 처음 인수(시작 파일)를
  *   다시 넘겨도 새 시작이 그 파일을 또 열지 않게 (앱 변경 402, SWT 이식 P36, docs/chromite/single-instance.md)
+ * - 2026-12-29 Windows에서 경로에 빈칸 같은 글자가 있거나 네트워크 경로인 작업 영역이 다른 이름의 폴더에 열리던 것을 고침
+ *   ({@link #lock}). 이미 그 폴더에 있는 기본 작업 영역은 계속 연다({@link #getDefaultWorkspace}, 작업 1222)
  */
 final class WorkspaceSwitch {
 
@@ -158,6 +161,66 @@ final class WorkspaceSwitch {
         }
         List<Path> recent = getRecent(dataFolder);
         return !recent.isEmpty() && Files.isDirectory(recent.getFirst()) ? recent.getFirst() : null;
+    }
+
+    /**
+     * The default workspace a start opens: {@code workspace}, or on Windows the folder versions up to 26.5.0 used in its place
+     * when that one holds a workspace. For a path with a space or another character a URL encodes, and for a network path,
+     * they opened a folder of another name ({@link #getEncodedFolder}); the user's connections are there. Nothing is moved.
+     *
+     * @param workspace the default workspace or {@code CHROMITE_WORKSPACE}, not a recorded one: a record names the folder that
+     *                  was open
+     */
+    @NotNull
+    static Path getDefaultWorkspace(@NotNull Path workspace) {
+        try {
+            if (!isPlain(workspace) && WorkspaceLocationMigration.isChromiteWorkspace(getEncodedFolder(workspace))) {
+                return getEncodedFolder(workspace);
+            }
+        } catch (IOException | InvalidPathException e) {
+            log.debug("Default workspace not checked: " + e.getMessage()); //$NON-NLS-1$
+        }
+        return workspace;
+    }
+
+    /**
+     * Sets {@code location} to {@code workspace} and locks it.
+     *
+     * @return whether this process has the lock
+     */
+    static boolean lock(@NotNull Location location, @NotNull Path workspace) throws IOException {
+        if (!isPlain(workspace)) {
+            // Equinox makes the folder with File.mkdirs, which calls itself without end for a network folder out of reach
+            Files.createDirectories(GeneralUtils.getMetadataFolder(workspace));
+        }
+        return location.set(getLocation(workspace), true);
+    }
+
+    /**
+     * The URL that makes Equinox open {@code workspace} itself. Equinox takes the path of the URL as it is on Windows, so an
+     * encoded URL names another folder there; on macOS and Linux it decodes the path.
+     */
+    @NotNull
+    private static URL getLocation(@NotNull Path workspace) throws IOException {
+        return isPlain(workspace) ? workspace.toUri().toURL() : workspace.toFile().toURL();
+    }
+
+    /**
+     * Whether the encoded URL of {@code workspace} names the same folder for Equinox. A path with {@code #} counts as such
+     * too: Equinox keeps only the part before it with either URL, so it stays as it was.
+     */
+    private static boolean isPlain(@NotNull Path workspace) throws IOException {
+        return !RuntimeUtils.isWindows() || workspace.toString().indexOf('#') >= 0
+            || getEncodedFolder(workspace).equals(workspace.toAbsolutePath());
+    }
+
+    /**
+     * The folder Equinox makes of the encoded URL of {@code workspace} on Windows, which takes the path of the URL as it is:
+     * {@code %20} stays, and a network path loses its server and is on the current drive.
+     */
+    @NotNull
+    private static Path getEncodedFolder(@NotNull Path workspace) throws IOException {
+        return Path.of(new File(workspace.toUri().toURL().getPath()).getPath()).toAbsolutePath();
     }
 
     /**
@@ -264,8 +327,9 @@ final class WorkspaceSwitch {
      */
     static boolean isLocked(@NotNull Path workspace) {
         try {
-            Location location = Platform.getInstanceLocation().createLocation(null, workspace.toUri().toURL(), false);
-            location.set(workspace.toUri().toURL(), false);
+            URL url = getLocation(workspace);
+            Location location = Platform.getInstanceLocation().createLocation(null, url, false);
+            location.set(url, false);
             return location.isLocked();
         } catch (Exception e) {
             log.debug("Workspace lock not checked: " + e.getMessage()); //$NON-NLS-1$

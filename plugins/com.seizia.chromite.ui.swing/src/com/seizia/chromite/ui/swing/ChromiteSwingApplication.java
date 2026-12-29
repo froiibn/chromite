@@ -146,6 +146,8 @@ import java.util.function.Predicate;
  * - 2026-12-15 메인 창이 닫히면(종료 질문 뒤, 플랫폼 {@link #stop}) {@link SwingPlatformUI#setExiting}: 종료 중에 끝나는 Job의 오류·질문은
  *   창 없이 로그에만 (앱 변경 406, SWT 이식 P18, docs/chromite/exit-process.md "종료 중에는 대화상자를 띄우지 않음")
  * - 2026-12-26 회사 정책을 플랫폼보다 먼저 읽고, 쓸 수 없는 파일이면 메인 창을 연 뒤 알림 (작업 738, docs/chromite/company-policy.md)
+ * - 2026-12-29 경로에 빈칸 같은 글자가 있는 작업 공간을 그 폴더에 엶({@link WorkspaceSwitch#lock}, 작업 1222,
+ *   docs/chromite/workspace-switch.md "작업 영역의 경로")
  */
 public class ChromiteSwingApplication extends DesktopApplicationImpl {
 
@@ -220,9 +222,7 @@ public class ChromiteSwingApplication extends DesktopApplicationImpl {
         if (defaultWorkspace) {
             // As in the SWT product: a start without -data opens the workspace used last (File > Switch Workspace)
             Path lastUsed = WorkspaceSwitch.getStartWorkspace(getGlobalDataPath());
-            if (lastUsed != null) {
-                setWorkspacePath(lastUsed);
-            }
+            setWorkspacePath(lastUsed != null ? lastUsed : WorkspaceSwitch.getDefaultWorkspace(getWorkspacePath()));
         }
         // Before the look and feel install, which initialises the JDK's networking (StartupIpPreferences)
         applyIpPreferences(instanceLoc, defaultWorkspace);
@@ -404,7 +404,7 @@ public class ChromiteSwingApplication extends DesktopApplicationImpl {
         while (true) {
             try {
                 if (!dataSet) {
-                    if (instanceLoc.set(workspacePath.toUri().toURL(), true)) {
+                    if (WorkspaceSwitch.lock(instanceLoc, workspacePath)) {
                         return true;
                     }
                 } else {

@@ -201,7 +201,7 @@ final class WorkspaceLocationMigration {
         return null;
     }
 
-    private static boolean isChromiteWorkspace(@NotNull Path folder) {
+    static boolean isChromiteWorkspace(@NotNull Path folder) {
         Path metadataFolder = folder.resolve(DBPWorkspace.METADATA_FOLDER);
         return Files.isRegularFile(metadataFolder.resolve(WORKSPACE_PROPS_FILE))
             || Files.isRegularFile(metadataFolder.resolve(SWING_PREFS_FILE));
