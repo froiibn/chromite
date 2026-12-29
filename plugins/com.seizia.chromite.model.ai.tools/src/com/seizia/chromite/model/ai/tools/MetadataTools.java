@@ -108,6 +108,8 @@ import java.util.Set;
  *   맞는 것이 더 있을 때만 hasMore다. listRoutines는 {@code getFunctions}의 오류를 삼키지 않음 (작업 777, docs/chromite/ai-agent.md "이름 거르기")
  * - 2026-12-27 listRoutines가 PostgreSQL과 SQL Server의 프로시저를 FUNCTION으로 적던 것을 고침({@link #readRoutines}). 이름이 같은 함수와
  *   프로시저를 각각 적음 (작업 780, docs/chromite/ai-agent.md "루틴의 종류")
+ * - 2026-12-29 지금 DB를 {@link AgentNames#currentDatabase}로 물음. MySQL 드라이버가 기억하던 DB의 목록과 정의를 답했다. 세션에 DB가 없으면 거절함
+ *   (작업 1216, docs/chromite/ai-agent.md "호출의 DB와 드라이버")
  */
 public class MetadataTools extends AgentTool {
 
@@ -132,8 +134,8 @@ public class MetadataTools extends AgentTool {
         family = DbFamily.of(container);
         String database = AgentArgs.getString(args, "database");
         return AgentSql.run(context.getMonitor(), container, database, AgentSql.Mode.METADATA, (connection, runner) -> switch (toolId) {
-            case "listDatabases" -> listDatabases(dataSource, connection);
-            case "listSchemas" -> listSchemas(dataSource, connection, args);
+            case "listDatabases" -> listDatabases(dataSource, connection, family);
+            case "listSchemas" -> listSchemas(dataSource, connection, family, args);
             case "listTables" -> listTables(dataSource, connection, family, args);
             case "describeTable" -> describeTable(dataSource, connection, family, AgentArgs.require(args, "table"));
             case "listRoutines" -> listRoutines(dataSource, connection, family, args);
@@ -216,7 +218,11 @@ public class MetadataTools extends AgentTool {
     }
 
     @NotNull
-    private static JsonObject listDatabases(@NotNull DBPDataSource dataSource, @NotNull Connection connection) throws SQLException {
+    private static JsonObject listDatabases(
+        @NotNull DBPDataSource dataSource,
+        @NotNull Connection connection,
+        @NotNull DbFamily family
+    ) throws SQLException {
         JsonArray list = new JsonArray();
         List<String> notReported = new ArrayList<>();
         try (ResultSet rs = openIfSupported(dataSource, connection.getMetaData()::getCatalogs)) {
@@ -228,7 +234,7 @@ public class MetadataTools extends AgentTool {
             }
         }
         JsonObject json = new JsonObject();
-        json.addProperty("current", connection.getCatalog());
+        json.addProperty("current", AgentNames.currentDatabase(connection, family));
         json.add("databases", list);
         addNotReported(json, notReported);
         return json;
@@ -238,12 +244,13 @@ public class MetadataTools extends AgentTool {
     private static JsonObject listSchemas(
         @NotNull DBPDataSource dataSource,
         @NotNull Connection connection,
+        @NotNull DbFamily family,
         @NotNull Map<String, Object> args
     ) throws SQLException {
         JsonArray list = new JsonArray();
         List<String> notReported = new ArrayList<>();
         DatabaseMetaData meta = connection.getMetaData();
-        String catalog = connection.getCatalog();
+        String catalog = AgentNames.currentDatabase(connection, family);
         NameFilter names = NameFilter.ofAll(AgentArgs.getString(args, PARAM_CONTAINS));
         boolean filtered;
         // "%" and not null for all: with a catalog and null, the SQL Server driver leaves out the built-in schemas (dbo)
@@ -288,11 +295,11 @@ public class MetadataTools extends AgentTool {
         @NotNull Connection connection,
         @NotNull DbFamily family,
         @NotNull Map<String, Object> args
-    ) throws SQLException {
+    ) throws SQLException, AIToolArgumentException {
         DatabaseMetaData meta = connection.getMetaData();
-        boolean catalogNames = family == DbFamily.MYSQL || family == DbFamily.MARIADB;
+        boolean catalogNames = AgentNames.isMySQL(family);
         String schema = AgentArgs.getString(args, "schema");
-        String catalog = catalogNames ? (schema != null ? schema : connection.getCatalog()) : connection.getCatalog();
+        String catalog = catalogNames && schema != null ? schema : AgentNames.requireDatabase(connection, family);
         String schemaName = catalogNames ? null : schema == null ? AgentNames.currentSchema(connection) :
             AgentNames.normalize(meta, schema);
         NameFilter names = NameFilter.of(dataSource, connection, family, NameFilter.Kind.TABLE, AgentArgs.getString(args, PARAM_CONTAINS));
@@ -323,7 +330,7 @@ public class MetadataTools extends AgentTool {
             }
         }
         JsonObject json = new JsonObject();
-        json.addProperty("database", connection.getCatalog());
+        json.addProperty("database", catalog);
         json.addProperty("schema", catalogNames ? catalog : schemaName);
         json.add("tables", tables.toJson());
         json.addProperty("count", tables.objects.size());
@@ -539,11 +546,11 @@ public class MetadataTools extends AgentTool {
         @NotNull Connection connection,
         @NotNull DbFamily family,
         @NotNull Map<String, Object> args
-    ) throws SQLException {
+    ) throws SQLException, AIToolArgumentException {
         DatabaseMetaData meta = connection.getMetaData();
-        boolean catalogNames = family == DbFamily.MYSQL || family == DbFamily.MARIADB;
+        boolean catalogNames = AgentNames.isMySQL(family);
         String schema = AgentArgs.getString(args, "schema");
-        String catalog = catalogNames ? (schema != null ? schema : connection.getCatalog()) : connection.getCatalog();
+        String catalog = catalogNames && schema != null ? schema : AgentNames.requireDatabase(connection, family);
         String schemaName = catalogNames ? null : schema == null ? AgentNames.currentSchema(connection) : AgentNames.normalize(meta, schema);
         NameFilter names = NameFilter.of(dataSource, connection, family, NameFilter.Kind.ROUTINE, AgentArgs.getString(args, PARAM_CONTAINS));
         List<String> notReported = new ArrayList<>();
@@ -689,7 +696,7 @@ public class MetadataTools extends AgentTool {
         Results results = new Results(AgentLimits.of(args, 200).maxRows());
         List<String> notReported = new ArrayList<>();
         boolean allSpellings = true;
-        String catalog = connection.getCatalog();
+        String catalog = AgentNames.requireDatabase(connection, family);
         if (wantTables) {
             NameFilter names = NameFilter.of(dataSource, connection, family, NameFilter.Kind.TABLE, text);
             for (String pattern : names.patterns()) {
@@ -782,7 +789,7 @@ public class MetadataTools extends AgentTool {
                 AgentNames.QName q = AgentNames.resolve(connection, family, objectName);
                 // DBeaver's model names databases as catalogs; fill the current one so that the path is complete
                 return q.catalog() == null && family != DbFamily.ORACLE && family != DbFamily.POSTGRESQL
-                    ? new AgentNames.QName(connection.getCatalog(), q.schema(), q.name())
+                    ? new AgentNames.QName(AgentNames.currentDatabase(connection, family), q.schema(), q.name())
                     : q;
             });
         DBSObjectContainer root = DBUtils.getAdapter(DBSObjectContainer.class, dataSource);

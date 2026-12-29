@@ -300,6 +300,9 @@ import java.util.concurrent.locks.ReentrantLock;
  * - 2026-12-29 기본 데이터베이스나 기본 스키마를 이름으로 정한 호출도 정하지 않은 호출과 같은 세션을 씀({@link #createKey}). 전에는 다른
  *   세션이라 열린 트랜잭션 밖에서 바로 커밋되었다. {@link #isCallTransactionOpen}은 그 호출이 쓴 세션만 답함
  *   (작업 1158, docs/chromite/ai-agent.md "호출이 쓰는 세션")
+ * - 2026-12-29 세션의 DB를 확인할 때 MySQL·MariaDB는 서버의 답만 봄({@link #checkDatabase}, {@link #refuseSharedSessionSwitch}). 드라이버가 기억하던
+ *   DB와 같기만 해도 통과해, 공유 세션에서 다른 DB에 썼다. 답이 없으면 거절함
+ *   (작업 1216, docs/chromite/ai-agent.md "호출의 DB와 드라이버")
  */
 public final class AgentSql {
 
@@ -2409,7 +2412,7 @@ public final class AgentSql {
                 return;
             }
         }
-        refreshDefaults(monitor, contextDefaults);
+        readPlace(monitor, contextDefaults, family);
         Place now = Place.of(contextDefaults, searchPath);
         if (home != null ? isAtHome(home, now, family, schema != null)
             : (database == null || database.equals(now.database())) && (schema == null || schema.equals(now.schema()))) {
@@ -2447,7 +2450,7 @@ public final class AgentSql {
                 }
                 DBExecUtils.setExecutionContextDefaults(monitor, dataSource, context, target, now.database(), targetSchema);
             }
-            refreshDefaults(monitor, contextDefaults);
+            readPlace(monitor, contextDefaults, family);
         } catch (DBException e) {
             throw placeRefusal(target, targetSchema, from, AIToolExecutor.getMessage(e));
         }
@@ -2507,8 +2510,11 @@ public final class AgentSql {
     }
 
     /**
-     * Refuses the call when the session is not in the database. Where neither the context nor the driver names the
-     * session's database there is nothing to compare, and the call runs as in the query window.
+     * Refuses the call when the session is not in the database. The context's answer counts, which it read from the server
+     * for this call. The driver is asked only where the context can't tell: it names no database, or it names the session's
+     * schema as one (generic connections whose session is asked with a statement). MySQL's driver does not notice a
+     * {@code USE}, so its answer must not outweigh the server's. Where neither names the session's database there is nothing
+     * to compare, and the call runs as in the query window.
      *
      * @param known the session's database as its context read it, or null
      */
@@ -2524,9 +2530,13 @@ public final class AgentSql {
         if (isSame(monitor, root, database, known)) {
             return;
         }
-        String reported = readName(monitor, context, true);
-        String actual = reported != null ? reported : known;
-        if (actual != null && !isSame(monitor, root, database, reported)) {
+        String actual = known;
+        if (known == null || !(context instanceof PostgreExecutionContext) && known.equals(readName(monitor, context, false))) {
+            // PostgreSQL's context knows its database, and asking the driver for the schema could begin a transaction
+            String reported = readName(monitor, context, true);
+            actual = reported != null ? reported : known;
+        }
+        if (actual != null && !isSame(monitor, root, database, actual)) {
             throw placeRefusal(database, schema, source, "the session is in database '" + actual + "'"); //$NON-NLS-1$ //$NON-NLS-2$
         }
     }
@@ -2617,6 +2627,26 @@ public final class AgentSql {
             (place.isEmpty() ? "without a database" : "in " + place) + " (" + source + "): " + reason); //$NON-NLS-1$ //$NON-NLS-2$ //$NON-NLS-3$
     }
 
+    /**
+     * Reads where the session is before a call runs in it. MySQL and MariaDB must answer: an earlier call's {@code USE} may
+     * have left the session in another database.
+     */
+    private static void readPlace(
+        @NotNull DBRProgressMonitor monitor,
+        @NotNull DBCExecutionContextDefaults<?, ?> contextDefaults,
+        @NotNull DbFamily family
+    ) throws DBException {
+        if (!AgentNames.isMySQL(family)) {
+            refreshDefaults(monitor, contextDefaults);
+            return;
+        }
+        try {
+            contextDefaults.refreshDefaults(monitor, false);
+        } catch (DBException e) {
+            throw new DBException("Nothing ran: the session's current database can't be read: " + AIToolExecutor.getMessage(e), e);
+        }
+    }
+
     private static void refreshDefaults(@NotNull DBRProgressMonitor monitor, @NotNull DBCExecutionContextDefaults<?, ?> contextDefaults) {
         try {
             contextDefaults.refreshDefaults(monitor, false);
@@ -2646,13 +2676,15 @@ public final class AgentSql {
     }
 
     /**
-     * The current database or schema as the driver reports it, or null: the contexts of some drivers don't know it.
+     * The current database ({@link AgentNames#currentDatabase}) or the schema as the driver reports it, or null: the
+     * contexts of some drivers don't know it.
      */
     @Nullable
     private static String readName(@NotNull DBRProgressMonitor monitor, @NotNull DBCExecutionContext context, boolean database) {
         try (JDBCSession session = (JDBCSession) context.openSession(monitor, DBCExecutionPurpose.UTIL, CONTEXT_NAME)) {
             Connection connection = session.getOriginal();
-            return CommonUtils.nullIfEmpty(database ? connection.getCatalog() : connection.getSchema());
+            return CommonUtils.nullIfEmpty(database
+                ? AgentNames.currentDatabase(connection, DbFamily.of(context.getDataSource().getContainer())) : connection.getSchema());
         } catch (Exception | LinkageError e) {
             log.debug("Can't read the agent session's current database or schema", e);
             return null;
@@ -2661,8 +2693,10 @@ public final class AgentSql {
 
     /**
      * The shared session's rule (app change #94): the agent never switches the database or schema of the session the user's
-     * query windows use. A database or schema the call needs that is not the session's current one (as the driver reports
-     * it now; the context's last read when the driver can't say) is refused; the same one needs no switch and passes.
+     * query windows use. A database or schema the call needs that is not the session's current one is refused; the same one
+     * needs no switch and passes. The current one is what {@link AgentNames#currentDatabase} and the driver say now, or the
+     * context's last read when the driver can't say; not on MySQL and MariaDB, where the server is asked and no answer
+     * refuses the call.
      * A database whose own instance the call runs in (PostgreSQL) is that instance's current database. A server without
      * schemas compares or ignores the schema name as {@link #applyPlace} does on the isolated path.
      */
@@ -2676,14 +2710,10 @@ public final class AgentSql {
         @NotNull String source
     ) throws DBException {
         DBCExecutionContextDefaults<?, ?> contextDefaults = context.getContextDefaults();
+        DbFamily family = DbFamily.of(context.getDataSource().getContainer());
         if (database != null) {
-            String current = null;
-            try {
-                current = connection.getCatalog();
-            } catch (SQLException e) {
-                log.debug("Can't read the current database of the shared session", e);
-            }
-            if (CommonUtils.isEmpty(current) && contextDefaults != null) {
+            String current = readSharedDatabase(connection, family);
+            if (CommonUtils.isEmpty(current) && contextDefaults != null && !AgentNames.isMySQL(family)) {
                 current = contextDefaults.getCachedDefault().catalogName();
             }
             if (!isSessionDatabase(monitor, context, database, current)) {
@@ -2695,7 +2725,7 @@ public final class AgentSql {
         if (schema != null) {
             String current = null;
             try {
-                current = connection.getSchema();
+                current = AgentNames.isMySQL(family) ? null : connection.getSchema();
             } catch (Throwable e) {
                 // Drivers without schemas (MySQL) or without getSchema
                 log.debug("Can't read the current schema of the shared session", e);
@@ -2705,7 +2735,7 @@ public final class AgentSql {
             }
             DBSObjectContainer schemas = DBUtils.getAdapter(DBSObjectContainer.class, context.getDataSource());
             if (CommonUtils.isEmpty(current) && contextDefaults != null && !contextDefaults.supportsSchemaChange()) {
-                current = contextDefaults.getCachedDefault().catalogName();
+                current = AgentNames.isMySQL(family) ? readSharedDatabase(connection, family) : contextDefaults.getCachedDefault().catalogName();
                 if (databaseNamed || current == null) {
                     return;
                 }
@@ -2717,6 +2747,22 @@ public final class AgentSql {
                     (CommonUtils.isEmpty(current) ? "has no current schema" : "is in schema '" + current + "'"), //$NON-NLS-1$ //$NON-NLS-2$
                     SHARED_SWITCH_CANNOT, SHARED_SWITCH_INSTEAD);
             }
+        }
+    }
+
+    /**
+     * @throws DBException MySQL and MariaDB gave no answer: the call may not guess where it would run
+     */
+    @Nullable
+    private static String readSharedDatabase(@NotNull Connection connection, @NotNull DbFamily family) throws DBException {
+        try {
+            return AgentNames.currentDatabase(connection, family);
+        } catch (SQLException e) {
+            if (AgentNames.isMySQL(family)) {
+                throw new DBException("Nothing ran: the session's current database can't be read: " + AIToolExecutor.getMessage(e), e);
+            }
+            log.debug("Can't read the current database of the shared session", e);
+            return null;
         }
     }
 

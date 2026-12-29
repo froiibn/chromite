@@ -158,7 +158,7 @@ final class ColumnTypeChange {
             return;
         }
         ColumnTypeChange change = new ColumnTypeChange(connection, dataSource, table, column, type, nullable);
-        String schema = table.catalog() != null ? table.catalog() : connection.getCatalog();
+        String schema = table.catalog();
         if (schema == null) {
             return;
         }

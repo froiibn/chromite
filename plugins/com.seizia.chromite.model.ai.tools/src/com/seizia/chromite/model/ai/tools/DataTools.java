@@ -830,7 +830,7 @@ public class DataTools extends AgentTool implements AIToolOtherConnections, AITo
     ) throws DBException, SQLException {
         DBSObjectContainer root = DBUtils.getAdapter(DBSObjectContainer.class, dataSource);
         DBCExecutionContext context = runner.getSession().getExecutionContext();
-        String catalog = name.catalog() != null ? name.catalog() : connection.getCatalog();
+        String catalog = name.catalog();
         DBSEntity table = root == null ? null : AgentModelLookup.find(runner.getMonitor(), dataSource, catalog, null, () -> {
             if (!(DBUtils.getObjectByPath(runner.getMonitor(), context, root, catalog, null, name.name()) instanceof DBSEntity entity)) {
                 return null;
