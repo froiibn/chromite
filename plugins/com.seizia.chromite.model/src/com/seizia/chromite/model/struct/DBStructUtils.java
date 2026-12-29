@@ -119,6 +119,9 @@ import java.util.stream.Stream;
  *   inside the name (task 1150, docs/chromite/swing-data-transfer.md "Oracle 쿼리 결과의 형식").
  * - 2026-12-29 Chromite: {@link #readReferences} asks for the columns the foreign key refers to, not for all of the referenced key
  *   (task 1172, docs/chromite/generic-keys.md "외래 키의 참조 열").
+ * - 2026-12-29 Chromite: {@link #mapTargetDataType} maps a column of a domain as one of its base type ({@link #resolveDomain}). The
+ *   name of a domain says nothing: numbers became floats, money a BIGINT and dates timestamps (task 903,
+ *   docs/chromite/swing-data-transfer.md "도메인과 uuid").
  */
 public final class DBStructUtils {
 
@@ -653,6 +656,17 @@ public final class DBStructUtils {
         monitor.done();
     }
 
+    /**
+     * @return the column with the type its domain is made of. The column itself if its type is no domain, or if the target is of the
+     * same product and may have the domain
+     */
+    @NotNull
+    public static DBSEntityAttribute resolveDomain(@NotNull DBSEntityAttribute column, @NotNull DBPDataSource target) {
+        DBPDataSource source = column.getDataSource();
+        DBSEntityAttribute baseColumn = source == null || source.getClass() == target.getClass() ? null : column.getDomainBaseColumn();
+        return baseColumn == null ? column : baseColumn;
+    }
+
     @NotNull
     public static String mapTargetDataType(
         @Nullable DBSObject objectContainer,
@@ -683,6 +697,14 @@ public final class DBStructUtils {
             assert tgtDataSource != null;
             if (srcDataSource.getClass() == tgtDataSource.getClass() && addModifiers) {
                 return srcTypedObject.getFullTypeName();
+            }
+        }
+        if (objectContainer != null && objectContainer.getDataSource() != null) {
+            DBSEntityAttribute sourceColumn = srcTypedObject instanceof DBDAttributeBinding binding ? binding.getEntityAttribute()
+                : srcTypedObject instanceof DBSEntityAttribute attribute ? attribute : null;
+            DBSEntityAttribute baseColumn = sourceColumn == null ? null : resolveDomain(sourceColumn, objectContainer.getDataSource());
+            if (baseColumn != sourceColumn) {
+                srcTypedObject = baseColumn;
             }
         }
 

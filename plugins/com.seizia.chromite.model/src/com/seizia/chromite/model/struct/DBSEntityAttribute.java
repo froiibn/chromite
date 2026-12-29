@@ -21,10 +21,23 @@ import org.jkiss.code.Nullable;
 
 /**
  * DBSEntityAttribute
+ *
+ * Change history:
+ * - 2026-12-29 Chromite: {@link #getDomainBaseColumn} (task 903, docs/chromite/swing-data-transfer.md "도메인과 uuid")
  */
 public interface DBSEntityAttribute extends DBSEntityElement, DBSAttributeBase {
 
     @Nullable
     String getDefaultValue();
+
+    /**
+     * This column with the type its domain is made of, whose values it has. Another database knows no type of the domain's name.
+     *
+     * @return null if the type is no domain
+     */
+    @Nullable
+    default DBSEntityAttribute getDomainBaseColumn() {
+        return null;
+    }
 
 }

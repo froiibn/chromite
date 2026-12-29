@@ -98,6 +98,8 @@ import java.util.regex.Pattern;
  * - 2026-12-28 Chromite: {@link #getDomainBaseType}, {@link #getValueTypeName}: the value of a domain is one of its base
  *   type (task 1063,
  *   docs/chromite/swing-data-transfer.md "PostgreSQL 값의 글").
+ * - 2026-12-29 Chromite: {@link #getDomainOverBaseType}, which has the length and the digits of the base type (task 903,
+ *   docs/chromite/swing-data-transfer.md "도메인과 uuid").
  */
 public class PostgreUtils {
 
@@ -432,15 +434,25 @@ public class PostgreUtils {
      */
     @Nullable
     public static PostgreDataType getDomainBaseType(@NotNull DBSTypedObject typedObject) {
+        PostgreDataType domain = getDomainOverBaseType(typedObject);
+        // Read already, with the domain (PostgreDataType.resolveValueTypeFromBaseType)
+        return domain == null ? null : domain.getBaseType(new VoidProgressMonitor());
+    }
+
+    /**
+     * @return the domain made of the base type itself, not of another domain; null for a type that is no domain
+     */
+    @Nullable
+    public static PostgreDataType getDomainOverBaseType(@NotNull DBSTypedObject typedObject) {
         // A column of a result is bound to the column of its table
         DBSTypedObject valueType = typedObject instanceof DBSTypedObjectEx typedObjectEx ? typedObjectEx.getDataType() : typedObject;
         PostgreDataType dataType = valueType instanceof PostgreDataType type ? type : null;
-        PostgreDataType baseType = null;
+        PostgreDataType domain = null;
         while (dataType != null && dataType.getTypeType() == PostgreTypeType.d) {
-            // Read already, with the domain (PostgreDataType.resolveValueTypeFromBaseType)
-            dataType = baseType = dataType.getBaseType(new VoidProgressMonitor());
+            domain = dataType;
+            dataType = dataType.getBaseType(new VoidProgressMonitor());
         }
-        return baseType;
+        return domain;
     }
 
     /**

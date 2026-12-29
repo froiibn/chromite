@@ -48,6 +48,7 @@ import java.util.stream.Collectors;
  * - 2026-12-27 Chromite: 정렬 규칙을 고르게 하는 대상({@link DBSCollationProvider})이 아니어도 원본과 같은 종류면 원본의 것을 새 열에 줌
  *   ({@link #getSameTypeCollation}, 작업 885, docs/chromite/swing-data-transfer.md "새 열의 문자 집합과 정렬 규칙")
  * - 2026-12-28 Chromite: "최대 형식 길이" 설정을 원본 열의 모델에 쓰지 않음 ({@link MappedSourceColumn}, 작업 1088)
+ * - 2026-12-29 Chromite: 도메인 열을 바탕 형식의 열로 봄 (작업 903, docs/chromite/swing-data-transfer.md "도메인과 uuid")
  */
 public class DatabaseMappingAttribute implements DatabaseMappingObject {
 
@@ -343,8 +344,14 @@ public class DatabaseMappingAttribute implements DatabaseMappingObject {
             // Internal error?
             return DBConstants.DEFAULT_DATATYPE_NAMES[0];
         } else {
-            DBSAttributeBase mappedColumn = targetDataSource == null ? source : MappedSourceColumn.of(source, targetDataSource);
+            // A domain is mapped as its base type. The column of a query result is resolved with its type
+            DBSAttributeBase sourceColumn = targetDataSource != null && source instanceof DBSEntityAttribute column
+                ? DBStructUtils.resolveDomain(column, targetDataSource) : source;
+            DBSAttributeBase mappedColumn = targetDataSource == null ? source : MappedSourceColumn.of(sourceColumn, targetDataSource);
             DBSEntityAttribute tableColumn = getSourceTableColumn();
+            if (tableColumn != null && targetDataSource != null) {
+                tableColumn = DBStructUtils.resolveDomain(tableColumn, targetDataSource);
+            }
             if (tableColumn != null && parent.hasUnreadKeys(tableColumn.getParentObject())) {
                 mappedColumn = MappedSourceColumn.withUnreadKeys(mappedColumn, tableColumn);
             }

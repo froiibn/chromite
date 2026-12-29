@@ -2567,7 +2567,7 @@ strict 모드의 서버에는 전과 똑같이 보낸다.
 
 ### H2의 자릿수가 이름 안에 있는 형식
 
-- 증상(2026-12-29, 작업 1161): 26.4.4까지의 앱도 자릿수를 쓰지 않았다(그 버전의 코드로 확인). 거기서는 `TIME(9)`도 0자리가 되었다.
+- 증상(2026-12-29, 작업 1161): 26.5.0까지의 앱도 자릿수를 쓰지 않았다(26.4.4의 코드로 확인). 거기서는 `TIME(9)`도 0자리가 되었다.
   - H2에서 H2로 복사하면 `TIMESTAMP(9)`와 `TIMESTAMP(9) WITH TIME ZONE`이 6자리, `TIME(3) WITH TIME ZONE`이 0자리가 되었다. 서버는 나머지를 오류 없이 반올림했다. 스키마 비교의
     `CREATE TABLE`과 쿼리 결과의 복사도 같았다.
   - Oracle의 `TIMESTAMP(9)`와 SQL Server의 `datetime2(7)`, `datetimeoffset(7)`도 6자리 열이 되었다.
@@ -2581,13 +2581,37 @@ strict 모드의 서버에는 전과 똑같이 보낸다.
   - 새 열(`H2TableColumn`)은 적은 글을 그대로 쓴다.
   - 다른 DB의 시각은 소수가 7~9자리일 때만 그 자릿수로 만든다. 6자리 이하는 전처럼 `TIMESTAMP`와 `TIME(6)`이다.
 - 화면에서 바뀐 것은 H2 열의 형식 글이다(`TIMESTAMP` 대신 `TIMESTAMP(9)`). 값을 읽는 방법은 드라이버의 이름으로 정해지므로 그대로다.
-- **26.4.4까지 만든 복사본은 자릿수를 이미 잃었다.** 스키마 비교는 그런 열을 `TIMESTAMP(9) | TIMESTAMP`로 보여 준다. 그 버전에서는 테이블을 먼저 만들고 그 테이블로 복사한다.
+- **26.5.0까지 만든 복사본은 자릿수를 이미 잃었다.** 스키마 비교는 그런 열을 `TIMESTAMP(9) | TIMESTAMP`로 보여 준다. 그 버전에서는 테이블을 먼저 만들고 그 테이블로 복사한다.
 - 그대로 둔 것
   - H2의 `INTERVAL`과 `ENUM` 열에 값을 넣는 복사는 전처럼 메시지와 함께 멈춘다("binding not supported").
   - `TIME(9)` 열은 만들어지지만 앱이 `TIME` 값을 밀리초까지만 읽는다(작업 909).
   - `DECFLOAT(10)`은 더 넓은 `DECFLOAT`가 되고 값은 그대로다. H2의 저장된 열은 앱이 형식을 바꾸지 못한다.
   - H2 1.x는 서버가 없어 확인하지 못했다. 드라이버가 말하는 소수 자릿수가 9보다 크면 쓰지 않는다.
   - 새 `TIMESTAMP` 열의 소수 자릿수 칸은 쓰이지 않는다. 형식에 `TIMESTAMP(9)`로 적는다.
+
+### 도메인과 uuid
+
+- 증상(26.5.0까지, 작업 903의 셋째): PostgreSQL 도메인 열을 다른 종류의 DB로 복사하거나 스키마 비교로 만들면 바탕 형식의 열과 다른 형식이 되었다.
+
+  | 바탕 형식 | 바탕 형식의 열 (MySQL) | 도메인 열 (전) |
+  | --- | --- | --- |
+  | `numeric(10,2)` | `NUMERIC(10,2)` | `DOUBLE PRECISION` |
+  | `bit(4)` | `VARCHAR(4)` | `DOUBLE PRECISION` |
+  | `money` | `DECIMAL(23,4)` | `BIGINT` |
+  | `date`, `interval` | `DATE`, `VARCHAR(100)` | `TIMESTAMP` |
+  | `varchar(50)`, `uuid` | `VARCHAR(50)`, `CHAR(36)` | `LONGTEXT` |
+  | `json`, `jsonb`, `xml` | `JSON`, `LONGTEXT` | `LONGBLOB` |
+
+  다른 대상도 같은 모양이었다. H2로 가는 `uuid`는 도메인이 아니어도 `INTERVAL YEAR`(PostgreSQL), `CHARACTER(16)`(SQL Server), 서버가 거절하는 `UUID(36)`(MariaDB)이 되었다.
+- 원인: 다른 DB에는 도메인의 이름을 가진 형식이 없다. 그래서 값의 종류만 보고 형식을 골랐다. 길이와 자릿수는 열이 아니라 도메인에 있어 함께 빠졌다.
+- 고침
+  - `DBSEntityAttribute.getDomainBaseColumn`이 같은 열을 바탕 형식으로 준다. PostgreSQL의 테이블 열(`PostgreTableColumn`)만 구현한다. 도메인의 도메인은 끝의 바탕 형식까지 따라간다.
+  - `DBStructUtils.resolveDomain`이 대상이 다른 종류의 DB일 때만 그 열을 쓴다. PostgreSQL끼리는 도메인이 그대로 남는다.
+  - 데이터 전송의 최대 형식 길이와, 스키마 비교가 저장된 값이 바뀌는 열을 가려내는 규칙도 도메인을 바탕 형식으로 본다.
+  - H2로 가는 `uuid`와 `uniqueidentifier`는 `UUID`다.
+- 도메인의 `NOT NULL`, `CHECK`, 기본값은 전처럼 옮기지 않는다.
+- **26.5.0까지 만든 복사본은 `numeric` 도메인의 큰 수와 소수가 이미 배정밀도로 줄었을 수 있다.** 그 버전에서는 테이블을 먼저 만들고 그 테이블로 복사한다. PostgreSQL의 쿼리 결과로 복사할 때 `x::numeric(10,2)`처럼
+  바탕 형식으로 바꾸어도 된다.
 
 ## upstream 대비 변경점
 
@@ -3054,3 +3078,5 @@ MariaDB `items`·`tags`, SQL Server `dbo.customers`에 지울 행 2개). 한국�
 - 2026-12-29 MySQL 계열 서버 사이의 새 열이 원본의 형식을 그대로 갖게 하고, 쿼리 결과의 부호 없는 `DECIMAL`이 소수를 잃지 않게 함. TiDB의 `YEAR`는 수(작업 1179,
   `chromite/task-1179-mysql-family-types`, 위 "MySQL 계열 서버 사이의 형식"). 회귀 테스트는 실행하지 않았다. 영향받을 수 있는 기능: MySQL 계열 쿼리 결과의 복사, TiDB·OceanBase와 주고받는
   테이블 복사와 스키마 비교, TiDB 그리드의 `YEAR` 열
+- 2026-12-29 PostgreSQL 도메인 열이 다른 종류의 DB에서 바탕 형식의 열과 같은 형식이 됨. H2로 가는 uuid는 `UUID`(작업 903, `chromite/task-903-3-domains`, 위 "도메인과 uuid").
+  회귀 테스트는 실행하지 않았다. 영향받을 수 있는 기능: PostgreSQL에서 다른 DB로 가는 복사와 스키마 비교, H2의 `UUID` 열
