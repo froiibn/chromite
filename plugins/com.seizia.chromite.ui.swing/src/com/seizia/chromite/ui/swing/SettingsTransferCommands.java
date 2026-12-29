@@ -26,6 +26,7 @@ import com.seizia.chromite.model.DBPDataSourceFolder;
 import com.seizia.chromite.model.WorkspaceConfigEventManager;
 import com.seizia.chromite.model.app.DBPDataSourceRegistry;
 import com.seizia.chromite.model.app.DBPProject;
+import com.seizia.chromite.model.impl.app.BaseProjectImpl;
 import com.seizia.chromite.model.qm.QMConstants;
 import com.seizia.chromite.model.runtime.VoidProgressMonitor;
 import com.seizia.chromite.registry.ConnectionTransfer;
@@ -92,6 +93,7 @@ import java.util.List;
  *   docs/chromite/task-scheduling.md)
  * - 2026-12-26 회사 정책이 끈 도구 창을 되돌릴지({@code .comesBack})도 이 PC의 상태 키 (작업 739, docs/chromite/company-policy.md)
  * - 2026-12-29 읽을 수 없어 내보내지 못한 연결을 결과에 적고, 거부되는 연결 가져오기는 백업 전에 살핌 (작업 1203, docs/chromite/connection-files.md)
+ * - 2026-12-29 스크립트의 연결을 저장할 수 없으면 아무것도 가져오지 않음 (작업 1281, docs/chromite/settings-files.md)
  * - 2026-12-29 내보내지 못한 네트워크 프로필을 결과에 적음 (작업 1266, docs/chromite/connection-transfer.md "네트워크 프로필")
  * - 2026-12-29 파일이 밖에서 바뀌어 저장하지 않은 오류는 레지스트리가 물으므로 보이지 않음
  *   (작업 1218, docs/chromite/connection-files.md "밖에서 바뀐 파일")
@@ -459,6 +461,9 @@ final class SettingsTransferCommands {
             SettingsTransfer.backupDrivers(preview.changes, backup);
             backupLibrary(preview, backup);
             planScripts(preview, backup);
+            if (archive.get(SettingsTransfer.ENTRY_SCRIPT_LINKS) != null) {
+                checkScriptLinks(preview);
+            }
             backup.save();
         } catch (DBException | IOException e) {
             DBWorkbench.getPlatformUI().showError(SettingsTransferMessages.settings_import_title, SettingsTransferMessages.settings_import_backup_failed, e);
@@ -721,6 +726,18 @@ final class SettingsTransferCommands {
             }
         }
         return count;
+    }
+
+    /**
+     * Refuses the import when the links of the scripts it writes could not be saved.
+     */
+    private static void checkScriptLinks(@NotNull Preview preview) throws DBException {
+        for (ScriptWrite write : preview.scriptWrites) {
+            ScriptFiles.Root root = ScriptFiles.findRoot(write.file());
+            if (root != null && root.project() instanceof BaseProjectImpl project) {
+                project.checkCanSaveMetadata();
+            }
+        }
     }
 
     /**

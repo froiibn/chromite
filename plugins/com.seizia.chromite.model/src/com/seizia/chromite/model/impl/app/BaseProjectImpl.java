@@ -35,6 +35,7 @@ import com.seizia.chromite.model.app.DBPWorkspace;
 import com.seizia.chromite.model.auth.SMSessionContext;
 import com.seizia.chromite.model.data.json.JSONUtils;
 import com.seizia.chromite.model.fs.DBFFileSystemManager;
+import com.seizia.chromite.model.messages.ModelMessages;
 import com.seizia.chromite.model.navigator.DBNModel;
 import com.seizia.chromite.model.runtime.AbstractJob;
 import com.seizia.chromite.model.runtime.DBRProgressMonitor;
@@ -44,6 +45,7 @@ import com.seizia.chromite.model.secret.DBSValueEncryptor;
 import com.seizia.chromite.runtime.DBWorkbench;
 import com.seizia.chromite.utils.ContentUtils;
 import com.seizia.chromite.utils.RuntimeUtils;
+import com.seizia.chromite.utils.UnreadFiles;
 import com.seizia.chromite.utils.WholeFileWriter;
 import org.jkiss.utils.CommonUtils;
 
@@ -68,6 +70,8 @@ import javax.crypto.spec.SecretKeySpec;
  *   연결 비밀번호는 OS 보안 저장소로 옮겼다(docs/chromite/credential-storage.md). {@link #getValueEncryptor()}는 그대로다(암호화
  *   프로젝트 설정, 네이티브 도구 작업 설정이 쓴다)
  * - 2026-12-29 프로젝트의 설정 파일들을 쓰다가 끊겨도 옛 파일이나 새 파일이 온전하게 {@link WholeFileWriter}로 씀 (작업 1207, docs/chromite/settings-files.md)
+ * - 2026-12-29 읽지 못한 프로젝트 설정과 메타데이터 파일에 쓰지 않음({@link UnreadFiles}). 설정을 읽지 못했으면 프로젝트 ID를 이번 실행에만 만든다
+ *   (작업 1281, docs/chromite/settings-files.md "읽지 못했을 때")
  */
 public abstract class BaseProjectImpl implements DBPProject, DBSSecretSubject {
 
@@ -183,7 +187,9 @@ public abstract class BaseProjectImpl implements DBPProject, DBSSecretSubject {
             String idStr = CommonUtils.toString(this.getProjectProperty(PROP_PROJECT_ID), null);
             if (CommonUtils.isEmpty(idStr)) {
                 projectID = UUID.randomUUID();
-                this.setProjectProperty(PROP_PROJECT_ID, projectID.toString());
+                if (!isSettingsUnread()) {
+                    this.setProjectProperty(PROP_PROJECT_ID, projectID.toString());
+                }
             } else {
                 projectID = UUID.fromString(idStr);
             }
@@ -339,6 +345,22 @@ public abstract class BaseProjectImpl implements DBPProject, DBSSecretSubject {
         }
     }
 
+    /**
+     * Whether the project settings are there but could not be read: what they say (the project's ID, whether the project is
+     * protected with a password) is not known then.
+     */
+    public boolean isSettingsUnread() {
+        synchronized (propertiesSync) {
+            loadProperties();
+        }
+        return UnreadFiles.contains(getSettingsFile().toString());
+    }
+
+    @NotNull
+    private Path getSettingsFile() {
+        return getMetadataPath().resolve(SETTINGS_STORAGE_FILE);
+    }
+
     protected void loadProperties() {
         if (properties != null) {
             return;
@@ -349,7 +371,7 @@ public abstract class BaseProjectImpl implements DBPProject, DBSSecretSubject {
         }
 
         synchronized (propertiesSync) {
-            Path settingsFile = getMetadataPath().resolve(SETTINGS_STORAGE_FILE);
+            Path settingsFile = getSettingsFile();
             WholeFileWriter.deleteLeftover(settingsFile);
             WholeFileWriter.deleteLeftover(getAbsolutePath().resolve(PROJECT_FILE));
 
@@ -358,7 +380,7 @@ public abstract class BaseProjectImpl implements DBPProject, DBSSecretSubject {
                 try (Reader settingsReader = Files.newBufferedReader(settingsFile, StandardCharsets.UTF_8)) {
                     properties = JSONUtils.parseMap(METADATA_GSON, settingsReader);
                 } catch (Throwable e) {
-                    log.error("Error reading project '" + getName() + "' setting from "  + settingsFile.toAbsolutePath(), e);
+                    UnreadFiles.add(settingsFile.toString(), ModelMessages.settings_unread_project, e);
                 }
             }
             if (properties == null) {
@@ -368,7 +390,7 @@ public abstract class BaseProjectImpl implements DBPProject, DBSSecretSubject {
     }
 
     private void saveProperties() {
-        if (isInMemory() || DBWorkbench.isDistributed()) {
+        if (isInMemory() || DBWorkbench.isDistributed() || UnreadFiles.refuseSave(getSettingsFile().toString())) {
             return;
         }
 
@@ -538,6 +560,9 @@ public abstract class BaseProjectImpl implements DBPProject, DBSSecretSubject {
 
     @Override
     public void updateProject(@Nullable String newName, @Nullable String description) throws DBException {
+        if (isSettingsUnread()) {
+            UnreadFiles.checkCanSave(getSettingsFile().toString());
+        }
         Map<String, Object> properties = new LinkedHashMap<>();
         if (CommonUtils.isNotEmpty(newName)) {
             properties.put(PROP_PROJECT_NAME, newName);
@@ -602,6 +627,21 @@ public abstract class BaseProjectImpl implements DBPProject, DBSSecretSubject {
         this.format = format;
     }
 
+    @NotNull
+    private Path getMetadataFile() {
+        return getMetadataPath().resolve(METADATA_STORAGE_FILE);
+    }
+
+    /**
+     * For a change that must not stop halfway (the settings import and its undo).
+     *
+     * @throws DBException if the properties of the project's resources could not be read, so that they are not saved
+     */
+    public void checkCanSaveMetadata() throws DBException {
+        loadMetadata();
+        UnreadFiles.checkCanSave(getMetadataFile().toString());
+    }
+
     protected void loadMetadata() {
         if (isInMemory()) {
             return;
@@ -612,7 +652,7 @@ public abstract class BaseProjectImpl implements DBPProject, DBSSecretSubject {
                 return;
             }
 
-            Path mdFile = getMetadataPath().resolve(METADATA_STORAGE_FILE);
+            Path mdFile = getMetadataFile();
             WholeFileWriter.deleteLeftover(mdFile);
             if (fileExistsAndNonEmpty(mdFile)) {
                 // Parse metadata
@@ -648,7 +688,7 @@ public abstract class BaseProjectImpl implements DBPProject, DBSSecretSubject {
                         resourceProperties = mdCache;
                     }
                 } catch (Throwable e) {
-                    log.error("Error reading project '" + getName() + "' metadata from "  + mdFile.toAbsolutePath(), e);
+                    UnreadFiles.add(mdFile.toString(), ModelMessages.settings_unread_scripts, e);
                 }
             }
             if (resourceProperties == null) {
@@ -658,7 +698,7 @@ public abstract class BaseProjectImpl implements DBPProject, DBSSecretSubject {
     }
 
     protected void flushMetadata() {
-        if (inMemory) {
+        if (inMemory || UnreadFiles.refuseSave(getMetadataFile().toString())) {
             return;
         }
         synchronized (metadataSync) {
@@ -755,7 +795,9 @@ public abstract class BaseProjectImpl implements DBPProject, DBSSecretSubject {
             try {
                 return Files.size(path) > 0;
             } catch (IOException e) {
-                log.error(e.getMessage(), e);
+                // Not a missing file: reading it tells what is wrong
+                log.debug(e.getMessage(), e);
+                return true;
             }
         }
         return fileNotEmpty;

@@ -33,6 +33,7 @@ import com.seizia.chromite.model.impl.preferences.BundlePreferenceStore;
 import com.seizia.chromite.model.preferences.DBPPreferenceStore;
 import com.seizia.chromite.model.runtime.DBRProgressMonitor;
 import com.seizia.chromite.utils.PrefUtils;
+import com.seizia.chromite.utils.UnreadFiles;
 import org.eclipse.osgi.util.NLS;
 import org.jkiss.code.NotNull;
 import org.jkiss.code.Nullable;
@@ -72,6 +73,7 @@ import java.util.List;
  * - 2026-12-25 GitHub Copilot 제공자 (작업 36, docs/chromite/copilot-provider.md)
  * - 2026-12-26 회사 정책이 허용한 제공자만 고르고 씀 (작업 739, docs/chromite/company-policy.md)
  * - 2026-12-27 GitHub Copilot의 {@code auto}를 Test 전에도 권함 (작업 772, docs/chromite/copilot-provider.md "설정")
+ * - 2026-12-29 설정 파일을 읽지 못했으면 비밀도 저장하지 않음: 새로 만든 프로필이 저장된 키를 덮어쓴다 (작업 1281, docs/chromite/settings-files.md)
  */
 public final class AIAgentProviders {
 
@@ -256,11 +258,12 @@ public final class AIAgentProviders {
 
     /**
      * Saves the secrets of every assistant provider profile (OS secure storage, never the settings file), then the settings.
-     * If a secret can't be saved, nothing is saved and the error goes to the caller.
+     * If a secret can't be saved or the settings file could not be read, nothing is saved and the error goes to the caller.
      */
     public static void save() throws DBException {
         AISettingsManager manager = AISettingsManager.getInstance();
         AISettings settings = manager.getSettings();
+        UnreadFiles.checkCanSave(AISettingsManager.AI_CONFIGURATION_FILE_NAME);
         if (!AISettingsManager.saveSecretsAsPlainText()) {
             for (String engineId : PROVIDERS) {
                 AIConfigurationProfile profile = settings.getConfigurationOrNull(engineId);

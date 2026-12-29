@@ -40,6 +40,7 @@ import com.seizia.chromite.model.app.DBPProject;
 import com.seizia.chromite.model.auth.SMObjectType;
 import com.seizia.chromite.model.connection.*;
 import com.seizia.chromite.model.data.json.JSONUtils;
+import com.seizia.chromite.model.impl.app.BaseProjectImpl;
 import com.seizia.chromite.model.impl.preferences.SimplePreferenceStore;
 import com.seizia.chromite.model.net.DBWHandlerConfiguration;
 import com.seizia.chromite.model.net.DBWNetworkProfile;
@@ -89,6 +90,7 @@ import java.util.stream.Collectors;
  * - 2026-12-29 쓸 내용을 만들다 난 오류를 로그에만 남기고 덜 만든 내용을 쓰던 것을 저장 실패로 냄
  *   (작업 1207, docs/chromite/settings-files.md)
  * - 2026-12-29 읽고 쓴 내용을 파일마다 기억함. 밖에서 바뀌었는지의 확인은 쓰기 전에 모든 파일을 함께 보는 레지스트리로 옮김 (작업 1218, docs/chromite/connection-files.md "밖에서 바뀐 파일")
+ * - 2026-12-29 프로젝트 설정을 읽지 못했으면 암호화된 연결 파일을 손상된 파일로 말하지 않음 (작업 1281, docs/chromite/settings-files.md)
  */
 public class DataSourceSerializerModern<T extends DataSourceDescriptor> implements DataSourceSerializer<T> {
 
@@ -467,6 +469,13 @@ public class DataSourceSerializerModern<T extends DataSourceDescriptor> implemen
             throw new DBInterruptedException("Project secure credentials read canceled by user.");
         }
         String configurationText = readConfigurationText(registry.getProject(), configurationStorage, configurationManager, dataSourceIds);
+        if (configurationText != null && !configurationText.isBlank() && !configurationText.stripLeading().startsWith("{")
+            && registry.getProject() instanceof BaseProjectImpl project && project.isSettingsUnread()
+        ) {
+            // The mark of a project encrypted by another edition is in the settings: not a damaged connection file
+            throw new DBException(BaseProjectImpl.SETTINGS_STORAGE_FILE + " can't be read, so it is not known whether "
+                + configurationStorage.getStorageName() + " is encrypted");
+        }
         if (configurationText != null) {
             parseResults.contents.put(configurationStorage.getStorageId(), configurationText);
         }

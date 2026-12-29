@@ -24,12 +24,14 @@ import org.jkiss.code.Nullable;
 import org.jkiss.dbeaver.DBException;
 import com.seizia.chromite.Log;
 import com.seizia.chromite.model.connection.DBPAuthInfo;
+import com.seizia.chromite.model.messages.ModelMessages;
 import com.seizia.chromite.model.runtime.DBRProgressMonitor;
 import com.seizia.chromite.model.secret.DBSSecretController;
 import com.seizia.chromite.registry.RegistryConstants;
 import com.seizia.chromite.runtime.DBWorkbench;
 import com.seizia.chromite.runtime.encode.SimpleStringEncrypter;
 import com.seizia.chromite.utils.GeneralUtils;
+import com.seizia.chromite.utils.UnreadFiles;
 import org.jkiss.utils.CommonUtils;
 import org.jkiss.utils.xml.XMLBuilder;
 import org.jkiss.utils.xml.XMLUtils;
@@ -55,6 +57,7 @@ import java.util.*;
  *   "Attribute outside of element"로 실패했다(upstream 결함, docs/chromite/swing-options.md "남은 키 (2026-11-08 오후)").
  * - 2026-12-19 저장할 때 비운 사용자 이름·비밀번호와 뺀 저장소의 인증 정보를 보안 저장소에서 지움. 전에는 값이 있을 때만 써서 지운 값이
  *   다시 시작한 뒤 되살아났다(결함 456, docs/chromite/swing-options.md).
+ * - 2026-12-29 읽지 못한 저장소 파일에 쓰지 않음({@link UnreadFiles}) (작업 1281, docs/chromite/settings-files.md).
  */
 public class MavenRegistry {
     private static final Log log = Log.getLog(MavenRegistry.class);
@@ -202,7 +205,7 @@ public class MavenRegistry {
                 }
             }
         } catch (Exception e) {
-            log.error("Error parsing maven repositories configuration", e);
+            UnreadFiles.add(MAVEN_REPOSITORIES_CONFIG, ModelMessages.settings_unread_maven, e);
         }
     }
 
@@ -307,6 +310,8 @@ public class MavenRegistry {
     }
 
     public void saveConfiguration() throws DBException, IOException {
+        // Before the user names and passwords are saved
+        UnreadFiles.checkCanSave(MAVEN_REPOSITORIES_CONFIG);
         sortRepositories();
 
         DBSSecretController secrets = DBSSecretController.getGlobalSecretController();

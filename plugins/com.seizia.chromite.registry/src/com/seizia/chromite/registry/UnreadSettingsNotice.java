@@ -17,11 +17,13 @@
 package com.seizia.chromite.registry;
 
 import com.seizia.chromite.model.app.DBPProject;
+import com.seizia.chromite.model.messages.ModelMessages;
 import com.seizia.chromite.registry.driver.DriverDescriptorSerializerLegacy;
 import com.seizia.chromite.registry.internal.RegistryMessages;
 import com.seizia.chromite.registry.task.TaskConstants;
 import com.seizia.chromite.registry.task.TaskManagerImpl;
 import com.seizia.chromite.runtime.DBWorkbench;
+import com.seizia.chromite.utils.UnreadFiles;
 import org.eclipse.osgi.util.NLS;
 import org.jkiss.code.NotNull;
 
@@ -37,6 +39,7 @@ import java.util.List;
  *
  * 변경 이력:
  * - 2026-12-29 최초 작성 (작업 1262, docs/chromite/settings-files.md "읽지 못했을 때")
+ * - 2026-12-29 이때까지 읽은 다른 설정 파일({@link UnreadFiles})도 함께 알림 (작업 1281)
  */
 public final class UnreadSettingsNotice {
 
@@ -62,9 +65,11 @@ public final class UnreadSettingsNotice {
             files.add(describe(RegistryMessages.tasks_title, TaskConstants.CONFIG_FILE));
         }
 
+        files.addAll(UnreadFiles.getDescriptions());
+
         List<String> message = new ArrayList<>();
         if (!files.isEmpty()) {
-            message.add(NLS.bind(RegistryMessages.settings_unread, String.join(", ", files))); //$NON-NLS-1$
+            message.add(NLS.bind(ModelMessages.settings_unread, String.join(", ", files))); //$NON-NLS-1$
         }
         if (tasksUnread) {
             message.add(RegistryMessages.settings_unread_schedules);
@@ -73,7 +78,7 @@ public final class UnreadSettingsNotice {
             message.add(NLS.bind(RegistryMessages.tasks_damaged, DataSourceRegistry.joinNames(tasks.getUnreadTaskNames())));
         }
         if (!message.isEmpty()) {
-            DBWorkbench.getPlatformUI().showWarningMessageBox(RegistryMessages.settings_unread_title,
+            DBWorkbench.getPlatformUI().showWarningMessageBox(ModelMessages.settings_unread_title,
                 String.join("\n\n", message)); //$NON-NLS-1$
         }
     }
