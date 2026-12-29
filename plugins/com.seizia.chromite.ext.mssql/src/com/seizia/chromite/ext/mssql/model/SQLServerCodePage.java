@@ -74,27 +74,33 @@ class SQLServerCodePage {
     /**
      * @throws DBCException if the server would store another character
      */
-    void checkValue(@NotNull DBRProgressMonitor monitor, @NotNull SQLServerTableColumn column, @Nullable Object value) throws DBCException {
+    void checkValue(
+        @NotNull DBRProgressMonitor monitor,
+        @NotNull String columnName,
+        @NotNull String columnType,
+        @Nullable Object value
+    ) throws DBCException {
         try {
             if (value instanceof String text) {
-                checkText(monitor, column, new StringReader(text));
+                checkText(monitor, columnName, columnType, new StringReader(text));
             } else if (value instanceof DBDContent content && ContentUtils.isTextContent(content)) {
                 // The storage gives a new reader to each caller, so the value can still be written
                 DBDContentStorage storage = content.getContents(monitor);
                 if (storage != null) {
                     try (Reader reader = storage.getContentReader()) {
-                        checkText(monitor, column, reader);
+                        checkText(monitor, columnName, columnType, reader);
                     }
                 }
             }
         } catch (IOException e) {
-            throw new DBCException("Can't read the text for column '" + column.getName() + "'", e);
+            throw new DBCException("Can't read the text for column '" + columnName + "'", e);
         }
     }
 
     private void checkText(
         @NotNull DBRProgressMonitor monitor,
-        @NotNull SQLServerTableColumn column,
+        @NotNull String columnName,
+        @NotNull String columnType,
         @NotNull Reader text
     ) throws IOException, DBCException {
         StringBuilder start = new StringBuilder();
@@ -109,8 +115,8 @@ class SQLServerCodePage {
                     high = character;
                 } else if (character >= ASCII_COUNT && !isHeld(monitor, character)) {
                     throw new DBCException(NLS.bind(SQLServerMessages.column_character_not_held, new Object[]{
-                        column.getName(),
-                        column.getFullTypeName(),
+                        columnName,
+                        columnType,
                         collation,
                         Character.isLowSurrogate(character) ? new String(new char[]{high, character}) : String.valueOf(character),
                         CommonUtils.truncateString(start.toString(), MAX_MESSAGE_VALUE_LENGTH)}));

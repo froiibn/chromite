@@ -103,7 +103,7 @@ import java.util.TreeMap;
  * - 2026-12-28 드라이버가 정확히 말하지 못하는 시각을 키로 받으면 거절함({@link #checkKeyTimes}): 다른 행의 시각일 수 있다
  *   (작업 983, docs/chromite/missing-times.md). SQL Server {@code datetimeoffset}의 1582년 10월도 거절함
  *   (작업 1028, docs/chromite/offset-seconds.md)
- * - 2026-12-28 insertRows·updateRows가 서버가 말없이 바꿔 저장한 값을 거절함({@link MySQLWriteCheck}, {@link AgentValues#checkTextLength}): strict가
+ * - 2026-12-28 insertRows·updateRows가 서버가 말없이 바꿔 저장한 값을 거절함({@link MySQLWriteCheck}, {@link AgentValues#checkText}): strict가
  *   아닌 MySQL·MariaDB에서 잘린 글과 999.99가 된 수를 성공이라고 답했다 (작업 1067, docs/chromite/ai-agent.md "서버가 바꿔 저장한 값")
  * - 2026-12-28 {@code insertRows}, {@code updateRows}, {@code deleteRows}가 형식이 틀린 인자를 묻기 전에 거절함({@link #getPreview}) (작업 1110, docs/chromite/ai-agent.md
  *   "묻기 전에 거절하는 인자")
@@ -529,7 +529,7 @@ public class DataTools extends AgentTool implements AIToolOtherConnections, AITo
             int rowNumber = 0;
             for (JsonElement r : rows) {
                 rowNumber++;
-                checkTextLengths(r.getAsJsonObject(), columns, rowNumber);
+                checkTexts(r.getAsJsonObject(), columns, rowNumber);
             }
             int count = 0;
             rowNumber = 0;
@@ -546,11 +546,11 @@ public class DataTools extends AgentTool implements AIToolOtherConnections, AITo
         return json;
     }
 
-    private static void checkTextLengths(@NotNull JsonObject row, @NotNull AgentValues.TableColumns columns, int rowNumber)
+    private static void checkTexts(@NotNull JsonObject row, @NotNull AgentValues.TableColumns columns, int rowNumber)
         throws AIToolArgumentException {
         for (Map.Entry<String, JsonElement> e : row.entrySet()) {
             String column = columns.column(e.getKey());
-            AgentValues.checkTextLength(e.getValue(), column, columns.type(column), rowNumber, false);
+            AgentValues.checkText(e.getValue(), column, columns.type(column), rowNumber, false);
         }
     }
 
@@ -650,7 +650,7 @@ public class DataTools extends AgentTool implements AIToolOtherConnections, AITo
             int keyNumber = 0;
             StoredRowKey storedRowKey = new StoredRowKey();
             if (!delete) {
-                checkTextLengths(valuesArg.getAsJsonObject(), columns, 1);
+                checkTexts(valuesArg.getAsJsonObject(), columns, 1);
             }
             try (MySQLWriteCheck check = delete ? null : MySQLWriteCheck.begin(connection, runner, dataSource, name, columns, 0)) {
                 for (JsonElement k : keys) {
