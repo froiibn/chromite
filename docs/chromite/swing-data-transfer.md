@@ -2733,7 +2733,7 @@ strict 모드의 서버에는 전과 똑같이 보낸다.
   - Z가 있는 값의 SRID가 4326이면 저장은 되지만 Oracle의 검사(`VALIDATE_GEOMETRY_WITH_CONTEXT`)가 ORA-13029를 준다. 번호를 말없이 바꾸지 않는다.
   - PostGIS가 있는 서버가 없어 PostgreSQL의 기하는 확인하지 못했다.
 
-## MySQL과 MariaDB의 기하 열 (2026-12-30, 작업 1330)
+## MySQL과 MariaDB의 기하 열 (2026-12-30, 작업 1330, 1335)
 
 - 증상(작업 1330 전): 다른 DB에서 온 다음 값을 기하 열이 거절했다. SRID가 앞에 없는 WKB, 큰 값(`BLOB`, `CLOB`)의 모든 내용, SQLite 기하 열의 올바른 WKT.
 - 고친 곳: `MySQLGeometryValueHandler.readForeignValue`. 데이터 전송과 CSV 가져오기가 같은 처리기를 쓴다. 그리드의 기하 칸은 전부터 읽기 전용이다.
@@ -2747,7 +2747,9 @@ strict 모드의 서버에는 전과 똑같이 보낸다.
 | 어느 것도 아님 | 전과 같다. WKT의 바이트이면 읽고, 아니면 거절 |
 
 - **SRID를 짐작하지 않는다.** 다만 열이 SRID를 정해 두었으면(`geometry SRID 4326`) SRID가 0인 값은 전부터 그 열의 SRID로 저장한다. 그 열은 다른 SRID를 받지 않는다. WKB도 WKT와 같다.
-- **Z와 M:** 두 서버에는 Z와 M이 없다. 새로 받게 된 값에 Z나 M이 있으면 거절한다. 전부터 받던 글자 열과 CSV의 `POINT Z (5 6 7)`은 지금도 말없이 `POINT (5 6)`으로 저장된다.
+- **Z와 M:** 두 서버에는 Z와 M이 없다. 값에 Z나 M이 있으면 어디서 왔든 거절한다(작업 1335, `checkFlat`). 작업 1330까지는 글자 열, CSV, 다른 DB의 기하 열에서 온 `POINT Z (5 6 7)`이 말없이 `POINT (5 6)`으로 저장되었다.
+  - 데이터 전송은 그 행을 건너뛸지 묻는다("행을 읽을 때 거절하는 값"). 그런 행이 있는 저장된 작업은 전에는 말없이 끝났지만 이제 묻고, 답할 사람이 없으면 오류로 멈춘다. 2차원만 옮기려면 원본 쿼리에서 Z와 M을 뺀다(예: `ST_Force2D(g)`).
+  - 서버에서 읽은 값은 거절하지 않는다(`fetchColumnValue`).
 - 남은 것: 16진수 글(`0101…`, `0x0101…`)과 빈 글은 전송과 CSV가 똑같이 거절한다. DuckDB, Exasol, H2GIS, Mimer의 기하 처리기도 큰 값과 글만 가진 기하를 거절한다(코드에서 확인, 서버가 없어 고치지 않았다).
 
 ## 행을 읽을 때 거절하는 값 (2026-12-30, 작업 1264)
@@ -3421,6 +3423,8 @@ MariaDB `items`·`tags`, SQL Server `dbo.customers`에 지울 행 2개). 한국�
 
 ## 변경 이력
 
+- 2026-12-30 작업 1335(`chromite/task-1335-mysql-geometry-z`): MySQL과 MariaDB의 기하 열이 Z나 M이 있는 값을 어디서 왔든 거절함("MySQL과 MariaDB의 기하 열"). 전에는 Z와 M이 말없이 빠졌다. `MySQLGeometryValueHandler`. 회귀 테스트는 실행하지 않았다.
+  영향받을 수 있는 기능: MySQL과 MariaDB의 기하 열로 하는 데이터 전송, 저장된 작업, 가져오기, 기하 값 읽기.
 - 2026-12-30 작업 1330(`chromite/task-1330-mysql-geometry-bytes`): MySQL과 MariaDB의 기하 열이 SRID가 앞에 없는 WKB, 큰 값, SQLite의 WKT를 받음("MySQL과 MariaDB의 기하 열"). `MySQLGeometryValueHandler`. 회귀 테스트는 실행하지 않았다.
   영향받을 수 있는 기능: MySQL과 MariaDB의 기하 열로 하는 데이터 전송과 가져오기, 기하 값 읽기.
 - 2026-12-30 작업 1264(`chromite/task-1264-refuse-row-values`): 읽지 못하거나 대상의 값으로 바꾸지 못한 값과 식의 오류에도 건너뛸지 물음("행을 읽을 때 거절하는 값"). `DatabaseTransferConsumer`, `DataTransferTransformerExpression`. 회귀 테스트는 실행하지 않았다.
