@@ -98,6 +98,8 @@ public class RegistryMessages extends NLS {
     public static String network_profiles_title;
     public static String network_profiles_not_saved;
     public static String network_profiles_not_saved_unread;
+    public static String connection_network_profile_unread;
+    public static String connection_network_profile_missing;
     public static String tasks_title;
     public static String tasks_not_saved;
     public static String tasks_not_saved_unread;

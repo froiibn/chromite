@@ -28,6 +28,9 @@ import java.util.List;
 
 /**
  * Network profile manager
+ *
+ * 변경 이력:
+ * - 2026-12-29 {@link #getReadError}: 프로필이 없는 것과 읽지 못한 것을 구별함 (작업 1245, docs/chromite/swing-conn-advanced.md)
  */
 public abstract class DBWNetworkProfileManager {
 
@@ -113,6 +116,18 @@ public abstract class DBWNetworkProfileManager {
             DBWNetworkProfileManager parent = getParentManager();
             return parent == null ? null : parent.getProfile(source, name);
         }
+    }
+
+    /**
+     * Why profiles are missing from this manager or its parent: a profile that is not found may be in a file that could not
+     * be read.
+     *
+     * @return null if the profiles were read
+     */
+    @Nullable
+    public Throwable getReadError() {
+        DBWNetworkProfileManager parent = getParentManager();
+        return parent == null ? null : parent.getReadError();
     }
 
     public void addOrUpdateProfile(@NotNull DBWNetworkProfile profile) {

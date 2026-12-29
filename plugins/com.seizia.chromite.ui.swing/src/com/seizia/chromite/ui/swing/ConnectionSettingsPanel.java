@@ -173,6 +173,7 @@ import java.util.function.Supplier;
  *   사용자의 값은 따로 두었다가 저장한다 (작업 738, docs/chromite/company-policy.md)
  * - 2026-12-26 회사가 주는 연결은 로그인, 개체 탐색기 보기, 로컬 클라이언트만 바꾸고 그것만 저장한다. 나머지는 보이되 잠근다
  *   (작업 740, docs/chromite/company-policy.md "회사가 주는 연결")
+ * - 2026-12-29 연결이 쓰는 네트워크 프로필이 없거나 읽지 못했으면 그 이름을 보이고 저장할 때 지우지 않음 (작업 1245, docs/chromite/swing-conn-advanced.md)
  * - 2026-12-29 앱의 HTML 글을 {@link UiHtml#own}으로 표시: 표시하지 않은 글은 {@code <html>}로 시작해도 글자 그대로 보임 (작업 1157, docs/chromite/outside-text.md)
  */
 final class ConnectionSettingsPanel extends JPanel {
@@ -765,6 +766,12 @@ final class ConnectionSettingsPanel extends JPanel {
     // Network profile
 
     /**
+     * A network profile that the connection names and that is not there, or whose file could not be read.
+     */
+    private record MissingProfile(@NotNull String name, boolean unread) {
+    }
+
+    /**
      * The network profile combo (none, the global and the project's profiles) and "Manage…" ({@link NetworkProfilesDialog}).
      * Choosing a profile reloads the handler tabs: the handlers the profile turns on come from the profile
      * (ConnectionPageSettings.selectProfile).
@@ -776,6 +783,8 @@ final class ConnectionSettingsPanel extends JPanel {
             public Component getListCellRendererComponent(JList<?> list, Object value, int index, boolean isSelected, boolean cellHasFocus) {
                 Object text = value instanceof DBWNetworkProfile profile
                     ? profile.getProject() == null ? NLS.bind(ConnectionMessages.profiles_global_item, profile.getProfileName()) : profile.getProfileName()
+                    : value instanceof MissingProfile missing
+                    ? NLS.bind(missing.unread() ? ConnectionMessages.profiles_unread_item : ConnectionMessages.profiles_missing_item, missing.name())
                     : value;
                 return super.getListCellRendererComponent(list, text, index, isSelected, cellHasFocus);
             }
@@ -795,11 +804,11 @@ final class ConnectionSettingsPanel extends JPanel {
             DBWNetworkProfile selected = getSelectedProfile();
             if (NetworkProfilesDialog.open(this, dataSource.getProject())) {
                 // The managers now hold new profile objects: select the same profile by name
-                DBWNetworkProfile again = selected == null ? null
+                Object again = profileCombo.getSelectedItem() instanceof MissingProfile ? getSavedProfile() : selected == null ? null
                     : dataSource.getRegistry().getNetworkProfiles().getProfile(selected.getProfileSource(), selected.getProfileName());
                 fillNetworkProfiles(again);
                 for (ConnectionNetworkPage page : networkPages) {
-                    page.loadSettings(dataSource, again);
+                    page.loadSettings(dataSource, getSelectedProfile());
                 }
                 changeListener.run();
             }
@@ -810,7 +819,18 @@ final class ConnectionSettingsPanel extends JPanel {
         return panel;
     }
 
-    private void fillNetworkProfiles(@Nullable DBWNetworkProfile selected) {
+    /**
+     * The network profile the connection has, or its name when the profile is not there; {@code null} for none.
+     */
+    @Nullable
+    private Object getSavedProfile() {
+        DBWNetworkProfile profile = ConnectionNetworkPage.getActiveProfile(dataSource);
+        String name = dataSource.getConnectionConfiguration().getConfigProfileName();
+        return profile != null || CommonUtils.isEmpty(name) ? profile
+            : new MissingProfile(name, dataSource.getRegistry().getNetworkProfiles().getReadError() != null);
+    }
+
+    private void fillNetworkProfiles(@Nullable Object selected) {
         boolean wasLoading = loading;
         loading = true;
         try {
@@ -820,7 +840,7 @@ final class ConnectionSettingsPanel extends JPanel {
                 profileCombo.addItem(profile);
             }
             if (selected != null && ((DefaultComboBoxModel<Object>) profileCombo.getModel()).getIndexOf(selected) < 0) {
-                // A profile of another source (not listed): kept as it is
+                // A profile of another source (not listed) or one that is not there: kept as it is
                 profileCombo.addItem(selected);
             }
             profileCombo.setSelectedItem(selected == null ? ConnectionMessages.profiles_none : selected);
@@ -839,7 +859,8 @@ final class ConnectionSettingsPanel extends JPanel {
      * an unchanged connection stays equal.
      */
     private void saveNetworkProfile(@NotNull DBPConnectionConfiguration configuration) {
-        if (networkPages.isEmpty()) {
+        if (networkPages.isEmpty() || profileCombo.getSelectedItem() instanceof MissingProfile) {
+            // Without the name of the missing profile the connection would open past its tunnel
             return;
         }
         DBWNetworkProfile selected = getSelectedProfile();
@@ -1239,7 +1260,7 @@ final class ConnectionSettingsPanel extends JPanel {
                 page.loadSettings(dataSource);
             }
             shellCommandsPage.loadSettings(dataSource);
-            fillNetworkProfiles(ConnectionNetworkPage.getActiveProfile(dataSource));
+            fillNetworkProfiles(getSavedProfile());
         } finally {
             loading = false;
         }

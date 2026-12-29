@@ -432,6 +432,13 @@ Options의 **Shell Commands** 탭. SWT `ConnectionPageShellCommands`와 같은 �
 - **고르기**: Connection Properties의 **Network profile**(None / 프로필, 전역 프로필은 "(global)"). 고르면 핸들러 탭을 그 프로필로 다시 읽어, 프로필이 켜는 핸들러는
   칸을 끄고 "Configured by the network profile '…'"을 보인다. 저장은 `setConfigProfile`이고, 고른 프로필이 그대로면 다시 쓰지 않는다.
   네트워크 핸들러 탭이 없는 드라이버(내장 DB 등)에는 이 줄이 없다.
+- **프로필이 없을 때**: 연결이 쓰는 프로필이 없거나 그 파일을 읽지 못했으면 연결은 열리지 않고, 오류가 프로필 이름과 어느 쪽인지를 알린다. 연결 전 셸
+  명령을 포함해 아무것도 실행하거나 보내기 전에 끝난다. 프로필의 터널, 프록시, SSL 없이 로그인을 보내지 않기 위해서다. 연결을 여는 모든 길(열기, 연결 테스트,
+  예약 작업과 예약 쿼리, Agent)이 `DataSourceDescriptor.connect`를 지난다.
+  - 연결 자신의 처리기에 프로필의 사본이 있어도 열지 않는다. 사본은 프로필을 고른 때의 것이고 그 뒤에 바뀐 것이 없다.
+  - 연결 설정은 프로필 자리에 그 이름과 "(없음)" 또는 "(읽을 수 없음)"을 보이고, 다른 것을 고르지 않는 한 이름을 그대로 저장한다. 프로필 없이 쓰려면 None을 고른다.
+  - 다른 PC에서 가져온 연결이 전역 프로필을 쓰면 프로필은 함께 오지 않으므로, 같은 이름의 프로필을 만들거나 연결 설정에서 바꿔야 열린다.
+  - 26.5.1까지는 프로필을 빼고 연결했고, 연결 설정을 저장하면 프로필 이름도 지워졌다.
 - **전역 프로필의 비밀번호**: 작업 공간 보안 저장소의 프로필 비밀(`global/network-profile/<이름>`)에 처리기마다 사용자 이름, 비밀번호, 보안 속성을 둔다
   (`DBWNetworkProfile.persistSecrets` → `DBWHandlerConfiguration.saveToMap`). 처리기 자신의 비밀번호는 설정 파일의 자격 증명(`SecureCredentials`)처럼
   Remember password가 켜졌을 때만 넣는다(2026-12-19, 결함 454). 전에는 꺼도 넣어서, 프록시 탭에서 Remember password를 끄면 비밀번호 칸은 꺼지지만 그 값이
@@ -1184,3 +1191,5 @@ GCP 시험 VM의 SQL Server 2022에 이 확인만 쓰는 로그인 `chr_conn_dbl
 - 2026-12-25 macOS·Linux의 새 연결에서 SQL Server "Windows 인증"을 빼고, 이미 쓰는 연결은 이유를 알리는 오류로 멈춤(결함 698,
   `chromite/defect-698-windows-auth-on-mac`). "운영체제에서 쓸 수 없는 인증 방식" 절. 회귀 테스트는 실행하지 않았다(영향받을 수 있는 기능: Connect 대화상자의
   Authentication 목록, Windows가 아닌 곳의 SQL Server 연결).
+- 2026-12-29 프로필이 없거나 읽지 못한 연결은 열리지 않고, 연결 설정이 그 이름을 지우지 않음(작업 1245, "네트워크 프로필"). 회귀 테스트는 실행하지 않았다
+  (영향받을 수 있는 기능: 네트워크 프로필을 쓰는 연결, 연결 설정의 프로필 고르기).
