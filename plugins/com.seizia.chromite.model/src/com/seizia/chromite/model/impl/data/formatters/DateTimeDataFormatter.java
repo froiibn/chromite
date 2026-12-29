@@ -91,6 +91,9 @@ import java.util.regex.Pattern;
  *   docs/chromite/exact-times.md "글자 열로 복사").
  * - 2026-12-30 Chromite: {@link #toText} writes the era of a date BC and all digits of a year after 9999. 44 BC became AD 44 and
  *   the day 12026-06-01 became 2026-06-01 (task 1331, docs/chromite/bc-dates.md "글자 열로 복사").
+ * - 2026-12-30 Chromite: the fraction is in its place after a year of five digits, and in patterns whose parts have no fixed
+ *   length (d.M.yyyy). An edited value lost its fraction or got other seconds (task 1336, docs/chromite/bc-dates.md
+ *   "9999년 뒤의 연도").
  */
 public class DateTimeDataFormatter implements DBDDataFormatter {
 
@@ -105,7 +108,7 @@ public class DateTimeDataFormatter implements DBDDataFormatter {
     private static final Pattern ERA_YEAR = Pattern.compile("(?!0000)\\d{4}-");
     private static final String YEAR_ZERO = "0000-";
     private static final Pattern LONG_YEAR = Pattern.compile("[1-9]\\d{4,}-");
-    private static final int LAST_COMMON_YEAR = 9999;
+    static final int LAST_COMMON_YEAR = 9999;
     // BC in another place or form (B.C., BCE), which the parts read after a date would lose
     private static final Pattern OTHER_ERA = Pattern.compile("(?i)(?<![a-z])B\\.?C");
     // Some days into the year 1 in every time zone: a quick test before the calendar's
@@ -118,6 +121,12 @@ public class DateTimeDataFormatter implements DBDDataFormatter {
     private static final int SKIPPED_DAYS = 10;
     private static final LocalDate FIRST_SKIPPED_DAY = LocalDate.of(1582, 10, 5);
     private static final long DAY = 86_400_000L;
+    // Some days within the years that have four digits, in every time zone and calendar
+    private static final long FOUR_DIGITS_START = LocalDate.of(-9990, 1, 1).toEpochDay() * DAY;
+    private static final long FOUR_DIGITS_END = LocalDate.of(9999, 12, 1).toEpochDay() * DAY;
+    // Parts whose texts are as long as their letters, for years of four digits
+    private static final Pattern FIXED_LENGTH = Pattern.compile(
+        "(?:[^a-zA-Z']|'[^']*'(?!')|yy|MM(?!M)|dd|HH|hh|kk|KK|mm|ss)*+");
 
     private String pattern;
     private Locale locale;
@@ -128,6 +137,28 @@ public class DateTimeDataFormatter implements DBDDataFormatter {
     private DateTimePattern dateTimePattern;
     // What is around the offset of dateFormat
     private List<String> offsetParts;
+    // For the texts in which dateFormat would write the fraction in the wrong place
+    private FractionFormat fractionFormat;
+    private boolean fractionMoves;
+
+    /**
+     * ExtendedDateFormat writes the fraction where its letters are in the pattern, which is another place in the text if the parts
+     * before it are longer or shorter than their letters. It is right in a pattern that starts with the fraction.
+     */
+    private record FractionFormat(@NotNull DateFormat before, @NotNull DateFormat fromFraction) {
+        @NotNull
+        static FractionFormat of(@NotNull String pattern, @NotNull Locale locale) {
+            int fraction = Math.max(0, DateTimePattern.findFraction(pattern));
+            return new FractionFormat(
+                new ExtendedDateFormat(pattern.substring(0, fraction), locale),
+                new ExtendedDateFormat(pattern.substring(fraction), locale));
+        }
+
+        @NotNull
+        String format(@NotNull Date date) {
+            return before.format(date) + fromFraction.format(date);
+        }
+    }
 
     @Override
     public void init(DBSTypedObject type, @NotNull Locale locale, @NotNull Map<String, Object> properties)
@@ -146,6 +177,9 @@ public class DateTimeDataFormatter implements DBDDataFormatter {
         position = new FieldPosition(0);
         dateTimePattern = new DateTimePattern(pattern, locale);
         offsetParts = DateTimePattern.splitAt(sdfPattern, 'Z');
+        fractionFormat = FractionFormat.of(sdfPattern, locale);
+        int fraction = DateTimePattern.findFraction(sdfPattern);
+        fractionMoves = fraction > 0 && !FIXED_LENGTH.matcher(sdfPattern.substring(0, fraction)).matches();
     }
 
     /**
@@ -319,18 +353,7 @@ public class DateTimeDataFormatter implements DBDDataFormatter {
         };
         DateTimeDataFormatter formatter = new DateTimeDataFormatter();
         formatter.init(null, Locale.ENGLISH, Map.of(PROP_PATTERN, pattern));
-        Object shown = value;
-        if (value instanceof Timestamp timestamp) {
-            try {
-                // ExtendedDateFormat takes the year for four digits when it writes the fraction
-                shown = toLocalDateTime(timestamp);
-            } catch (DateTimeException e) {
-                // A leap day that only the Julian calendar has, of a server whose years BC end before 10000
-            }
-        }
-        String text = formatter.formatValue(shown);
-        // java.time writes a sign before a year of more than four digits
-        return DBValueFormatting.addFraction(text.startsWith("+") ? text.substring(1) : text, value);
+        return DBValueFormatting.addFraction(formatter.formatValue(value), value);
     }
 
     /**
@@ -487,7 +510,7 @@ public class DateTimeDataFormatter implements DBDDataFormatter {
             if (value == null) {
                 return null;
             }
-            return withEra(getFormat(value).format(value, buffer, position).toString(), value);
+            return withEra(formatDate(value), value);
         }
     }
 
@@ -502,14 +525,19 @@ public class DateTimeDataFormatter implements DBDDataFormatter {
     }
 
     @NotNull
-    private DateFormat getFormat(@NotNull Object value) {
-        if (offsetParts.size() > 1 && value instanceof Date date) {
-            int offset = dateFormat.getTimeZone().getOffset(date.getTime()) / 1000;
-            if (offset % 60 != 0) {
-                return new ExtendedDateFormat(String.join(ZoneOffset.ofTotalSeconds(offset).getId(), offsetParts), locale);
+    private String formatDate(@NotNull Object value) {
+        if (value instanceof Date date) {
+            if (offsetParts.size() > 1) {
+                int offset = dateFormat.getTimeZone().getOffset(date.getTime()) / 1000;
+                if (offset % 60 != 0) {
+                    return FractionFormat.of(String.join(ZoneOffset.ofTotalSeconds(offset).getId(), offsetParts), locale).format(date);
+                }
+            }
+            if (fractionMoves || date.getTime() < FOUR_DIGITS_START || date.getTime() > FOUR_DIGITS_END) {
+                return fractionFormat.format(date);
             }
         }
-        return dateFormat;
+        return dateFormat.format(value, buffer, position).toString();
     }
 
     @Override
