@@ -96,6 +96,8 @@ import java.util.concurrent.TimeUnit;
  *   끝이 되어, 잘린 {@code DELETE}가 모든 행을 지우고 작업은 성공이었다 (작업 1283, docs/chromite/swing-backup-restore.md "실행 중에 바뀐 스크립트")
  * - 2026-12-29 Chromite: 스크립트 파일을 잡아 둘 수 있으면({@link #holdScript}) 클라이언트가 직접 읽게 함({@link #isScriptInput}). 앱이 강제로 끝나면 보내던
  *   스크립트가 잘려, {@code WHERE} 없는 {@code DELETE}가 실행되었다 (작업 1273, docs/chromite/swing-backup-restore.md "클라이언트가 직접 읽는 스크립트")
+ * - 2026-12-29 Chromite: 아무도 쓰지 않는 도구의 표준 출력을 읽어서 버림({@link NullReaderJob}). 읽지 않으면 파이프가 찬 뒤 도구가 끝없이 기다렸다: psql로
+ *   하는 복원이 멈췄다. 파일을 직접 읽는 복원도 앱이 끝날 때 함께 끝냄 (작업 1290, docs/chromite/swing-backup-restore.md "아무도 읽지 않는 출력")
  */
 public abstract class AbstractNativeToolHandler<SETTINGS extends AbstractNativeToolSettings<BASE_OBJECT>, BASE_OBJECT extends DBSObject, PROCESS_ARG> implements DBTTaskHandler, DBTTaskImportTransformer, DBTTaskInfoCollector {
 
@@ -257,6 +259,9 @@ public abstract class AbstractNativeToolHandler<SETTINGS extends AbstractNativeT
     protected void setupProcessParameters(DBRProgressMonitor monitor, SETTINGS settings, PROCESS_ARG arg, ProcessBuilder process) {
     }
 
+    /**
+     * Whether the log shows the output of the tool. Output that is neither shown nor written to a file is read and thrown away.
+     */
     protected boolean isLogInputStream() {
         return true;
     }
@@ -315,15 +320,19 @@ public abstract class AbstractNativeToolHandler<SETTINGS extends AbstractNativeT
             process = processBuilder.start();
             Process tool = process;
             // Before the tool gets anything: when the application ends, the system closes the tool's input. A tool that gets no
-            // script from here, or has got all of it, may go on to its end. One that reads the script itself must not: nobody would see it.
+            // script, or has got all of it from here, may go on to its end. One that reads the script itself must not: nobody would see it.
             Thread hook = new Thread(() -> {
-                if (scriptIsInput || fileJob instanceof BinaryFileTransformerJob scriptJob && !scriptJob.complete) {
+                if (scriptFile != null && !(fileJob instanceof BinaryFileTransformerJob scriptJob && scriptJob.complete)) {
                     endTool(tool, log);
                 }
             }, "End native tool"); //$NON-NLS-1$
             Runtime.getRuntime().addShutdownHook(hook);
             shutdownHook = hook;
             startProcessHandler(monitor, task, settings, arg, processBuilder, process, log);
+            if (!isLogInputStream() && !(fileJob instanceof DumpJob)) {
+                // Nobody uses this output, but the tool waits when the pipe is full
+                new NullReaderJob(task, process.getInputStream()).start();
+            }
 
             monitor.subTask("Executing");
             Thread.sleep(100);
@@ -347,7 +356,7 @@ public abstract class AbstractNativeToolHandler<SETTINGS extends AbstractNativeT
                     final int exitCode = process.exitValue();
                     if (stopped && exitCode != 0) {
                         // The exit code of a tool that was stopped here is not an error of the tool
-                        if (scriptIsInput || fileJob instanceof BinaryFileTransformerJob scriptJob && scriptJob.sent) {
+                        if (scriptFile != null && !(fileJob instanceof BinaryFileTransformerJob scriptJob && !scriptJob.sent)) {
                             settings.getLogWriter().println(NativeToolMessages.native_tool_handler_log_script_stopped);
                         }
                         throw new InterruptedException();
@@ -989,7 +998,7 @@ public abstract class AbstractNativeToolHandler<SETTINGS extends AbstractNativeT
         private InputStream input;
 
         protected NullReaderJob(DBTTask task, InputStream stream) {
-            super("Task " + task.getName() + " log reader");
+            super("Task " + task.getName() + " output reader");
             this.input = stream;
         }
 
