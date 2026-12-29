@@ -1752,7 +1752,7 @@ final class ResultSetViewerPanel extends JPanel {
     /**
      * Whether a cell holds bytes, whatever its column's type says.
      */
-    private static boolean isBinaryValue(@Nullable Object value) {
+    static boolean isBinaryValue(@Nullable Object value) {
         return value instanceof byte[] || (value instanceof ResultSetCellContent content && !content.isText())
             || (value instanceof DBDContent content && !DBUtils.isNullValue(content) && !ResultSetLobFiles.isText(content));
     }
@@ -3986,6 +3986,12 @@ final class ResultSetViewerPanel extends JPanel {
         @Override
         public boolean isRightAligned(int column) {
             return grid != null && grid.isRightAligned(column);
+        }
+
+        @Nullable
+        @Override
+        public Object getCopyValue(int row, int column) {
+            return grid == null ? getDisplayValue(row, column) : grid.getCopyValue(row, column);
         }
 
         @Override

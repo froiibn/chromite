@@ -77,6 +77,7 @@ import java.awt.event.MouseAdapter;
 import java.awt.event.MouseEvent;
 import java.awt.font.TextAttribute;
 import java.io.IOException;
+import java.sql.Types;
 import java.util.ArrayList;
 import java.util.Arrays;
 import java.util.EventObject;
@@ -85,6 +86,8 @@ import java.util.List;
 import java.util.Map;
 import java.util.Set;
 import java.util.UUID;
+import java.util.concurrent.CancellationException;
+import java.util.function.BiFunction;
 import java.util.function.Consumer;
 import java.util.stream.IntStream;
 
@@ -285,6 +288,8 @@ import java.util.stream.IntStream;
  * - 2026-12-29 내보내기가 읽을 칸의 내용({@link #getExportContents})에 표에서 넣은 LOB와, 읽지 않은 LOB가 든 배열·구조체를 더함 (작업 1209,
  *   docs/chromite/swing-data-transfer.md "잘린 글")
  * - 2026-12-29 CSV 내보내기는 표가 줄여 보이는 소수 초도 씀({@link Host#getCellValues}) (작업 1184, docs/chromite/exact-times.md "CSV와 XML")
+ * - 2026-12-29 복사가 이진 값을 파일처럼 {@code 0x…}로 전부 씀({@link #getCopyData}). {@code abab...}이 값처럼 복사되었다 (작업 1223,
+ *   docs/chromite/swing-result-viewer.md "긴 LOB 칸"). 붙여넣기는 그 글을 이진 열의 바이트로 읽음 ({@link #pasteValue})
  */
 final class ResultSetGrid extends JPanel {
 
@@ -973,8 +978,8 @@ final class ResultSetGrid extends JPanel {
     /**
      * The rows for copying the selection (Copy, Copy with Headers, Copy As, Advanced Copy): {@link #getCurrentData} with the
      * whole text of the selected LOB cells that show only part of it, when the text is available without the database
-     * ({@link ResultSetCellContent#readFullText}), and NULL for the selected cells that show an error; or null when the user
-     * canceled reading the texts.
+     * ({@link ResultSetCellContent#readFullText}), binary values as the exports write them, and NULL for the selected cells that
+     * show an error; or null when the user canceled reading the texts.
      */
     @Nullable
     Data getCopyData() {
@@ -982,8 +987,29 @@ final class ResultSetGrid extends JPanel {
         for (int i = 0; i < rows.length; i++) {
             rows[i] = table.convertRowIndexToModel(rows[i]);
         }
-        int[] columns = getSelectedModelColumns();
-        Map<Long, String> texts = readFullTexts(getPartialContents(rows, columns));
+        return getCopyData(rows, getSelectedModelColumns());
+    }
+
+    /**
+     * What a copy of this cell alone writes (the record view). Null for a cell without a value, such as one of a virtual
+     * column after a fetch that failed.
+     *
+     * @throws CancellationException the user canceled reading the value
+     */
+    @Nullable
+    Object getCopyValue(int row, int column) {
+        Data copied = getCopyData(new int[]{row}, new int[]{column});
+        if (copied == null) {
+            throw new CancellationException();
+        }
+        return copied.rows().get(row)[column];
+    }
+
+    @Nullable
+    private Data getCopyData(@NotNull int[] rows, @NotNull int[] columns) {
+        // A bit string is shown whole, and as the text that a cell of its type reads
+        Map<Long, String> texts = readFullTexts(getContents(rows, columns, (row, column) ->
+            column < data.bindings().length && data.bindings()[column].getTypeID() == Types.BIT ? null : host.getExportContent(row, column)), true);
         if (texts == null) {
             return null;
         }
@@ -1011,14 +1037,18 @@ final class ResultSetGrid extends JPanel {
     }
 
     /**
-     * The LOB contents of the cells that show only part of their value, by {@link #cellKey}.
+     * The contents that the host has for the cells, by {@link #cellKey}.
      */
     @NotNull
-    private Map<Long, ResultSetCellContent> getPartialContents(@NotNull int[] rows, @NotNull int[] columns) {
+    private static Map<Long, ResultSetCellContent> getContents(
+        @NotNull int[] rows,
+        @NotNull int[] columns,
+        @NotNull BiFunction<Integer, Integer, ResultSetCellContent> host
+    ) {
         Map<Long, ResultSetCellContent> contents = new HashMap<>();
         for (int row : rows) {
             for (int column : columns) {
-                ResultSetCellContent content = host.getPartialContent(row, column);
+                ResultSetCellContent content = host.apply(row, column);
                 if (content != null) {
                     contents.put(cellKey(row, column), content);
                 }
@@ -1057,10 +1087,11 @@ final class ResultSetGrid extends JPanel {
      * a while (many or long temporary files). A text that can't be read without the database, or a file that fails,
      * leaves the cell's text.
      *
+     * @param binary whether binary contents have a text too, that of the exports
      * @return the texts by {@link #cellKey} (empty when there is nothing to read), or null when canceled
      */
     @Nullable
-    private Map<Long, String> readFullTexts(@NotNull Map<Long, ResultSetCellContent> contents) {
+    private Map<Long, String> readFullTexts(@NotNull Map<Long, ResultSetCellContent> contents, boolean binary) {
         if (contents.isEmpty()) {
             return Map.of();
         }
@@ -1074,6 +1105,10 @@ final class ResultSetGrid extends JPanel {
                     }
                     try {
                         String text = content.getValue().readFullText();
+                        byte[] bytes = text == null && binary ? content.getValue().getBytesInMemory() : null;
+                        if (bytes != null) {
+                            text = ResultSetExport.getBinaryText(bytes, bytes.length);
+                        }
                         if (text != null) {
                             texts.put(content.getKey(), text);
                         }
@@ -1542,7 +1577,7 @@ final class ResultSetGrid extends JPanel {
      */
     @Nullable
     private ResultSetEditModel.ReceivedValues readReceivedValues(@NotNull int[] rows, @NotNull int[] columns) {
-        Map<Long, String> texts = readFullTexts(getPartialContents(rows, columns));
+        Map<Long, String> texts = readFullTexts(getContents(rows, columns, host::getPartialContent), false);
         if (texts == null) {
             return null;
         }
@@ -1691,13 +1726,17 @@ final class ResultSetGrid extends JPanel {
         @NotNull int[] counts,
         @NotNull String[] firstError
     ) {
-        // LOB cells take text only when their column holds text (JSON, XML, CLOB)
-        if (!editModel.isCellEditable(row, column) || (editModel.isContentColumn(column) && !editModel.isTextContentColumn(column))) {
+        // LOB cells take text only when their column holds text (JSON, XML, CLOB), the others the bytes of a copied binary value.
+        // In a column that takes both, a binary cell stays one, as when a file is loaded
+        boolean binary = editModel.isContentColumn(column) && !editModel.isTextContentColumn(column);
+        byte[] bytes = binary || editModel.isAnyValueColumn(column) && ResultSetViewerPanel.isBinaryValue(host.getCellValue(row, column))
+            ? ResultSetExport.parseBinaryText(text) : null;
+        if (!editModel.isCellEditable(row, column) || binary && bytes == null) {
             counts[1]++;
             return;
         }
         try {
-            Object value = options.isNull(text) ? null : editModel.parseValue(column, text);
+            Object value = options.isNull(text) ? null : editModel.parseObject(column, bytes != null ? bytes : text);
             editModel.setValue(row, column, value);
             counts[0]++;
         } catch (DBCException e) {

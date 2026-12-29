@@ -55,6 +55,7 @@ import java.nio.file.Files;
 import java.nio.file.Path;
 import java.time.LocalDateTime;
 import java.time.format.DateTimeFormatter;
+import java.util.HexFormat;
 import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
@@ -551,11 +552,31 @@ final class ResultSetExport {
             return text.substring(0, Math.min(text.length(), XLSX_MAX_CELL_CHARACTERS + 1));
         }
         byte[] bytes = content.getBytesInMemory();
-        if (bytes == null) {
+        return bytes == null ? null : getBinaryText(bytes, Math.min(bytes.length, XLSX_MAX_CELL_CHARACTERS / 2));
+    }
+
+    /**
+     * The bytes of a text that {@link #getBinaryText} wrote, or null for any other text.
+     */
+    @Nullable
+    static byte[] parseBinaryText(@NotNull String text) {
+        if (!text.startsWith(BINARY_PREFIX)) {
             return null;
         }
-        StringWriter hex = new StringWriter();
-        writeBinary(hex, bytes, Math.min(bytes.length, XLSX_MAX_CELL_CHARACTERS / 2));
+        try {
+            return HexFormat.of().parseHex(text, BINARY_PREFIX.length(), text.length());
+        } catch (IllegalArgumentException e) {
+            return null;
+        }
+    }
+
+    /**
+     * The text of binary values in the files, also for the copies of the grid.
+     */
+    @NotNull
+    static String getBinaryText(@NotNull byte[] bytes, int length) throws IOException {
+        StringWriter hex = new StringWriter(BINARY_PREFIX.length() + length * 2);
+        writeBinary(hex, bytes, length);
         return hex.toString();
     }
 
