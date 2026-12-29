@@ -134,8 +134,10 @@ import java.util.function.UnaryOperator;
  *   (작업 1021, docs/chromite/swing-grid-editing.md "결과 열이 어느 테이블의 열인지")
  * - 2026-12-28 {@link #returnToAutoCommit}: 실패한 글이 스스로 수동 커밋을 정했으면 되돌리지 않음
  *   (작업 1043, docs/chromite/connection-lifecycle.md "입력한 커밋 방식")
- * - 2026-12-29 {@link #bindAttributes(DBCSession, DBSEntity, DBCResultSet, DBDAttributeBinding[], boolean)}: 데이터 전송이 드라이버가
+ * - 2026-12-29 {@link #bindAttributes(DBCSession, DBSEntity, DBCResultSet, DBDAttributeBinding[], boolean, boolean)}: 데이터 전송이 드라이버가
  *   테이블을 알리지 않는 열도 이을지 정함. SQL 내보내기만 잇는다 (작업 1169, docs/chromite/swing-data-transfer.md "SQL 내보내기가 빼는 열")
+ * - 2026-12-29 같은 메서드: 새 테이블의 열을 정하는 쪽은 첫 행의 값이 다른 형식이어도 테이블 열에 이음. SQLite의 형식 없는 열이 첫 행의
+ *   형식으로 만들어졌다 (작업 1004, docs/chromite/sqlite-untyped-columns.md "쿼리 결과의 새 열")
  */
 public class DBExecUtils {
 
@@ -1180,7 +1182,7 @@ public class DBExecUtils {
         @NotNull DBDAttributeBinding[] bindings,
         @Nullable List<Object[]> rows
     ) throws DBException {
-        bindAttributes(session, sourceEntity, resultSet, bindings, rows, UnaryOperator.identity(), false);
+        bindAttributes(session, sourceEntity, resultSet, bindings, rows, UnaryOperator.identity(), false, false);
     }
 
     /**
@@ -1190,15 +1192,19 @@ public class DBExecUtils {
      * @param unreportedColumns whether to bind the columns of a query for which the driver names no table (SQL Server,
      *                          Oracle), too. Not for a table copy: its new table takes over what a table column has beyond
      *                          its type, such as identity.
+     * @param valueTypedColumns whether to bind a column of a table although the driver names another type for it, after the
+     *                          value in the first row ({@link DBPDataSource#FEATURE_RESULT_TYPES_BY_VALUE}). For the type of
+     *                          a new column. What shows or writes the values goes by the type that the driver names.
      */
     public static void bindAttributes(
         @NotNull DBCSession session,
         @Nullable DBSEntity sourceEntity,
         @NotNull DBCResultSet resultSet,
         @NotNull DBDAttributeBinding[] bindings,
-        boolean unreportedColumns
+        boolean unreportedColumns,
+        boolean valueTypedColumns
     ) throws DBException {
-        bindAttributes(session, sourceEntity, resultSet, bindings, null, UnaryOperator.identity(), unreportedColumns);
+        bindAttributes(session, sourceEntity, resultSet, bindings, null, UnaryOperator.identity(), unreportedColumns, valueTypedColumns);
     }
 
     /**
@@ -1222,7 +1228,7 @@ public class DBExecUtils {
         @Nullable List<Object[]> rows,
         @NotNull UnaryOperator<SQLQuery> resultQuery
     ) throws DBException {
-        bindAttributes(session, sourceEntity, resultSet, bindings, rows, resultQuery, false);
+        bindAttributes(session, sourceEntity, resultSet, bindings, rows, resultQuery, false, false);
     }
 
     private static void bindAttributes(
@@ -1232,7 +1238,8 @@ public class DBExecUtils {
         @NotNull DBDAttributeBinding[] bindings,
         @Nullable List<Object[]> rows,
         @NotNull UnaryOperator<SQLQuery> resultQuery,
-        boolean unreportedColumns
+        boolean unreportedColumns,
+        boolean valueTypedColumns
     ) throws DBException {
         DBRProgressMonitor monitor = session.getProgressMonitor();
         DBPDataSource dataSource = session.getDataSource();
@@ -1280,6 +1287,8 @@ public class DBExecUtils {
                 }
             }
 
+            boolean ignoresValueTypes = valueTypedColumns
+                && CommonUtils.toBoolean(dataSource.getDataSourceFeature(DBPDataSource.FEATURE_RESULT_TYPES_BY_VALUE));
             boolean needsTableMetaForColumnResolution = dataSource.getInfo().needsTableMetaForColumnResolution();
 
             monitor.subTask("Discover attributes");
@@ -1327,7 +1336,12 @@ public class DBExecUtils {
 
                         DBCAttributeMetaData metaAttr = resultSet != null ? resultSet.getMeta().getAttributes().get(attrMeta.getOrdinalPosition()) : null;
 
-                        if ((!updateColumnHandler && bindingMeta.getDataKind() != tableColumn.getDataKind()) ||
+                        // SQLite calls a view's column without a type BLOB too. Its texts would become bytes in a new BLOB column
+                        boolean unknownViewType = ignoresValueTypes && tableColumn.getDataKind() == DBPDataKind.BINARY
+                            && DBUtils.isView(attrEntity);
+
+                        if (unknownViewType ||
+                            (!updateColumnHandler && !ignoresValueTypes && bindingMeta.getDataKind() != tableColumn.getDataKind()) ||
                             (resultSet != null && CommonUtils.isEmpty(metaAttr.getEntityName()) && !isSameDataTypes(tableColumn, metaAttr))
                         ) {
                             // Different data kind and meta attribute doesn't have table reference.

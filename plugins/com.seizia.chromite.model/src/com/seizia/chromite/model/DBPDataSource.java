@@ -52,6 +52,11 @@ public interface DBPDataSource extends DBSInstanceContainer, DBPContextWithAttri
     String FEATURE_DOCUMENT_DATA_SOURCE = "datasource.document-data-source";
     /** False if this data source does not support data transfer imports. */
     String FEATURE_DATA_IMPORT = "datasource.data-import";
+    /**
+     * True if the driver names the type of a result column after its value in the first row (SQLite). The rows after it can
+     * have values of other types.
+     */
+    String FEATURE_RESULT_TYPES_BY_VALUE = "datasource.result-types-by-value";
 
 
 

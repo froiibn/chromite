@@ -65,6 +65,7 @@ import java.util.*;
  * - 2026-12-29 Chromite: {@link #makeLeafAttributeBindings}가 드라이버가 테이블을 알리지 않는 열도 이을 수 있음 (작업 1169, docs/chromite/swing-data-transfer.md "SQL 내보내기가 빼는 열")
  * - 2026-12-29 Chromite: {@link #describeLosses}에 결과 표가 읽지 않은 값을 더함 (작업 1190, docs/chromite/swing-data-transfer.md "읽지 않은 값")
  * - 2026-12-29 Chromite: 그 글({@link #describeUnreadCells})을 표 메뉴의 CSV·Excel 내보내기도 씀 (작업 1197, docs/chromite/swing-data-transfer.md "읽지 않은 값")
+ * - 2026-12-29 Chromite: {@link #getAttributes}는 첫 행의 값이 다른 형식이어도 테이블 열에 이음 (작업 1004, docs/chromite/sqlite-untyped-columns.md "쿼리 결과의 새 열")
  */
 public class DTUtils {
 
@@ -363,7 +364,7 @@ public class DTUtils {
     }
 
     /**
-     * @param unreportedColumns see {@link DBExecUtils#bindAttributes(DBCSession, DBSEntity, DBCResultSet, DBDAttributeBinding[], boolean)}
+     * @param unreportedColumns see {@link DBExecUtils#bindAttributes(DBCSession, DBSEntity, DBCResultSet, DBDAttributeBinding[], boolean, boolean)}
      */
     @NotNull
     public static DBDAttributeBinding[] makeLeafAttributeBindings(
@@ -371,6 +372,17 @@ public class DTUtils {
         @NotNull DBSDataContainer dataContainer,
         @NotNull DBCResultSet resultSet,
         boolean unreportedColumns
+    ) throws DBCException {
+        return makeLeafAttributeBindings(session, dataContainer, resultSet, unreportedColumns, false);
+    }
+
+    @NotNull
+    private static DBDAttributeBinding[] makeLeafAttributeBindings(
+        @NotNull DBCSession session,
+        @NotNull DBSDataContainer dataContainer,
+        @NotNull DBCResultSet resultSet,
+        boolean unreportedColumns,
+        boolean valueTypedColumns
     ) throws DBCException {
         List<DBDAttributeBinding> metaColumns = new ArrayList<>();
         List<? extends DBCAttributeMetaData> attributes = resultSet.getMeta().getAttributes();
@@ -398,7 +410,8 @@ public class DTUtils {
                     dataContainer instanceof DBSEntity entity ? entity : null,
                     resultSet,
                     metaColumns.toArray(new DBDAttributeBinding[0]),
-                    unreportedColumns);
+                    unreportedColumns,
+                    valueTypedColumns);
             } catch (Exception e) {
                 log.debug("Error binding attributes", e);
             }
@@ -540,7 +553,7 @@ public class DTUtils {
 
         @Override
         public void fetchStart(@NotNull DBCSession session, @NotNull DBCResultSet resultSet, long offset, long maxRows) throws DBCException {
-            attributes = makeLeafAttributeBindings(session, container, resultSet);
+            attributes = makeLeafAttributeBindings(session, container, resultSet, false, true);
         }
 
         @Override

@@ -82,6 +82,8 @@ import java.util.regex.Pattern;
  * - 2026-12-28 {@link #getDataSourceFeature}: 글자의 최대 길이를 알림 (작업 1088, docs/chromite/swing-data-transfer.md "최대 형식 길이")
  * - 2026-12-28 {@link #createJdbcFactory}: 행을 바꾸지 않은 문장이 앞 문장의 행 수를 말하지 않게 함 (작업 1090, docs/chromite/model-fixes.md
  *   "SQLite의 행 수")
+ * - 2026-12-29 {@link #getDataSourceFeature}: 드라이버가 결과 열의 형식을 첫 행의 값으로 이름 붙임을 알림 (작업 1004,
+ *   docs/chromite/sqlite-untyped-columns.md "쿼리 결과의 새 열")
  */
 public class SQLiteDataSource extends GenericDataSource {
 
@@ -165,7 +167,11 @@ public class SQLiteDataSource extends GenericDataSource {
 
     @Override
     public Object getDataSourceFeature(String featureId) {
-        return DBPDataSource.FEATURE_MAX_STRING_LENGTH.equals(featureId) ? MAX_TEXT_LENGTH : super.getDataSourceFeature(featureId);
+        return switch (featureId) {
+            case DBPDataSource.FEATURE_MAX_STRING_LENGTH -> MAX_TEXT_LENGTH;
+            case DBPDataSource.FEATURE_RESULT_TYPES_BY_VALUE -> true;
+            default -> super.getDataSourceFeature(featureId);
+        };
     }
 
     @NotNull
