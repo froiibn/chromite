@@ -231,6 +231,8 @@ import java.util.regex.Pattern;
  *   CREATE TABLE이 거절되어 테이블이 없어졌다 (작업 1282, docs/chromite/swing-data-transfer.md "대상이 같은 이름으로 보는 두 열")
  * - 2026-12-30 글을 받는 열에 드라이버의 객체를 넣을 때 원본 처리기의 글을 씀({@link #getDriverObjectText}). H2 기하의 SRID, Z, M이 말없이 빠졌다
  *   (작업 1322, docs/chromite/swing-data-transfer.md "드라이버 객체의 글")
+ * - 2026-12-30 읽지 못하거나 대상의 값으로 바꾸지 못한 값, 식의 오류도 넣을 때 거절함({@link #refuseValue}). 행을 읽다가 오류를 내어 건너뛰기를 묻지 않고
+ *   옮기기가 끝났다 (작업 1264, docs/chromite/swing-data-transfer.md "행을 읽을 때 거절하는 값")
  */
 @DBSerializable(DatabaseTransferConsumer.NODE_ID)
 public class DatabaseTransferConsumer implements IDataTransferConsumer<DatabaseConsumerSettings, IDataTransferProcessor>,
@@ -671,11 +673,16 @@ public class DatabaseTransferConsumer implements IDataTransferConsumer<DatabaseC
                 if (column.sourceAttr instanceof DBDAttributeBindingCustom) {
                     attrValue = DBUtils.getAttributeValue(column.sourceAttr, sourceBindings, rowValues);
                 } else {
-                    attrValue = column.sourceValueHandler.fetchValueObject(
-                        session,
-                        resultSet,
-                        column.sourceAttr,
-                        column.sourceAttr.getOrdinalPosition());
+                    try {
+                        attrValue = column.sourceValueHandler.fetchValueObject(
+                            session,
+                            resultSet,
+                            column.sourceAttr,
+                            column.sourceAttr.getOrdinalPosition());
+                    } catch (DBCException | RuntimeException e) {
+                        rowValues[column.targetIndex] = refuseValue(column, null, e);
+                        continue;
+                    }
                 }
             } else {
                 // No value handler - get raw value
@@ -688,10 +695,12 @@ public class DatabaseTransferConsumer implements IDataTransferConsumer<DatabaseC
                 DatabaseMappingAttribute targetAttr = column.targetAttr;
                 DBSTypedObject targetType = targetAttr.getTarget() == null ? targetAttr.getSource() : targetAttr.getTarget();
                 if (column.sourceBits && attrValue instanceof String bits && !isBitString(targetType, column.targetValueHandler)) {
-                    attrValue = getNumberOfBits(bits, targetType, targetAttr.getTargetName());
+                    attrValue = getNumberOfBits(column, bits, targetType);
                 } else if (attrValue instanceof DBDContent content && isPlainValue(targetType)) {
                     try {
                         attrValue = readLongText(session, content, targetType);
+                    } catch (DBCException | RuntimeException e) {
+                        attrValue = refuseValue(column, content, e);
                     } finally {
                         if (!(column.sourceAttr instanceof DBDAttributeBindingCustom)) {
                             // The value of a virtual column can be that of another column of the row
@@ -758,12 +767,11 @@ public class DatabaseTransferConsumer implements IDataTransferConsumer<DatabaseC
                     if (isDamagedText(attrValue, targetValue)) {
                         targetValue = refuseDamagedText(column, targetType);
                     }
-                } catch (DBCException e) {
-                    if (!isBinaryValue(attrValue) || !CommonUtils.hasCause(e, CharacterCodingException.class)) {
-                        throw e;
-                    }
-                    // A large value is read from a file, which reports such bytes
-                    targetValue = refuseDamagedText(column, targetType);
+                } catch (DBCException | RuntimeException e) {
+                    // A large value is read from a file, which reports bytes that are no text
+                    targetValue = isBinaryValue(attrValue) && CommonUtils.hasCause(e, CharacterCodingException.class)
+                        ? refuseDamagedText(column, targetType)
+                        : refuseValue(column, attrValue, e);
                 }
                 rowValues[column.targetIndex] = targetValue;
                 if (attrValue instanceof DBDContent content && !(rowValues[column.targetIndex] instanceof DBDContent)
@@ -790,9 +798,10 @@ public class DatabaseTransferConsumer implements IDataTransferConsumer<DatabaseC
                         document != null ? document : attrValue,
                         column.valueTransformerProperties);
                 } catch (DBException e) {
-                    throw new DBCException(
-                        "Error transforming attribute '" + column.sourceAttr.getName() +
-                            "' value with transformer '" + column.targetAttr.getTransformer().getName() + "'", e);
+                    // The settings of the transformer: no row can be written
+                    throw getTransformError(column, e);
+                } catch (RuntimeException e) {
+                    rowValues[column.targetIndex] = refuseValue(column, attrValue, getTransformError(column, e));
                 }
                 if (column.wholeNumbers) {
                     rowValues[column.targetIndex] = refuseFraction(column, column.targetAttr.getTarget(), rowValues[column.targetIndex]);
@@ -824,6 +833,40 @@ public class DatabaseTransferConsumer implements IDataTransferConsumer<DatabaseC
         //session.getProgressMonitor().worked(1);
 
         insertBatch(false);
+    }
+
+    @NotNull
+    private static DBCException getTransformError(@NotNull ColumnMapping column, @NotNull Exception error) {
+        return new DBCException(
+            "Error transforming attribute '" + column.sourceAttr.getName() +
+                "' value with transformer '" + column.targetAttr.getTransformer().getName() + "'", error);
+    }
+
+    /**
+     * A value that can't be read or made ready for its column, for the batch: it asks whether to skip the row, as it does for a
+     * value that fails when it is bound. An error thrown here would end the transfer without that question.
+     *
+     * @throws DBCException if the error is not one of this row only, or if there is nobody to ask: the preview and a bulk load
+     */
+    @NotNull
+    private RefusedValue refuseValue(
+        @NotNull ColumnMapping column,
+        @Nullable Object value,
+        @NotNull Exception error
+    ) throws DBCException {
+        DBCException refusal = error instanceof DBCException dbe
+            ? dbe
+            : new DBCException(CommonUtils.toString(error.getMessage(), error.toString()), error);
+        if (isPreview || bulkLoadManager != null || targetSession.getProgressMonitor().isCanceled()
+            || DBExecUtils.discoverErrorType(targetSession.getDataSource(), error) == DBPErrorAssistant.ErrorType.CONNECTION_LOST
+            || DBExecUtils.discoverErrorType(column.sourceAttr.getDataSource(), error) == DBPErrorAssistant.ErrorType.CONNECTION_LOST
+        ) {
+            throw refusal;
+        }
+        String text = value == null || value instanceof DBDValue || value instanceof byte[]
+            ? "[" + column.sourceAttr.getTypeName() + "]"
+            : CommonUtils.truncateString(value.toString(), MAX_REFUSED_TEXT_LENGTH);
+        return new RefusedValue(text, refusal);
     }
 
     /**
@@ -865,7 +908,8 @@ public class DatabaseTransferConsumer implements IDataTransferConsumer<DatabaseC
         @NotNull DBSTypedObject targetType,
         @Nullable Object value
     ) {
-        if (value == null || value instanceof DBDValue || value.getClass().isArray() || value.getClass().getName().startsWith("java.")
+        if (value == null || value instanceof RefusedValue || value instanceof DBDValue || value.getClass().isArray()
+            || value.getClass().getName().startsWith("java.")
             || column.sourceValueHandler == null || isPlainValue(column.sourceAttr) || !takesTexts(targetType, column.targetValueHandler)
         ) {
             return value;
@@ -956,9 +1000,13 @@ public class DatabaseTransferConsumer implements IDataTransferConsumer<DatabaseC
             && ContentUtils.isTextContent(content)
         ) {
             // The value handler moves the data of another data source into content of the target type, but keeps that of its own
-            DBDContent bytes = (DBDContent) column.targetValueHandler.getValueFromObject(targetSession, targetType, null, false, false);
-            moveContents(content, bytes);
-            return bytes;
+            try {
+                DBDContent bytes = (DBDContent) column.targetValueHandler.getValueFromObject(targetSession, targetType, null, false, false);
+                moveContents(content, bytes);
+                return bytes;
+            } catch (DBCException | RuntimeException e) {
+                return refuseValue(column, value, e);
+            }
         }
         return value;
     }
@@ -1134,7 +1182,12 @@ public class DatabaseTransferConsumer implements IDataTransferConsumer<DatabaseC
             return value;
         }
         boolean isText = value instanceof String;
-        Object number = isText ? column.targetValueHandler.getValueFromObject(targetSession, targetType, value, false, false) : value;
+        Object number;
+        try {
+            number = isText ? column.targetValueHandler.getValueFromObject(targetSession, targetType, value, false, false) : value;
+        } catch (DBCException | RuntimeException e) {
+            return refuseValue(column, value, e);
+        }
         boolean fraction;
         if (number instanceof Double || number instanceof Float) {
             double floating = ((Number) number).doubleValue();
@@ -1323,10 +1376,10 @@ public class DatabaseTransferConsumer implements IDataTransferConsumer<DatabaseC
      * @return the unsigned number, or the text itself for a column that is no number
      */
     @NotNull
-    private static Object getNumberOfBits(
+    private Object getNumberOfBits(
+        @NotNull ColumnMapping column,
         @NotNull String bits,
-        @NotNull DBSTypedObject targetType,
-        @NotNull String targetName
+        @NotNull DBSTypedObject targetType
     ) throws DBCException {
         boolean truthValue = targetType.getDataKind() == DBPDataKind.BOOLEAN || targetType.getTypeID() == Types.BIT;
         if (!truthValue && targetType.getDataKind() != DBPDataKind.NUMERIC || !BIT_STRING.matcher(bits).matches()) {
@@ -1334,7 +1387,7 @@ public class DatabaseTransferConsumer implements IDataTransferConsumer<DatabaseC
         }
         BigInteger number = new BigInteger(bits, 2);
         if (truthValue && number.bitLength() > 1) {
-            throw DBValueFormatting.getOutOfRangeError(bits, targetName, targetType);
+            return refuseValue(column, bits, DBValueFormatting.getOutOfRangeError(bits, column.targetAttr.getTargetName(), targetType));
         }
         return number.bitLength() < Long.SIZE ? (Object) number.longValue() : new BigDecimal(number);
     }
