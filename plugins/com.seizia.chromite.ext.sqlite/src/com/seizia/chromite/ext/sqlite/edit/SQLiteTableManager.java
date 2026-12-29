@@ -77,6 +77,8 @@ import java.util.stream.Collectors;
  *   (결함 430, docs/chromite/swing-table-designer.md "SQLite 테이블 다시 만들기")
  * - 2026-12-28 본뜬 테이블의 저장된 글로 새 테이블을 만듦: CHECK, 생성 열, AUTOINCREMENT, 형식의 길이, STRICT, WITHOUT ROWID를 잃었다
  *   (작업 960, docs/chromite/schema-compare.md "SQLite의 저장된 정의")
+ * - 2026-12-29 Chromite: 서버의 이름은 따옴표로 싸인 것처럼 보여도 다시 쌈. 다른 객체를 가리켰다 (작업 869 PR 2,
+ *   docs/chromite/model-fixes.md "따옴표로 싸인 것처럼 보이는 이름")
  */
 public class SQLiteTableManager extends GenericTableManager implements DBEObjectRenamer<GenericTableBase> {
 
@@ -103,8 +105,8 @@ public class SQLiteTableManager extends GenericTableManager implements DBEObject
             new SQLDatabasePersistAction(
                 "Rename table",
                 "ALTER TABLE " + (command.getObject().getSchema() != null ?
-                                  DBUtils.getQuotedIdentifier(dataSource, command.getObject().getSchema().getName())
-                                      + "." : "") + DBUtils.getQuotedIdentifier(dataSource, command.getOldName()) +//$NON-NLS-1$
+                                  DBUtils.getQuotedIdentifier(command.getObject().getSchema())
+                                      + "." : "") + dataSource.getSQLDialect().getQuotedObjectName(command.getOldName()) +//$NON-NLS-1$
                     " RENAME TO " + DBUtils.getQuotedIdentifier(dataSource, command.getNewName())) //$NON-NLS-1$
         );
     }
@@ -334,7 +336,7 @@ public class SQLiteTableManager extends GenericTableManager implements DBEObject
         String sequenceTable = "temp." + DBUtils.getQuotedIdentifier(dataSource, "chromite_rebuild_" + tableName + "_seq");
         String nameLiteral = SQLUtils.quoteString(dataSource, tableName);
         String columnList = columns.stream()
-            .map(column -> DBUtils.getQuotedIdentifier(dataSource, column))
+            .map(column -> dataSource.getSQLDialect().getQuotedObjectName(column))
             .collect(Collectors.joining(", "));
 
         actions.add(new SQLDatabasePersistActionComment(dataSource,
