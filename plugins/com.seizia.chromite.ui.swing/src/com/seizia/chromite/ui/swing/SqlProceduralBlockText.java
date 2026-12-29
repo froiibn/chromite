@@ -104,6 +104,7 @@ import java.util.Set;
  *   나눠 준다. 문법을 고치면 모든 문장의 분석이 달라져 글에서 나눈다 (작업 1170, docs/chromite/swing-sql-completion.md "본문 안의 문장")
  * - 2026-12-29 형식 앞의 {@code AS}도 같은 까닭으로 글에서 지움. {@link #findTableVariables}: 테이블 변수의 선언을 하나씩 줌
  *   (작업 1239, docs/chromite/swing-sql-completion.md "본문 안의 문장")
+ * - 2026-12-29 {@link Tokens}를 {@link SqlOpenBrackets}도 씀 (작업 1250)
  */
 final class SqlProceduralBlockText {
 
@@ -862,16 +863,16 @@ final class SqlProceduralBlockText {
     /**
      * The words, names and single characters of a part of a script, without blanks, comments and strings
      */
-    private static final class Tokens {
+    static final class Tokens {
         private final IDocument document;
         private final String text;
         private final int limit;
         private int offset;
         private int regionEnd;
         // The token read last: in upper case, with the @ of a variable and the quotes of a name
-        private String word = "";
-        private int start;
-        private int end;
+        String word = "";
+        int start;
+        int end;
 
         Tokens(@NotNull IDocument document, int offset, int limit) {
             this.document = document;

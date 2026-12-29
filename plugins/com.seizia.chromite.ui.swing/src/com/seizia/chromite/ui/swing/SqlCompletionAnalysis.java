@@ -153,6 +153,8 @@ import java.util.stream.Collectors;
  *   {@code DECLARE}의 변수가 모두 빠졌다 (작업 1170, docs/chromite/swing-sql-completion.md "본문 안의 문장")
  * - 2026-12-29 배치가 있는 방언의 테이블 변수를 문장의 분석에 넘김({@link #addTableVariables}): 문법은 입력 중인 문장이 든 블록을 일부만 읽어, 선언을 글로 앞에
  *   붙여서는 열이 나오지 않는다 (작업 1239, docs/chromite/swing-sql-completion.md "본문 안의 문장")
+ * - 2026-12-29 커서 앞에 닫히지 않은 괄호가 있으면 닫은 글로도 분석({@link SqlOpenBrackets}): 문법이 그 괄호부터 뒤를 읽지 못해
+ *   {@code SELECT max(t.| FROM t}에 열이 없었다 (작업 1250, docs/chromite/swing-sql-completion.md "닫히지 않은 괄호")
  */
 final class SqlCompletionAnalysis {
 
@@ -287,8 +289,10 @@ final class SqlCompletionAnalysis {
         // The variables a T-SQL statement declares itself, without a ";" behind the DECLARE
         SQLScriptElement readQuery = batches && activeQuery instanceof SQLQuery query
             ? SqlProceduralBlockText.withoutRelations(parserContext, query, offset) : activeQuery;
+        SqlOpenBrackets brackets = IDocument.DEFAULT_CONTENT_TYPE.equals(contentType) && activeQuery instanceof SQLQuery query
+            ? SqlOpenBrackets.find(parserContext, query, offset) : null;
         Result result = analyze(
-            monitor, parserContext, completionContext, executionContext, readQuery, variablesQuery, block, contentType, request);
+            monitor, parserContext, completionContext, executionContext, readQuery, variablesQuery, block, brackets, contentType, request);
         if (result == null || wholeBlock || activeQuery == null || activeQuery == editorQuery) {
             return result;
         }
@@ -297,7 +301,8 @@ final class SqlCompletionAnalysis {
         }
         SQLScriptElement wholeQuery = batches ? SqlProceduralBlockText.asBlock(parserContext, inner, offset) : editorQuery;
         Result whole = analyze(
-            monitor, parserContext, completionContext, executionContext, wholeQuery, variablesQuery, null, contentType, request);
+            monitor, parserContext, completionContext, executionContext, wholeQuery, variablesQuery, null,
+            hasOnlyKeywords(result) ? brackets : null, contentType, request);
         if (whole == null) {
             return null;
         }
@@ -318,6 +323,66 @@ final class SqlCompletionAnalysis {
 
     private static boolean hasOnlyKeywords(@NotNull Result result) {
         return result.proposals().stream().allMatch(p -> p.getItemKind() == SQLQueryCompletionItemKind.RESERVED);
+    }
+
+    /**
+     * Whether the list has a name that the other one lacks.
+     */
+    private static boolean hasNewName(@NotNull Result result, @NotNull Result other) {
+        Set<String> names = other.proposals().stream().map(Proposal::getDisplayString).collect(Collectors.toSet());
+        return result.proposals().stream()
+            .anyMatch(p -> p.getItemKind() != SQLQueryCompletionItemKind.RESERVED && !names.contains(p.getDisplayString()));
+    }
+
+    /**
+     * {@link #analyze(DBRProgressMonitor, SQLParserContext, SwingCompletionContext, DBCExecutionContext, SQLScriptElement,
+     * SQLScriptElement, SqlProceduralBlockText.Block, String, Request)}, and where brackets before the caret are open, the
+     * same with the statement that has them closed. The grammar reads nothing behind an open bracket, but it does not read
+     * every closed one either ({@code IN ()}), so the closed statement only counts where it gives more. Behind a dot the list of
+     * the open one is of no use when the closed one has names, so that one goes first and is mostly the only one read.
+     */
+    @Nullable
+    private static Result analyze(
+        @NotNull DBRProgressMonitor monitor,
+        @NotNull SQLParserContext parserContext,
+        @NotNull SwingCompletionContext completionContext,
+        @NotNull DBCExecutionContext executionContext,
+        @Nullable SQLScriptElement activeQuery,
+        @Nullable SQLScriptElement variablesQuery,
+        @Nullable SqlProceduralBlockText.Block block,
+        @Nullable SqlOpenBrackets brackets,
+        @NotNull String contentType,
+        @NotNull Request request
+    ) throws DBException {
+        if (brackets == null || !(activeQuery instanceof SQLQuery query)) {
+            return analyze(
+                monitor, parserContext, completionContext, executionContext, activeQuery, variablesQuery, block, contentType, request);
+        }
+        SQLQuery closedQuery = brackets.close(parserContext, query, block != null);
+        SQLQuery withoutDeclarations = block == null ? null : block.withoutDeclarations();
+        SqlProceduralBlockText.Block closedBlock = block == null ? null : new SqlProceduralBlockText.Block(closedQuery,
+            withoutDeclarations == null ? null : brackets.close(parserContext, withoutDeclarations, true), block.declarations());
+        Result closed = null;
+        if (brackets.isAfterDot()) {
+            closed = analyze(
+                monitor, parserContext, completionContext, executionContext, closedQuery, variablesQuery, closedBlock, contentType, request);
+            if (closed == null || !hasOnlyKeywords(closed)) {
+                return closed;
+            }
+        }
+        Result result = analyze(
+            monitor, parserContext, completionContext, executionContext, activeQuery, variablesQuery, block, contentType, request);
+        if (result == null) {
+            return null;
+        }
+        if (closed == null) {
+            closed = analyze(
+                monitor, parserContext, completionContext, executionContext, closedQuery, variablesQuery, closedBlock, contentType, request);
+            if (closed == null) {
+                return null;
+            }
+        }
+        return result.proposals().isEmpty() || hasNewName(closed, result) ? closed : result;
     }
 
     /**
