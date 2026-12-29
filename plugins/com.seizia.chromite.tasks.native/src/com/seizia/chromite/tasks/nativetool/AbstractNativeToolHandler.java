@@ -20,6 +20,7 @@ package com.seizia.chromite.tasks.nativetool;
 import org.eclipse.core.runtime.IStatus;
 import org.eclipse.osgi.util.NLS;
 import org.jkiss.code.NotNull;
+import org.jkiss.code.Nullable;
 import org.jkiss.dbeaver.DBException;
 import com.seizia.chromite.Log;
 import com.seizia.chromite.model.DBConstants;
@@ -32,6 +33,7 @@ import com.seizia.chromite.model.connection.DBPDriver;
 import com.seizia.chromite.model.connection.DBPNativeClientLocation;
 import com.seizia.chromite.model.connection.DBPNativeClientLocationManager;
 import com.seizia.chromite.model.exec.DBCException;
+import com.seizia.chromite.model.fs.DBFUtils;
 import com.seizia.chromite.model.impl.auth.AuthModelDatabaseNative;
 import com.seizia.chromite.model.messages.ModelMessages;
 import com.seizia.chromite.model.navigator.DBNDatabaseNode;
@@ -54,6 +56,8 @@ import java.nio.file.FileSystemException;
 import java.nio.file.Files;
 import java.nio.file.Path;
 import java.nio.file.StandardCopyOption;
+import java.nio.file.attribute.BasicFileAttributes;
+import java.nio.file.attribute.FileTime;
 import java.text.NumberFormat;
 import java.util.*;
 import java.util.concurrent.CompletableFuture;
@@ -84,6 +88,8 @@ import java.util.concurrent.TimeUnit;
  *   끝남 (작업 1248, docs/chromite/swing-backup-restore.md "끝까지 보내지 못한 스크립트")
  * - 2026-12-29 Chromite: 도구의 출력을 {@code .incomplete} 파일에 쓰고, 끝까지 쓴 성공한 실행만 백업의 이름을 줌({@link DumpJob}). 쓰지 못한 백업은 취소할
  *   때까지 멈춰 있거나 잘린 파일을 남기고 성공으로 끝났다 (작업 1023, docs/chromite/swing-backup-restore.md "끝까지 쓰지 못한 백업")
+ * - 2026-12-29 Chromite: 실행 중에 바뀐 스크립트는 실패로 끝나고 그 끝을 보내지 않음({@link ScriptFile}). 다른 프로그램이 파일을 줄이면 줄어든 곳이 파일의
+ *   끝이 되어, 잘린 {@code DELETE}가 모든 행을 지우고 작업은 성공이었다 (작업 1283, docs/chromite/swing-backup-restore.md "실행 중에 바뀐 스크립트")
  */
 public abstract class AbstractNativeToolHandler<SETTINGS extends AbstractNativeToolSettings<BASE_OBJECT>, BASE_OBJECT extends DBSObject, PROCESS_ARG> implements DBTTaskHandler, DBTTaskImportTransformer, DBTTaskInfoCollector {
 
@@ -93,6 +99,8 @@ public abstract class AbstractNativeToolHandler<SETTINGS extends AbstractNativeT
     private String taskErrorMessage;
     // Sends the script to the running tool or writes its output to the file, null if the tool does that itself
     private volatile FileJob fileJob;
+    // The script or backup that the tool gets, as it was before anything read it. Null if it gets none
+    private ScriptFile scriptFile;
 
     @Override
     public boolean transformTaskState(@NotNull Map<String, Object> state, @NotNull Map<String, String> projectNames) {
@@ -136,6 +144,10 @@ public abstract class AbstractNativeToolHandler<SETTINGS extends AbstractNativeT
                 listener.taskStarted(task);
                 Throwable error = null;
                 try {
+                    String script = getScriptFile(settings);
+                    if (script != null) {
+                        scriptFile = ScriptFile.of(DBFUtils.resolvePathFromString(monitor, task.getProject(), script));
+                    }
                     final boolean executionResult = doExecute(monitor, task, settings, log);
                     if (!executionResult) {
                         error = new DBCException("Task execution failed, reason: " + taskErrorMessage);
@@ -156,6 +168,14 @@ public abstract class AbstractNativeToolHandler<SETTINGS extends AbstractNativeT
             // ignore
         }
         return new DBTTaskRunStatus();
+    }
+
+    /**
+     * The file whose statements or data the tool puts into the database, null if it doesn't.
+     */
+    @Nullable
+    protected String getScriptFile(@NotNull SETTINGS settings) {
+        return settings instanceof AbstractScriptExecuteSettings<?> script ? script.getInputFile() : null;
     }
 
     protected boolean isNativeClientHomeRequired() {
@@ -311,6 +331,11 @@ public abstract class AbstractNativeToolHandler<SETTINGS extends AbstractNativeT
                     validateErrorCode(exitCode);
                     if (fileJob instanceof DumpJob dumpJob) {
                         dumpJob.finish();
+                    }
+                    if (scriptFile != null && !(fileJob instanceof BinaryFileTransformerJob) && scriptFile.isChanged()) {
+                        // The tool read it itself
+                        throw new IOException("The file '" + scriptFile.path + "' was changed while the tool read it. What the tool " +
+                            "did with it is not certain");
                     }
                 } catch (IllegalThreadStateException e) {
                     // Still running
@@ -671,6 +696,28 @@ public abstract class AbstractNativeToolHandler<SETTINGS extends AbstractNativeT
     }
 
     /**
+     * A script at a certain time. If another program shortens it meanwhile, its reader takes that place for its end.
+     */
+    private record ScriptFile(@NotNull Path path, boolean regular, long size, @NotNull FileTime modified, @Nullable Object key) {
+
+        @NotNull
+        private static ScriptFile of(@NotNull Path path) throws IOException {
+            if (!Files.exists(path)) {
+                throw new IOException("File '" + path + "' doesn't exist");
+            }
+            BasicFileAttributes attributes = Files.readAttributes(path, BasicFileAttributes.class);
+            return new ScriptFile(path, attributes.isRegularFile(), attributes.size(), attributes.lastModifiedTime(), attributes.fileKey());
+        }
+
+        /**
+         * Always false for a directory or a pipe: they change when they are used.
+         */
+        private boolean isChanged() throws IOException {
+            return regular && (!Files.exists(path) || !equals(of(path)));
+        }
+    }
+
+    /**
      * Sends a script to the tool. Closes the tool's input only after the whole script: see {@link #endTool}.
      */
     public class BinaryFileTransformerJob extends FileJob {
@@ -697,13 +744,22 @@ public abstract class AbstractNativeToolHandler<SETTINGS extends AbstractNativeT
                 monitor,
                 task.getName(),
                 Files.newInputStream(inputFile),
-                Files.size(inputFile))
+                scriptFile.size())
             ) {
+                // What was checked before the tool started must be what is sent
+                boolean changed = scriptFile.isChanged();
+                long read = 0;
                 byte[] buffer = new byte[100000];
-                for (int size; (size = scriptStream.read(buffer)) >= 0; ) {
+                for (int size; !changed && (size = scriptStream.read(buffer)) >= 0; read += size) {
                     if (monitor.isCanceled() || !send(buffer, size)) {
                         return;
                     }
+                }
+                if (changed || read < scriptFile.size() || scriptFile.isChanged()) {
+                    error = new IOException("The script '" + inputFile + "' was changed during the run, so the run was stopped" + (sent
+                        ? ". Statements of it may already have been executed"
+                        : ". Nothing of it was executed"));
+                    return;
                 }
             } catch (Throwable e) {
                 log.debug("Can't read the script", e);

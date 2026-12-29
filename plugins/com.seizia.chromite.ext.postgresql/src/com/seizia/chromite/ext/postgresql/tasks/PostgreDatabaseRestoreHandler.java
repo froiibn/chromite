@@ -18,6 +18,7 @@
 package com.seizia.chromite.ext.postgresql.tasks;
 
 import org.eclipse.osgi.util.NLS;
+import org.jkiss.code.NotNull;
 import org.jkiss.dbeaver.DBException;
 import com.seizia.chromite.Log;
 import com.seizia.chromite.model.DBPDataSource;
@@ -40,6 +41,13 @@ import java.util.Collection;
 import java.util.Collections;
 import java.util.List;
 
+/**
+ * Restores a backup with psql or pg_restore.
+ *
+ * 변경 이력:
+ * - 2026-12-29 Chromite: 백업 파일을 알려 줌({@link #getScriptFile}). 실행 중에 바뀐 파일은 실패로 끝난다 (작업 1283,
+ *   docs/chromite/swing-backup-restore.md "실행 중에 바뀐 스크립트")
+ */
 public class PostgreDatabaseRestoreHandler extends PostgreNativeToolHandler<PostgreDatabaseRestoreSettings, DBSObject, PostgreDatabaseRestoreInfo> {
 
     @Override
@@ -135,6 +143,11 @@ public class PostgreDatabaseRestoreHandler extends PostgreNativeToolHandler<Post
         }
 
         return cmd;
+    }
+
+    @Override
+    protected String getScriptFile(@NotNull PostgreDatabaseRestoreSettings settings) {
+        return settings.getInputFile();
     }
 
     @Override
