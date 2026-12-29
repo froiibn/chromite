@@ -138,6 +138,10 @@ public class SchemaCompareMessages extends NLS {
     public static String script_table_not_created_unread;
     public static String script_table_created_unread;
     public static String script_object_held;
+    public static String script_object_held_in_memory;
+    public static String script_memory_table;
+    public static String script_memory_table_schema_only;
+    public static String script_foreign_key_in_memory;
     public static String script_object_unread;
     public static String script_description_unread;
     public static String script_history_table;

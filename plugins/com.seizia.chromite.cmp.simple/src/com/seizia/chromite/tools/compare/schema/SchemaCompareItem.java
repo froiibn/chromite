@@ -50,6 +50,7 @@ import java.util.List;
  * - 2026-12-29 SQL Server 열의 성질(ATTRIBUTES) 차이를 추가했다 (작업 1076, docs/chromite/schema-compare.md "SQL Server 열의 성질")
  * - 2026-12-29 테이블의 일부를 읽지 못함(UNREAD). {@link #isUnread}는 그 테이블의 열·키·인덱스에도 씀 (작업 1083, docs/chromite/unread-table-parts.md)
  * - 2026-12-29 서버가 읽기를 거절한 객체와 설명({@link #getUnreadReason}, {@link #getUnreadDescriptionReason}) (작업 1083, 같은 문서)
+ * - 2026-12-29 메모리 최적화 테이블의 바꾸지 않는 열·키·인덱스({@link #isHeldInMemory}) (작업 1270, docs/chromite/schema-compare.md "메모리 최적화 테이블")
  */
 public final class SchemaCompareItem {
 
@@ -149,6 +150,7 @@ public final class SchemaCompareItem {
     private final List<Difference> differences = new ArrayList<>();
     private boolean selected;
     private boolean unread;
+    private boolean heldInMemory;
     @Nullable
     private String unreadReason;
     @Nullable
@@ -244,6 +246,18 @@ public final class SchemaCompareItem {
 
     void setUnread() {
         unread = true;
+    }
+
+    /**
+     * True for a column, key or index of a table that is memory-optimized (SQL Server) on one of the sides, when the script leaves
+     * it alone: the server refuses its statement, or takes the drop and not what should replace it.
+     */
+    boolean isHeldInMemory() {
+        return heldInMemory;
+    }
+
+    void setHeldInMemory() {
+        heldInMemory = true;
     }
 
     /**
