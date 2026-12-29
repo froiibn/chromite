@@ -4312,6 +4312,21 @@ origin/command 빌드(전)와 이 변경의 빌드(후)를 각각 빈 작업 공
   - 다른 DB의 숫자, 날짜, 참거짓 열로 가는 빈 글(SQLite의 숫자 열에는 있을 수 있다)은 전처럼 NULL이 된다. `geometry`, `hierarchyid`처럼 드라이버만 이진이라고 하는 열도 같다.
   - Oracle 사이의 `INTERVAL` 열과 SQL Server 사이의 `rowversion` 열은 서버가 거절한다.
 
+## 배열과 객체 (작업 1257, 2026-12-29)
+
+읽기 도구와 JSON 파일은 배열을 JSON 배열로 쓴다. 26.5.1까지 PostgreSQL 배열의 요소는 드라이버의 객체(`getArray`)로 읽어 같은 형식의 열과 달랐다.
+
+| 값 | 전 | 지금 |
+|---|---|---|
+| PostgreSQL `time[]`, `timetz[]`의 `01:02:03.123456+05:30` | `01:02:03` | 그대로 |
+| 배열의 배열 `{{1,2},{3,NULL}}` | `["[Ljava.lang.Integer;@…", …]` | `[[1,2],[3,null]]` |
+| `NaN`이 든 `numeric[]`, `money[]`, `bit(3)[]` | 질의 전체가 실패 | 열의 값과 같은 글 |
+| Oracle 객체, VARRAY 안의 객체 | `oracle.sql.STRUCT@…` | 속성의 배열 `[1,"x",null]`. 이름은 형식의 정의에 있다 |
+
+- `AgentJson.readPostgreSQLElements`가 배열의 결과 집합에서 요소를 열처럼 읽는다(`readObject`). 그래서 날짜, 무한대, 비트, XML의 규칙이 열과 같다. H2 배열은 [bc-dates.md](bc-dates.md) "H2".
+- Oracle의 VARRAY는 전에도 값이 맞았다: 수, 글, 날짜, `TIMESTAMP(9)`, 시간대가 있는 시각, `RAW`, VARRAY의 VARRAY. MySQL, MariaDB, SQL Server, SQLite에는 배열 형식이 없다.
+- 남은 것: `exportData`의 CSV는 Oracle의 VARRAY와 객체를 드라이버 객체의 이름(`oracle.sql.ARRAY@…`)으로 쓴다. PostgreSQL 배열은 서버의 글이다.
+
 ## 이진 열에 주는 글 (작업 989, 2026-12-28)
 
 - 증상: `insertRows`·`updateRows`·`importCsv`가 MySQL·MariaDB·SQLite의 이진 열에 `0x00ff`를 여섯 글자로 저장하고 성공이라고 답했다. CSV로 내보낸 테이블을 다시 넣으면 이진 값이 모두 바뀌었다.
@@ -4958,6 +4973,8 @@ MySQL 드라이버로 연결한 MySQL과 MariaDB가 그렇다. MariaDB 드라이
   세션이 있는 DB를 잘못 알 수 있다.
 
 ## 변경 이력
+- 2026-12-29 작업 1257(`chromite/task-1257-agent-arrays`): PostgreSQL 배열의 요소를 열의 값처럼 읽고, 배열의 배열과 Oracle 객체를 JSON 배열로 씀(위 "배열과 객체"). `model.ai.tools`의 `AgentJson`. 회귀 테스트는 실행하지 않았다.
+  영향받을 수 있는 기능: 배열이나 객체 열이 있는 읽기 도구의 결과, `exportData`의 JSON.
 - 2026-12-29 작업 1216(`chromite/task-1216-agent-database`): MySQL 드라이버에서 도구가 호출이 정한 DB가 아니라 드라이버가 기억하던 DB의 테이블을 쓰고 지우던 것을 고침(위 "호출의 DB와 드라이버"). 회귀 테스트는 실행하지 않았다.
   영향받을 수 있는 기능: 이름을 받는 에이전트 도구 모두, `setCurrentDatabase`, `getCurrentDatabase`, 단일 연결 연결의 에이전트 호출.
 - 2026-12-29 작업 1139(`chromite/task-1139-first-query`): PostgreSQL에서 `BEGIN` 다음의 `SET TRANSACTION`이 됨. 호출 뒤 트랜잭션의 상태를 묻는 질의가 첫 질의가 되던 것([transactions.md](transactions.md) "첫 질의 전의 트랜잭션"). 회귀 테스트는 실행하지 않았다. 영향받을 수 있는 기능: `runSql`, `runScript`, `runLibraryQuery`의 `transactionOpen`, `getTransactionStatus`.
