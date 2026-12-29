@@ -49,6 +49,8 @@ import java.util.stream.Collectors;
  *   ({@link #getSameTypeCollation}, 작업 885, docs/chromite/swing-data-transfer.md "새 열의 문자 집합과 정렬 규칙")
  * - 2026-12-28 Chromite: "최대 형식 길이" 설정을 원본 열의 모델에 쓰지 않음 ({@link MappedSourceColumn}, 작업 1088)
  * - 2026-12-29 Chromite: 도메인 열을 바탕 형식의 열로 봄 (작업 903, docs/chromite/swing-data-transfer.md "도메인과 uuid")
+ * - 2026-12-29 Chromite: 새 열의 형식이 첫 행의 값으로 정해졌는지 앎({@link #isFirstRowType}) (작업 1004, docs/chromite/sqlite-untyped-columns.md
+ *   "쿼리 결과의 새 열")
  */
 public class DatabaseMappingAttribute implements DatabaseMappingObject {
 
@@ -73,6 +75,7 @@ public class DatabaseMappingAttribute implements DatabaseMappingObject {
     private String targetTypeWithModifiers;
     private String targetCollation;
     private DatabaseMappingType mappingType;
+    private boolean firstRowType;
     private DataTransferAttributeTransformerDescriptor transformer;
     private final Map<String, Object> transformerProperties = new LinkedHashMap<>();
 
@@ -431,6 +434,25 @@ public class DatabaseMappingAttribute implements DatabaseMappingObject {
     DBSEntityAttribute getSourceTableColumn() {
         return source instanceof DBDAttributeBinding binding ? binding.getEntityAttribute()
             : source instanceof DBSEntityAttribute attribute ? attribute : null;
+    }
+
+    /**
+     * Keeps for {@link #isFirstRowType} how the type of a new column was found, before its mapping becomes that of an existing one.
+     */
+    void keepTypeOrigin() {
+        firstRowType = mappingType == DatabaseMappingType.create
+            && CommonUtils.isEmpty(targetType)
+            && source instanceof DBDAttributeBinding binding
+            && binding.getEntityAttribute() == null
+            && binding.getDataSource() != null
+            && CommonUtils.toBoolean(binding.getDataSource().getDataSourceFeature(DBPDataSource.FEATURE_RESULT_TYPES_BY_VALUE));
+    }
+
+    /**
+     * Whether this transfer created the column with a type that only the value in the first row gave. Not when the user chose it.
+     */
+    boolean isFirstRowType() {
+        return firstRowType;
     }
 
     public void setTargetCollation(@Nullable String targetCollation) {

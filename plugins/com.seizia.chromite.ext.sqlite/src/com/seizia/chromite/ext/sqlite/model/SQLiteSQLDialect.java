@@ -88,6 +88,8 @@ import java.util.regex.Pattern;
  * - 2026-12-29 {@link #convertExternalDataType}: 다른 DB에만 있는 형식(배열, uuid, inet, JSON 등)은 VARCHAR(100)이 아니라 TEXT, MySQL의 YEAR는
  *   DATE가 아니라 INTEGER, 기하는 GEOMETRY (작업 903, docs/chromite/sqlite-type-mapping.md)
  * - 2026-12-29 DECFLOAT은 NUMERIC(100000,0)이 아니라 NUMERIC (작업 914, docs/chromite/swing-data-transfer.md "정밀도 없는 수")
+ * - 2026-12-29 {@link #getTypeNameWithDigits}: 테이블의 열이 아닌 쿼리 결과의 열은 형식 없는 새 열로 만듦. 첫 행의 형식으로 만들어 글 '007'이
+ *   7로 저장되었다 (작업 1004, docs/chromite/sqlite-untyped-columns.md "쿼리 결과의 새 열")
  */
 public class SQLiteSQLDialect extends GenericSQLDialect implements JDBCTransactionRestore {
 
@@ -205,6 +207,17 @@ public class SQLiteSQLDialect extends GenericSQLDialect implements JDBCTransacti
             || dataKind == DBPDataKind.STRING && column.getMaxLength() > SQLiteDataSource.MAX_TEXT_LENGTH;
         return plain ? null
             : super.getColumnTypeModifiers(dataSource, column, typeName, dataKind);
+    }
+
+    /**
+     * The type of a new column for a result column that is no column of a table. The driver names the type of the first row's
+     * value, but the other rows can have any. Written without a type ({@link SQLiteTableColumn#isKeepingValues}), as CREATE TABLE
+     * … AS SELECT does it for an expression.
+     */
+    @Nullable
+    @Override
+    public String getTypeNameWithDigits(@NotNull DBSTypedObject typedObject, boolean newColumn) {
+        return newColumn ? SQLiteAffinity.ANY.name() : super.getTypeNameWithDigits(typedObject, false);
     }
 
     /**

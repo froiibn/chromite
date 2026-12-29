@@ -193,6 +193,8 @@ import java.util.regex.Pattern;
  *   docs/chromite/swing-data-transfer.md "기본값이 있는 열의 NULL")
  * - 2026-12-29 UTF-8 글이 아닌 이진 값이 글자 열로 가면 거절함({@link #refuseDamagedText}). 알 수 없는 바이트가 말없이 U+FFFD로 저장되었다
  *   (작업 1013, docs/chromite/swing-data-transfer.md "글자 열에 넣는 이진 값")
+ * - 2026-12-29 새 열의 형식이 첫 행의 값으로 정해졌고 뒤 행의 값이 그 형식에 맞지 않으면 거절함({@link #refuseInexactValue}). SQLite 쿼리의
+ *   글 '007'이 7로 저장되었다 (작업 1004, docs/chromite/sqlite-untyped-columns.md "쿼리 결과의 새 열")
  */
 @DBSerializable(DatabaseTransferConsumer.NODE_ID)
 public class DatabaseTransferConsumer implements IDataTransferConsumer<DatabaseConsumerSettings, IDataTransferProcessor>,
@@ -205,6 +207,9 @@ public class DatabaseTransferConsumer implements IDataTransferConsumer<DatabaseC
     // Also with words between, as CREATE COLUMN TABLE of SAP HANA
     private static final Pattern CREATE_TABLE_PATTERN = Pattern.compile("\\s*CREATE\\s+(\\w+\\s+){0,3}TABLE\\s", Pattern.CASE_INSENSITIVE);
     private static final char REPLACEMENT_CHARACTER = '\uFFFD';
+    // Of a double. A FLOAT with more binary digits (Oracle) holds every integer of 64 bits
+    private static final int DOUBLE_BINARY_PRECISION = 53;
+    private static final int MAX_REFUSED_TEXT_LENGTH = 100;
     // Binary types of SQL Server whose bytes have a form of their own. It stores other bytes in a hierarchyid and can't read them
     private static final Set<String> FORMED_BINARY_TYPES = Set.of("hierarchyid", "geography", "geometry");
     // Well above the longest number a column can be declared for (PostgreSQL's numeric: 1000 digits). Drivers and servers
@@ -584,6 +589,9 @@ public class DatabaseTransferConsumer implements IDataTransferConsumer<DatabaseC
                 } else if (attrValue instanceof String text && takesTextBytes(column, targetType)) {
                     attrValue = getFileBytes(column, targetType, text);
                 }
+                if (targetAttr.isFirstRowType()) {
+                    attrValue = refuseInexactValue(column, targetType, attrValue);
+                }
                 if (attrValue instanceof RefusedValue) {
                     // For the batch, which can skip the row
                     rowValues[column.targetIndex] = attrValue;
@@ -876,6 +884,60 @@ public class DatabaseTransferConsumer implements IDataTransferConsumer<DatabaseC
             throw error;
         }
         return new RefusedValue("[" + column.sourceAttr.getTypeName() + "]", error);
+    }
+
+    /**
+     * The driver of SQLite names the type of an expression after the value in the first row. A later row can have a text or a
+     * number that a column of that type stores as another one.
+     */
+    @Nullable
+    private Object refuseInexactValue(@NotNull ColumnMapping column, @NotNull DBSTypedObject targetType, @Nullable Object value) throws DBCException {
+        String text;
+        if (targetType.getDataKind() != DBPDataKind.NUMERIC) {
+            // Texts take every number as its text
+            return value;
+        } else if (value instanceof String string) {
+            // Also one that looks like a number: 007 would become 7
+            text = "'" + CommonUtils.truncateString(string, MAX_REFUSED_TEXT_LENGTH) + "'"; //$NON-NLS-1$ //$NON-NLS-2$
+        } else if (value instanceof Number number && !isHeldExactly(number, targetType)) {
+            text = number.toString();
+        } else {
+            return value;
+        }
+        DBCException error = new DBCException(NLS.bind(DTMessages.database_transfer_consumer_first_row_type, new Object[]{
+            String.valueOf(rowsExported + 1), column.targetAttr.getTargetName(), targetType.getFullTypeName(), text}));
+        if (bulkLoadManager != null) {
+            // A bulk load binds nothing
+            throw error;
+        }
+        return new RefusedValue(text, error);
+    }
+
+    private static boolean isHeldExactly(@NotNull Number number, @NotNull DBSTypedObject type) {
+        if (DBStructUtils.isDecimalFloat(type)) {
+            return true;
+        }
+        boolean floating = switch (type.getTypeID()) {
+            case Types.REAL, Types.FLOAT, Types.DOUBLE -> true;
+            default -> false;
+        };
+        if (number instanceof Double value) {
+            if (floating) {
+                return true;
+            } else if (value.isInfinite() || value.isNaN()) {
+                return false;
+            }
+        }
+        BigDecimal exact = new BigDecimal(number.toString());
+        if (floating) {
+            return type.getTypeID() == Types.FLOAT && CommonUtils.toInt(type.getPrecision()) > DOUBLE_BINARY_PRECISION
+                || new BigDecimal(exact.doubleValue()).compareTo(exact) == 0;
+        }
+        int scale = switch (type.getTypeID()) {
+            case Types.TINYINT, Types.SMALLINT, Types.INTEGER, Types.BIGINT -> 0;
+            default -> CommonUtils.toInt(type.getScale(), Integer.MAX_VALUE);
+        };
+        return exact.stripTrailingZeros().scale() <= scale;
     }
 
     /**

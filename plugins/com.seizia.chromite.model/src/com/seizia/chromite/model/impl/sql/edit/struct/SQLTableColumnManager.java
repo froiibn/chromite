@@ -67,7 +67,8 @@ public abstract class SQLTableColumnManager<OBJECT_TYPE extends DBSEntityAttribu
 
     /**
      * Option of a new column: the column it is made like, which can be of another database type. Set by tools that make a table
-     * like another (Schema Compare, data transfer), besides the name of the type.
+     * like another (Schema Compare, data transfer), besides the name of the type. For a query result's column that is no column
+     * of a table: its binding.
      */
     public static final String OPTION_SOURCE_COLUMN = "column.source"; //$NON-NLS-1$
 

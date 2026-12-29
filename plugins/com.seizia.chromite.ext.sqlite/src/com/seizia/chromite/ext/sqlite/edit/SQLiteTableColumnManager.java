@@ -26,10 +26,12 @@ import com.seizia.chromite.ext.generic.edit.GenericTableColumnManager;
 import com.seizia.chromite.ext.generic.model.GenericTableColumn;
 import com.seizia.chromite.ext.sqlite.internal.SQLiteMessages;
 import com.seizia.chromite.ext.sqlite.model.SQLiteAffinity;
+import com.seizia.chromite.ext.sqlite.model.SQLiteDataSource;
 import com.seizia.chromite.ext.sqlite.model.SQLiteTable;
 import com.seizia.chromite.ext.sqlite.model.SQLiteTableColumn;
 import com.seizia.chromite.model.DBPEvaluationContext;
 import com.seizia.chromite.model.DBUtils;
+import com.seizia.chromite.model.data.DBDAttributeBinding;
 import com.seizia.chromite.model.edit.DBECommandContext;
 import com.seizia.chromite.model.edit.DBEObjectRenamer;
 import com.seizia.chromite.model.edit.DBEPersistAction;
@@ -64,6 +66,7 @@ import java.util.Map;
  * - 2026-12-28 형식 없는 열을 형식 없이 쓰고 그 기본값인 수를 따옴표 없이 씀: {@code '007'}이 7로 저장되었다 (작업 960,
  *   docs/chromite/sqlite-untyped-columns.md)
  * - 2026-12-28 본뜬 열의 저장된 글로 열을 더함 (작업 960, docs/chromite/schema-compare.md "SQLite의 저장된 정의")
+ * - 2026-12-29 테이블의 열이 아닌 쿼리 결과의 열도 형식 없이 씀 (작업 1004, docs/chromite/sqlite-untyped-columns.md "쿼리 결과의 새 열")
  */
 public class SQLiteTableColumnManager extends GenericTableColumnManager implements DBEObjectRenamer<GenericTableColumn> {
 
@@ -110,8 +113,14 @@ public class SQLiteTableColumnManager extends GenericTableColumnManager implemen
         @NotNull Map<String, Object> options
     ) throws DBException {
         GenericTableColumn column = super.createDatabaseObject(monitor, context, container, copyFrom, options);
-        if (column instanceof SQLiteTableColumn sqliteColumn && options.get(OPTION_SOURCE_COLUMN) instanceof SQLiteTableColumn source) {
-            sqliteColumn.setKeepingValues(isAnyType(source) && source.isKeepingValues());
+        if (column instanceof SQLiteTableColumn sqliteColumn) {
+            Object source = options.get(OPTION_SOURCE_COLUMN);
+            if (source instanceof SQLiteTableColumn sourceColumn) {
+                sqliteColumn.setKeepingValues(isAnyType(sourceColumn) && sourceColumn.isKeepingValues());
+            } else if (source instanceof DBDAttributeBinding binding) {
+                // A result column that is no column of a table has the values of every type
+                sqliteColumn.setKeepingValues(binding.getDataSource() instanceof SQLiteDataSource);
+            }
         }
         return column;
     }
