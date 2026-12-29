@@ -46,6 +46,7 @@ import java.util.stream.Stream;
  * - 2026-11-12 앱 안 예약({@link #getSchedule}, tasks.json의 {@code schedule}) (앱 변경 #104, docs/chromite/task-scheduling.md "저장")
  * - 2026-12-29 실행 기록을 쓰다가 끊겨도 옛 파일이나 새 파일이 온전하게 {@link WholeFileWriter}로 씀 (작업 1207, docs/chromite/settings-files.md)
  * - 2026-12-29 효과가 없던 시간 제한을 없앰 (작업 1274, docs/chromite/swing-database-tasks.md "없앤 시간 제한")
+ * - 2026-12-29 파일에서 밖에서 바뀐 설정을 이 객체에 이어받음({@link #takeOver}) (작업 1286, docs/chromite/settings-files.md)
  */
 public class TaskImpl implements DBTTask, DBPNamedObject2 {
     public static String META_FILE_NAME = "meta.json";
@@ -281,6 +282,20 @@ public class TaskImpl implements DBTTask, DBPNamedObject2 {
     @Override
     public void setSchedule(@NotNull Map<String, String> schedule) {
         this.schedule = new LinkedHashMap<>(schedule);
+    }
+
+    /**
+     * Gets the settings that this task has in the file now. The runs stay.
+     */
+    void takeOver(@NotNull TaskImpl changed) {
+        label = changed.label;
+        description = changed.description;
+        createTime = changed.createTime;
+        updateTime = changed.updateTime;
+        type = changed.type;
+        properties = changed.properties;
+        schedule = changed.schedule;
+        taskFolder = changed.taskFolder;
     }
 
     @Override

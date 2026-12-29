@@ -28,6 +28,7 @@ import org.eclipse.osgi.util.NLS;
  *   (docs/chromite/swing-sql-exec-safety.md "읽기 전용 연결의 작업 거절")
  * - 2026-12-19 동기화 틀과 함께 지운 DataSourceSyncUnit의 이름 문구(data_source_sync_unit_name) 삭제(작업 507, docs/chromite/datadam-removal.md)
  * - 2026-12-25 사용자가 추가해야 하는 드라이버 파일이 없을 때의 문구(driver_file_missing, driver_file_to_add) 추가(작업 714, docs/chromite/drivers.md)
+ * - 2026-12-29 밖에서도 바뀐 작업의 저장을 거절하는 문구(tasks_changed_outside) 추가(작업 1286, docs/chromite/settings-files.md)
  */
 public class RegistryMessages extends NLS {
     public static final String BUNDLE_NAME = "com.seizia.chromite.registry.internal.RegistryMessages"; //$NON-NLS-1$
@@ -105,6 +106,7 @@ public class RegistryMessages extends NLS {
     public static String tasks_title;
     public static String tasks_not_saved;
     public static String tasks_not_saved_unread;
+    public static String tasks_changed_outside;
     public static String tasks_damaged;
     public static String settings_unread_schedules;
     public static String connections_title;

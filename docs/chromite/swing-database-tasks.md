@@ -785,7 +785,7 @@ DBeaver의 작업에는 시간 제한(`tasks.json`의 `maxExecutionTime`, 초)�
 
 - `DBTTask.getMaxExecutionTime`, `TaskImpl.setMaxExecutionTime`, `TaskRunJob.cancelByTimeout`과 그 글 " (timeout)", "by timeout reached"
 - `TaskManagerImpl`의 1초마다 도는 작업(`ServiceJob`). 첫 실행부터 앱이 끝날 때까지 돌면서 빈 메서드만 불렀다
-- `tasks.json`의 `maxExecutionTime`. 다른 제품이 쓴 파일에 있으면 모르는 키로 넘어가고, 파일을 다음에 저장할 때 없어진다.
+- `tasks.json`의 `maxExecutionTime`. 다른 제품이 쓴 파일에 있으면 모르는 키로 넘어가고, 그 작업을 바꿔 저장할 때 없어진다.
 
 만들려면 새 기능이다. 취소는 해롭지 않은 일이 아니므로(이미 실행한 문장은 남고, 열린 트랜잭션은 물어야 한다) 작업 형식마다 무엇을 할지 먼저 정해야 한다.
 

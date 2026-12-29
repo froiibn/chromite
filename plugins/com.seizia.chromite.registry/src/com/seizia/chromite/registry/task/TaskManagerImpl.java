@@ -26,6 +26,7 @@ import com.google.gson.stream.JsonWriter;
 import org.eclipse.core.runtime.IStatus;
 import org.eclipse.core.runtime.jobs.IJobChangeEvent;
 import org.eclipse.core.runtime.jobs.JobChangeAdapter;
+import org.eclipse.osgi.util.NLS;
 import org.jkiss.code.NotNull;
 import org.jkiss.code.Nullable;
 import org.jkiss.dbeaver.DBException;
@@ -40,18 +41,19 @@ import com.seizia.chromite.model.task.*;
 import com.seizia.chromite.registry.SaveErrorNotice;
 import com.seizia.chromite.registry.internal.RegistryMessages;
 import com.seizia.chromite.registry.timezone.TimezoneRegistry;
+import com.seizia.chromite.runtime.DBServiceConnections;
 import com.seizia.chromite.runtime.DBWorkbench;
 import com.seizia.chromite.utils.GeneralUtils;
 import org.jkiss.utils.CommonUtils;
 
-import java.io.ByteArrayOutputStream;
 import java.io.IOException;
-import java.io.OutputStreamWriter;
 import java.io.StringReader;
-import java.nio.charset.StandardCharsets;
+import java.io.StringWriter;
+import java.io.UncheckedIOException;
 import java.nio.file.Path;
 import java.text.SimpleDateFormat;
 import java.util.*;
+import java.util.concurrent.CopyOnWriteArrayList;
 
 /**
  * TaskManagerImpl
@@ -65,6 +67,9 @@ import java.util.*;
  * - 2026-12-29 읽지 못한 작업의 이름({@link #getUnreadTaskNames}): 시작할 때 알린다 (작업 1262, docs/chromite/settings-files.md)
  * - 2026-12-29 효과가 없던 시간 제한과, 그것을 살피려고 첫 실행부터 1초마다 깨던 작업을 없앰 (작업 1274,
  *   docs/chromite/swing-database-tasks.md "없앤 시간 제한")
+ * - 2026-12-29 저장하기 전에 파일을 다시 읽어 실행 중에 밖에서 바뀐 작업을 이어받음. 읽기와 합치기를 한 길({@link #takeOver})로 둔다: 시작할 때는
+ *   모든 작업이 밖에서 더해진 것이다. 같은 작업이 양쪽에서 바뀌었으면 저장을 거절하고 밖의 것을 쓴다: 예약이 묻지 않고 도는 설정이라 섞거나
+ *   덮어쓸 수 없다 (작업 1286, docs/chromite/settings-files.md "실행 중에 밖에서 바뀌었을 때")
  */
 public class TaskManagerImpl implements DBTTaskManager {
 
@@ -80,15 +85,26 @@ public class TaskManagerImpl implements DBTTaskManager {
 
     private final Set<TaskRunJob> runningTasks = Collections.synchronizedSet(new HashSet<>());
     private final BaseProjectImpl projectMetadata;
-    private final List<TaskImpl> tasks = new ArrayList<>();
-    private final List<TaskFolderImpl> tasksFolders = new ArrayList<>();
+    // Read without a lock, and changed by any thread that saves
+    private final List<TaskImpl> tasks = new CopyOnWriteArrayList<>();
+    private final List<TaskFolderImpl> tasksFolders = new CopyOnWriteArrayList<>();
     private final Path statisticsFolder;
     private final SaveErrorNotice saveError = new SaveErrorNotice();
     // Saving would write a file without the tasks that were not read
     private Throwable readError;
-    // Tasks of the file that can't be read, by ID, as they are there
-    private final Map<String, JsonElement> unreadTasks = new LinkedHashMap<>();
+    // The tasks of the file as last read or written, by ID: tells what changed here from what changed outside
+    private final Map<String, SavedTask> savedTasks = new LinkedHashMap<>();
+    private final Set<String> savedFolders = new HashSet<>();
+    // The tasks that changed outside while they run, by ID, as they are in the file (null: deleted). Taken over after the run
+    private final Map<String, JsonElement> changedWhileRunning = new HashMap<>();
     private final List<String> unreadTaskNames = new ArrayList<>();
+
+    /**
+     * @param json the task as it is in the file. An unchanged task is written so: nothing in it needs to be understood
+     * @param own  the same task as the memory writes it, or null for a task that can't be read
+     */
+    private record SavedTask(@NotNull JsonElement json, @Nullable JsonObject own) {
+    }
 
     public TaskManagerImpl(BaseProjectImpl projectMetadata, Path statisticsFolder) {
         this.projectMetadata = projectMetadata;
@@ -250,6 +266,8 @@ public class TaskManagerImpl implements DBTTaskManager {
 
         boolean newTask = false;
         synchronized (tasks) {
+            // A task deleted outside and back again is another object than the one an open dialog has
+            tasks.removeIf(other -> other != task && other.getId().equals(task.getId()));
             if (!tasks.contains(task)) {
                 tasks.add((TaskImpl) task);
                 newTask = true;
@@ -265,7 +283,7 @@ public class TaskManagerImpl implements DBTTaskManager {
             TaskRegistry.getInstance().notifyTaskFoldersListeners(new DBTTaskFolderEvent(task.getTaskFolder(), DBTTaskFolderEvent.Action.TASK_FOLDER_UPDATE));
         }
 
-        saveConfiguration();
+        saveConfiguration(task);
     }
 
     @Override
@@ -280,7 +298,7 @@ public class TaskManagerImpl implements DBTTaskManager {
         synchronized (tasks) {
             tasks.remove(task);
         }
-        saveConfiguration();
+        saveConfiguration(task);
 
         TaskRegistry.getInstance().notifyTaskListeners(new DBTTaskEvent(task, DBTTaskEvent.Action.TASK_REMOVE));
     }
@@ -371,7 +389,7 @@ public class TaskManagerImpl implements DBTTaskManager {
         try {
             result = job.runDirectly(monitor);
         } finally {
-            runningTasks.remove(job);
+            runEnded(job);
         }
         final Throwable error = result.getException();
         if (error != null) {
@@ -408,10 +426,34 @@ public class TaskManagerImpl implements DBTTaskManager {
         runJob.addJobChangeListener(new JobChangeAdapter() {
             @Override
             public void done(IJobChangeEvent event) {
-                runningTasks.remove((TaskRunJob) event.getJob());
+                runEnded((TaskRunJob) event.getJob());
             }
         });
         return runJob;
+    }
+
+    /**
+     * A task that was changed outside during the run gets those changes now, before its next run.
+     */
+    private void runEnded(@NotNull TaskRunJob job) {
+        runningTasks.remove(job);
+        List<DBTTaskEvent> events = new ArrayList<>();
+        Map<String, String> refused = new LinkedHashMap<>();
+        synchronized (tasks) {
+            if (!changedWhileRunning.containsKey(job.getTask().getId())) {
+                return;
+            }
+            try {
+                String configFile = loadConfigFile();
+                if (!CommonUtils.isEmptyTrimmed(configFile)) {
+                    takeOver(configFile, events, refused);
+                }
+            } catch (DBException | RuntimeException e) {
+                log.warn("Can't read the changes of a task that ran. They are read at the next save", e);
+            }
+        }
+        events.forEach(TaskRegistry.getInstance()::notifyTaskListeners);
+        showRefused(refused.values());
     }
 
     private void loadConfiguration() {
@@ -421,8 +463,8 @@ public class TaskManagerImpl implements DBTTaskManager {
         }
         try {
             String configFile = loadConfigFile();
-            if (!CommonUtils.isEmpty(configFile)) {
-                parseConfiguration(configFile);
+            if (!CommonUtils.isEmptyTrimmed(configFile)) {
+                takeOver(configFile, new ArrayList<>(), new LinkedHashMap<>());
             }
         } catch (DBException | RuntimeException e) {
             log.error("Error loading task configuration file.", e);
@@ -431,12 +473,106 @@ public class TaskManagerImpl implements DBTTaskManager {
         }
     }
 
-    private void parseConfiguration(@NotNull String configFile) {
-        Map<String, Object> jsonMap = JSONUtils.parseMap(CONFIG_GSON, new StringReader(configFile));
-        // First read and create folders
+    /**
+     * Takes over, task by task, what changed in the file since it was last read or written here. The changes made here
+     * stay in the memory for the save, except for the refused ones. The caller fires the events without the lock.
+     *
+     * @param refused receives the tasks changed both here and outside (ID and name), which have the outside version now
+     * @throws RuntimeException if the file is damaged; nothing is taken over then
+     */
+    private void takeOver(@NotNull String configFile, @NotNull List<DBTTaskEvent> events, @NotNull Map<String, String> refused) {
+        JsonObject file = CONFIG_GSON.fromJson(configFile, JsonObject.class);
+        Map<String, Object> values = JSONUtils.parseMap(CONFIG_GSON, new StringReader(configFile));
+        readFolders(values);
+
+        Set<String> ids = new LinkedHashSet<>(file.keySet());
+        ids.addAll(savedTasks.keySet());
+        ids.removeIf(id -> id.startsWith(TaskConstants.TASKS_FOLDERS_TAG));
+        for (String id : ids) {
+            JsonElement json = file.get(id);
+            SavedTask saved = savedTasks.get(id);
+            // What is in the memory is not saved then: it is of the run, or refused before
+            boolean ranMeanwhile = changedWhileRunning.containsKey(id);
+            if (Objects.equals(json, saved == null ? null : saved.json)) {
+                changedWhileRunning.remove(id);
+                continue;
+            }
+            TaskImpl task = (TaskImpl) getTaskById(id);
+            JsonObject own = task == null ? null : toJson(task);
+            if (!Objects.equals(own, saved == null ? null : saved.own)) {
+                if (json == null && !ranMeanwhile) {
+                    // Deleted outside and changed here: written again, nothing of the outside is lost
+                    continue;
+                }
+                if (json != null && json.equals(own)) {
+                    savedTasks.put(id, new SavedTask(json, own));
+                    changedWhileRunning.remove(id);
+                    continue;
+                }
+                if (!ranMeanwhile || task == null) {
+                    refused.put(id, getTaskName(id, task, values.get(id)));
+                }
+            }
+            // A run that starts now waits for the lock and reads the new settings
+            synchronized (runningTasks) {
+                if (task != null && isTaskRunning(task)) {
+                    changedWhileRunning.put(id, json);
+                } else {
+                    changedWhileRunning.remove(id);
+                    takeOverTask(id, json, values.get(id), task, events);
+                }
+            }
+        }
+    }
+
+    private void takeOverTask(
+        @NotNull String id,
+        @Nullable JsonElement json,
+        @Nullable Object value,
+        @Nullable TaskImpl task,
+        @NotNull List<DBTTaskEvent> events
+    ) {
+        TaskImpl read = json == null ? null : readTask(id, value);
+        if (task != null && task.getTaskFolder() != null) {
+            task.getTaskFolder().removeTaskFromFolder(task);
+        }
+        TaskImpl current = task;
+        if (read == null) {
+            if (task != null) {
+                tasks.remove(task);
+                events.add(new DBTTaskEvent(task, DBTTaskEvent.Action.TASK_REMOVE));
+            }
+        } else if (task == null) {
+            current = read;
+            tasks.add(read);
+            events.add(new DBTTaskEvent(read, DBTTaskEvent.Action.TASK_ADD));
+        } else {
+            // The same object: the windows and the scheduler have it
+            task.takeOver(read);
+            events.add(new DBTTaskEvent(task, DBTTaskEvent.Action.TASK_UPDATE));
+        }
+        if (read != null && current.getTaskFolder() != null) {
+            current.getTaskFolder().addTaskToFolder(current);
+        }
+        if (json == null) {
+            savedTasks.remove(id);
+        } else {
+            savedTasks.put(id, new SavedTask(json, read == null ? null : toJson(current)));
+        }
+    }
+
+    /**
+     * Adds the folders of the file that are not here, except those deleted here.
+     */
+    private void readFolders(@NotNull Map<String, Object> jsonMap) {
+        Set<String> fileFolders = new HashSet<>();
         for (Map.Entry<String, Map<String, Object>> folderMap : JSONUtils.getNestedObjects(jsonMap, TaskConstants.TASKS_FOLDERS_TAG)) {
             String folderName = folderMap.getKey();
             if (CommonUtils.isNotEmpty(folderName)) {
+                fileFolders.add(folderName);
+                if (savedFolders.contains(folderName) || DBUtils.findObject(tasksFolders, folderName) != null) {
+                    continue;
+                }
                 Object property = JSONUtils.getObjectProperty(folderMap.getValue(), TaskConstants.TAG_PARENT);
                 TaskFolderImpl parentFolder = null;
                 if (property != null) {
@@ -454,73 +590,59 @@ public class TaskManagerImpl implements DBTTaskManager {
                 }
             }
         }
+        savedFolders.clear();
+        savedFolders.addAll(fileFolders);
+    }
 
-        List<String> unreadIds = new ArrayList<>();
-        for (Map.Entry<String, Object> taskMap : jsonMap.entrySet()) {
-            String id = taskMap.getKey();
-            try {
-                Map<String, Object> taskJSON = (Map<String, Object>) taskMap.getValue();
-                if (!id.startsWith(TaskConstants.TASKS_FOLDERS_TAG)) {
-                    String task = JSONUtils.getString(taskJSON, TaskConstants.TAG_TASK);
-                    String label = CommonUtils.toString(JSONUtils.getString(taskJSON, TaskConstants.TAG_LABEL), id);
-                    String description = JSONUtils.getString(taskJSON, TaskConstants.TAG_DESCRIPTION);
-                    String taskFolderName = JSONUtils.getString(taskJSON, TaskConstants.TAG_TASK_FOLDER);
-                    Date createTime = systemDateFormat.parse(JSONUtils.getString(taskJSON, TaskConstants.TAG_CREATE_TIME));
-                    Date updateTime = systemDateFormat.parse(JSONUtils.getString(taskJSON, TaskConstants.TAG_UPDATE_TIME));
-                    Map<String, Object> state = JSONUtils.getObject(taskJSON, TaskConstants.TAG_STATE);
+    /**
+     * @return null for a task of an unknown type and for a damaged one; it stays in the file as it is
+     */
+    @Nullable
+    private TaskImpl readTask(@NotNull String id, @Nullable Object value) {
+        try {
+            Map<String, Object> taskJSON = (Map<String, Object>) value;
+            String task = JSONUtils.getString(taskJSON, TaskConstants.TAG_TASK);
+            String label = CommonUtils.toString(JSONUtils.getString(taskJSON, TaskConstants.TAG_LABEL), id);
+            String description = JSONUtils.getString(taskJSON, TaskConstants.TAG_DESCRIPTION);
+            String taskFolderName = JSONUtils.getString(taskJSON, TaskConstants.TAG_TASK_FOLDER);
+            Date createTime = systemDateFormat.parse(JSONUtils.getString(taskJSON, TaskConstants.TAG_CREATE_TIME));
+            Date updateTime = systemDateFormat.parse(JSONUtils.getString(taskJSON, TaskConstants.TAG_UPDATE_TIME));
+            Map<String, Object> state = JSONUtils.getObject(taskJSON, TaskConstants.TAG_STATE);
 
-                    DBTTaskType taskDescriptor = getRegistry().getTaskType(task);
-                    if (taskDescriptor == null) {
-                        log.error("Can't find task descriptor " + task);
-                        unreadIds.add(id);
-                        if (taskJSON.containsKey(TaskConstants.TAG_SCHEDULE)) {
-                            unreadTaskNames.add(label);
-                        }
-                        continue;
-                    }
-
-                    TaskFolderImpl taskFolder = searchTaskFolderByName(taskFolderName);
-                    TaskImpl taskConfig = createTask(
-                        taskDescriptor,
-                        id,
-                        label,
-                        description,
-                        createTime,
-                        updateTime,
-                        taskFolder,
-                        state
-                    );
-
-                    taskConfig.setSchedule(JSONUtils.deserializeStringMap(taskJSON, TaskConstants.TAG_SCHEDULE));
-
-                    if (taskFolder != null) {
-                        taskFolder.addTaskToFolder(taskConfig);
-                        if (!tasksFolders.contains(taskFolder)) {
-                            synchronized (tasksFolders) {
-                                tasksFolders.add(taskFolder);
-                            }
-                        }
-                    }
-
-                    synchronized (tasks) {
-                        tasks.add(taskConfig);
-                    }
+            DBTTaskType taskDescriptor = getRegistry().getTaskType(task);
+            if (taskDescriptor == null) {
+                log.error("Can't find task descriptor " + task);
+                if (taskJSON.containsKey(TaskConstants.TAG_SCHEDULE)) {
+                    unreadTaskNames.add(label);
                 }
-
-            } catch (Exception e) {
-                log.warn("Error parsing task configuration", e);
-                unreadIds.add(id);
-                unreadTaskNames.add(taskMap.getValue() instanceof Map<?, ?> map
-                    ? CommonUtils.toString(map.get(TaskConstants.TAG_LABEL), id) : id);
+                return null;
             }
 
+            TaskImpl taskConfig = createTask(
+                taskDescriptor,
+                id,
+                label,
+                description,
+                createTime,
+                updateTime,
+                searchTaskFolderByName(taskFolderName),
+                state
+            );
+            taskConfig.setSchedule(JSONUtils.deserializeStringMap(taskJSON, TaskConstants.TAG_SCHEDULE));
+            return taskConfig;
+        } catch (Exception e) {
+            log.warn("Error parsing task configuration", e);
+            unreadTaskNames.add(getTaskName(id, null, value));
+            return null;
         }
-        if (!unreadIds.isEmpty()) {
-            JsonObject json = CONFIG_GSON.fromJson(configFile, JsonObject.class);
-            for (String id : unreadIds) {
-                unreadTasks.put(id, json.get(id));
-            }
+    }
+
+    @NotNull
+    private static String getTaskName(@NotNull String id, @Nullable TaskImpl task, @Nullable Object value) {
+        if (task != null) {
+            return task.getName();
         }
+        return value instanceof Map<?, ?> map ? CommonUtils.toString(map.get(TaskConstants.TAG_LABEL), id) : id;
     }
 
     @NotNull
@@ -569,41 +691,130 @@ public class TaskManagerImpl implements DBTTaskManager {
     }
 
     public void saveConfiguration() {
+        showRefused(save().values());
+    }
+
+    /**
+     * @throws DBException if this task was changed outside as well, so that the change made here is not saved
+     */
+    private void saveConfiguration(@NotNull DBTTask task) throws DBException {
+        Map<String, String> refused = save();
+        String name = refused.remove(task.getId());
+        synchronized (tasks) {
+            if (changedWhileRunning.containsKey(task.getId())) {
+                name = task.getName();
+            }
+        }
+        showRefused(refused.values());
+        if (name != null) {
+            throw new DBException(NLS.bind(RegistryMessages.tasks_changed_outside, name));
+        }
+    }
+
+    /**
+     * For the tasks whose save has no caller to tell: a change that an earlier save could not write.
+     */
+    private void showRefused(@NotNull Collection<String> names) {
+        if (!names.isEmpty()) {
+            String message = NLS.bind(RegistryMessages.tasks_changed_outside, String.join(", ", names));
+            showNotSaved(message, new DBException(message));
+        }
+    }
+
+    /**
+     * A run without the user and the Agent only leave it in the log.
+     */
+    private void showNotSaved(@NotNull String message, @NotNull Throwable error) {
+        DBServiceConnections service = DBWorkbench.findService(DBServiceConnections.class);
+        if (service != null && !service.isUserAction()) {
+            log.warn(message, error);
+        } else {
+            saveError.failed(RegistryMessages.tasks_title, message, error);
+        }
+    }
+
+    /**
+     * @return the tasks (ID and name) that were changed both here and outside: they have the outside version now
+     */
+    @NotNull
+    private Map<String, String> save() {
+        Map<String, String> refused = new LinkedHashMap<>();
         if (readError != null) {
-            saveError.failed(RegistryMessages.tasks_title, RegistryMessages.tasks_not_saved_unread, readError);
-            return;
+            showNotSaved(RegistryMessages.tasks_not_saved_unread, readError);
+            return refused;
         }
-        DBPProject project = getProject();
-        try {
-            if (tasks.isEmpty() && CommonUtils.isEmpty(tasksFolders) && unreadTasks.isEmpty()) {
-                DBWorkbench.getPlatform().getTaskController().saveTaskConfigurationFile(project.getId(), TaskConstants.CONFIG_FILE, null);
-                saveError.saved();
-                return;
-            }
-        } catch (Exception e) {
-            log.error("Error processing config file", e);
-        }
-
-        ByteArrayOutputStream dsConfigBuffer = new ByteArrayOutputStream(10000);
-        try (OutputStreamWriter osw = new OutputStreamWriter(dsConfigBuffer, StandardCharsets.UTF_8)) {
-            try (JsonWriter jsonWriter = CONFIG_GSON.newJsonWriter(osw)) {
-                synchronized (tasks) {
-                    serializeTasks(jsonWriter);
+        List<DBTTaskEvent> events = new ArrayList<>();
+        synchronized (tasks) {
+            try {
+                String configFile = loadConfigFile();
+                if (CommonUtils.isEmptyTrimmed(configFile)) {
+                    // No deletion of all tasks
+                    changedWhileRunning.clear();
+                } else {
+                    takeOver(configFile, events, refused);
                 }
+            } catch (DBException | RuntimeException e) {
+                // Another program may have the file for a moment. The memory has everything for the next save
+                showNotSaved(RegistryMessages.tasks_not_saved, e);
+                return refused;
             }
-        } catch (IOException e) {
-            saveError.failed(RegistryMessages.tasks_title, RegistryMessages.tasks_not_saved, e);
-            return;
+            try {
+                writeConfiguration();
+                saveError.saved();
+            } catch (Exception e) {
+                showNotSaved(RegistryMessages.tasks_not_saved, e);
+            }
         }
+        events.forEach(TaskRegistry.getInstance()::notifyTaskListeners);
+        return refused;
+    }
 
-        try {
-            DBWorkbench.getPlatform().getTaskController().saveTaskConfigurationFile(
-                project.getId(),
-                TaskConstants.CONFIG_FILE, dsConfigBuffer.toString(StandardCharsets.UTF_8));
-            saveError.saved();
-        } catch (Exception e) {
-            saveError.failed(RegistryMessages.tasks_title, RegistryMessages.tasks_not_saved, e);
+    private void writeConfiguration() throws DBException, IOException {
+        JsonObject json = new JsonObject();
+        if (!CommonUtils.isEmpty(tasksFolders)) {
+            json.add(TaskConstants.TASKS_FOLDERS_TAG, foldersToJson());
         }
+        Map<String, SavedTask> written = new LinkedHashMap<>();
+        for (TaskImpl task : tasks) {
+            String id = task.getId();
+            SavedTask saved = savedTasks.get(id);
+            if (changedWhileRunning.containsKey(id)) {
+                JsonElement outside = changedWhileRunning.get(id);
+                if (outside != null) {
+                    json.add(id, outside);
+                }
+                written.put(id, saved);
+                continue;
+            }
+            JsonObject own = toJson(task);
+            if (saved == null || !own.equals(saved.own)) {
+                saved = new SavedTask(own, own);
+            }
+            json.add(id, saved.json);
+            written.put(id, saved);
+        }
+        savedTasks.forEach((id, saved) -> {
+            if (saved.own == null && !written.containsKey(id)) {
+                json.add(id, saved.json);
+                written.put(id, saved);
+            }
+        });
+
+        String data = null;
+        if (!json.isEmpty()) {
+            StringWriter writer = new StringWriter();
+            try (JsonWriter jsonWriter = CONFIG_GSON.newJsonWriter(writer)) {
+                jsonWriter.setIndent("\t");
+                CONFIG_GSON.toJson(json, jsonWriter);
+            }
+            data = writer.toString();
+        }
+        DBWorkbench.getPlatform().getTaskController().saveTaskConfigurationFile(
+            getProject().getId(), TaskConstants.CONFIG_FILE, data);
+        savedTasks.clear();
+        savedTasks.putAll(written);
+        savedFolders.clear();
+        tasksFolders.forEach(folder -> savedFolders.add(folder.getName()));
     }
 
     @Override
@@ -611,24 +822,26 @@ public class TaskManagerImpl implements DBTTaskManager {
         saveConfiguration();
     }
 
-    private void serializeTasks(@NotNull JsonWriter jsonWriter) throws IOException {
-        jsonWriter.setIndent("\t");
-        jsonWriter.beginObject();
-        if (!CommonUtils.isEmpty(tasksFolders)) {
-            jsonWriter.name(TaskConstants.TASKS_FOLDERS_TAG);
-            jsonWriter.beginObject();
-            for (TaskFolderImpl taskFolder : tasksFolders) {
-                jsonWriter.name(taskFolder.getName());
-                jsonWriter.beginObject();
-                if (taskFolder.getParentFolder() != null) {
-                    JSONUtils.field(jsonWriter, TaskConstants.TAG_PARENT, taskFolder.getParentFolder().getName());
-                }
-                jsonWriter.endObject();
+    @NotNull
+    private JsonObject foldersToJson() {
+        JsonObject json = new JsonObject();
+        for (TaskFolderImpl taskFolder : tasksFolders) {
+            JsonObject folder = new JsonObject();
+            if (taskFolder.getParentFolder() != null) {
+                folder.addProperty(TaskConstants.TAG_PARENT, taskFolder.getParentFolder().getName());
             }
-            jsonWriter.endObject();
+            json.add(taskFolder.getName(), folder);
         }
-        for (TaskImpl task : tasks) {
-            jsonWriter.name(task.getId());
+        return json;
+    }
+
+    /**
+     * The task as it is written, read back: numbers and texts compare with those of the file then.
+     */
+    @NotNull
+    private JsonObject toJson(@NotNull TaskImpl task) {
+        StringWriter writer = new StringWriter();
+        try (JsonWriter jsonWriter = CONFIG_GSON.newJsonWriter(writer)) {
             jsonWriter.beginObject();
             JSONUtils.field(jsonWriter, TaskConstants.TAG_TASK, task.getType().getId());
             JSONUtils.field(jsonWriter, TaskConstants.TAG_LABEL, task.getName());
@@ -642,11 +855,9 @@ public class TaskManagerImpl implements DBTTaskManager {
             JSONUtils.serializeProperties(jsonWriter, TaskConstants.TAG_STATE, task.getProperties(), true);
             JSONUtils.serializeProperties(jsonWriter, TaskConstants.TAG_SCHEDULE, task.getSchedule());
             jsonWriter.endObject();
+        } catch (IOException e) {
+            throw new UncheckedIOException(e);
         }
-        for (Map.Entry<String, JsonElement> task : unreadTasks.entrySet()) {
-            jsonWriter.name(task.getKey());
-            CONFIG_GSON.toJson(task.getValue(), jsonWriter);
-        }
-        jsonWriter.endObject();
+        return CONFIG_GSON.fromJson(writer.toString(), JsonObject.class);
     }
 }
