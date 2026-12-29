@@ -57,6 +57,8 @@ import java.util.Map;
  *   docs/chromite/schema-compare.md "PostgreSQL과 SQLite의 열 정렬 규칙")
  * - 2026-12-28 형식을 바꾸는 문장의 USING이 새 길이보다 긴 값을 말없이 자르지 않음({@link #getTypeCast}): 길이 없는 형식으로 바꾸고, 길이는
  *   서버가 확인해 거절한다 (작업 1070, docs/chromite/postgresql-column-type-change.md)
+ * - 2026-12-29 새 serial 열에 NULL을 쓰지 않음({@link #PostgreNullModifier}): 서버가 거절한다. 쿼리 결과로 만드는 새 테이블의 열은 NOT NULL이
+ *   아니다 (작업 1230, docs/chromite/swing-data-transfer.md "새 테이블의 NOT NULL")
  */
 public class PostgreTableColumnManager extends SQLTableColumnManager<PostgreTableColumn, PostgreTableBase>
         implements DBEObjectRenamer<PostgreTableColumn>, DBPScriptObjectExt2 {
@@ -85,6 +87,14 @@ public class PostgreTableColumnManager extends SQLTableColumnManager<PostgreTabl
         if (!column.hasDefaultStorage() && acceptsStorage(column)) {
             sql.append(" STORAGE ");
             sql.append(column.getStorage());
+        }
+    };
+
+    // A serial type makes the column NOT NULL itself, and NULL next to it is an error
+    protected final ColumnModifier<PostgreTableColumn> PostgreNullModifier = (monitor, column, sql, command) -> {
+        if (column.isRequired() || column.getDataType() == null
+            || !PostgreConstants.SERIAL_TYPES.containsKey(column.getDataType().getName())) {
+            NullNotNullModifier.appendModifier(monitor, column, sql, command);
         }
     };
 
@@ -189,7 +199,7 @@ public class PostgreTableColumnManager extends SQLTableColumnManager<PostgreTabl
             PostgreGeneratedModifier
         };
         if (column.getDataSource().getServerType().supportsColumnsRequiring()) {
-            modifiers = ArrayUtils.add(ColumnModifier.class, modifiers, NullNotNullModifier);
+            modifiers = ArrayUtils.add(ColumnModifier.class, modifiers, PostgreNullModifier);
         }
         if (CommonUtils.getOption(options, DBPScriptObject.OPTION_INCLUDE_COMMENTS)) {
             modifiers = ArrayUtils.add(ColumnModifier.class, modifiers, PostgreCommentModifier);
