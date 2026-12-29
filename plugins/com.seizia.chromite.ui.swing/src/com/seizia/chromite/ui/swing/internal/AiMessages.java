@@ -137,6 +137,8 @@ public class AiMessages extends NLS {
     public static String ai_confirm_tx_title;
     public static String ai_confirm_headline;
     public static String ai_confirm_headline_mcp;
+    public static String ai_confirm_headline_read;
+    public static String ai_confirm_headline_read_mcp;
     public static String ai_confirm_headline_dangerous;
     public static String ai_confirm_headline_dangerous_mcp;
     public static String ai_confirm_headline_edit;

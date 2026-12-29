@@ -30,6 +30,7 @@ import java.util.Map;
  * @param toolId     function ID (e.g. {@code runSql})
  * @param toolName   display name
  * @param access     effective permission class of this call
+ * @param changesDatabase whether the call may change the database: not a read, and not one that only writes a file
  * @param connection connection the tool works on, or null
  * @param arguments  call arguments with secrets masked
  * @param preview    the exact SQL/DDL (or a description) the tool will run, or the text change it makes, or null when the tool has no preview
@@ -50,12 +51,15 @@ import java.util.Map;
  * - 2026-12-29 트랜잭션이 커밋될 수도 있음(transactionRisk) (작업 1208, docs/chromite/ai-agent.md "열린 트랜잭션을 커밋할 수 있는 호출")
  * - 2026-12-29 둘째 연결의 규칙이 물음(otherRule) (작업 1231,
  *   docs/chromite/ai-agent.md "둘째 연결의 규칙")
+ * - 2026-12-29 제목이 읽는 호출을 가름(changesDatabase) (작업 1265,
+ *   docs/chromite/ai-agent.md "질문의 제목")
  */
 public record AIToolConfirmationRequest(
     @NotNull AIToolClient client,
     @NotNull String toolId,
     @NotNull String toolName,
     @NotNull AIToolAccess access,
+    boolean changesDatabase,
     @Nullable DBPDataSourceContainer connection,
     @NotNull Map<String, Object> arguments,
     @Nullable String preview,

@@ -147,6 +147,8 @@ import java.util.function.Consumer;
  *   docs/chromite/ai-agent.md "열린 트랜잭션을 커밋할 수 있는 호출")
  * - 2026-12-29 호출이 읽는 다른 연결의 규칙도 봄 (작업 1231,
  *   docs/chromite/ai-agent.md "둘째 연결의 규칙")
+ * - 2026-12-29 질문에 호출이 데이터베이스를 바꾸는지를 넘김 (작업 1265,
+ *   docs/chromite/ai-agent.md "질문의 제목")
  */
 public final class AIToolExecutor {
 
@@ -341,8 +343,8 @@ public final class AIToolExecutor {
                     && instance instanceof AIToolTransactionRisk risk ? risk.findTransactionRisk(context, args) : null;
                 if (!pending.isEmpty() || transactionRisk != null || decision.permission() == AIToolPermission.CONFIRM) {
                     boolean typeName = !nameTyped && AIToolPolicy.isConnectionNameRequired(connection, tool, access, writes);
-                    Confirmation confirmation = confirm(monitor, context, tool, access, connection, args, decision, instance, pending,
-                        transactionRisk, typeName);
+                    Confirmation confirmation = confirm(monitor, context, tool, access, writes, connection, args, decision, instance,
+                        pending, transactionRisk, typeName);
                     if (confirmation.denial() != null) {
                         return finish(audit, access, connection, args, decision, AIToolOutcome.DENIED, start,
                             confirmation.denial(), null, resolution);
@@ -684,6 +686,7 @@ public final class AIToolExecutor {
         @NotNull AIToolCallContext context,
         @NotNull AIFunctionDescriptor tool,
         @NotNull AIToolAccess access,
+        @NotNull AIToolWrites writes,
         @Nullable DBPDataSourceContainer connection,
         @NotNull Map<String, Object> args,
         @NotNull AIToolDecision decision,
@@ -717,6 +720,7 @@ public final class AIToolExecutor {
             tool.getId(),
             tool.getName(),
             access,
+            access.isWrite() && writes == AIToolWrites.DATABASE,
             connection,
             AIToolAuditLog.maskSecrets(args),
             preview,
