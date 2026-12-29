@@ -129,6 +129,8 @@ import java.util.regex.Pattern;
  * - 2026-12-29 Chromite: {@link #readBeforeFirstQuery}: {@link #probeTransaction} and the read of the current schema were the
  *   first query of the user's transaction, so SET TRANSACTION ISOLATION LEVEL after BEGIN was refused and the snapshot of
  *   REPEATABLE READ was too early (task 1139, docs/chromite/transactions.md "첫 질의 전의 트랜잭션").
+ * - 2026-12-29 Chromite: DECFLOAT of H2 and DB2 is numeric. DECFLOAT(20) was numeric(20), without decimals (task 914,
+ *   docs/chromite/swing-data-transfer.md "정밀도 없는 수").
  */
 public class PostgreDialect extends JDBCSQLDialect implements TPRuleProvider, SQLDataTypeConverter,
     SQLDialectDDLExtension, SQLDialectSchemaController, JDBCTransactionProbe, JDBCServerSessionIdReader {
@@ -1668,6 +1670,9 @@ public class PostgreDialect extends JDBCSQLDialect implements TPRuleProvider, SQ
                         dataTypeModifies += "," + sourceTypedObject.getScale();
                     }
                 }
+                break;
+            case "decfloat":
+                localDataType = TYPE_NUMERIC;
                 break;
             case "uniqueidentifier":
             case "uuid":

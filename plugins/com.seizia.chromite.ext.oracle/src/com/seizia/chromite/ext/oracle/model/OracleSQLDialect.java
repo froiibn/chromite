@@ -141,6 +141,8 @@ import java.util.regex.Pattern;
  * - 2026-12-29 Chromite: {@link #getImplicitCommit}: DDL commits what was open. The answer of the server says only that there is
  *   a transaction, so a row lock after {@code INSERT; DROP TABLE} was shown as uncommitted changes (task 1165,
  *   docs/chromite/idle-transactions.md "커밋하는 다른 문장").
+ * - 2026-12-29 Chromite: DECFLOAT of H2 and DB2 is NUMBER, as DECIMAL(38,0) it lost its decimals (task 914,
+ *   docs/chromite/swing-data-transfer.md "정밀도 없는 수").
  */
 public class OracleSQLDialect extends JDBCSQLDialect
     implements SQLDataTypeConverter, SQLDialectDDLExtension, SQLDialectSchemaController, JDBCTransactionProbe,
@@ -845,6 +847,9 @@ public class OracleSQLDialect extends JDBCSQLDialect
                         dataTypeModifies += "," + sourceTypedObject.getScale();
                     }
                 }
+                break;
+            case "DECFLOAT":
+                localDataType = OracleConstants.TYPE_NUMBER;
                 break;
             case "UUID":
             case "UNIQUEIDENTIFIER":

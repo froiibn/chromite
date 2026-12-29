@@ -2513,7 +2513,7 @@ strict 모드의 서버에는 전과 똑같이 보낸다.
 - 화면에서 바뀐 것은 결과 열의 형식 글뿐이다(메타데이터 패널, 머리글 도움말, 열 필터). `NUMBER(38,-127)` 대신 `NUMBER`, `TIMESTAMP` 대신 `TIMESTAMP(9)`, `INTERVALDS` 대신
   `INTERVAL DAY(9) TO SECOND(9)`이다. 셀의 값, 복사, CSV 내보내기는 같다.
 - 테이블의 열을 그대로 고른 결과(`SELECT * FROM 테이블`)는 전처럼 테이블 열의 형식을 쓴다.
-- 그대로 둔 것: 정밀도 없는 `NUMBER`는 MySQL, MariaDB, SQL Server, H2에서 `DOUBLE`이나 `float`이다(작업 914). `NUMBER(5,-2)`처럼 소수 자릿수가 음수인 열은 SQL Server와
+- 그대로 둔 것: 정밀도 없는 `NUMBER`는 MySQL, MariaDB, SQL Server에서 `DOUBLE`이나 `float`이다(아래 "정밀도 없는 수"). `NUMBER(5,-2)`처럼 소수 자릿수가 음수인 열은 SQL Server와
   PostgreSQL이 받지 않아 메시지와 함께 멈춘다. SQL Server는 테이블 복사도 같다. YashanDB는 드라이버가 무엇을 말하는지 확인하지 못해서 전과 같다.
 
 ### MySQL 쿼리 결과의 소수 초
@@ -2596,6 +2596,32 @@ strict 모드의 서버에는 전과 똑같이 보낸다.
   되었다. 26.5.0까지의 앱도 같은 코드다.
 - 원인: H2 드라이버는 이 값을 수로 주지 않아 앱이 글로 읽는다. 그 글을 소수 열의 값으로 바꾸는 `BigDecimal`에는 무한대가 없다. 실수 열은 `Double`이라 전부터 받았다.
 - 고침: `DBValueFormatting`이 소수 열에서도 `Infinity`를 실수 열처럼 읽는다. 그리드, 붙여 넣기, CSV 가져오기도 이 길을 쓴다. 담지 못하는 서버는 저장할 때 거절한다.
+
+### 정밀도 없는 수
+
+- 증상(2026-12-29, 작업 914): 26.5.0까지의 앱에서 새 테이블로 복사하면 값이 오류 없이 바뀌었다.
+  - H2 `DECFLOAT`은 Oracle과 SQL Server에서 소수 자리가 없는 열이 되어 12.34가 12, 0.1이 0이 되었다. `DECFLOAT(20)`은 PostgreSQL에서도 `numeric(20)`이 되었다. MySQL과 MariaDB에서는
+    `DECIMAL(10,0)`이 되어 소수가 없고, 큰 값이 있으면 거절하고 빈 테이블을 남겼다.
+  - PostgreSQL `numeric`과 Oracle `NUMBER`는 H2에서 `DOUBLE`이 되어 약 16자리만 남았다. 키 123456789012345678과 123456789012345679가 같은 값이 되었다.
+- 원인: 드라이버는 `DECFLOAT`의 정밀도를 100000(`DECFLOAT(20)`은 20), 소수 자릿수를 0이라고 말한다. 앱은 이를 정수로 읽었다. `DECFLOAT`의 정밀도는 값의 자릿수이고 소수점의 자리는 값마다 다르다.
+- 고침
+  - `DBStructUtils.isDecimalWithoutPrecision`이 `DECFLOAT`도 정밀도 없는 수로 본다. 이름으로 안다. DB2와 Firebird의 같은 이름도 그렇다.
+  - 새 열에 원본의 자릿수를 옮기는 곳은 하나다(`DBStructUtils.copyDigits`, 데이터 옮기기와 스키마 비교). `DECFLOAT`의 자릿수는 옮기지 않는다.
+  - H2는 정밀도 없는 수를 `DECFLOAT`으로 만든다. H2 1.x에는 이 형식이 없어 전처럼 `DOUBLE`이다(코드로만 봄).
+
+| 원본: PostgreSQL `numeric`, Oracle `NUMBER`, H2 `DECFLOAT` | 새 열 | 값 |
+|---|---|---|
+| Oracle | `NUMBER` | 약 40자리까지 정확. 그보다 긴 값은 말없이 잘린다 |
+| PostgreSQL | `numeric` | 정확 |
+| H2 | `DECFLOAT` | 정확 |
+| SQLite | `NUMERIC` | 정수는 2^63까지 정확. 나머지는 15~17자리([sqlite-type-mapping.md](sqlite-type-mapping.md)) |
+| MySQL, MariaDB | `DOUBLE` | **약 16자리만 남고 알리지 않는다** |
+| SQL Server | `float` | **약 16자리만 남고 알리지 않는다** |
+
+- MySQL, MariaDB, SQL Server로 갈 때 모든 자리가 필요하면 매핑에서 그 열의 형식을 `DECIMAL(38,10)`처럼 고르거나 테이블을 먼저 만든다.
+- `NaN`과 무한대: H2와 PostgreSQL은 받는다. SQLite는 PostgreSQL의 `NaN`을 말없이 NULL로, H2의 `NaN`과 무한대를 글로 저장한다. MySQL, MariaDB, SQL Server, Oracle은 거절한다.
+- 스키마 비교는 전에 앱이 H2에 만든 `DOUBLE` 열을 `DECFLOAT | DOUBLE PRECISION`으로 보여 준다. 이미 만든 복사본의 값은 돌아오지 않는다.
+- 그대로 둔 것: Agent의 `copyTable`은 자기 표를 쓴다(작업 904). DB2와 Firebird는 서버가 없어 확인하지 못했다.
 
 ### 도메인과 uuid
 
@@ -3092,3 +3118,5 @@ MariaDB `items`·`tags`, SQL Server `dbo.customers`에 지울 행 2개). 한국�
   CSV 가져오기, 데이터 전송
 - 2026-12-29 새 열에 원본의 길이와 자릿수를 옮기는 곳을 `DBStructUtils.copyDigits` 하나로 함(작업 914, `chromite/task-914-unscaled-numbers`). 데이터 옮기기와 스키마 비교가 같은 코드를 따로 갖고 있었다. 동작은
   바뀌지 않는다. 회귀 테스트는 실행하지 않았다
+- 2026-12-29 H2 `DECFLOAT`이 새 테이블에서 소수를 잃지 않게 하고, 정밀도 없는 `numeric`과 `NUMBER`를 H2에서 `DECFLOAT`으로 만듦(작업 914, `chromite/task-914-unscaled-numbers`, 위 "정밀도 없는 수").
+  MySQL, MariaDB, SQL Server는 아직 약 16자리만 담는다. 회귀 테스트는 실행하지 않았다. 영향받을 수 있는 기능: H2와 주고받는 테이블 복사와 스키마 비교, DB2·Firebird의 `DECFLOAT` 열
