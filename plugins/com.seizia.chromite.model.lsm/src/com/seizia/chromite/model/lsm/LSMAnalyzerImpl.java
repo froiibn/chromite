@@ -21,6 +21,7 @@ import org.antlr.v4.runtime.CommonTokenStream;
 import org.antlr.v4.runtime.ConsoleErrorListener;
 import org.antlr.v4.runtime.Lexer;
 import org.antlr.v4.runtime.RecognitionException;
+import org.antlr.v4.runtime.TokenSource;
 import org.antlr.v4.runtime.atn.PredictionMode;
 import org.antlr.v4.runtime.misc.ParseCancellationException;
 import org.jkiss.code.NotNull;
@@ -42,6 +43,7 @@ import java.util.function.BooleanSupplier;
  * 변경 이력:
  * - 2026-12-27 취소를 확인하는 {@code parseSqlQueryTree}: 긴 본문에서 입력을 계속하면 취소된 자동 완성 분석이 끝까지 돌며 쌓였다
  *   (작업 888, docs/chromite/swing-sql-completion.md "긴 본문의 응답 시간")
+ * - 2026-12-29 {@code createTokenSource}: 파서에 줄 토큰을 어휘 분석기를 고치지 않고 바꿀 수 있게 함 (작업 1250)
  */
 public abstract class LSMAnalyzerImpl<TLexer extends Lexer, TParser extends STMParserOverrides> implements LSMAnalyzer {
 
@@ -56,6 +58,14 @@ public abstract class LSMAnalyzerImpl<TLexer extends Lexer, TParser extends STMP
     @NotNull
     protected abstract Pair<TLexer, TParser> createParser(@NotNull STMSource source, @NotNull LSMAnalyzerParameters parameters);
 
+    /**
+     * The tokens as the parser gets them. The lexer itself also serves readers that do not parse.
+     */
+    @NotNull
+    protected TokenSource createTokenSource(@NotNull TLexer lexer) {
+        return lexer;
+    }
+
     @NotNull
     protected abstract STMTreeRuleNode parseSqlQueryImpl(@NotNull TParser parser);
 
@@ -68,7 +78,7 @@ public abstract class LSMAnalyzerImpl<TLexer extends Lexer, TParser extends STMP
         Pair<TLexer, TParser> pair = this.createParser(source, this.parameters);
         TLexer lexer = pair.getFirst();
         TParser parser = pair.getSecond();
-        parser.setTokenStream(new CancelableTokenStream(lexer, canceled));
+        parser.setTokenStream(new CancelableTokenStream(createTokenSource(lexer), canceled));
         
         if (errorListener != null) {
             lexer.removeErrorListener(ConsoleErrorListener.INSTANCE);
@@ -112,8 +122,8 @@ public abstract class LSMAnalyzerImpl<TLexer extends Lexer, TParser extends STMP
 
         private final BooleanSupplier canceled;
 
-        CancelableTokenStream(@NotNull Lexer lexer, @NotNull BooleanSupplier canceled) {
-            super(lexer);
+        CancelableTokenStream(@NotNull TokenSource tokens, @NotNull BooleanSupplier canceled) {
+            super(tokens);
             this.canceled = canceled;
         }
 
