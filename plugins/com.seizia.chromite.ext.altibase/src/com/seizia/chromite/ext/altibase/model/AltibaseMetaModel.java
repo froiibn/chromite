@@ -109,6 +109,8 @@ import java.util.regex.Pattern;
  * - 2026-12-21 DBMS_METADATA 호출을 닫지 못한 오류를 표준 오류 출력이 아니라 로그에 경고로 남김: 스택 추적이 앱 로그에 없어 오류 보고에서
  *   빠졌다. GET_DEPENDENT_DDL 호출을 닫지 못해도 SQLTERMINATOR를 되돌림: 같은 try에 있어 닫기가 실패하면 되돌리기를 건너뛰었다
  *   (결함 630, docs/chromite/model-fixes.md "Altibase 계열의 표준 오류 스택 추적")
+ * - 2026-12-30 Chromite: 다 설명되지 않은 인덱스의 주석은 열 이름에 줄바꿈이 있어도 한 줄 (작업 1324,
+ *   docs/chromite/script-comments.md)
  */
 public class AltibaseMetaModel extends GenericMetaModel implements SQLActualPlanSupport, DBCQueryTransformProvider {
 
@@ -1596,7 +1598,7 @@ public class AltibaseMetaModel extends GenericMetaModel implements SQLActualPlan
                         if ("T".equals(dbResult.getString(2))) {
                             key = dbResult.getString(3);
                             if (CommonUtils.isEmptyTrimmed(key)) {
-                                unknown.add("expression of " + column);
+                                unknown.add("expression of " + CommonUtils.getSingleLineString(column));
                                 key = quoteCommentTarget(column);
                             }
                         }

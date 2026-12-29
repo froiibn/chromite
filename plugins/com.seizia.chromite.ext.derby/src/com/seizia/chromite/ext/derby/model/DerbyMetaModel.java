@@ -54,6 +54,8 @@ import java.util.regex.Pattern;
  *   docs/chromite/generic-keys.md)
  * - 2026-12-29 Chromite: 키 열의 번호를 테이블이 아니라 키에서의 자리로 줌. 키 캐시가 이 번호로 늘어놓아 열이 테이블의 순서로 나왔다 (작업 1153,
  *   docs/chromite/generic-keys.md "키 열의 순서")
+ * - 2026-12-30 Chromite: 메서드 이름을 보이는 주석은 이름에 줄바꿈이 있어도 한 줄 (작업 1324,
+ *   docs/chromite/script-comments.md)
  */
 public class DerbyMetaModel extends GenericMetaModel
 {
@@ -88,7 +90,7 @@ public class DerbyMetaModel extends GenericMetaModel
     private String decompileJavaMethod(String className, String methodName) throws DBException {
 //        JavaDecompiler decompiler = new JavaDecompiler();
 //        return decompiler.decompileJavaMethod(className, methodName);
-        return "-- Source of " + className + "." + methodName;
+        return "-- Source of " + CommonUtils.getSingleLineString(className + "." + methodName);
     }
 
     @Override
