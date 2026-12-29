@@ -111,6 +111,8 @@ import java.util.TreeMap;
  *   (작업 1121, docs/chromite/ai-agent.md "읽기에서 부를 수 있는 함수")
  * - 2026-12-28 다섯 서버의 조회와 조건이 부르는 함수도 봄 (작업 1121, docs/chromite/ai-agent.md "다섯 서버의 함수")
  * - 2026-12-29 확인 요청의 값을 실제로 읽는 JSON으로 한 줄에 보이고, 테이블 이름에 줄 바꿈이 있으면 거절함 (작업 1124, docs/chromite/ai-agent.md "확인 요청의 줄")
+ * - 2026-12-29 확인 요청의 테이블을 문장이 쓸 이름으로, DB와 함께 보임({@link AgentNames#describeTarget})
+ *   (작업 1216, docs/chromite/ai-agent.md "호출의 DB와 드라이버")
  */
 public class DataTools extends AgentTool implements AIToolOtherConnections, AIToolPreviewProvider {
 
@@ -983,12 +985,25 @@ public class DataTools extends AgentTool implements AIToolOtherConnections, AITo
         String toolId = context.getTool().getId();
         // Arguments that the call would refuse are refused before the question
         return switch (toolId) {
-            case "insertRows" -> "INSERT INTO " + AgentArgs.requireLine(arguments, "table") + " rows: " + line(rowsArgument(arguments));
-            case "updateRows" -> "UPDATE " + AgentArgs.requireLine(arguments, "table") + " SET " + line(valuesArgument(arguments)) +
-                " WHERE key = " + keyLine(arguments);
-            case "deleteRows" -> "DELETE FROM " + AgentArgs.requireLine(arguments, "table") + " WHERE key = " + keyLine(arguments);
+            case "insertRows" -> {
+                String rows = line(rowsArgument(arguments));
+                yield "INSERT INTO " + tableLine(context, arguments) + " rows: " + rows;
+            }
+            case "updateRows" -> {
+                String change = " SET " + line(valuesArgument(arguments)) + " WHERE key = " + keyLine(arguments);
+                yield "UPDATE " + tableLine(context, arguments) + change;
+            }
+            case "deleteRows" -> {
+                String condition = " WHERE key = " + keyLine(arguments);
+                yield "DELETE FROM " + tableLine(context, arguments) + condition;
+            }
             default -> null;
         };
+    }
+
+    @NotNull
+    private static String tableLine(@NotNull AIToolCallContext context, @NotNull Map<String, Object> arguments) throws DBException {
+        return AgentNames.describeTarget(context, AgentArgs.getString(arguments, "database"), AgentArgs.requireLine(arguments, "table"));
     }
 
     @NotNull

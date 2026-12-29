@@ -18,9 +18,13 @@ package com.seizia.chromite.model.ai.tools;
 
 import org.jkiss.code.NotNull;
 import org.jkiss.code.Nullable;
+import org.jkiss.dbeaver.DBException;
 import com.seizia.chromite.model.DBPDataSource;
+import com.seizia.chromite.model.DBPDataSourceContainer;
 import com.seizia.chromite.model.DBUtils;
 import com.seizia.chromite.model.ai.agent.AIToolArgumentException;
+import com.seizia.chromite.model.ai.agent.AIToolCallContext;
+import com.seizia.chromite.model.runtime.DBRProgressMonitor;
 
 import java.sql.Connection;
 import java.sql.DatabaseMetaData;
@@ -43,6 +47,7 @@ import java.util.regex.Pattern;
  * - 2026-11-07 최초 작성
  * - 2026-12-29 MySQL·MariaDB의 현재 DB를 서버에 물음. MySQL 드라이버가 기억하던 DB의 테이블을 쓰고 지웠다. DB를 정할 수 없는 이름은 거절함
  *   (작업 1216, docs/chromite/ai-agent.md "호출의 DB와 드라이버")
+ * - 2026-12-29 {@link #describeTable}, {@link #describeTarget}: 확인 요청이 문장이 쓸 이름을 DB와 함께 보임 (작업 1216, 같은 문서 같은 절)
  */
 public final class AgentNames {
 
@@ -148,6 +153,55 @@ public final class AgentNames {
                 "Pass the database argument, or call setCurrentDatabase.");
         }
         return database;
+    }
+
+    /**
+     * The table of a call as the question to the user shows it: the name that the call's statement will use, resolved in the
+     * session the call runs in, with its database also where the statement leaves that to the session. Asking must not open a
+     * connection: while it is not connected, the table and the database as the call names them.
+     *
+     * @param database the call's database argument for this table
+     */
+    @NotNull
+    static String describeTable(
+        @NotNull DBRProgressMonitor monitor,
+        @NotNull DBPDataSourceContainer container,
+        @Nullable String database,
+        @NotNull String table
+    ) throws DBException {
+        DBPDataSource dataSource = container.getDataSource();
+        if (dataSource == null) {
+            return database == null ? table : table + " (database " + AgentArgs.toLine(database) + ")";
+        }
+        DbFamily family = DbFamily.of(container);
+        return AgentSql.run(monitor, container, database, AgentSql.Mode.METADATA, (connection, runner) -> {
+            QName name = resolve(connection, family, table);
+            if (name.catalog() == null && name.schema() != null) {
+                name = new QName(currentDatabase(connection, family), name.schema(), name.name());
+            }
+            return AgentArgs.toLine(name.quoted(dataSource));
+        });
+    }
+
+    /**
+     * {@link #describeTable} for the table that the call writes on its own connection. The executor asks for it again after the
+     * user's answer: a name that is another one then is refused with both names, for the user moved the shared session.
+     */
+    @NotNull
+    static String describeTarget(@NotNull AIToolCallContext context, @Nullable String database, @NotNull String table)
+        throws DBException {
+        // Asked of the context: a call shown without the data source is connected by the executor once the user allowed it
+        boolean connected = context.getDataSource() != null;
+        String target = describeTable(context.getMonitor(), AgentTool.requireConnection(context), database, table);
+        if (connected) {
+            if (context.getJudgedSource() instanceof String shown && !shown.equals(target)) {
+                throw new AIToolArgumentException("Refused, nothing ran: the user allowed a change of " + shown + ", but the session was " +
+                    "moved to another database or schema while the user was asked, and the call would now change " + target +
+                    ". Name the database in the call, or call the tool again to show the user the current table");
+            }
+            context.setJudgedSource(target);
+        }
+        return target;
     }
 
     @Nullable
