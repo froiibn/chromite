@@ -61,6 +61,8 @@ import java.util.Map;
  *   docs/chromite/swing-data-transfer.md "CSV의 역슬래시")
  * - 2026-12-28 Chromite: 이진 열로 가는 글에 16진수 표시도 설정도 없으면 대상을 만들거나 비우기 전에 거절함({@link #checkImport})
  *   (작업 1007, docs/chromite/swing-data-transfer.md "가져온 이진 값")
+ * - 2026-12-29 Chromite: 머리글이 있어야 하는데 줄이 하나도 없는 파일을 알고({@link StreamEntityMapping#isHeaderMissing}), 읽은 행 수를 돌려줌
+ *   (작업 1305, docs/chromite/swing-data-transfer.md "내용이 없는 파일")
  */
 public class DataImporterCSV extends StreamImporterAbstract {
     private static final Log log = Log.getLog(DataImporterCSV.class);
@@ -99,6 +101,7 @@ public class DataImporterCSV extends StreamImporterAbstract {
         try (Reader reader = openFileReader(inputStream, entityMapping, processorProperties)) {
             try (CSVReader csvReader = openCSVReader(reader, processorProperties)) {
                 String[] header = getNextLine(csvReader);
+                entityMapping.setHeaderMissing(header == null && headerPosition != HeaderPosition.none);
                 if (header == null) {
                     return columnsInfo;
                 }
@@ -281,7 +284,7 @@ public class DataImporterCSV extends StreamImporterAbstract {
     }
 
     @Override
-    public void runImport(
+    public long runImport(
         @NotNull DBRProgressMonitor monitor,
         @NotNull DBPDataSource streamDataSource,
         @NotNull InputStream inputStream,
@@ -294,6 +297,7 @@ public class DataImporterCSV extends StreamImporterAbstract {
         boolean emptyStringNull = CommonUtils.getBoolean(properties.get(PROP_EMPTY_STRING_NULL), false);
         boolean trimWhitespaces = CommonUtils.getBoolean(properties.get(PROP_TRIM_WHITESPACES), false);
         String nullValueMark = CommonUtils.toString(properties.get(PROP_NULL_STRING));
+        long lineNum = 0;
 
         DBCExecutionContext context = streamDataSource.getDefaultInstance().getDefaultContext(monitor, false);
         try (DBCSession producerSession = context.openSession(monitor, DBCExecutionPurpose.UTIL, "Transfer stream data")) {
@@ -312,7 +316,7 @@ public class DataImporterCSV extends StreamImporterAbstract {
                             long maxRows = site.getSettings().getMaxRows();
                             int targetAttrSize = entityMapping.getStreamColumns().size();
                             boolean headerRead = false;
-                            for (long lineNum = 0; ; ) {
+                            while (true) {
                                 if (monitor.isCanceled()) {
                                     break;
                                 }
@@ -386,7 +390,7 @@ public class DataImporterCSV extends StreamImporterAbstract {
                 }
             }
         }
-
+        return lineNum;
     }
 
 }

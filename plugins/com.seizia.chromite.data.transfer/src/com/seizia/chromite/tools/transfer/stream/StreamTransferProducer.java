@@ -27,6 +27,7 @@ import com.seizia.chromite.model.DBIcon;
 import com.seizia.chromite.model.DBPDataSourceContainer;
 import com.seizia.chromite.model.DBPImage;
 import com.seizia.chromite.model.app.DBPProject;
+import com.seizia.chromite.model.exec.DBCStatistics;
 import com.seizia.chromite.model.fs.DBFUtils;
 import com.seizia.chromite.model.meta.DBSerializable;
 import com.seizia.chromite.model.runtime.DBRProgressMonitor;
@@ -54,6 +55,10 @@ import java.util.Map;
 
 /**
  * Data container transfer producer
+ *
+ * 변경 이력:
+ * - 2026-12-29 Chromite: 파일에서 읽은 행 수를 셈({@link #getStatistics}). 행이 없는 파일을 가져온 작업의 결과에 아무 말이 없었다
+ *   (작업 1305, docs/chromite/swing-data-transfer.md "내용이 없는 파일")
  */
 @DBSerializable("streamTransferProducer")
 public class StreamTransferProducer implements IDataTransferProducer<StreamProducerSettings> {
@@ -64,6 +69,7 @@ public class StreamTransferProducer implements IDataTransferProducer<StreamProdu
 
     private final StreamEntityMapping entityMapping;
     private final DataTransferProcessorDescriptor defaultProcessor;
+    private final DBCStatistics statistics = new DBCStatistics();
 
     public StreamTransferProducer() {
         this(null, null);
@@ -174,6 +180,7 @@ public class StreamTransferProducer implements IDataTransferProducer<StreamProdu
         @Nullable DBTTask task,
         long maxRows
     ) throws DBException {
+        statistics.reset();
         // Initialize importer
         DBSObject databaseObject = consumer.getDatabaseObject();
         if (!(databaseObject instanceof DBSEntity)) {
@@ -192,7 +199,7 @@ public class StreamTransferProducer implements IDataTransferProducer<StreamProdu
 
         // Perform transfer
         try (InputStream is = Files.newInputStream(entityMapping.getInputFile())) {
-            importer.runImport(monitor, entityMapping.getDataSource(), is, consumer);
+            statistics.setRowsFetched(importer.runImport(monitor, entityMapping.getDataSource(), is, consumer));
         } catch (Exception e) {
             if (e instanceof DBException dbe) {
                 throw dbe;
@@ -205,6 +212,12 @@ public class StreamTransferProducer implements IDataTransferProducer<StreamProdu
         } finally {
             importer.dispose();
         }
+    }
+
+    @NotNull
+    @Override
+    public DBCStatistics getStatistics() {
+        return statistics;
     }
 
     @Override
