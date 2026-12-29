@@ -46,6 +46,7 @@ import com.seizia.chromite.model.ai.tools.internal.AIToolsMessages;
 import com.seizia.chromite.model.connection.DBPNativeClientLocation;
 import com.seizia.chromite.model.runtime.DBRProgressMonitor;
 import com.seizia.chromite.model.struct.DBSObject;
+import com.seizia.chromite.tasks.nativetool.AbstractNativeToolHandler;
 import com.seizia.chromite.tasks.nativetool.AbstractNativeToolSettings;
 import org.jkiss.utils.CommonUtils;
 
@@ -109,6 +110,8 @@ import java.util.stream.Stream;
  *   (작업 1120, docs/chromite/ai-agent.md "묻기 전에 보지 않는 경로")
  * - 2026-12-29 확인 요청에서 명령을 한 줄로 보임 (작업 1124, docs/chromite/ai-agent.md "확인 요청의 줄")
  * - 2026-12-29 취소한 복원은 일부가 이미 들어갔을 수 있다고 알림 (작업 1248, docs/chromite/swing-backup-restore.md "끝까지 보내지 못한 스크립트")
+ * - 2026-12-29 실패하거나 취소한 MySQL 백업의 파일을 {@code .incomplete} 이름으로 찾음 (작업 1023, docs/chromite/swing-backup-restore.md
+ *   "끝까지 쓰지 못한 백업")
  */
 final class NativeBackupTools {
 
@@ -533,9 +536,12 @@ final class NativeBackupTools {
             restoreErrors = NativeBackupRestore.execute(monitor, job.settings(),
                 "Chromite Agent: " + job.toolName() + " " + job.database(), logStream); //$NON-NLS-1$ //$NON-NLS-2$
         } catch (Exception e) {
+            if (CommonUtils.getRootCause(e) instanceof AbstractNativeToolHandler.BackupNotRenamedException) {
+                throw new DBException(job.toolName() + " failed: " + AIToolExecutor.describe(e), e);
+            }
             if (monitor.isCanceled()) {
                 if (!job.restore()) {
-                    deleteCreated(job.file());
+                    deleteCreated(getUnfinishedFile(job));
                 }
                 throw new DBException(getCanceledText(job), e);
             }
@@ -641,10 +647,19 @@ final class NativeBackupTools {
 
     @NotNull
     private static String partialFileNote(@NotNull Job job) {
-        if (job.restore() || !Files.exists(job.file())) {
+        Path file = getUnfinishedFile(job);
+        if (job.restore() || !Files.exists(file)) {
             return "";
         }
-        return ". An incomplete backup was left at " + job.file() + " (" + size(job.file()) + " bytes); it is not a usable backup";
+        return ". An incomplete backup was left at " + file + " (" + size(file) + " bytes); it is not a usable backup";
+    }
+
+    /**
+     * The file of a backup that failed or was canceled. pg_dump writes a local file itself, under the name of the backup.
+     */
+    @NotNull
+    private static Path getUnfinishedFile(@NotNull Job job) {
+        return job.settings() instanceof MySQLExportSettings ? AbstractNativeToolHandler.getIncompleteFile(job.file()) : job.file();
     }
 
     /**

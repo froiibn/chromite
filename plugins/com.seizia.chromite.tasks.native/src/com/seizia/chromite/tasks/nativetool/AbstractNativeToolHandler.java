@@ -53,6 +53,7 @@ import java.lang.reflect.InvocationTargetException;
 import java.nio.file.FileSystemException;
 import java.nio.file.Files;
 import java.nio.file.Path;
+import java.nio.file.StandardCopyOption;
 import java.text.NumberFormat;
 import java.util.*;
 import java.util.concurrent.CompletableFuture;
@@ -81,14 +82,17 @@ import java.util.concurrent.TimeUnit;
  * - 2026-12-29 Chromite: 스크립트를 끝까지 보내지 못하면(취소, 읽기 오류, 앱 종료) 도구를 먼저 끝내고 입력을 나중에 닫음({@link #endTool}). 입력이 먼저 닫히면
  *   클라이언트가 그때까지 받은 글을 문장으로 실행한다: {@code WHERE} 앞에서 잘린 {@code DELETE}가 모든 행을 지웠다. 읽기 오류는 성공이 아니라 실패로
  *   끝남 (작업 1248, docs/chromite/swing-backup-restore.md "끝까지 보내지 못한 스크립트")
+ * - 2026-12-29 Chromite: 도구의 출력을 {@code .incomplete} 파일에 쓰고, 끝까지 쓴 성공한 실행만 백업의 이름을 줌({@link DumpJob}). 쓰지 못한 백업은 취소할
+ *   때까지 멈춰 있거나 잘린 파일을 남기고 성공으로 끝났다 (작업 1023, docs/chromite/swing-backup-restore.md "끝까지 쓰지 못한 백업")
  */
 public abstract class AbstractNativeToolHandler<SETTINGS extends AbstractNativeToolSettings<BASE_OBJECT>, BASE_OBJECT extends DBSObject, PROCESS_ARG> implements DBTTaskHandler, DBTTaskImportTransformer, DBTTaskInfoCollector {
 
     private static final int END_TIMEOUT_SECONDS = 10;
+    private static final String INCOMPLETE_FILE_SUFFIX = ".incomplete"; //$NON-NLS-1$
 
     private String taskErrorMessage;
-    // Sends the script of the running tool, null if the tool gets none from here
-    private volatile BinaryFileTransformerJob scriptJob;
+    // Sends the script to the running tool or writes its output to the file, null if the tool does that itself
+    private volatile FileJob fileJob;
 
     @Override
     public boolean transformTaskState(@NotNull Map<String, Object> state, @NotNull Map<String, String> projectNames) {
@@ -247,7 +251,7 @@ public abstract class AbstractNativeToolHandler<SETTINGS extends AbstractNativeT
         Log log
     ) throws IOException, InterruptedException {
         monitor.beginTask(task.getType().getName(), 1);
-        scriptJob = null;
+        fileJob = null;
         Process process = null;
         Thread shutdownHook = null;
         try {
@@ -267,9 +271,9 @@ public abstract class AbstractNativeToolHandler<SETTINGS extends AbstractNativeT
             process = processBuilder.start();
             Process tool = process;
             // Before the tool gets anything: when the application ends, the system closes the tool's input. A tool that gets no
-            // script from here may go on to its end.
+            // script from here, or has got all of it, may go on to its end.
             Thread hook = new Thread(() -> {
-                if (scriptJob != null) {
+                if (fileJob instanceof BinaryFileTransformerJob scriptJob && !scriptJob.complete) {
                     endTool(tool, log);
                 }
             }, "End native tool"); //$NON-NLS-1$
@@ -284,7 +288,7 @@ public abstract class AbstractNativeToolHandler<SETTINGS extends AbstractNativeT
             for (; ; ) {
                 Thread.sleep(100);
                 if (monitor.isCanceled() && process.isAlive()) {
-                    if (scriptJob != null) {
+                    if (fileJob instanceof BinaryFileTransformerJob) {
                         endTool(process, log);
                     } else {
                         // On Linux and macOS a request to end: pg_dump and pg_restore then cancel their statement on the server
@@ -292,19 +296,22 @@ public abstract class AbstractNativeToolHandler<SETTINGS extends AbstractNativeT
                     }
                     stopped = true;
                 }
-                if (!stopped && scriptJob != null && scriptJob.error != null) {
-                    throw scriptJob.error;
+                if (!stopped && fileJob != null && fileJob.error != null) {
+                    throw fileJob.error;
                 }
                 try {
                     final int exitCode = process.exitValue();
                     if (stopped && exitCode != 0) {
                         // The exit code of a tool that was stopped here is not an error of the tool
-                        if (scriptJob != null && scriptJob.sent) {
+                        if (fileJob instanceof BinaryFileTransformerJob scriptJob && scriptJob.sent) {
                             settings.getLogWriter().println(NativeToolMessages.native_tool_handler_log_script_stopped);
                         }
                         throw new InterruptedException();
                     }
                     validateErrorCode(exitCode);
+                    if (fileJob instanceof DumpJob dumpJob) {
+                        dumpJob.finish();
+                    }
                 } catch (IllegalThreadStateException e) {
                     // Still running
                     continue;
@@ -321,6 +328,9 @@ public abstract class AbstractNativeToolHandler<SETTINGS extends AbstractNativeT
         } finally {
             if (process != null && process.isAlive()) {
                 endTool(process, log);
+            }
+            if (fileJob instanceof DumpJob dumpJob && !dumpJob.dumpComplete) {
+                dumpJob.reportIncomplete(settings.getLogWriter());
             }
             if (shutdownHook != null) {
                 try {
@@ -357,6 +367,12 @@ public abstract class AbstractNativeToolHandler<SETTINGS extends AbstractNativeT
         } catch (IOException e) {
             log.debug("Can't close the input of the ended tool", e);
         }
+    }
+
+    @NotNull
+    private static String describe(@NotNull Throwable e) {
+        // The message of a FileSystemException is often only the path
+        return e instanceof IOException && !(e instanceof FileSystemException) && e.getMessage() != null ? e.getMessage() : e.toString();
     }
 
     /**
@@ -455,34 +471,152 @@ public abstract class AbstractNativeToolHandler<SETTINGS extends AbstractNativeT
         return isSuccess;
     }
 
-    public static abstract class DumpJob extends Thread {
+    /**
+     * Moves a file between the disk and the tool. An error ends the tool and fails the run.
+     */
+    private abstract class FileJob extends Thread {
+        protected volatile IOException error;
+
+        protected FileJob(String name) {
+            super(name);
+            fileJob = this;
+        }
+    }
+
+    /**
+     * Writes the output of the tool to a file. The file has a name of its own until it is complete, so a file with the name of the
+     * backup is never the beginning of one.
+     */
+    public abstract class DumpJob extends FileJob {
         protected DBRProgressMonitor monitor;
         protected InputStream input;
         protected Path outFile;
         protected Log log;
+        private final Path backupFile;
+        private final boolean replaceBackup;
+        // Which read of the output is waiting now, 0 if none is
+        private volatile long reading;
+        private long reads;
+        private volatile boolean dumpComplete;
 
-        protected DumpJob(String name, DBRProgressMonitor monitor, InputStream stream, Path outFile, Log log) {
+        protected DumpJob(String name, DBRProgressMonitor monitor, InputStream stream, Path backupFile, Log log) {
             super(name);
             this.monitor = monitor;
-            this.input = stream;
-            this.outFile = outFile;
+            this.input = new FilterInputStream(stream) {
+                @Override
+                public int read() throws IOException {
+                    reading = ++reads;
+                    try {
+                        return super.read();
+                    } finally {
+                        reading = 0;
+                    }
+                }
+
+                @Override
+                public int read(byte[] b, int off, int len) throws IOException {
+                    reading = ++reads;
+                    try {
+                        return super.read(b, off, len);
+                    } finally {
+                        reading = 0;
+                    }
+                }
+            };
+            this.outFile = getIncompleteFile(backupFile);
             this.log = log;
+            this.backupFile = backupFile;
+            // A handler that never overwrites a backup has checked that before
+            this.replaceBackup = Files.exists(backupFile);
         }
 
         @Override
         public final void run() {
             try {
                 runDump();
-            } catch (IOException e) {
-                log.error(e);
+            } catch (Throwable e) {
+                log.debug("Can't write the output of the tool", e);
+                // Without the cause, as in BinaryFileTransformerJob
+                error = new IOException("The backup was not written to its end in '" + outFile + "': " + describe(e));
             }
         }
 
         protected abstract void runDump()
             throws IOException;
+
+        /**
+         * Waits until the file is complete and gives it the name of the backup. Called when the tool has ended.
+         */
+        private void finish() throws IOException, InterruptedException {
+            // Writing may take its time (a remote file is sent when it is closed). But the tool has ended, so there is nothing to
+            // wait for in a read, unless a process that the tool left behind still holds its output.
+            int waiting = 0;
+            long lastRead = 0;
+            while (isAlive()) {
+                if (monitor.isCanceled()) {
+                    throw new InterruptedException();
+                }
+                join(100);
+                long read = reading;
+                waiting = read != 0 && read == lastRead ? waiting + 1 : 0;
+                lastRead = read;
+                if (waiting > END_TIMEOUT_SECONDS * 10) {
+                    throw new IOException("The tool has ended, but another process still holds its output. The backup in '" + outFile +
+                        "' may be incomplete");
+                }
+            }
+            if (error != null) {
+                throw error;
+            }
+            dumpComplete = true;
+            if (!Files.exists(outFile)) {
+                // The tool wrote nothing: see deleteIfEmpty
+                return;
+            }
+            try {
+                if (replaceBackup) {
+                    Files.move(outFile, backupFile, StandardCopyOption.REPLACE_EXISTING);
+                } else {
+                    Files.move(outFile, backupFile);
+                }
+            } catch (IOException | RuntimeException e) {
+                log.debug("Can't rename the backup", e);
+                throw new BackupNotRenamedException("The backup is complete, but it could not be renamed to '" + backupFile +
+                    "'. It is in '" + outFile + "': " + describe(e));
+            }
+        }
+
+        private void reportIncomplete(@NotNull PrintStream logWriter) {
+            try {
+                // The tool is gone, so this ends at once. The file is closed then, and the Agent's tool can delete it
+                join(TimeUnit.SECONDS.toMillis(END_TIMEOUT_SECONDS));
+            } catch (InterruptedException e) {
+                Thread.currentThread().interrupt();
+            }
+            if (Files.exists(outFile)) {
+                logWriter.println(NLS.bind(NativeToolMessages.native_tool_handler_log_incomplete_file, outFile));
+            }
+        }
     }
 
-    public static class DumpCopierJob extends DumpJob {
+    /**
+     * The backup is complete, but has the name of an incomplete one. Has no cause, so that it is the innermost error.
+     */
+    public static class BackupNotRenamedException extends IOException {
+        private BackupNotRenamedException(@NotNull String message) {
+            super(message);
+        }
+    }
+
+    /**
+     * Where a backup that Chromite writes itself is until it is complete.
+     */
+    @NotNull
+    public static Path getIncompleteFile(@NotNull Path backupFile) {
+        return backupFile.resolveSibling(backupFile.getFileName() + INCOMPLETE_FILE_SUFFIX);
+    }
+
+    public class DumpCopierJob extends DumpJob {
         public DumpCopierJob(DBRProgressMonitor monitor, String name, InputStream stream, Path outFile, Log log) {
             super(name, monitor, stream, outFile, log);
         }
@@ -523,7 +657,7 @@ public abstract class AbstractNativeToolHandler<SETTINGS extends AbstractNativeT
 
     /**
      * A tool that fails before writing anything (bad login, bad option) leaves no empty file behind: it looks like a
-     * backup, and the MySQL backup refuses to write into an existing file, so the retry failed too.
+     * backup.
      */
     protected static void deleteIfEmpty(@NotNull Path outFile, long bytesWritten, @NotNull Log log) {
         if (bytesWritten > 0) {
@@ -539,14 +673,14 @@ public abstract class AbstractNativeToolHandler<SETTINGS extends AbstractNativeT
     /**
      * Sends a script to the tool. Closes the tool's input only after the whole script: see {@link #endTool}.
      */
-    public class BinaryFileTransformerJob extends Thread {
+    public class BinaryFileTransformerJob extends FileJob {
         private final DBRProgressMonitor monitor;
         private final DBTTask task;
         private final OutputStream output;
         private final Path inputFile;
         private final Log log;
         private volatile boolean sent;
-        private volatile IOException error;
+        private volatile boolean complete;
 
         public BinaryFileTransformerJob(DBRProgressMonitor monitor, DBTTask task, Path inputFile, OutputStream stream, Log log) {
             super(task.getName());
@@ -555,7 +689,6 @@ public abstract class AbstractNativeToolHandler<SETTINGS extends AbstractNativeT
             this.output = stream;
             this.inputFile = inputFile;
             this.log = log;
-            scriptJob = this;
         }
 
         @Override
@@ -573,14 +706,14 @@ public abstract class AbstractNativeToolHandler<SETTINGS extends AbstractNativeT
                     }
                 }
             } catch (Throwable e) {
-                String reason = e instanceof IOException && !(e instanceof FileSystemException) ? e.getMessage() : e.toString();
                 log.debug("Can't read the script", e);
                 // Without the cause: the user is shown the innermost error, which would hide what was executed
-                error = new IOException("Can't read the script '" + inputFile + "' to its end: " + reason + (sent
+                error = new IOException("Can't read the script '" + inputFile + "' to its end: " + describe(e) + (sent
                     ? ". Statements before that place may already have been executed"
                     : ". Nothing of it was executed"));
                 return;
             }
+            complete = true;
             try {
                 output.close();
             } catch (IOException e) {
