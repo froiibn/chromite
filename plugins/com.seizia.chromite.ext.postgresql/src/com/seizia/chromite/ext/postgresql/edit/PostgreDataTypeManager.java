@@ -42,6 +42,11 @@ import org.jkiss.utils.CommonUtils;
 import java.util.List;
 import java.util.Map;
 
+/**
+ * 변경 이력:
+ * - 2026-12-29 Chromite: 이름을 바꾸는 문장이 서버에 있는 이름을 씀. 새 이름을 써서 늘 실패했다 (작업 1268,
+ *   docs/chromite/model-fixes.md "PostgreSQL 형식의 이름 바꾸기")
+ */
 public class PostgreDataTypeManager extends SQLObjectEditor<PostgreDataType, PostgreSchema> implements DBEObjectRenamer<PostgreDataType> {
 
     @Override
@@ -94,7 +99,9 @@ public class PostgreDataTypeManager extends SQLObjectEditor<PostgreDataType, Pos
         actions.add(
                 new SQLDatabasePersistAction(
                         "Rename data type",
-                        "ALTER TYPE " + dataType.getFullyQualifiedName(DBPEvaluationContext.DDL) + //$NON-NLS-1$
+                        // The object has its new name already
+                        "ALTER TYPE " + DBUtils.getQuotedIdentifier(dataType.getParentObject()) + "." + //$NON-NLS-1$ //$NON-NLS-2$
+                                dataType.getDataSource().getSQLDialect().getQuotedObjectName(command.getOldName()) +
                                 " RENAME TO " + DBUtils.getQuotedIdentifier(dataType.getDataSource(), command.getNewName())) //$NON-NLS-1$
         );
     }

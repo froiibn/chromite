@@ -3970,6 +3970,14 @@ SQL Server 세션의 문맥(`SQLServerExecutionContext`)은 현재 데이터베�
 - 확인: MySQL 8.4, MariaDB 11.8, PostgreSQL, SQL Server, SQLite에서 `x`와 `"x"`(서버마다 역따옴표, 대괄호도), 열 `v`와 `"v"`를 함께 두고 삭제, DDL, 외래 키, 그리드 편집, 필터, 정렬, 새로 고침, 내보내기를
   고치기 전과 뒤에 돌렸다. 고친 뒤에는 가리킨 객체만 바뀌었다. 따옴표로 싸서 친 이름으로 테이블과 열을 만들고, 이름을 바꾸고, 지웠다. Oracle의 문장은 전과 같다.
 
+## PostgreSQL 형식의 이름 바꾸기 (2026-12-29, 작업 1268)
+
+- 증상: 데이터 형식의 이름을 바꾸면 26.5.1까지 늘 42704(형식이 없음) 오류였다.
+- 원인: 이름 바꾸기 명령은 문장을 만들기 전에 객체의 이름을 먼저 바꾼다. 이 관리자만 객체의 이름을 다시 읽어 `ALTER TYPE s.새이름 RENAME TO 새이름`이 되었다. 이름을 바꾸는 다른 관리자는 모두 명령의
+  옛 이름(`getOldName`)을 쓴다.
+- 고침: `PostgreDataTypeManager`도 명령의 옛 이름을 쓴다.
+- 확인: 열거형, 복합 형식, 도메인, 범위 형식의 이름을 PostgreSQL 서버에서 바꾸었다. 대문자, 빈칸, 예약어, 따옴표로 시작하고 끝나는 이름도 보았다.
+
 ## SQLite의 행 수 (2026-12-28, 작업 1090)
 
 - 증상: SQLite에서 행 두 개를 넣은 뒤 `CREATE TABLE`이나 `DROP TABLE`을 실행하면 메시지가 "(2 rows affected)"였다. 스크립트 작업의 로그와 쿼리 기록, Agent의 `runSql`도 같은 수를 말했다.
@@ -4649,6 +4657,7 @@ SQL Server 세션의 문맥(`SQLServerExecutionContext`)은 현재 데이터베�
   않았다. 영향받을 수 있는 기능: SQL 만들기, 자동 완성, 바뀔 행 미리 보기, 내보내기, SQL로 복사, Schema Compare, 보안과 유지 관리 대화상자.
 - 2026-12-28 "따옴표로 싸인 것처럼 보이는 이름"(작업 869, `chromite/task-869-quoted-looking-name`): 서버에 있는 객체의 이름이 따옴표로 시작하고 끝나도 그 객체를 가리킴. 회귀 테스트는 실행하지 않았다. 영향받을 수
   있는 기능: MySQL, MariaDB, PostgreSQL, SQL Server, SQLite에서 객체 이름이 든 모든 문장, 따옴표로 싸서 친 이름으로 만들기와 이름 바꾸기
+- 2026-12-29 "PostgreSQL 형식의 이름 바꾸기"(작업 1268, `chromite/task-1268-type-rename`): 회귀 테스트는 실행하지 않았다. 영향받을 수 있는 기능: 데이터 형식의 이름 바꾸기.
 - 2026-12-28 "SQLite의 행 수"(작업 1090, `chromite/task-1090-sqlite-counts`): 행을 바꾸지 않는 문장이 앞 문장의 행 수를 말하지 않게 함. 회귀 테스트는 실행하지 않았다.
   영향받을 수 있는 기능: SQLite에서 쿼리 창의 메시지, 스크립트 작업의 로그, 쿼리 기록과 트랜잭션 기록의 행 수, Agent의 `updateCounts`
 - 2026-12-28 "MySQL·MariaDB의 패턴으로 읽히는 테이블 이름"(작업 1117, `chromite/task-1117-mysql-table-status`): 테이블 하나의 상태와 목록을 이름이 같은 행에서만 읽음. 회귀 테스트는 실행하지 않았다.
