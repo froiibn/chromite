@@ -22,7 +22,6 @@ import org.jkiss.code.Nullable;
 import org.jkiss.dbeaver.DBException;
 import com.seizia.chromite.ext.mysql.MySQLConstants;
 import com.seizia.chromite.model.DBPEvaluationContext;
-import com.seizia.chromite.model.DBUtils;
 import com.seizia.chromite.model.exec.jdbc.JDBCPreparedStatement;
 import com.seizia.chromite.model.exec.jdbc.JDBCResultSet;
 import com.seizia.chromite.model.exec.jdbc.JDBCSession;
@@ -43,6 +42,10 @@ import java.util.Locale;
 
 /**
  * MySQLStructureAssistant
+ *
+ * 변경 이력:
+ * - 2026-12-29 Chromite: 서버의 이름은 따옴표로 싸인 것처럼 보여도 다시 쌈. 다른 객체를 가리켰다 (작업 869 PR 2,
+ *   docs/chromite/model-fixes.md "따옴표로 싸인 것처럼 보이는 이름")
  */
 public class MySQLStructureAssistant extends JDBCStructureAssistant<MySQLExecutionContext> {
     private final MySQLDataSource dataSource;
@@ -323,11 +326,11 @@ public class MySQLStructureAssistant extends JDBCStructureAssistant<MySQLExecuti
                                 log.debug("Can't find correct column metadata.");
                                 return "";
                             }
-                            return DBUtils.getQuotedIdentifier(dataSource, catalogName) +
+                            return dataSource.getSQLDialect().getQuotedObjectName(catalogName) +
                                 '.' +
-                                DBUtils.getQuotedIdentifier(dataSource, tableName) +
+                                dataSource.getSQLDialect().getQuotedObjectName(tableName) +
                                 '.' +
-                                DBUtils.getQuotedIdentifier(dataSource, columnName);
+                                dataSource.getSQLDialect().getQuotedObjectName(columnName);
 
                         }
 

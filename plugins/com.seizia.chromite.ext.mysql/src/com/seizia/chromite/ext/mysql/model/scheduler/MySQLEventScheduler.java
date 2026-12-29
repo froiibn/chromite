@@ -63,6 +63,8 @@ import java.util.function.Consumer;
  * - 2026-12-27 {@link #execute}가 취소를 정상 종료로 돌려주지 않고, 앞의 문장이 남으면 몇 개인지 알림 (작업 838,
  *   docs/chromite/swing-job-schedulers.md "실행 중 취소")
  * - 2026-12-27 이벤트를 바꾼 뒤 세션을 되돌리는 {@code SET}만 실패하면 성공으로 끝남: 바꾼 것은 남아 있다 (작업 847, 같은 절)
+ * - 2026-12-29 Chromite: 서버의 이름은 따옴표로 싸인 것처럼 보여도 다시 쌈. 다른 객체를 가리켰다 (작업 869 PR 2,
+ *   docs/chromite/model-fixes.md "따옴표로 싸인 것처럼 보이는 이름")
  */
 public final class MySQLEventScheduler {
 
@@ -164,20 +166,30 @@ public final class MySQLEventScheduler {
     //////////////////////////////////////////////////////////
     // Statements
 
+    /**
+     * @param name what the user typed
+     */
     @NotNull
     static String eventName(@NotNull MySQLCatalog catalog, @NotNull String name) {
-        MySQLDataSource dataSource = catalog.getDataSource();
-        return DBUtils.getQuotedIdentifier(dataSource, catalog.getName()) + "." + DBUtils.getQuotedIdentifier(dataSource, name); //$NON-NLS-1$
+        return DBUtils.getQuotedIdentifier(catalog) + "." + DBUtils.getQuotedIdentifier(catalog.getDataSource(), name); //$NON-NLS-1$
+    }
+
+    /**
+     * @param name the name on the server, whose quotes belong to it
+     */
+    @NotNull
+    static String savedEventName(@NotNull MySQLCatalog catalog, @NotNull String name) {
+        return DBUtils.getQuotedIdentifier(catalog) + "." + catalog.getDataSource().getSQLDialect().getQuotedObjectName(name); //$NON-NLS-1$
     }
 
     @NotNull
     public static String enableStatement(@NotNull MySQLEvent event, boolean enable) {
-        return "ALTER EVENT " + eventName(event.getCatalog(), event.getName()) + (enable ? " ENABLE" : " DISABLE"); //$NON-NLS-1$ //$NON-NLS-2$ //$NON-NLS-3$
+        return "ALTER EVENT " + savedEventName(event.getCatalog(), event.getName()) + (enable ? " ENABLE" : " DISABLE"); //$NON-NLS-1$ //$NON-NLS-2$ //$NON-NLS-3$
     }
 
     @NotNull
     public static String dropStatement(@NotNull MySQLEvent event) {
-        return "DROP EVENT " + eventName(event.getCatalog(), event.getName()); //$NON-NLS-1$
+        return "DROP EVENT " + savedEventName(event.getCatalog(), event.getName()); //$NON-NLS-1$
     }
 
     /**

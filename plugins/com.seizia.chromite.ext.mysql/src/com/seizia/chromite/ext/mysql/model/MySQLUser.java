@@ -31,6 +31,7 @@ import com.seizia.chromite.model.exec.jdbc.JDBCSession;
 import com.seizia.chromite.model.impl.jdbc.JDBCUtils;
 import com.seizia.chromite.model.meta.Property;
 import com.seizia.chromite.model.runtime.DBRProgressMonitor;
+import com.seizia.chromite.model.sql.SQLDialect;
 import com.seizia.chromite.model.sql.SQLUtils;
 import com.seizia.chromite.model.struct.DBSObject;
 import org.jkiss.utils.CommonUtils;
@@ -49,6 +50,8 @@ import java.util.regex.Matcher;
  * 변경 이력:
  * - 2026-12-27 {@link #getFullName}이 이름의 작은따옴표와 역슬래시를 문자열로 씀: 그런 계정의 권한을 읽지 못하거나 다른 계정의 권한을 읽었다
  *   (작업 871, docs/chromite/model-fixes.md "MySQL·MariaDB의 작은따옴표가 든 사용자 이름")
+ * - 2026-12-29 Chromite: 서버의 이름은 따옴표로 싸인 것처럼 보여도 다시 쌈. 다른 객체를 가리켰다 (작업 869 PR 2,
+ *   docs/chromite/model-fixes.md "따옴표로 싸인 것처럼 보이는 이름")
  */
 public class MySQLUser implements DBAUser, DBARole, DBPRefreshableObject, DBPSaveableObject, DBPQualifiedObject
 {
@@ -321,7 +324,16 @@ public class MySQLUser implements DBAUser, DBARole, DBPRefreshableObject, DBPSav
     @NotNull
     @Override
     public String getFullyQualifiedName(@NotNull DBPEvaluationContext context) {
-        return DBUtils.getQuotedIdentifier(dataSource, userName, false, true) + "@"
-            + DBUtils.getQuotedIdentifier(dataSource, host, false, true);
+        return getQuotedText(userName) + "@" + getQuotedText(host);
+    }
+
+    /**
+     * In quotes always. Those of a name on the server belong to it.
+     */
+    @NotNull
+    private String getQuotedText(@NotNull String name) {
+        SQLDialect dialect = dataSource.getSQLDialect();
+        return persisted && dialect.isQuotedIdentifier(name)
+            ? dialect.getQuotedObjectName(name) : dialect.getQuotedIdentifier(name, false, true);
     }
 }

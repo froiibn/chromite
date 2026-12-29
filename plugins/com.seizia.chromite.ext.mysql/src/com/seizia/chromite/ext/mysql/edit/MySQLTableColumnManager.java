@@ -97,6 +97,8 @@ import java.util.regex.Pattern;
  *   docs/chromite/schema-compare.md "MySQL의 JSON 열을 MariaDB로")
  * - 2026-12-29 Chromite: MariaDB 열의 CHECK를 MODIFY와 CHANGE에 다시 씀({@link MySQLColumnCheck}): 서버가 말없이 지웠다. 읽지 못하면 문장 대신 주석을
  *   쓰고 저장은 거절함. MariaDB 10.5부터 이름은 RENAME COLUMN으로 바꿈 (작업 1149, docs/chromite/mariadb-column-check.md)
+ * - 2026-12-29 Chromite: 이름을 바꿀 때 옛 이름을 서버의 이름으로 쌈. 따옴표로 싸인 것처럼 보이는 이름은 다른 객체를 가리켰다 (작업 869 PR 2,
+ *   docs/chromite/model-fixes.md "따옴표로 싸인 것처럼 보이는 이름")
  */
 public class MySQLTableColumnManager extends SQLTableColumnManager<MySQLTableColumn, MySQLTableBase>
     implements DBEObjectRenamer<MySQLTableColumn>, DBEObjectReorderer<MySQLTableColumn>
@@ -543,7 +545,7 @@ public class MySQLTableColumnManager extends SQLTableColumnManager<MySQLTableCol
                 new SQLDatabasePersistAction(
                     "Rename column",
                     "ALTER TABLE " + column.getTable().getFullyQualifiedName(DBPEvaluationContext.DDL) + " RENAME COLUMN " + //$NON-NLS-1$ //$NON-NLS-2$
-                        DBUtils.getQuotedIdentifier(column.getDataSource(), command.getOldName()) + " TO " + //$NON-NLS-1$
+                        column.getDataSource().getSQLDialect().getQuotedObjectName(command.getOldName()) + " TO " + //$NON-NLS-1$
                         DBUtils.getQuotedIdentifier(column.getDataSource(), command.getNewName())));
             return;
         }
@@ -562,7 +564,7 @@ public class MySQLTableColumnManager extends SQLTableColumnManager<MySQLTableCol
             new SQLDatabasePersistAction(
                 "Rename column",
                 "ALTER TABLE " + column.getTable().getFullyQualifiedName(DBPEvaluationContext.DDL) + " CHANGE " +
-                    DBUtils.getQuotedIdentifier(column.getDataSource(), command.getOldName()) + " " +
+                    column.getDataSource().getSQLDialect().getQuotedObjectName(command.getOldName()) + " " +
                     getNestedDeclaration(monitor, column.getTable(), command, options) + check));
     }
 

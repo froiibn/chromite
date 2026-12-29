@@ -60,6 +60,8 @@ import java.util.Objects;
  *   "MySQL·MariaDB 이벤트 속성 대화상자")
  * - 2026-12-20 일정을 바꾸는 글이 세션의 시간대를 사용자 변수에 담고 ALTER EVENT 뒤에 되돌림. 쿼리 창으로 연 글을 실행하면 창의 세션에
  *   이벤트의 시간대가 남았다(결함 554, docs/chromite/swing-job-schedulers.md "MySQL 이벤트 시간대")
+ * - 2026-12-29 Chromite: 서버의 이름은 따옴표로 싸인 것처럼 보여도 다시 쌈. 다른 객체를 가리켰다 (작업 869 PR 2,
+ *   docs/chromite/model-fixes.md "따옴표로 싸인 것처럼 보이는 이름")
  */
 public class MySQLEventDefinition {
 
@@ -360,7 +362,7 @@ public class MySQLEventDefinition {
             statements.add("SET " + SAVED_TIME_ZONE + " = @@session.time_zone"); //$NON-NLS-1$ //$NON-NLS-2$
             statements.add("SET time_zone = " + literal(timeZone)); //$NON-NLS-1$
         }
-        statements.add("ALTER EVENT " + MySQLEventScheduler.eventName(catalog, original.name) + "\n" + String.join("\n", clauses)); //$NON-NLS-1$ //$NON-NLS-2$ //$NON-NLS-3$
+        statements.add("ALTER EVENT " + MySQLEventScheduler.savedEventName(catalog, original.name) + "\n" + String.join("\n", clauses)); //$NON-NLS-1$ //$NON-NLS-2$ //$NON-NLS-3$
         if (setTimeZone) {
             statements.add("SET time_zone = " + SAVED_TIME_ZONE); //$NON-NLS-1$
         }

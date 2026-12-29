@@ -3951,11 +3951,12 @@ SQL Server 세션의 문맥(`SQLServerExecutionContext`)은 현재 데이터베�
     따옴표로 싼 이름을 여럿 쳤으면(`"a","b"`) 전처럼 검색 경로에 차례대로 넣는다.
   - SQL Server: 테이블·열·프로시저·데이터베이스·로그인·파일 그룹의 이름 바꾸기, 기본값 제약, 이력 테이블, 보조 XML 인덱스의 기본 인덱스, 사용자 형식의 스키마, 시퀀스의 형식, 스키마의 소유자, 암호화 키, 외부 테이블의 데이터 원본,
     로그인의 암호와 사용 여부, `USE`와 기본 스키마. 연결 설정에 친 기본 데이터베이스는 따옴표를 벗긴 뒤에 싼다.
+  - MySQL·MariaDB: 테이블·열·인덱스의 이름 바꾸기, 이벤트를 고치고 켜고 끄고 지우는 문장, 계정 이름, `USE`, 객체 찾기의 열 이름. 연결 설정에 친 기본 데이터베이스는 따옴표를 벗긴 뒤에 싼다.
 - 예라고 답하는 방언: MySQL과 MariaDB, PostgreSQL, SQL Server, SQLite. 실제 서버로 확인한 것만이다.
 - 그대로인 것: Oracle과 다른 모든 방언. 위 방언을 함께 쓰지만 확인할 서버가 없는 것도 그대로다: TiDB, OceanBase, PostgreSQL 드라이버의 다른 서버(Timescale, Google Cloud SQL, EDB, Greenplum, Redshift,
   CockroachDB, YugabyteDB, CrateDB, Materialize, RisingWave, Yellowbrick, GaussDB, Kingbase), Babelfish, Sybase, Cloudflare D1.
 - 남은 것(고치지 않음)
-  - 드라이버가 이름을 글로 넘기는 문장: MySQL·MariaDB, SQLite에서 이름 바꾸기의 옛 이름, SQLite의 테이블 다시 만들기.
+  - 드라이버가 이름을 글로 넘기는 문장: SQLite에서 이름 바꾸기의 옛 이름, 테이블 다시 만들기.
   - SQL 내보내기가 쓰는 열 이름, MERGE 만들기, 결과를 감싸는 열 목록.
   - 쿼리에 열 이름을 쓰면(``SELECT ```v``` ``, `SELECT [[v]]]`) MySQL·MariaDB·SQL Server의 결과는 읽기 전용이다. `SELECT *`는 고칠 수 있다.
 - 확인: MySQL 8.4, MariaDB 11.8, PostgreSQL, SQL Server, SQLite에서 `x`와 `"x"`(서버마다 역따옴표, 대괄호도), 열 `v`와 `"v"`를 함께 두고 삭제, DDL, 외래 키, 그리드 편집, 필터, 정렬, 새로 고침, 내보내기를
@@ -4632,6 +4633,8 @@ SQL Server 세션의 문맥(`SQLServerExecutionContext`)은 현재 데이터베�
   있는 기능: PostgreSQL의 이름 바꾸기, 함수의 DDL, 권한, 기본 스키마.
 - 2026-12-29 "따옴표로 싸인 것처럼 보이는 이름"(작업 869 PR 2, `chromite/task-869-object-names-2`): SQL Server가 이름을 글로 넘기던 문장. 회귀 테스트는 실행하지 않았다. 영향받을 수
   있는 기능: SQL Server의 이름 바꾸기, 기본값 바꾸기, 테이블·시퀀스·형식의 DDL, 로그인, 데이터베이스 고르기.
+- 2026-12-29 "따옴표로 싸인 것처럼 보이는 이름"(작업 869 PR 2, `chromite/task-869-object-names-2`): MySQL과 MariaDB가 이름을 글로 넘기던 문장. 회귀 테스트는 실행하지 않았다. 영향받을 수
+  있는 기능: MySQL 계열의 이름 바꾸기, 이벤트, 계정의 문장, 데이터베이스 고르기, 객체 찾기.
 - 2026-12-28 "따옴표로 싸인 것처럼 보이는 이름"(작업 869, `chromite/task-869-quoted-looking-name`): 서버에 있는 객체의 이름이 따옴표로 시작하고 끝나도 그 객체를 가리킴. 회귀 테스트는 실행하지 않았다. 영향받을 수
   있는 기능: MySQL, MariaDB, PostgreSQL, SQL Server, SQLite에서 객체 이름이 든 모든 문장, 따옴표로 싸서 친 이름으로 만들기와 이름 바꾸기
 - 2026-12-28 "SQLite의 행 수"(작업 1090, `chromite/task-1090-sqlite-counts`): 행을 바꾸지 않는 문장이 앞 문장의 행 수를 말하지 않게 함. 회귀 테스트는 실행하지 않았다.
