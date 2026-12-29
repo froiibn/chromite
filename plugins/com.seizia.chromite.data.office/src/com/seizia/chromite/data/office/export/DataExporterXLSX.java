@@ -107,6 +107,8 @@ import java.util.*;
  * - 2026-12-28 Chromite: 사용자가 원본에 준 이름을 시트 이름으로 씀(로드맵 8, docs/chromite/swing-data-transfer.md "여러 결과 내보내기")
  * - 2026-12-29 Chromite: 결과 표와 쿼리 기록의 Excel 내보내기는 세션 없이 써서 늘 실패함: 연결 이름을 세션이 아니라 열의 데이터 소스에서 읽음
  *   (앱 변경 1205, docs/chromite/swing-data-transfer.md "읽기 좋은 Excel 파일")
+ * - 2026-12-29 Chromite: 칸의 글을 만드는 일을 하위 클래스가 바꿀 수 있게 함: 결과 표가 준 표시 글에 처리기가 {@code b'…'}를 한 번 더 붙였다
+ *   (작업 1225, docs/chromite/swing-data-transfer.md "비트 열")
  */
 public class DataExporterXLSX extends StreamExporterAbstract implements IAppendableDataExporter {
 
@@ -653,7 +655,7 @@ public class DataExporterXLSX extends StreamExporterAbstract implements IAppenda
                 cell.setCellStyle(styleDateTime);
                 wsh.fitFormatted(cell, cell.getCellStyle().getDataFormatString().length());
             } else {
-                String stringValue = super.getValueDisplayString(column, row[i]);
+                String stringValue = getValueDisplayString(column, row[i]);
                 cell.setCellValue(getPreparedString(stringValue, column));
             }
             wsh.fitCell(cell);
