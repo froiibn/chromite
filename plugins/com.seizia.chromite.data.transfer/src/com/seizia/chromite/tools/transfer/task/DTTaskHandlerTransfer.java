@@ -40,6 +40,7 @@ import com.seizia.chromite.runtime.DBInterruptedException;
 import com.seizia.chromite.runtime.DBWorkbench;
 import com.seizia.chromite.tools.transfer.*;
 import com.seizia.chromite.tools.transfer.database.DatabaseConsumerSettings;
+import com.seizia.chromite.tools.transfer.database.DatabaseMappingContainer;
 import com.seizia.chromite.tools.transfer.database.DatabaseProducerSettings;
 import com.seizia.chromite.tools.transfer.database.DatabaseTransferConsumer;
 import com.seizia.chromite.tools.transfer.database.DatabaseTransferProducer;
@@ -93,6 +94,7 @@ import java.util.stream.Collectors;
  * - 2026-12-29 모든 열을 건너뛴 테이블이 하나라도 있으면 대상을 준비하기 전에 거절함({@link DatabaseTransferConsumer#checkMappedColumns})
  *   (작업 1269, docs/chromite/swing-data-transfer.md "모든 열을 건너뛴 테이블")
  * - 2026-12-29 결과의 글에서 카운터를 옮기는 문장을 다른 글과 줄로 나눔 (작업 1275, docs/chromite/swing-data-transfer.md "번호를 매기는 카운터")
+ * - 2026-12-29 저장한 매핑에 없는 원본 열을 이미 있는 대상 테이블에 더하지 않고 알림({@link #skipUnknownColumns}) (작업 1256, docs/chromite/swing-data-transfer.md "저장한 작업이 모르는 열")
  */
 public class DTTaskHandlerTransfer implements DBTTaskHandler, DBTTaskInfoCollector, DBTTaskImportTransformer {
     private static final Log log = Log.getLog(DTTaskHandlerTransfer.class);
@@ -142,6 +144,7 @@ public class DTTaskHandlerTransfer implements DBTTaskHandler, DBTTaskInfoCollect
             throw new DBInterruptedException("Data transfer was canceled", e);
         }
         checkSources(settings[0]);
+        skipUnknownColumns(settings[0], log);
         executeWithSettings(runnableContext, task, locale, log, logStream, listener, settings[0]);
 
         DBTTaskRunStatus status = DBTTaskRunStatus.makeStatisticsStatus(totalStatistics);
@@ -212,6 +215,23 @@ public class DTTaskHandlerTransfer implements DBTTaskHandler, DBTTaskInfoCollect
             if (producer != null && !producer.isConfigurationComplete()) {
                 // The table is gone: it is looked up without an error
                 throw new DBException(NLS.bind(DTMessages.data_transfer_task_handler_source_not_found, producer.getObjectName()));
+            }
+        }
+    }
+
+    /**
+     * Only here: the wizard shows the mapping with the new columns, and the user confirms it.
+     */
+    private static void skipUnknownColumns(@NotNull DataTransferSettings settings, @NotNull Log log) {
+        if (!(settings.getNodeSettings(settings.getConsumer()) instanceof DatabaseConsumerSettings consumerSettings)) {
+            return;
+        }
+        for (DatabaseMappingContainer mapping : consumerSettings.getDataMappings().values()) {
+            mapping.skipUnknownAttributes();
+            if (!mapping.getColumnsNotMapped().isEmpty()) {
+                // Before the run, so that the log of a failed one has it too
+                log.warn(NLS.bind(DTMessages.database_transfer_consumer_columns_not_mapped,
+                    String.join(", ", mapping.getColumnsNotMapped()))); //$NON-NLS-1$
             }
         }
     }

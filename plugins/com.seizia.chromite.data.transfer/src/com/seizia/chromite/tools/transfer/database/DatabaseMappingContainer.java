@@ -60,6 +60,8 @@ import java.util.*;
  * - 2026-12-29 Chromite: 다른 열을 모아 주는 열(SQL Server의 열 집합)은 잇지 않음 (작업 1229, docs/chromite/swing-data-transfer.md
  *   "결과에 없는 원본 열")
  * - 2026-12-29 Chromite: Oracle의 INVISIBLE 열도 이음. 저장한 매핑에 없으면 건너뜀 (작업 1246, 같은 문서 "INVISIBLE 열")
+ * - 2026-12-29 Chromite: 저장한 작업이 모르는 원본 열을 이미 있는 대상 테이블에 더하지 않음({@link #skipUnknownAttributes}) (작업 1256, 같은 문서
+ *   "저장한 작업이 모르는 열")
  */
 public class DatabaseMappingContainer implements DatabaseMappingObject {
 
@@ -78,6 +80,10 @@ public class DatabaseMappingContainer implements DatabaseMappingObject {
     private Object extraMappingState;
     // Read again only by the next readSourceKeys. The types are asked for on the UI thread
     private volatile Set<DBSEntity> tablesWithUnreadKeys = Set.of();
+    // Columns of the source that the loaded mapping doesn't name
+    private final List<DatabaseMappingAttribute> unknownAttributes = new ArrayList<>();
+    private final Set<String> columnsNotMapped = Collections.synchronizedSet(new LinkedHashSet<>());
+    private boolean unknownSkipped;
 
     public DatabaseMappingContainer(DatabaseConsumerSettings consumerSettings, DBSDataContainer source) {
         this.consumerSettings = consumerSettings;
@@ -153,6 +159,55 @@ public class DatabaseMappingContainer implements DatabaseMappingObject {
             for (DatabaseMappingAttribute attr : mappings) {
                 attr.updateMappingType(monitor, forceRefresh, updateAttributesNames);
             }
+        }
+    }
+
+    /**
+     * For a saved task that runs without the user: a column that came into the source later is not added to a target table that
+     * exists. The user has not agreed to that change. A column of the same name in the target is still filled, and a table that
+     * the task makes gets all columns.
+     */
+    public void skipUnknownAttributes() {
+        unknownSkipped = mappingType == DatabaseMappingType.existing;
+        for (DatabaseMappingAttribute attribute : unknownAttributes) {
+            if (unknownSkipped && attribute.getMappingType() == DatabaseMappingType.create) {
+                attribute.setMappingType(DatabaseMappingType.skip);
+            }
+            if (mappingType != DatabaseMappingType.skip && attribute.getMappingType() == DatabaseMappingType.skip) {
+                columnsNotMapped.add(describeSourceColumn(attribute.getSourceAttributeName(attribute.getSource())));
+            }
+        }
+    }
+
+    /**
+     * For a column that the rows have and the source's columns, read earlier, don't.
+     *
+     * @return false when the target needs it or the user has seen the mapping
+     */
+    boolean skipUnknownColumn(@NotNull String name) {
+        // Without any column the read of the source's columns failed: nothing is known of them
+        if (!unknownSkipped || attributeMappings.isEmpty()) {
+            return false;
+        }
+        columnsNotMapped.add(describeSourceColumn(name));
+        return true;
+    }
+
+    /**
+     * With its table. The name of a query is its whole text, so its column comes with the target.
+     */
+    @NotNull
+    String describeSourceColumn(@NotNull String name) {
+        return source instanceof DBSEntity ? source.getName() + "." + name : name + " \u2192 " + getTargetName(); //$NON-NLS-1$ //$NON-NLS-2$
+    }
+
+    /**
+     * The source columns that a saved task left out ({@link #skipUnknownAttributes}).
+     */
+    @NotNull
+    public List<String> getColumnsNotMapped() {
+        synchronized (columnsNotMapped) {
+            return List.copyOf(columnsNotMapped);
         }
     }
 
@@ -418,9 +473,12 @@ public class DatabaseMappingContainer implements DatabaseMappingObject {
                 log.error(e);
             }
         }
+        unknownAttributes.clear();
         if (!attributeMappings.isEmpty()) {
             Map<String, Object> attrsSection = JSONUtils.getObject(settings, "attributes");
-            if (!attrsSection.isEmpty()) {
+            if (attrsSection.isEmpty()) {
+                unknownAttributes.addAll(attributeMappings);
+            } else {
                 for (DatabaseMappingAttribute attrMapping : attributeMappings) {
                     DBSAttributeBase sourceAttr = attrMapping.getSource();
                     if (sourceAttr != null) {
@@ -429,10 +487,14 @@ public class DatabaseMappingContainer implements DatabaseMappingObject {
                             attrMapping.getSourceLabelOrName(sourceAttr, false, false));
                         if (!attrSettings.isEmpty()) {
                             attrMapping.loadSettings(attrSettings);
-                        } else if (DBUtils.isHiddenObject(sourceAttr)) {
-                            // The user has not seen this column in the saved mapping, which had no hidden ones up to 26.5.1.
-                            // A saved task must not add it to the target
-                            attrMapping.setMappingType(DatabaseMappingType.skip);
+                        } else {
+                            // A skipped column is in the saved mapping too
+                            unknownAttributes.add(attrMapping);
+                            if (DBUtils.isHiddenObject(sourceAttr)) {
+                                // The user has not seen this column in the saved mapping, which had no hidden ones up to 26.5.1.
+                                // A saved task must not add it to the target
+                                attrMapping.setMappingType(DatabaseMappingType.skip);
+                            }
                         }
                     }
                 }

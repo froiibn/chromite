@@ -191,6 +191,7 @@ public class DTMessages extends NLS {
     public static String database_transfer_consumer_duplicates_skipped;
     public static String database_transfer_consumer_left_out;
     public static String database_transfer_consumer_left_out_partial;
+    public static String database_transfer_consumer_columns_not_mapped;
     public static String database_transfer_consumer_counter_behind;
     public static String database_transfer_consumer_txn_before;
     public static String database_transfer_consumer_rolled_back_title;
