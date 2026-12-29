@@ -30,8 +30,12 @@ import org.jkiss.code.Nullable;
  *
  * 변경 이력:
  * - 2026-12-29 최초 작성 (작업 1214, docs/chromite/bc-dates.md "H2")
+ * - 2026-12-29 JSON과 ROW (작업 909, docs/chromite/swing-data-transfer.md "H2의 JSON과 ROW")
  */
 public class H2ValueHandlerProvider implements DBDValueHandlerProvider {
+
+    static final String TYPE_JSON = "JSON"; //$NON-NLS-1$
+    private static final String TYPE_ROW = "ROW"; //$NON-NLS-1$
 
     @Nullable
     @Override
@@ -43,7 +47,21 @@ public class H2ValueHandlerProvider implements DBDValueHandlerProvider {
         return switch (typedObject.getDataKind()) {
             case DATETIME -> new H2DateTimeValueHandler((GenericDataSource) dataSource, preferences);
             case ARRAY -> H2ArrayValueHandler.INSTANCE;
+            case OBJECT -> getObjectHandler(typedObject.getTypeName());
             default -> null;
         };
+    }
+
+    @Nullable
+    private static DBDValueHandler getObjectHandler(@NotNull String typeName) {
+        if (TYPE_JSON.equalsIgnoreCase(typeName)) {
+            return H2JSONValueHandler.INSTANCE;
+        }
+        return isRow(typeName) ? H2RowValueHandler.INSTANCE : null;
+    }
+
+    static boolean isRow(@NotNull String typeName) {
+        // ROW("A" INTEGER, "B" CHARACTER VARYING(20))
+        return typeName.equals(TYPE_ROW) || typeName.startsWith(TYPE_ROW + "(");
     }
 }
