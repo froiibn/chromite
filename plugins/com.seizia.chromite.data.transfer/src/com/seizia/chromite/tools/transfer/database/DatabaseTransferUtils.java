@@ -75,6 +75,7 @@ import java.util.*;
  * - 2026-12-28 Chromite: 길이를 매핑이 정한 것으로 받음({@link MappedSourceColumn}). 전에는 원본 열이 이미 짧아져 있었다 (작업 1088)
  * - 2026-12-28 Chromite: {@link #executeDDL}은 오류 때도 실행한 문장의 수를 돌려주고, 수동 커밋이면 롤백함. 전에는 그 트랜잭션이 열린 채
  *   남았다 (작업 1128, docs/chromite/swing-data-transfer.md "대상 테이블을 만들다 취소하면")
+ * - 2026-12-29 Chromite: 새 열에 원본의 자릿수를 옮기는 규칙을 스키마 비교와 함께 씀({@link DBStructUtils#copyDigits}) (작업 914)
 */
 public class DatabaseTransferUtils {
 
@@ -549,9 +550,10 @@ public class DatabaseTransferUtils {
                         if (!typeModifiersSet) {
                             DBSAttributeBase sourceAttr = attributeMapping.getSource();
                             if (sourceAttr != null) {
-                                typedAttr.setMaxLength(MappedSourceColumn.of(sourceAttr, executionContext.getDataSource()).getMaxLength());
-                                typedAttr.setPrecision(sourceAttr.getPrecision());
-                                typedAttr.setScale(sourceAttr.getScale());
+                                DBStructUtils.copyDigits(
+                                    sourceAttr,
+                                    MappedSourceColumn.of(sourceAttr, executionContext.getDataSource()).getMaxLength(),
+                                    typedAttr);
                                 typedAttr.setRequired(sourceAttr.isRequired());
                             }
                         }
