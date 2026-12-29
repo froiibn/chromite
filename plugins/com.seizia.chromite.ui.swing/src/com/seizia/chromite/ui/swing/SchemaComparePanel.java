@@ -119,6 +119,7 @@ import java.util.Objects;
  * - 2026-12-29 MySQL과 MariaDB 열의 INVISIBLE 차이의 이름 (작업 1145, docs/chromite/schema-compare.md "MySQL과 MariaDB의 INVISIBLE 열")
  * - 2026-12-29 읽지 못한 열·키·인덱스가 있는 테이블을 알림 (작업 1083, docs/chromite/unread-table-parts.md)
  * - 2026-12-29 SQL Server 열의 성질 차이의 이름 (작업 1076, docs/chromite/schema-compare.md "SQL Server 열의 성질")
+ * - 2026-12-29 CHECK 항목의 이름과 아이콘 (작업 1154, docs/chromite/schema-compare.md "CHECK 제약 조건")
  */
 final class SchemaComparePanel extends JPanel implements ToolDocument {
 
@@ -627,6 +628,7 @@ final class SchemaComparePanel extends JPanel implements ToolDocument {
             case PRIMARY_KEY -> "primary-key"; //$NON-NLS-1$
             case UNIQUE_KEY -> "unique"; //$NON-NLS-1$
             case FOREIGN_KEY -> "foreign-key"; //$NON-NLS-1$
+            case CHECK -> "check"; //$NON-NLS-1$
             case INDEX -> "index"; //$NON-NLS-1$
             case TRIGGER -> "trigger"; //$NON-NLS-1$
         };
@@ -643,6 +645,7 @@ final class SchemaComparePanel extends JPanel implements ToolDocument {
             case PRIMARY_KEY -> CompareMessages.compare_kind_primary_key;
             case UNIQUE_KEY -> CompareMessages.compare_kind_unique_key;
             case FOREIGN_KEY -> CompareMessages.compare_kind_foreign_key;
+            case CHECK -> CompareMessages.compare_kind_check;
             case INDEX -> CompareMessages.compare_kind_index;
             case TRIGGER -> CompareMessages.compare_kind_trigger;
         };

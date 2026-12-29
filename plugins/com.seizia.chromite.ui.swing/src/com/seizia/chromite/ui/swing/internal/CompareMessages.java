@@ -35,6 +35,7 @@ import org.eclipse.osgi.util.NLS;
  * - 2026-12-28 스키마 비교에서 연결의 설정 때문에 빠진 것 {@code compare_summary_filtered}, {@code compare_summary_only_tables}
  *   (작업 1073, docs/chromite/schema-compare.md "읽지 못한 것과 없는 것")
  * - 2026-12-29 {@code compare_property_unread} (작업 1083, docs/chromite/unread-table-parts.md)
+ * - 2026-12-29 {@code compare_kind_check} (작업 1154, docs/chromite/schema-compare.md "CHECK 제약 조건")
  */
 public class CompareMessages extends NLS {
     private static final String BUNDLE_NAME = "com.seizia.chromite.ui.swing.internal.CompareMessages"; //$NON-NLS-1$
@@ -82,6 +83,7 @@ public class CompareMessages extends NLS {
     public static String compare_kind_primary_key;
     public static String compare_kind_unique_key;
     public static String compare_kind_foreign_key;
+    public static String compare_kind_check;
     public static String compare_kind_index;
     public static String compare_kind_trigger;
     public static String compare_only_source;

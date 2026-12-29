@@ -18,6 +18,7 @@
 package com.seizia.chromite.ext.oracle.model;
 
 import org.jkiss.code.NotNull;
+import org.jkiss.code.Nullable;
 import com.seizia.chromite.Log;
 import com.seizia.chromite.model.DBPEvaluationContext;
 import com.seizia.chromite.model.DBUtils;
@@ -28,6 +29,8 @@ import com.seizia.chromite.model.struct.DBSEntityConstraintType;
 import org.jkiss.utils.CommonUtils;
 
 import java.sql.ResultSet;
+import java.util.ArrayList;
+import java.util.List;
 
 /**
  * OracleTableConstraint
@@ -36,6 +39,8 @@ import java.sql.ResultSet;
  * - 2026-12-27 Chromite: 서버가 고유를 보장하지 않는 키를 알림({@link #canMatchSeveralRows}). 꺼졌거나, 있던 행을 검사하지 않았거나
  *   (NOVALIDATE), 커밋 때 검사할 수 있는(DEFERRABLE) 키는 같은 값의 행이 여럿일 수 있다 (작업 828, docs/chromite/swing-grid-editing.md
  *   "키가 한 행을 가리키지 않을 때")
+ * - 2026-12-29 Chromite: CHECK의 상태를 선언의 글로 줌({@link #getCheckState}): Schema Compare가 꺼진 CHECK를 켜진 것으로 만들지 않게 함
+ *   (작업 1154, docs/chromite/schema-compare.md "CHECK 제약 조건")
  */
 public class OracleTableConstraint extends OracleTableConstraintBase {
 
@@ -44,6 +49,8 @@ public class OracleTableConstraint extends OracleTableConstraintBase {
     private String searchCondition;
     // The server holds the constraint for every row at any time: enabled, validated and not deferrable. A new one is made so
     private boolean held = true;
+    @Nullable
+    private String checkState;
 
     public OracleTableConstraint(OracleTableBase oracleTable, String name, DBSEntityConstraintType constraintType, String searchCondition, OracleObjectStatus status)
     {
@@ -65,6 +72,42 @@ public class OracleTableConstraint extends OracleTableConstraintBase {
         this.held = getStatus() == OracleObjectStatus.ENABLED
             && "VALIDATED".equals(JDBCUtils.safeGetStringTrimmed(dbResult, "VALIDATED"))
             && "NOT DEFERRABLE".equals(JDBCUtils.safeGetStringTrimmed(dbResult, "DEFERRABLE"));
+        if (getConstraintType() == DBSEntityConstraintType.CHECK) {
+            this.checkState = readCheckState(dbResult);
+        }
+    }
+
+    /**
+     * What follows the condition of a CHECK in its declaration, empty for a constraint that is enabled, validated and not
+     * deferrable. Null when the server doesn't say it.
+     */
+    @Nullable
+    @Property(hidden = true)
+    public String getCheckState() {
+        return checkState;
+    }
+
+    @Nullable
+    private static String readCheckState(@NotNull ResultSet dbResult) {
+        String status = JDBCUtils.safeGetStringTrimmed(dbResult, OracleConstants.COLUMN_STATUS);
+        String validated = JDBCUtils.safeGetStringTrimmed(dbResult, "VALIDATED");
+        String deferrable = JDBCUtils.safeGetStringTrimmed(dbResult, "DEFERRABLE");
+        if (status == null || validated == null || deferrable == null) {
+            return null;
+        }
+        boolean enabled = "ENABLED".equals(status);
+        boolean valid = "VALIDATED".equals(validated);
+        List<String> clauses = new ArrayList<>();
+        if ("DEFERRABLE".equals(deferrable)) {
+            clauses.add("DEFERRED".equals(JDBCUtils.safeGetStringTrimmed(dbResult, "DEFERRED")) ? "DEFERRABLE INITIALLY DEFERRED" : "DEFERRABLE");
+        }
+        if ("RELY".equals(JDBCUtils.safeGetStringTrimmed(dbResult, "RELY"))) {
+            clauses.add("RELY");
+        }
+        if (!enabled || !valid) {
+            clauses.add((enabled ? "ENABLE" : "DISABLE") + (valid ? " VALIDATE" : " NOVALIDATE"));
+        }
+        return String.join(" ", clauses);
     }
 
     @Property(viewable = true, editable = true, order = 4)

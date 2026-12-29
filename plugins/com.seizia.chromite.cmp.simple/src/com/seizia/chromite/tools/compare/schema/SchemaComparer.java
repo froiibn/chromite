@@ -27,6 +27,7 @@ import com.seizia.chromite.model.DBPDataSource;
 import com.seizia.chromite.model.DBPDataTypeProvider;
 import com.seizia.chromite.model.DBPErrorAssistant;
 import com.seizia.chromite.model.DBPEvaluationContext;
+import com.seizia.chromite.model.DBPInheritedObject;
 import com.seizia.chromite.model.DBPNamedObject;
 import com.seizia.chromite.model.DBPObjectWithLazyDescription;
 import com.seizia.chromite.model.DBPOverloadedObject;
@@ -296,6 +297,8 @@ import java.util.stream.Stream;
  *   docs/chromite/schema-compare.md "다른 종류의 DB의 인덱스 이름")
  * - 2026-12-29 SQL Server의 메모리 최적화 테이블인지를 비교하고 그 열·키·인덱스를 지우지 않음({@link #compareMemory}). 다르다는 말 없이 키를 지웠다가
  *   만드는 문장이 비교할 때마다 나왔다 (작업 1270, docs/chromite/schema-compare.md "메모리 최적화 테이블")
+ * - 2026-12-29 같은 종류의 DB(PostgreSQL, MySQL, MariaDB, Oracle, H2)의 CHECK를 테이블 아래의 항목으로 비교함({@link #compareCheckItems}): 스크립트가
+ *   주석만 써서 직접 옮겨야 했다 (작업 1154, docs/chromite/schema-compare.md "CHECK 제약 조건")
  */
 public final class SchemaComparer {
 
@@ -350,6 +353,8 @@ public final class SchemaComparer {
     // The names in a CHECK of MariaDB, and a word that is no function, which is a name only in a text without quotes
     private static final Pattern NAME_IN_CHECK = Pattern.compile("`((?:[^`]|``)+)`|\"((?:[^\"]|\"\")+)\"|\\b(\\w+)\\b(?!\\s*\\()"); //$NON-NLS-1$
     private static final Pattern TEXT_IN_CHECK = Pattern.compile("'[^'\\\\]*+(?:(?:\\\\.|'')[^'\\\\]*+)*+'", Pattern.DOTALL); //$NON-NLS-1$
+    // What PostgreSQL writes after the condition of a CHECK
+    private static final Pattern POSTGRESQL_CHECK = Pattern.compile("(\\(.*\\))((?: (?:NO INHERIT|NOT VALID|NOT ENFORCED))+)", Pattern.DOTALL); //$NON-NLS-1$
     private static final Pattern STANDARD_TEXT = Pattern.compile("'[^']*+(?:''[^']*+)*+'"); //$NON-NLS-1$
     private static final Pattern TEXT_LIST_ITEM = Pattern.compile("\\((E?'[^']*+(?:''[^']*+)*+'::character varying)\\)::text(?!\\[)"); //$NON-NLS-1$
     // What Oracle makes of NOT NULL
@@ -428,6 +433,17 @@ public final class SchemaComparer {
      */
     private static final List<String> CHECK_CONDITION_PROPERTIES = List.of(PROP_CHECK_CLAUSE, "source", "searchCondition"); //$NON-NLS-1$ //$NON-NLS-2$
     private static final String PROP_CHECK_CONDITIONS = "checkConditions"; //$NON-NLS-1$
+    /**
+     * Hidden property of the drivers: what follows the condition of a CHECK constraint in its declaration, empty for nothing and
+     * null when it can't be read or an ALTER TABLE can't make such a constraint. A driver without it has only the condition.
+     */
+    private static final String PROP_CHECK_STATE = "checkState"; //$NON-NLS-1$
+    /**
+     * The databases whose CHECK constraints are items of their own, which the script makes, changes and drops: on each of them it
+     * was measured that a constraint made from the server's text reads back as the same text.
+     */
+    private static final Set<String> DIALECTS_OF_SCRIPTED_CHECKS = Set.of(SchemaScriptGenerator.DIALECT_POSTGRESQL,
+        SchemaScriptGenerator.DIALECT_MYSQL, SchemaScriptGenerator.DIALECT_ORACLE, SchemaScriptGenerator.DIALECT_H2);
     private static final String PROP_DECLARED_TYPE = "declaredType"; //$NON-NLS-1$
     /**
      * Sequence property of the drivers that names the column whose definition makes the sequence (Oracle, PostgreSQL).
@@ -1418,6 +1434,7 @@ public final class SchemaComparer {
                 };
                 case PRIMARY_KEY, UNIQUE_KEY, INDEX -> unread.contains(DBSPartiallyRead.Part.CONSTRAINT)
                     || unread.contains(DBSPartiallyRead.Part.INDEX) || isHeldByColumns(child, unread);
+                case CHECK -> unread.contains(DBSPartiallyRead.Part.CONSTRAINT) || isHeldByColumns(child, unread);
                 case FOREIGN_KEY -> unread.contains(DBSPartiallyRead.Part.FOREIGN_KEY) || isHeldByColumns(child, unread);
                 default -> false;
             };
@@ -1682,7 +1699,8 @@ public final class SchemaComparer {
     /**
      * Compares the CHECK constraints of drivers that read them with the keys. SQL Server's take a query for each table, so its
      * tables are left out here. Different databases, MySQL and MariaDB too, write the same condition in different ways: between
-     * them the only difference is that one side has none.
+     * them the only difference is that one side has none. Where the script can write them they are items of their own
+     * ({@link #compareCheckItems}).
      */
     private void compareCheckConstraints(
         @NotNull SchemaCompareItem item,
@@ -1692,12 +1710,93 @@ public final class SchemaComparer {
         if (!hasCheckConstraints(sourceTable) || !hasCheckConstraints(targetTable)) {
             return;
         }
-        List<String> sourceChecks = getSharedChecks(sourceTable, targetTable);
-        List<String> targetChecks = getSharedChecks(targetTable, sourceTable);
+        if (isCheckScripted(sourceTable.getDataSource(), targetTable.getDataSource())) {
+            compareCheckItems(item, sourceTable, targetTable);
+            return;
+        }
+        List<String> sourceChecks = getSharedChecks(sourceTable, targetTable, readCheckConstraints(monitor, sourceTable, false));
+        List<String> targetChecks = getSharedChecks(targetTable, sourceTable, readCheckConstraints(monitor, targetTable, false));
         boolean sameText = sameDialect
             && SchemaScriptGenerator.isMariaDB(sourceTable.getDataSource()) == SchemaScriptGenerator.isMariaDB(targetTable.getDataSource());
         if (sameText || sourceChecks.isEmpty() != targetChecks.isEmpty()) {
             compareChecks(item, sourceChecks, targetChecks);
+        }
+    }
+
+    /**
+     * Whether the script writes the CHECK constraints of the source: only between two databases of one kind, which MySQL and
+     * MariaDB are not.
+     */
+    static boolean isCheckScripted(@Nullable DBPDataSource source, @Nullable DBPDataSource target) {
+        if (source == null || target == null) {
+            return false;
+        }
+        String dialect = source.getSQLDialect().getDialectId();
+        return dialect.equals(target.getSQLDialect().getDialectId()) && DIALECTS_OF_SCRIPTED_CHECKS.contains(dialect)
+            && SchemaScriptGenerator.isMariaDB(source) == SchemaScriptGenerator.isMariaDB(target);
+    }
+
+    /**
+     * CHECK children of a table, matched by the condition, then by the name: a server names one that has none after the table or
+     * in its own order, so a different name alone is no difference, as for the keys. The ones that the script can't write stay a
+     * difference of the table. An inherited one (PostgreSQL) follows that of the parent table, unless the other table has no
+     * parent: the script makes the child a table of its own, and nothing gives it the constraint.
+     */
+    private void compareCheckItems(
+        @NotNull SchemaCompareItem item,
+        @NotNull DBSEntity sourceTable,
+        @NotNull DBSEntity targetTable
+    ) throws DBException {
+        List<Check> sourceChecks = readCheckConstraints(monitor, sourceTable, false);
+        List<Check> targetChecks = readCheckConstraints(monitor, targetTable, false);
+        Map<Check, String> conditions = new IdentityHashMap<>();
+        for (Check check : sourceChecks) {
+            conditions.put(check, normalizeExpression(nameMapper.unqualify(nameMapper.remap(check.condition()))));
+        }
+        for (Check check : targetChecks) {
+            conditions.put(check, normalizeExpression(nameMapper.unqualify(check.condition())));
+        }
+        List<Check> sourceLeft = new ArrayList<>();
+        List<Check> targetLeft = new ArrayList<>();
+        List<Pair<Check>> pairs = match(sourceChecks, targetChecks, List.of(
+            check -> conditions.get(check) + '\n' + check.state(), conditions::get, check -> check.name().toLowerCase(Locale.ROOT)));
+        for (Pair<Check> pair : pairs) {
+            Check sourceCheck = pair.source();
+            Check targetCheck = pair.target();
+            boolean sameCondition = sourceCheck != null && targetCheck != null && conditions.get(sourceCheck).equals(conditions.get(targetCheck));
+            boolean sourceInherited = sourceCheck != null && sourceCheck.isInherited();
+            boolean targetInherited = targetCheck != null && targetCheck.isInherited();
+            boolean inherited = sourceInherited || targetInherited;
+            if (inherited && (sourceInherited || isInheriting(sourceTable)) && (targetInherited || isInheriting(targetTable))) {
+                continue;
+            }
+            if (inherited || sourceCheck != null && sourceCheck.state() == null || targetCheck != null && targetCheck.state() == null) {
+                if (!sameCondition) {
+                    sourceLeft.addAll(sourceCheck == null ? List.of() : List.of(sourceCheck));
+                    targetLeft.addAll(targetCheck == null ? List.of() : List.of(targetCheck));
+                }
+                continue;
+            }
+            Check named = Objects.requireNonNull(targetCheck == null ? sourceCheck : targetCheck);
+            SchemaCompareItem child = new SchemaCompareItem(SchemaCompareItem.Kind.CHECK, named.name(),
+                targetCheck == null ? SchemaCompareItem.Status.ONLY_IN_SOURCE
+                    : sourceCheck == null ? SchemaCompareItem.Status.ONLY_IN_TARGET : SchemaCompareItem.Status.DIFFERENT,
+                sourceCheck == null ? null : sourceCheck.constraint(), targetCheck == null ? null : targetCheck.constraint());
+            if (sourceCheck != null && targetCheck != null) {
+                if (!sameCondition || !Objects.equals(sourceCheck.state(), targetCheck.state())) {
+                    child.addDifference(SchemaCompareItem.Property.CONDITION, sourceCheck.getText(), targetCheck.getText());
+                }
+                compareDescription(child, Objects.requireNonNull(sourceCheck.constraint()), Objects.requireNonNull(targetCheck.constraint()));
+                if (child.getDifferences().isEmpty()) {
+                    continue;
+                }
+            }
+            item.addChild(child);
+        }
+        List<String> sourceTexts = getSharedChecks(sourceTable, targetTable, sourceLeft);
+        List<String> targetTexts = getSharedChecks(targetTable, sourceTable, targetLeft);
+        if (!sourceTexts.isEmpty() || !targetTexts.isEmpty()) {
+            item.addDifference(SchemaCompareItem.Property.CHECK, String.join(", ", sourceTexts), String.join(", ", targetTexts)); //$NON-NLS-1$ //$NON-NLS-2$
         }
     }
 
@@ -1709,13 +1808,25 @@ public final class SchemaComparer {
             && constrainable.getSupportedConstraints().stream().anyMatch(info -> info.getType() == DBSEntityConstraintType.CHECK);
     }
 
+    private boolean isInheriting(@NotNull DBSEntity table) throws DBException {
+        for (DBSEntityAttribute column : getColumns(monitor, table)) {
+            if (column instanceof DBPInheritedObject object && object.isInherited()) {
+                return true;
+            }
+        }
+        return false;
+    }
+
     /**
-     * The conditions of a table's CHECK constraints, without those that read a column the other table doesn't have: they go
+     * The conditions of these CHECK constraints of a table, without those that read a column the other table doesn't have: they go
      * with that column.
      */
     @NotNull
-    private List<String> getSharedChecks(@NotNull DBSEntity table, @NotNull DBSEntity otherTable) throws DBException {
-        List<Check> checks = readCheckConstraints(monitor, table, false);
+    private List<String> getSharedChecks(
+        @NotNull DBSEntity table,
+        @NotNull DBSEntity otherTable,
+        @NotNull List<Check> checks
+    ) throws DBException {
         if (!checks.isEmpty()) {
             Set<String> otherColumns = new HashSet<>();
             for (DBSEntityAttribute column : getColumns(monitor, otherTable)) {
@@ -1732,14 +1843,20 @@ public final class SchemaComparer {
 
     /**
      * What a new table or, with a column, a new column doesn't get: the CHECK constraints as a comment shows them.
+     *
+     * @param scripted the script writes those it can ({@link #isCheckScripted}): only the others are told
      */
     @NotNull
     static List<String> describeChecks(
         @NotNull DBRProgressMonitor monitor,
         @NotNull DBSEntity table,
-        @Nullable DBSEntityAttribute column
+        @Nullable DBSEntityAttribute column,
+        boolean scripted
     ) throws DBException {
         List<Check> checks = readCheckConstraints(monitor, table, true);
+        if (scripted) {
+            checks.removeIf(Check::isWritable);
+        }
         // SQLite has those of a column apart
         checks.addAll(readStoredChecks(monitor, table));
         if (column != null) {
@@ -1751,6 +1868,14 @@ public final class SchemaComparer {
             }
         }
         return checks.stream().map(Check::describe).toList();
+    }
+
+    /**
+     * The CHECK constraints that the script gives a new table ({@link #isCheckScripted}).
+     */
+    @NotNull
+    static List<Check> getWritableChecks(@NotNull DBRProgressMonitor monitor, @NotNull DBSEntity table) throws DBException {
+        return readCheckConstraints(monitor, table, false).stream().filter(Check::isWritable).toList();
     }
 
     /**
@@ -1775,20 +1900,37 @@ public final class SchemaComparer {
             if (constraint.getConstraintType() != DBSEntityConstraintType.CHECK || DBUtils.isHiddenObject(constraint)) {
                 continue;
             }
-            Object condition = constraint instanceof DBSTableCheckConstraint check ? check.getCheckConstraintDefinition()
-                : readProperty(monitor, constraint, CHECK_CONDITION_PROPERTIES);
-            String text = condition == null ? "" : condition.toString().strip(); //$NON-NLS-1$
-            if (SchemaScriptGenerator.DIALECT_MYSQL.equals(dialect) && !SchemaScriptGenerator.isMariaDB(table.getDataSource())) {
-                // Its catalog has the condition with escaped quotes: (`a` <> _utf8mb4\'x\')
-                text = ESCAPED.matcher(text).replaceAll(match -> Matcher.quoteReplacement(match.group().substring(1)));
-            }
-            if (SchemaScriptGenerator.DIALECT_ORACLE.equals(dialect) && NOT_NULL_CHECK.matcher(text).matches()
-                || JSON_CHECK.matcher(text).matches() && isJsonCheck(monitor, table, text)) {
+            Check check = readCheck(monitor, constraint);
+            if (SchemaScriptGenerator.DIALECT_ORACLE.equals(dialect) && NOT_NULL_CHECK.matcher(check.condition()).matches()
+                || JSON_CHECK.matcher(check.condition()).matches() && isJsonCheck(monitor, table, check.condition())) {
                 continue;
             }
-            checks.add(new Check(constraint.getName(), text));
+            checks.add(check);
         }
         return checks;
+    }
+
+    @NotNull
+    static Check readCheck(@NotNull DBRProgressMonitor monitor, @NotNull DBSEntityConstraint constraint) throws DBException {
+        DBPDataSource dataSource = Objects.requireNonNull(constraint.getDataSource());
+        String dialect = dataSource.getSQLDialect().getDialectId();
+        Object condition = constraint instanceof DBSTableCheckConstraint check ? check.getCheckConstraintDefinition()
+            : readProperty(monitor, constraint, CHECK_CONDITION_PROPERTIES);
+        String text = condition == null ? "" : condition.toString().strip(); //$NON-NLS-1$
+        if (SchemaScriptGenerator.DIALECT_MYSQL.equals(dialect) && !SchemaScriptGenerator.isMariaDB(dataSource)) {
+            // Its catalog has the condition with escaped quotes: (`a` <> _utf8mb4\'x\')
+            text = ESCAPED.matcher(text).replaceAll(match -> Matcher.quoteReplacement(match.group().substring(1)));
+        }
+        if (text.isEmpty()) {
+            return new Check(constraint, constraint.getName(), text, null);
+        }
+        if (SchemaScriptGenerator.DIALECT_POSTGRESQL.equals(dialect)) {
+            Matcher matcher = POSTGRESQL_CHECK.matcher(text);
+            return matcher.matches() ? new Check(constraint, constraint.getName(), matcher.group(1), matcher.group(2).strip())
+                : new Check(constraint, constraint.getName(), text, ""); //$NON-NLS-1$
+        }
+        ObjectPropertyDescriptor state = findHiddenProperty(null, constraint, PROP_CHECK_STATE);
+        return new Check(constraint, constraint.getName(), text, state == null ? "" : (String) readHiddenValue(monitor, constraint, state)); //$NON-NLS-1$
     }
 
     private static boolean isJsonCheck(@NotNull DBRProgressMonitor monitor, @NotNull DBSEntity table, @NotNull String clause) throws DBException {
@@ -1804,15 +1946,18 @@ public final class SchemaComparer {
     private static List<Check> readStoredChecks(@NotNull DBRProgressMonitor monitor, @NotNull DBSObject object) throws DBException {
         ObjectPropertyDescriptor property = findHiddenProperty(null, object, PROP_CHECK_CONDITIONS);
         return property != null && readHiddenValue(monitor, object, property) instanceof List<?> conditions
-            ? conditions.stream().map(condition -> new Check(null, condition.toString())).toList() : List.of();
+            ? conditions.stream().map(condition -> new Check(null, null, condition.toString(), null)).toList() : List.of();
     }
 
     /**
      * A CHECK constraint.
      *
-     * @param condition the text of the server, empty if the driver has none
+     * @param constraint null for a condition that the driver has only as a text (SQLite)
+     * @param condition  the text of the server, empty if the driver has none
+     * @param state      what follows the condition in the declaration, null when the script can't write the constraint
+     *                   ({@link #PROP_CHECK_STATE})
      */
-    private record Check(@Nullable String name, @NotNull String condition) {
+    record Check(@Nullable DBSEntityConstraint constraint, @Nullable String name, @NotNull String condition, @Nullable String state) {
         // More than a line of a script can show
         private static final int MAX_CONDITION_LENGTH = 200;
         private static final Pattern LINE_BREAKS = Pattern.compile("\\v\\s*"); //$NON-NLS-1$
@@ -1831,6 +1976,22 @@ public final class SchemaComparer {
                     Pattern.CASE_INSENSITIVE | Pattern.UNICODE_CASE).matcher(names).find());
         }
 
+        boolean isInherited() {
+            return constraint instanceof DBPInheritedObject object && object.isInherited();
+        }
+
+        /**
+         * Whether the script makes the constraint of a new table: one that comes with the parent table is not made here.
+         */
+        boolean isWritable() {
+            return state != null && !isInherited();
+        }
+
+        @NotNull
+        String getText() {
+            return CommonUtils.isEmpty(state) ? condition : condition + " " + state; //$NON-NLS-1$
+        }
+
         /**
          * One line, so that no part of it leaves the comment.
          */
@@ -1842,6 +2003,9 @@ public final class SchemaComparer {
             }
             if (!text.isEmpty() && !text.startsWith("(")) { //$NON-NLS-1$
                 text = "(" + text + ")"; //$NON-NLS-1$ //$NON-NLS-2$
+            }
+            if (!CommonUtils.isEmpty(state)) {
+                text += " " + state; //$NON-NLS-1$
             }
             return CommonUtils.isEmpty(name) ? text : (LINE_BREAKS.matcher(name).replaceAll(" ") + " " + text).strip(); //$NON-NLS-1$ //$NON-NLS-2$
         }

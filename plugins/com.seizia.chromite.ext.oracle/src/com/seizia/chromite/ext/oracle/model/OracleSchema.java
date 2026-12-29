@@ -115,6 +115,8 @@ import java.util.stream.Collectors;
  * - 2026-12-29 외래 키가 가리키는데 목록에 없는 테이블을 서버에서 읽고({@link TableCache#readReferencedTable}), 모델에 없는 열이나 키를 쓰는
  *   키와 인덱스를 테이블에 적음 (작업 1083, docs/chromite/unread-table-parts.md)
  * - 2026-12-29 형식 캐시가 목록에 없는 형식 하나를 이름으로 읽을 수 있음({@link DataTypeCache}) (작업 1224, docs/chromite/oracle-new-types.md)
+ * - 2026-12-29 Chromite: 제약 조건의 조회가 DEFERRED와 RELY도 읽음({@link OracleTableConstraint#getCheckState}) (작업 1154,
+ *   docs/chromite/schema-compare.md "CHECK 제약 조건")
  */
 public class OracleSchema extends OracleGlobalObject implements
     DBSSchema,
@@ -1447,6 +1449,8 @@ public class OracleSchema extends OracleGlobalObject implements
                         "    c.STATUS,\r\n" + 
                         "    c.VALIDATED,\r\n" + 
                         "    c.DEFERRABLE,\r\n" + 
+                        "    c.DEFERRED,\r\n" + 
+                        "    c.RELY,\r\n" + 
                         "    c.SEARCH_CONDITION,\r\n" + 
                         "    (\r\n" + 
                         "      SELECT LISTAGG(COLUMN_NAME || ':' || POSITION,',') WITHIN GROUP (ORDER BY \"POSITION\") \r\n" + 
@@ -1479,6 +1483,8 @@ public class OracleSchema extends OracleGlobalObject implements
                          "    c.STATUS,\r\n" + 
                          "    c.VALIDATED,\r\n" + 
                          "    c.DEFERRABLE,\r\n" + 
+                         "    c.DEFERRED,\r\n" + 
+                         "    c.RELY,\r\n" + 
                          "    c.SEARCH_CONDITION,\r\n" + 
                          "    (\r\n" + 
                          "        SELECT LTRIM(MAX(SYS_CONNECT_BY_PATH(cname || ':' || NVL(p,1),','))    KEEP (DENSE_RANK LAST ORDER BY curr),',') \r\n" + 
@@ -1510,7 +1516,7 @@ public class OracleSchema extends OracleGlobalObject implements
             } else {
                 sql
                     .append("SELECT ").append(OracleUtils.getSysCatalogHint(owner.getDataSource())).append("\n" +
-                        "c.TABLE_NAME, c.CONSTRAINT_NAME,c.CONSTRAINT_TYPE,c.STATUS,c.VALIDATED,c.DEFERRABLE,c.SEARCH_CONDITION," +
+                        "c.TABLE_NAME, c.CONSTRAINT_NAME,c.CONSTRAINT_TYPE,c.STATUS,c.VALIDATED,c.DEFERRABLE,c.DEFERRED,c.RELY,c.SEARCH_CONDITION," +
                         "col.COLUMN_NAME,col.POSITION\n" +
                         "FROM " + OracleUtils.getAdminAllViewPrefix(session.getProgressMonitor(), getDataSource(), "CONSTRAINTS") +
                         " c, " + OracleUtils.getAdminAllViewPrefix(session.getProgressMonitor(), getDataSource(), "CONS_COLUMNS") + " col\n" +
