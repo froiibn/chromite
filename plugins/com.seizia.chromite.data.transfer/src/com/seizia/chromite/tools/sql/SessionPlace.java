@@ -23,6 +23,7 @@ import com.seizia.chromite.model.DBUtils;
 import com.seizia.chromite.model.connection.DBPConnectionConfiguration;
 import com.seizia.chromite.model.connection.DBPDriverConfigurationType;
 import com.seizia.chromite.model.exec.DBCCachedContextDefaults;
+import com.seizia.chromite.model.exec.DBCException;
 import com.seizia.chromite.model.exec.DBCExecutionContext;
 import com.seizia.chromite.model.exec.DBCExecutionContextDefaults;
 import com.seizia.chromite.model.exec.DBCExecutionPurpose;
@@ -33,6 +34,7 @@ import com.seizia.chromite.model.messages.ModelMessages;
 import com.seizia.chromite.model.runtime.DBRProgressMonitor;
 import com.seizia.chromite.model.struct.DBSObject;
 import com.seizia.chromite.model.struct.DBSObjectContainer;
+import com.seizia.chromite.registry.DataSourceDescriptor;
 import com.seizia.chromite.tools.transfer.internal.DTMessages;
 import org.eclipse.osgi.util.NLS;
 import org.jkiss.code.NotNull;
@@ -44,7 +46,7 @@ import java.sql.Connection;
 import java.util.Set;
 
 /**
- * 세션이 문장을 실행할 DB·스키마(Query Library 머리말, SQL 스크립트 작업). 세션을 그곳으로 옮기거나 그곳에 있는지 확인하고, 아니면 아무 문장도 보내지
+ * 세션이 문장을 실행할 DB·스키마(Query Library 머리말, SQL 스크립트 작업, 쿼리를 읽는 데이터 전송 작업). 세션을 그곳으로 옮기거나 그곳에 있는지 확인하고, 아니면 아무 문장도 보내지
  * 않게 오류를 낸다. null인 칸은 정하지 않은 것이라 보지 않는다.
  *
  * 설계:
@@ -70,6 +72,8 @@ import java.util.Set;
  *   다른 DB에 썼다 (작업 1219, 같은 문서 같은 절)
  * - 2026-12-29 {@link #findUnchosen}, {@link #isWithoutDatabase}: 작업에도 연결에도 DB가 없으면 {@link #check}가 아무것도 보지 않고 통과해, 단일 연결의
  *   작업이 세션이 있던 DB에 썼다 (작업 1237, 같은 문서 같은 절)
+ * - 2026-12-29 쿼리를 내보내는 작업도 쓰도록 {@link #withStart}와 {@link #findMismatch}로 묶음 (작업 1241, docs/chromite/swing-data-transfer.md
+ *   "저장된 쿼리가 읽는 DB")
  */
 public record SessionPlace(@Nullable String database, @Nullable String schema) {
 
@@ -81,6 +85,65 @@ public record SessionPlace(@Nullable String database, @Nullable String schema) {
     private static final String SQL_SERVER_DIALECT_ID = "sqlserver"; //$NON-NLS-1$
 
     public static final SessionPlace NOT_SET = new SessionPlace(null, null);
+
+    /**
+     * A session that is not where the statements of a task start.
+     *
+     * @param actual where it is
+     * @param start  where the statements start, or null when neither the task nor the connection says it
+     */
+    public record Mismatch(@NotNull SessionPlace actual, @Nullable SessionPlace start) {
+    }
+
+    /**
+     * This place, and what it does not name from the connection's default database and schema, which are known while it is
+     * connected.
+     */
+    @NotNull
+    public SessionPlace withStart(@NotNull DBPDataSourceContainer container) {
+        DBCCachedContextDefaults start = getStartDefaults(container);
+        if (start == null || isOtherDatabase(container)) {
+            return this;
+        }
+        return new SessionPlace(start.catalogName(), schema != null ? schema : start.schemaName());
+    }
+
+    /**
+     * Whether this place names another database than the connection's default one: its default schema is not known.
+     */
+    private boolean isOtherDatabase(@NotNull DBPDataSourceContainer container) {
+        DBCCachedContextDefaults start = getStartDefaults(container);
+        return database != null && (start == null || !database.equals(start.catalogName()));
+    }
+
+    @Nullable
+    private static DBCCachedContextDefaults getStartDefaults(@NotNull DBPDataSourceContainer container) {
+        return container instanceof DataSourceDescriptor descriptor ? descriptor.getStartDefaults() : null;
+    }
+
+    /**
+     * Compares a session that must not be moved, the user's too, with the place a task names, completed by the connection's
+     * default one. A level that neither names must be empty in the session: any other place was chosen by somebody else.
+     * Job thread.
+     *
+     * @return null when the statements of the task may run in the session
+     * @throws DBCException the server does not tell where the session is
+     */
+    @Nullable
+    public Mismatch findMismatch(@NotNull DBRProgressMonitor monitor, @NotNull DBCExecutionContext context) throws DBException {
+        DBPDataSourceContainer container = context.getDataSource().getContainer();
+        SessionPlace start = withStart(container);
+        SessionPlace unchosen;
+        try {
+            start.check(monitor, context);
+            unchosen = start.findUnchosen(monitor, context, isOtherDatabase(container));
+        } catch (DBCException e) {
+            throw e;
+        } catch (DBException e) {
+            return new Mismatch(read(monitor, context), start);
+        }
+        return unchosen == null ? null : new Mismatch(unchosen, null);
+    }
 
     /**
      * {@code database.schema}, one of them, or an empty string.
@@ -127,7 +190,7 @@ public record SessionPlace(@Nullable String database, @Nullable String schema) {
      * @throws DBException the session is somewhere else, or the server does not tell where (a {@code DBCException}): nothing
      *                     may be sent
      */
-    public void check(@NotNull DBRProgressMonitor monitor, @NotNull DBCExecutionContext context) throws DBException {
+    private void check(@NotNull DBRProgressMonitor monitor, @NotNull DBCExecutionContext context) throws DBException {
         DBCExecutionContextDefaults<?, ?> defaults = context.getContextDefaults();
         if (defaults == null) {
             return;
@@ -146,7 +209,7 @@ public record SessionPlace(@Nullable String database, @Nullable String schema) {
      * @return the database, or the database and schema when only the schema is not named; null when there is no such level
      */
     @Nullable
-    public SessionPlace findUnchosen(
+    private SessionPlace findUnchosen(
         @NotNull DBRProgressMonitor monitor,
         @NotNull DBCExecutionContext context,
         boolean anySchema

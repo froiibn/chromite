@@ -412,24 +412,25 @@ public class SQLScriptExecuteHandler implements DBTTaskHandler, DBTTaskImportTra
         @NotNull DBCExecutionContext context
     ) throws DBException {
         DBPDataSourceContainer container = context.getDataSource().getContainer();
-        SessionPlace start = settings.getStartPlace(container);
-        SessionPlace unchosen;
+        SessionPlace.Mismatch mismatch;
         try {
-            start.check(monitor, context);
-            unchosen = start.findUnchosen(monitor, context, settings.isOtherDatabase(container));
+            mismatch = settings.getPlace(container).findMismatch(monitor, context);
         } catch (DBCException e) {
             // Not another place: the server did not tell where the session is
             throw new DBException(NLS.bind(DTMessages.sql_script_task_not_run, describeReason(e)));
-        } catch (DBException e) {
-            String actual = SessionPlace.read(monitor, context).getDisplayName();
+        }
+        if (mismatch == null) {
+            return;
+        }
+        String actual = mismatch.actual().getDisplayName();
+        if (mismatch.start() != null) {
             throw new DBException(NLS.bind(DTMessages.sql_script_task_not_run, NLS.bind(DTMessages.sql_script_task_single_session,
                 new Object[]{container.getName(),
-                    actual.isEmpty() ? DTMessages.sql_script_task_no_database : actual, start.getDisplayName()})));
+                    actual.isEmpty() ? DTMessages.sql_script_task_no_database : actual, mismatch.start().getDisplayName()})));
         }
-        if (unchosen != null && !startsWithUse(monitor, task, settings, context.getDataSource())) {
-            throw new DBException(NLS.bind(DTMessages.sql_script_task_not_run, NLS.bind(
-                unchosen.schema() == null ? DTMessages.sql_script_task_choose_database : DTMessages.sql_script_task_choose_schema,
-                container.getName(), unchosen.getDisplayName())));
+        if (!startsWithUse(monitor, task, settings, context.getDataSource())) {
+            throw new DBException(NLS.bind(DTMessages.sql_script_task_not_run, NLS.bind(mismatch.actual().schema() == null
+                ? DTMessages.sql_script_task_choose_database : DTMessages.sql_script_task_choose_schema, container.getName(), actual)));
         }
     }
 

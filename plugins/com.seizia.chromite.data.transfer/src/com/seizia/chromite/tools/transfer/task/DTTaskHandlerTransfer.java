@@ -40,7 +40,9 @@ import com.seizia.chromite.runtime.DBInterruptedException;
 import com.seizia.chromite.runtime.DBWorkbench;
 import com.seizia.chromite.tools.transfer.*;
 import com.seizia.chromite.tools.transfer.database.DatabaseConsumerSettings;
+import com.seizia.chromite.tools.transfer.database.DatabaseProducerSettings;
 import com.seizia.chromite.tools.transfer.database.DatabaseTransferConsumer;
+import com.seizia.chromite.tools.transfer.database.DatabaseTransferProducer;
 import com.seizia.chromite.tools.transfer.internal.DTMessages;
 import com.seizia.chromite.tools.transfer.registry.DataTransferEventProcessorDescriptor;
 import com.seizia.chromite.tools.transfer.registry.DataTransferRegistry;
@@ -84,6 +86,8 @@ import java.util.stream.Collectors;
  *   docs/chromite/swing-data-transfer.md "대상 테이블을 만들다 취소하면")
  * - 2026-12-28 가져올 파일을 모두 검사한 뒤에 대상을 준비함({@link StreamTransferProducer#checkTransfer}) (작업 1007,
  *   docs/chromite/swing-data-transfer.md "가져온 이진 값")
+ * - 2026-12-29 저장된 쿼리를 읽을 주 세션이 다른 DB에 있으면 대상을 준비하기 전에 거절함({@link DatabaseTransferProducer#checkTransfer}) (작업 1241,
+ *   docs/chromite/swing-data-transfer.md "저장된 쿼리가 읽는 DB")
  */
 public class DTTaskHandlerTransfer implements DBTTaskHandler, DBTTaskInfoCollector, DBTTaskImportTransformer {
     private static final Log log = Log.getLog(DTTaskHandlerTransfer.class);
@@ -254,6 +258,8 @@ public class DTTaskHandlerTransfer implements DBTTaskHandler, DBTTaskInfoCollect
                             pipe.getConsumer(),
                             settings.getProcessor() == null ? null : settings.getProcessor().getInstance(),
                             (StreamProducerSettings) settings.getNodeSettings(producer));
+                    } else if (pipe.getProducer() instanceof DatabaseTransferProducer producer) {
+                        producer.checkTransfer(monitor, (DatabaseProducerSettings) settings.getNodeSettings(producer));
                     }
                 }
                 for (int i = 0; i < dataPipes.size(); i++) {
