@@ -279,6 +279,8 @@ import java.util.stream.Stream;
  *   때문에 뷰를 다시 만들었다 (작업 1211, docs/chromite/unread-table-parts.md "설명을 읽지 못하면")
  * - 2026-12-29 SQL Server 시스템 버전 관리 테이블의 기간 열과 시스템 버전 관리를 비교함. 이력 테이블은 테이블과 함께 만들어지므로 따로 나오지 않음
  *   ({@link #withoutHistoryTables}). 보통 테이블이 되고도 같다고 나왔다 (작업 1212, docs/chromite/mssql-schema-ddl.md "시스템 버전 관리 테이블")
+ * - 2026-12-29 정밀도 없는 Oracle NUMBER의 식별 열과 그 열로 이어지는 외래 키의 열도 MySQL과 MariaDB에서 BIGINT({@link #mapType}). 두 서버는 소수
+ *   형식의 AUTO_INCREMENT를 거절한다 (작업 914, docs/chromite/schema-compare.md "소수 형식의 식별 열")
  */
 public final class SchemaComparer {
 
@@ -1901,7 +1903,7 @@ public final class SchemaComparer {
     ) throws DBException {
         String type = DBStructUtils.mapTargetDataType(target, sourceColumn, true);
         boolean decimal = SchemaScriptGenerator.DIALECT_MYSQL.equals(target.getDataSource().getSQLDialect().getDialectId())
-            && WHOLE_DECIMAL.matcher(normalizeType(type)).matches();
+            && (WHOLE_DECIMAL.matcher(normalizeType(type)).matches() || DBStructUtils.isDecimalWithoutPrecision(sourceColumn));
         return decimal && holdsAutoIncrement(monitor, sourceColumn, new HashSet<>()) ? TYPE_BIGINT : type;
     }
 
