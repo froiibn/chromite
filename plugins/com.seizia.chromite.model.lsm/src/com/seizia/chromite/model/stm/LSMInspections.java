@@ -48,6 +48,7 @@ import java.util.stream.StreamSupport;
  *   {@code IF}·{@code WHILE} 조건에서 완성을 부르면 제안이 없었다 (작업 1170, docs/chromite/swing-sql-completion.md "본문 안의 문장")
  * - 2026-12-29 Chromite: 읽지 못한 글의 괄호 안도 그 글의 자리로 봄. SELECT 목록의 괄호 안 조건({@code (a.x = b.|)})에 열이 나오지 않았다
  *   (작업 1250, docs/chromite/swing-sql-completion.md "괄호 안의 조건")
+ * - 2026-12-29 Chromite: DELETE의 FROM 앞 대상과 USING은 읽기만 하고 내놓지 않음 (작업 1278, 같은 문서 "DELETE의 다른 테이블")
  */
 public class LSMInspections {
 
@@ -153,7 +154,13 @@ public class LSMInspections {
         SQLStandardParser.RULE_aggregateExprParam,
         SQLStandardParser.RULE_anyWord,
         SQLStandardParser.RULE_correlationName,
-        SQLStandardParser.RULE_tableHintKeywords
+        SQLStandardParser.RULE_tableHintKeywords,
+
+        // Parts of a DELETE that not every database takes
+        SQLStandardParser.RULE_deleteTargets,
+        SQLStandardParser.RULE_deleteTable,
+        SQLStandardParser.RULE_deleteJoin,
+        SQLStandardParser.RULE_deleteSources
     );
 
     @NotNull

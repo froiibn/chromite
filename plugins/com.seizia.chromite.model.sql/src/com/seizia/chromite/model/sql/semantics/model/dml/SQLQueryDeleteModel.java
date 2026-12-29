@@ -30,12 +30,21 @@ import com.seizia.chromite.model.sql.semantics.model.select.SQLQueryRowsCorrelat
 import com.seizia.chromite.model.sql.semantics.model.select.SQLQueryRowsSourceModel;
 import com.seizia.chromite.model.stm.STMKnownRuleNames;
 import com.seizia.chromite.model.stm.STMTreeNode;
+import com.seizia.chromite.model.stm.STMTreeTermNode;
 
 import java.util.Collections;
 import java.util.List;
+import java.util.Objects;
+import java.util.stream.Stream;
 
 /**
  * Describes DELETE statement
+ * <p>
+ * 설계: 조인({@code DELETE l FROM t l JOIN u …})은 SELECT의 FROM과 같은 모델로 읽는다. USING과 두 번째 FROM의 테이블은 지우는 테이블이
+ * 아니므로 {@code getRowsSource()}에 넣지 않고 따로 두어, 조건의 이름을 풀 때만 함께 본다.
+ * <p>
+ * 변경 이력:
+ * - 2026-12-29 Chromite: 조인, USING, FROM 앞의 대상 이름을 읽음 (작업 1278, docs/chromite/swing-sql-completion.md "DELETE의 다른 테이블")
  */
 public class SQLQueryDeleteModel extends SQLQueryModelContent {
 
@@ -43,6 +52,8 @@ public class SQLQueryDeleteModel extends SQLQueryModelContent {
     private final SQLQueryValueExpression whereClause;
     @Nullable
     private final SQLQueryRowsSourceModel rowsSource;
+    @NotNull
+    private final List<SQLQueryRowsSourceModel> otherSources;
     @Nullable
     private final SQLQueryLexicalScope sourceScope;
     @Nullable
@@ -53,14 +64,20 @@ public class SQLQueryDeleteModel extends SQLQueryModelContent {
     private SQLQueryDeleteModel(
         @NotNull STMTreeNode syntaxNode,
         @Nullable SQLQueryRowsSourceModel rowsSource,
+        @NotNull List<SQLQueryRowsSourceModel> otherSources,
         @Nullable SQLQueryValueExpression whereClause,
         @Nullable SQLQueryLexicalScope sourceScope,
         @Nullable SQLQueryLexicalScope conditionsScope,
         @Nullable SQLQueryLexicalScope tailScope
     ) {
-        super(syntaxNode.getRealInterval(), syntaxNode, rowsSource);
+        super(
+            syntaxNode.getRealInterval(),
+            syntaxNode,
+            Stream.concat(Stream.of(rowsSource), otherSources.stream()).toArray(SQLQueryRowsSourceModel[]::new)
+        );
         this.whereClause = whereClause;
         this.rowsSource = rowsSource;
+        this.otherSources = otherSources;
         this.sourceScope = sourceScope;
         this.conditionsScope = conditionsScope;
         this.tailScope = tailScope;
@@ -68,21 +85,35 @@ public class SQLQueryDeleteModel extends SQLQueryModelContent {
 
     @NotNull
     public static SQLQueryModelContent recognize(@NotNull SQLQueryModelRecognizer recognizer, @NotNull STMTreeNode node) {
-        STMTreeNode tableNameNode = node.findFirstChildOfName(STMKnownRuleNames.tableName);
+        STMTreeNode bareTableNode = node.findFirstChildOfName(STMKnownRuleNames.deleteTable); // DELETE t WHERE …
+        STMTreeNode tableNameNode = (bareTableNode != null ? bareTableNode : node).findFirstChildOfName(STMKnownRuleNames.tableName);
+        STMTreeNode joinNode = node.findFirstChildOfName(STMKnownRuleNames.deleteJoin);
+        STMTreeNode joinedTableNode = joinNode == null ? null : joinNode.findFirstChildOfName(STMKnownRuleNames.joinedTable);
+        STMTreeNode otherSourcesNode = node.findFirstChildOfName(STMKnownRuleNames.deleteSources);
         STMTreeNode aliasNode = node.findFirstChildOfName(STMKnownRuleNames.correlationName);
         STMTreeNode whereClauseNode = node.findFirstChildOfName(STMKnownRuleNames.whereClause);
 
         SQLQueryRowsSourceModel rowsSource;
+        List<SQLQueryRowsSourceModel> otherSources;
         SQLQueryLexicalScope sourceScope;
         try (SQLQueryModelRecognizer.LexicalScopeHolder holder = recognizer.openScope()) {
             sourceScope = holder.lexicalScope;
-            rowsSource = tableNameNode == null ? null : recognizer.collectTableReference(tableNameNode, false);
+            rowsSource = joinedTableNode != null ? recognizer.collectQueryExpression(joinedTableNode)
+                : tableNameNode == null ? null : recognizer.collectTableReference(tableNameNode, false);
+            otherSources = otherSourcesNode == null ? List.of() : otherSourcesNode.findNonErrorChildren().stream()
+                .filter(source -> !(source instanceof STMTreeTermNode))
+                .map(recognizer::collectQueryExpression)
+                .filter(Objects::nonNull) // no table after USING yet
+                .toList();
 
             List<STMTreeNode> immediateChildren = node.getChildren();
-            int from = tableNameNode != null ? immediateChildren.get(immediateChildren.indexOf(tableNameNode) - 1).getRealInterval().b + 2
+            STMTreeNode sourceNode = bareTableNode != null ? bareTableNode : joinNode != null ? joinNode : tableNameNode;
+            int from = sourceNode != null ? immediateChildren.get(immediateChildren.indexOf(sourceNode) - 1).getRealInterval().b + 2
                 : immediateChildren.size() <= 2 ? immediateChildren.get(immediateChildren.size() - 1).getRealInterval().b + 2
                 : 0;
-            int to = tableNameNode != null ? tableNameNode.getRealInterval().b
+            int to = joinNode != null || otherSourcesNode != null
+                ? whereClauseNode != null ? whereClauseNode.getRealInterval().a - 1 : Integer.MAX_VALUE
+                : tableNameNode != null ? tableNameNode.getRealInterval().b
                 : aliasNode != null ? aliasNode.getRealInterval().a - 1
                 : Integer.MAX_VALUE;
             sourceScope.setInterval(Interval.of(from, to));
@@ -114,7 +145,7 @@ public class SQLQueryDeleteModel extends SQLQueryModelContent {
             tailScope = sourceScope;
         }
 
-        return new SQLQueryDeleteModel(node, rowsSource, whereClauseExpr, sourceScope, conditionsScope, tailScope);
+        return new SQLQueryDeleteModel(node, rowsSource, otherSources, whereClauseExpr, sourceScope, conditionsScope, tailScope);
     }
 
     @Nullable
@@ -129,8 +160,12 @@ public class SQLQueryDeleteModel extends SQLQueryModelContent {
 
     @Override
     public void resolveObjectAndRowsReferences(@NotNull SQLQueryRowsSourceContext context, @NotNull SQLQueryRecognitionContext statistics) {
+        SQLQueryRowsSourceContext outerContext = context;
         if (this.rowsSource != null) {
             context = this.rowsSource.resolveRowSources(context, statistics);
+        }
+        for (SQLQueryRowsSourceModel source : this.otherSources) {
+            context = context.combine(source.resolveRowSources(outerContext, statistics));
         }
 
         if (this.sourceScope != null) {
@@ -153,6 +188,12 @@ public class SQLQueryDeleteModel extends SQLQueryModelContent {
         } else {
             rowsContext = context;
         }
+        for (SQLQueryRowsSourceModel source : this.otherSources) {
+            if (!source.tryResolveValueRelations(context, statistics)) {
+                return false;
+            }
+            rowsContext = rowsContext.combine(source.getRowsDataContext());
+        }
 
         if (this.whereClause != null) {
             if (!this.whereClause.tryResolveValueRelations(rowsContext, statistics)) {
@@ -165,7 +206,10 @@ public class SQLQueryDeleteModel extends SQLQueryModelContent {
         }
 
         if (this.tailScope != null) {
-            this.setTailOrigin(this.tailScope.getSymbolsOrigin());
+            SQLQueryRowsSourceModel lastSource = this.otherSources.isEmpty() ? this.rowsSource : this.otherSources.getLast();
+            // At the end of a join the names of its condition come next
+            SQLQuerySymbolOrigin joinTail = this.tailScope == this.sourceScope && lastSource != null ? lastSource.getTailOrigin() : null;
+            this.setTailOrigin(joinTail != null ? joinTail : this.tailScope.getSymbolsOrigin());
         }
         return true;
     }

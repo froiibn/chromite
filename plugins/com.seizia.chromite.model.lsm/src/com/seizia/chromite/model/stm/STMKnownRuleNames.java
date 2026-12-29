@@ -28,6 +28,7 @@ import com.seizia.chromite.model.lsm.sql.impl.syntax.SQLStandardParser;
  *   ({@code SQLObjectOperationRecognizer.isDropStatement}, docs/chromite/swing-sql-exec-safety.md)
  * - 2026-11-24 {@link #createTriggerStatement}: 쿼리 창이 CREATE TRIGGER 뒤에 그 스키마를 다시 읽도록
  *   ({@code SQLObjectOperationRecognizer}, 앱 변경 181, docs/chromite/swing-query-commands.md)
+ * - 2026-12-29 {@link #deleteJoin}, {@link #deleteSources}, {@link #deleteTable}: DELETE의 조인, USING과 두 번째 FROM, FROM 없이 쓴 테이블 (작업 1278, docs/chromite/swing-sql-completion.md)
  */
 public class STMKnownRuleNames {
     // root rule for script
@@ -362,6 +363,9 @@ public class STMKnownRuleNames {
     public static final String selectTargetList = SQLStandardParser.ruleNames[SQLStandardParser.RULE_selectTargetList];
     public static final String selectTargetItem = SQLStandardParser.ruleNames[SQLStandardParser.RULE_selectTargetItem];
     public static final String deleteStatement = SQLStandardParser.ruleNames[SQLStandardParser.RULE_deleteStatement];
+    public static final String deleteTable = SQLStandardParser.ruleNames[SQLStandardParser.RULE_deleteTable];
+    public static final String deleteJoin = SQLStandardParser.ruleNames[SQLStandardParser.RULE_deleteJoin];
+    public static final String deleteSources = SQLStandardParser.ruleNames[SQLStandardParser.RULE_deleteSources];
     public static final String insertStatement = SQLStandardParser.ruleNames[SQLStandardParser.RULE_insertStatement];
     public static final String insertColumnsAndSource = SQLStandardParser.ruleNames[SQLStandardParser.RULE_insertColumnsAndSource];
     public static final String insertColumnList = SQLStandardParser.ruleNames[SQLStandardParser.RULE_insertColumnList];
