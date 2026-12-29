@@ -41,6 +41,7 @@ import com.seizia.chromite.runtime.DBWorkbench;
 import com.seizia.chromite.tools.transfer.*;
 import com.seizia.chromite.tools.transfer.database.DatabaseConsumerSettings;
 import com.seizia.chromite.tools.transfer.database.DatabaseMappingContainer;
+import com.seizia.chromite.tools.transfer.database.DatabaseMappingType;
 import com.seizia.chromite.tools.transfer.database.DatabaseProducerSettings;
 import com.seizia.chromite.tools.transfer.database.DatabaseTransferConsumer;
 import com.seizia.chromite.tools.transfer.database.DatabaseTransferProducer;
@@ -56,6 +57,8 @@ import org.jkiss.utils.CommonUtils;
 
 import java.io.PrintStream;
 import java.lang.reflect.InvocationTargetException;
+import java.util.ArrayList;
+import java.util.Collection;
 import java.util.Collections;
 import java.util.List;
 import java.util.Locale;
@@ -95,9 +98,13 @@ import java.util.stream.Collectors;
  *   (작업 1269, docs/chromite/swing-data-transfer.md "모든 열을 건너뛴 테이블")
  * - 2026-12-29 결과의 글에서 카운터를 옮기는 문장을 다른 글과 줄로 나눔 (작업 1275, docs/chromite/swing-data-transfer.md "번호를 매기는 카운터")
  * - 2026-12-29 저장한 매핑에 없는 원본 열을 이미 있는 대상 테이블에 더하지 않고 알림({@link #skipUnknownColumns}) (작업 1256, docs/chromite/swing-data-transfer.md "저장한 작업이 모르는 열")
+ * - 2026-12-29 저장한 매핑이 옮기는 열이 원본에 없으면 아무것도 쓰기 전에 거절함({@link #checkSavedColumns}) (작업 1302, 같은 문서 "원본에서 사라진 열")
  */
 public class DTTaskHandlerTransfer implements DBTTaskHandler, DBTTaskInfoCollector, DBTTaskImportTransformer {
     private static final Log log = Log.getLog(DTTaskHandlerTransfer.class);
+
+    // The name of a query is its whole text
+    private static final int MAX_SOURCE_NAME_LENGTH = 100;
 
     private final DBCStatistics totalStatistics = new DBCStatistics();
     // What the transfer did not carry over, without asking
@@ -129,14 +136,10 @@ public class DTTaskHandlerTransfer implements DBTTaskHandler, DBTTaskInfoCollect
         DataTransferSettings[] settings = new DataTransferSettings[1];
         try {
             runnableContext.run(true, true, monitor -> {
-                settings[0] = new DataTransferSettings(
-                    monitor,
-                    task,
-                    log,
-                    Collections.emptyMap(),
-                    new DataTransferState(),
-                    true);
-                settings[0].loadNodeSettings(monitor);
+                settings[0] = loadSettings(monitor, task, log);
+                if (isColumnBack(monitor, settings[0])) {
+                    settings[0] = loadSettings(monitor, task, log);
+                }
             });
         } catch (InvocationTargetException e) {
             throw new DBException("Error loading task settings", e.getTargetException());
@@ -145,6 +148,7 @@ public class DTTaskHandlerTransfer implements DBTTaskHandler, DBTTaskInfoCollect
         }
         checkSources(settings[0]);
         skipUnknownColumns(settings[0], log);
+        checkSavedColumns(settings[0]);
         executeWithSettings(runnableContext, task, locale, log, logStream, listener, settings[0]);
 
         DBTTaskRunStatus status = DBTTaskRunStatus.makeStatisticsStatus(totalStatistics);
@@ -159,6 +163,31 @@ public class DTTaskHandlerTransfer implements DBTTaskHandler, DBTTaskInfoCollect
             status.setResultMessage(status.getResultMessage() == null ? losses : losses + separator + status.getResultMessage());
         }
         return status;
+    }
+
+    @NotNull
+    private static DataTransferSettings loadSettings(@NotNull DBRProgressMonitor monitor, @NotNull DBTTask task, @NotNull Log log) {
+        DataTransferSettings settings = new DataTransferSettings(monitor, task, log, Collections.emptyMap(), new DataTransferState(), true);
+        settings.loadNodeSettings(monitor);
+        return settings;
+    }
+
+    @NotNull
+    private static Collection<DatabaseMappingContainer> getTargetMappings(@NotNull DataTransferSettings settings) {
+        return settings.getNodeSettings(settings.getConsumer()) instanceof DatabaseConsumerSettings consumerSettings
+            ? consumerSettings.getDataMappings().values() : List.of();
+    }
+
+    private static boolean isColumnBack(@NotNull DBRProgressMonitor monitor, @NotNull DataTransferSettings settings) {
+        boolean back = false;
+        for (DatabaseMappingContainer mapping : getTargetMappings(settings)) {
+            try {
+                back |= mapping.isColumnBack(monitor);
+            } catch (DBException e) {
+                log.debug("Can't refresh the source", e);
+            }
+        }
+        return back;
     }
 
     public void executeWithSettings(
@@ -223,16 +252,37 @@ public class DTTaskHandlerTransfer implements DBTTaskHandler, DBTTaskInfoCollect
      * Only here: the wizard shows the mapping with the new columns, and the user confirms it.
      */
     private static void skipUnknownColumns(@NotNull DataTransferSettings settings, @NotNull Log log) {
-        if (!(settings.getNodeSettings(settings.getConsumer()) instanceof DatabaseConsumerSettings consumerSettings)) {
-            return;
-        }
-        for (DatabaseMappingContainer mapping : consumerSettings.getDataMappings().values()) {
+        for (DatabaseMappingContainer mapping : getTargetMappings(settings)) {
             mapping.skipUnknownAttributes();
             if (!mapping.getColumnsNotMapped().isEmpty()) {
                 // Before the run, so that the log of a failed one has it too
                 log.warn(NLS.bind(DTMessages.database_transfer_consumer_columns_not_mapped,
                     String.join(", ", mapping.getColumnsNotMapped()))); //$NON-NLS-1$
             }
+        }
+    }
+
+    /**
+     * Before anything is written, for all tables: the target would get its defaults in place of the values.
+     *
+     * @throws DBException the source doesn't have a column that the saved mapping transfers
+     */
+    private static void checkSavedColumns(@NotNull DataTransferSettings settings) throws DBException {
+        List<String> lines = new ArrayList<>();
+        List<String> notMapped = new ArrayList<>();
+        for (DatabaseMappingContainer mapping : getTargetMappings(settings)) {
+            if (mapping.getMappingType() != DatabaseMappingType.skip && !mapping.getColumnsGone().isEmpty()) {
+                lines.add(NLS.bind(DTMessages.data_transfer_task_handler_columns_gone,
+                    CommonUtils.truncateString(mapping.getSource().getName(), MAX_SOURCE_NAME_LENGTH), String.join(", ", mapping.getColumnsGone()))); //$NON-NLS-1$
+                notMapped.addAll(mapping.getColumnsNotMapped());
+            }
+        }
+        if (!lines.isEmpty()) {
+            if (!notMapped.isEmpty()) {
+                // One of them can be the old column with a new name
+                lines.add(NLS.bind(DTMessages.database_transfer_consumer_columns_not_mapped, String.join(", ", notMapped))); //$NON-NLS-1$
+            }
+            throw new DBException(String.join(" \n", lines)); //$NON-NLS-1$
         }
     }
 
@@ -291,7 +341,7 @@ public class DTTaskHandlerTransfer implements DBTTaskHandler, DBTTaskInfoCollect
                         if (pipe.getConsumer() instanceof DatabaseTransferConsumer consumer) {
                             // Likewise before the first target is dropped
                             pipe.initPipe(settings, i, dataPipes.size());
-                            consumer.checkSourceColumns(monitor, producerSettings);
+                            consumer.checkSourceColumns(monitor, producerSettings, dataPipes.size() > 1);
                         }
                     }
                     if (pipe.getConsumer() instanceof DatabaseTransferConsumer consumer) {
