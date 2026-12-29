@@ -873,7 +873,7 @@ final class ResultSetGrid extends JPanel {
             return EditorMessages.editor_grid_invalid_editor;
         }
         try {
-            editModel.setValue(row, column, editModel.parseObject(column, input));
+            editModel.setTypedValue(row, column, editModel.parseObject(column, input));
         } catch (DBCException e) {
             return NLS.bind(EditorMessages.editor_grid_invalid_value, data.columns()[column], ErrorText.describeLine(e));
         }
@@ -923,7 +923,7 @@ final class ResultSetGrid extends JPanel {
                     continue;
                 }
                 try {
-                    editModel.setValue(rows[i], columns[i], editModel.parseValue(columns[i], texts[i]));
+                    editModel.setTypedValue(rows[i], columns[i], editModel.parseValue(columns[i], texts[i]));
                     replaced++;
                 } catch (DBCException e) {
                     skipped++;
@@ -1462,7 +1462,7 @@ final class ResultSetGrid extends JPanel {
             return;
         }
         try {
-            editModel.setValue(row, column, picked.input() == null ? null : editModel.parseObject(column, picked.input()));
+            editModel.setTypedValue(row, column, picked.input() == null ? null : editModel.parseObject(column, picked.input()));
         } catch (DBCException e) {
             setTransientStatus(NLS.bind(EditorMessages.editor_grid_invalid_value_status, data.columns()[column], ErrorText.describeLine(e)));
             return;
@@ -1742,7 +1742,7 @@ final class ResultSetGrid extends JPanel {
         }
         try {
             Object value = options.isNull(text) ? null : editModel.parseObject(column, bytes != null ? bytes : text);
-            editModel.setValue(row, column, value);
+            editModel.setTypedValue(row, column, value);
             counts[0]++;
         } catch (DBCException e) {
             counts[1]++;
@@ -2979,7 +2979,7 @@ final class ResultSetGrid extends JPanel {
         @Override
         public void setValueAt(Object value, int rowIndex, int columnIndex) {
             if (editModel != null && value instanceof EditedValue edited) {
-                editModel.setValue(rowIndex, columnIndex, edited.value());
+                editModel.setTypedValue(rowIndex, columnIndex, edited.value());
                 fireTableRowsUpdated(rowIndex, rowIndex);
                 transientStatus = null;
                 updateState();
