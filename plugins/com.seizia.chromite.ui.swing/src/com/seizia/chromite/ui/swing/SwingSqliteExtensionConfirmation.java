@@ -18,6 +18,7 @@ package com.seizia.chromite.ui.swing;
 
 import com.seizia.chromite.ext.sqlite.SQLiteExtensionConfirmation;
 import com.seizia.chromite.ext.sqlite.SQLiteExtensionSettings;
+import com.seizia.chromite.model.preferences.ApprovalFingerprint;
 import com.seizia.chromite.ui.swing.internal.LifecycleMessages;
 import org.jkiss.code.NotNull;
 
@@ -35,6 +36,7 @@ import java.util.Map;
  *     <li>묻기: {@link ExecutionApprovalDialog}(셸 명령 승인 #99와 같은 모양, 기본 단추는 취소). 내용은 SWT와 같다: 연결, URL,
  *     라이브러리 목록, 초기화 SQL.</li>
  *     <li>기억은 모델이 한다({@code SQLiteExtensionPermissionStore}: 설정의 지문이 같으면 다시 묻지 않고, 설정이 바뀌면 다시 묻는다).
+ *     기억할 수 없으면(보안 저장소 없음) 기억한다는 안내를 보이지 않는다.
  *     이 클래스는 답만 돌려준다.</li>
  *     <li>취소하면 모델이 연결을 멈춘다("not approved. Connection cancelled"). 확장은 불러오지 않는다.</li>
  * </ul>
@@ -42,6 +44,7 @@ import java.util.Map;
  * 변경 이력:
  * - 2026-11-08 최초 작성 (docs/chromite/connection-lifecycle.md "초기화 SQL과 SQLite 확장 승인")
  * - 2026-11-12 예약 실행({@link UnattendedRuns})에서는 묻지 않고 실행이 실패한다(앱 변경 #104, docs/chromite/task-scheduling.md "무인 실행")
+ * - 2026-12-29 보안 저장소를 쓸 수 없으면 기억한다는 안내를 뺌(작업 1185, docs/chromite/connection-lifecycle.md "초기화 SQL과 SQLite 확장 승인")
  */
 public class SwingSqliteExtensionConfirmation implements SQLiteExtensionConfirmation {
 
@@ -64,7 +67,9 @@ public class SwingSqliteExtensionConfirmation implements SQLiteExtensionConfirma
             connecting ? LifecycleMessages.approval_allow_connect : LifecycleMessages.approval_allow,
             context,
             execution,
-            LifecycleMessages.sqlite_ext_remember_note,
-            LifecycleMessages.approval_cancel_note);
+            // The approval of a test connection is kept in memory only
+            settings.temporary() || ApprovalFingerprint.isAvailable()
+                ? new String[]{LifecycleMessages.sqlite_ext_remember_note, LifecycleMessages.approval_cancel_note}
+                : new String[]{LifecycleMessages.approval_cancel_note});
     }
 }

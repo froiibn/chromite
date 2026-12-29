@@ -26,7 +26,8 @@ SWT를 지운 뒤(#68) 승인 서비스(`UIServiceShellCommands`)를 등록하�
 |---|---|
 | model `runtime/ui/UIServiceShellCommands` | 승인 서비스 계약. `validate`(정적): 등록된 서비스에 묻고, 서비스가 없으면 실행을 거부한다. `getConnectionScope`: 연결의 승인 범위. `getCommandText`: 저장된 명령 문자열(변수를 풀기 전) |
 | model `model/runtime/DBRShellCommandLine` | 변수의 값을 넣은 명령: 실행할 인수, 승인이 묶이는 인수, 화면에 보일 인수. `DBRProcessDescriptor`는 이것만 실행한다 |
-| model `model/preferences/ConfirmedShellCommandsStore` | "항상 허용" 기록. 전역 설정 폴더의 `confirmed_shell_commands.json`. 읽기·쓰기는 `ConfirmedActionsStore`. 변수가 있는 명령의 지문 키는 작업 공간의 보안 저장소 |
+| model `model/preferences/ConfirmedShellCommandsStore` | "항상 허용" 기록. 전역 설정 폴더의 `confirmed_shell_commands.json`. 읽기·쓰기는 `ConfirmedActionsStore`. 변수가 있는 명령에는 지문을 더한다 |
+| model `model/preferences/ApprovalFingerprint` | 승인한 내용의 지문(HMAC). 키는 작업 공간의 보안 저장소. 초기화 SQL과 SQLite 확장의 승인([connection-lifecycle.md](connection-lifecycle.md))도 쓴다 |
 | registry `DataSourceDescriptor.processEvents` | 연결 이벤트 명령. 범위는 그 연결, 문맥은 프로젝트·데이터 원본·이벤트 유형 |
 | model `impl/auth/AuthModelDatabaseShellCommand.resolvePassword` | 암호 명령. 범위는 그 연결, 문맥은 프로젝트·연결·이벤트("암호 읽기(연결할 때)") |
 | data.transfer `processor/ExecuteCommandEventProcessor` | 전송 뒤 명령. 범위 없음(매번 묻는다), 문맥은 작업 이름·이벤트("데이터 전송을 마친 뒤") |
@@ -197,3 +198,4 @@ UI 조작은 실행 중인 앱에 붙이는 스크래치 테스트 도구로 했
 - 2026-12-15 내보내기 마법사가 전송 뒤 명령을 고칠 수 있게 됨. 승인은 그대로 매번(실행 확인: Cancel이면 실행 안 됨, Run Once면 한 번 실행)
   (앱 변경 #371, `chromite/port-export-command`)
 - 2026-12-29 변수의 값에 승인을 묶고 풀린 명령을 보임, 값은 인수를 늘리지 않음(작업 1176, `chromite/task-1176-approvals`)
+- 2026-12-29 지문을 만드는 일을 `ApprovalFingerprint`로 나눔: 초기화 SQL과 SQLite 확장의 승인도 같은 키를 쓴다(작업 1185, `chromite/task-1185-approval-fingerprints`)
