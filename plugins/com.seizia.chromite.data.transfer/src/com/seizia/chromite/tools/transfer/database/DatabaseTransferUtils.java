@@ -80,6 +80,8 @@ import java.util.*;
  * - 2026-12-29 Chromite: 정밀도 없는 수의 새 열은 형식에 자릿수가 있어도 원본의 NOT NULL을 가짐. 전에는 자릿수 없는 DOUBLE이라 가졌다 (작업 914)
  * - 2026-12-29 Chromite: 새 테이블의 열이 원본 테이블의 NOT NULL을 형식과 관계없이 받고, 쿼리와 뷰의 것은 받지 않음({@link #isNotNullCopied})
  *   (작업 1230, docs/chromite/swing-data-transfer.md "새 테이블의 NOT NULL")
+ * - 2026-12-29 Chromite: 원본의 주석을 아직 읽지 않았으면 읽음({@link #getSourceDescription}). Oracle의 주석은 화면에서 본 테이블의 것만 옮겨졌다
+ *   (작업 1258, 같은 문서 "새 테이블의 주석")
 */
 public class DatabaseTransferUtils {
 
@@ -492,7 +494,7 @@ public class DatabaseTransferUtils {
                 containerMapping.getMappingType() == DatabaseMappingType.recreate && containerMapping.getTarget() == null)) {
                 table = tableManager.createNewObject(monitor, commandContext, schema, null, options);
                 // The source comment first: a description set in the mapping's table properties replaces it
-                transferComment(monitor, commandContext, table, getSourceDescription(containerMapping.getSource()));
+                transferComment(monitor, commandContext, table, getSourceDescription(monitor, containerMapping.getSource()));
                 applyPropertyChanges(monitor, changedProperties, commandContext, containerMapping, table);
                 tableFinalName = getTableFinalName(containerMapping.getTargetName(), tableClass, table, true);
                 createCommand = tableManager.makeCreateCommand(table, options);
@@ -509,7 +511,7 @@ public class DatabaseTransferUtils {
                         table.getParentObject(),
                         null,
                         options);
-                    transferComment(monitor, commandContext, table, getSourceDescription(containerMapping.getSource()));
+                    transferComment(monitor, commandContext, table, getSourceDescription(monitor, containerMapping.getSource()));
                     applyPropertyChanges(monitor, changedProperties, commandContext, containerMapping, table);
                     tableFinalName = getTableFinalName(containerMapping.getTargetName(), tableClass, table, false);
                     createCommand = tableManager.makeCreateCommand(table, options);
@@ -576,7 +578,7 @@ public class DatabaseTransferUtils {
                         collationAttr.setCollationName(collation);
                     }
 
-                    transferComment(monitor, commandContext, newAttribute, getSourceDescription(attributeMapping.getSource()));
+                    transferComment(monitor, commandContext, newAttribute, getSourceDescription(monitor, attributeMapping.getSource()));
                     var attrCache = attributeManager.getObjectsCache(newAttribute);
                     if (attrCache != null) {
                         attrCache.cacheObject(newAttribute);
@@ -677,10 +679,24 @@ public class DatabaseTransferUtils {
     }
 
     /**
-     * The comment of a source table or column. A query has none: its description is a text of the application.
+     * The comment of a source table or column. A query has none: its description is a text of the application. One that can't
+     * be read is left out with a warning in the log: some servers of the MySQL family don't answer the query for it, and the
+     * rows can be copied all the same.
      */
     @Nullable
-    private static String getSourceDescription(@Nullable Object source) {
+    private static String getSourceDescription(@NotNull DBRProgressMonitor monitor, @Nullable Object source) throws DBException {
+        if (source instanceof DBPObjectWithLazyDescription lazyDescribed) {
+            try {
+                return lazyDescribed.getDescription(monitor);
+            } catch (DBException e) {
+                if (monitor.isCanceled()) {
+                    throw e;
+                }
+                log.warn("Comment of '" + (source instanceof DBPNamedObject named ? DBUtils.getObjectFullName(named, DBPEvaluationContext.UI) : source)
+                    + "' can't be read and is not copied: " + e.getMessage(), e);
+                return null;
+            }
+        }
         return source instanceof DBPObjectWithDescription described && !(source instanceof SQLQueryContainer) ? described.getDescription() : null;
     }
 
