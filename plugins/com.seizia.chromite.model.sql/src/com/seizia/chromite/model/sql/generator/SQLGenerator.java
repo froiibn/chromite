@@ -23,6 +23,7 @@ import org.jkiss.dbeaver.DBException;
 import com.seizia.chromite.model.*;
 import com.seizia.chromite.model.runtime.DBRProgressMonitor;
 import com.seizia.chromite.model.runtime.DBRRunnableWithResult;
+import com.seizia.chromite.model.sql.SQLUtils;
 import com.seizia.chromite.model.sql.format.SQLFormatUtils;
 import com.seizia.chromite.model.sql.registry.SQLGeneratorConfigurationRegistry;
 import com.seizia.chromite.model.sql.registry.SQLGeneratorDescriptor;
@@ -39,6 +40,8 @@ import java.util.Map;
  * 변경 이력:
  * - 2026-12-29 Chromite: {@link #appendCommentLine} 추가. 간단한 SQL에서 주석 뒤에 이어 쓴 조인이 주석이 되었다 (작업 1171,
  *   docs/chromite/swing-explorer-object-actions.md "조인 생성")
+ * - 2026-12-30 Chromite: {@link #appendCommentLine}이 이름의 줄마다 주석 기호를 붙임 (작업 1324,
+ *   docs/chromite/script-comments.md)
  */
 public abstract class SQLGenerator<OBJECT> extends DBRRunnableWithResult<String> {
     protected List<OBJECT> objects;
@@ -202,11 +205,11 @@ public abstract class SQLGenerator<OBJECT> extends DBRRunnableWithResult<String>
     }
 
     /**
-     * Appends a comment as a line of its own. In compact SQL nothing else would end the line: the next clause would be part
-     * of the comment.
+     * Appends a comment as a line of its own, or several when a name in it has line breaks. In compact SQL nothing else would
+     * end the line: the next clause would be part of the comment.
      */
     protected void appendCommentLine(@NotNull StringBuilder sql, @NotNull String comment) {
-        sql.append("\n-- ").append(comment);
+        sql.append("\n").append(SQLUtils.toCommentLines(null, comment));
         if (compactSQL) {
             sql.append("\n");
         }

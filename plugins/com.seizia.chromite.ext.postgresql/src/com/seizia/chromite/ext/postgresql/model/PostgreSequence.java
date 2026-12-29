@@ -81,6 +81,8 @@ import java.util.Map;
  *   뺐다. 카탈로그가 같다고 알려진 서버 형식에서만, 다른 서버 형식은 전의 규칙 그대로(docs/chromite/postgresql-schema-ddl.md, 결함 567)
  * - 2026-12-29 값이나 소유한 열을 읽지 못하면 오류. 로그에만 남아 DDL과 스키마 비교가 {@code MINVALUE 0 MAXVALUE 0}을 썼다(작업 1083,
  *   docs/chromite/table-ddl-read-errors.md)
+ * - 2026-12-30 Chromite: 주석으로 쓰는 DROP 문은 이름의 줄마다 주석 기호를 붙임 (작업 1324,
+ *   docs/chromite/script-comments.md)
  */
 public class PostgreSequence extends PostgreTableBase implements DBSSequence, DBPQualifiedObject
 {
@@ -435,7 +437,7 @@ public class PostgreSequence extends PostgreTableBase implements DBSSequence, DB
     @Override
     public String getObjectDefinitionText(@NotNull DBRProgressMonitor monitor, @NotNull Map<String, Object> options) throws DBException {
         StringBuilder sql = new StringBuilder()
-            .append("-- DROP SEQUENCE ").append(DBUtils.getEntityScriptName(this, options)).append(";\n\n")
+            .append(SQLUtils.toCommentLines(getDataSource(), "DROP SEQUENCE " + DBUtils.getEntityScriptName(this, options) + ";")).append("\n\n")
             .append("CREATE SEQUENCE ").append(DBUtils.getEntityScriptName(this, options));
 
         // Without AS the sequence is made bigint; pg_dump also leaves out bigint

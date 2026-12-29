@@ -28,6 +28,7 @@ import com.seizia.chromite.model.meta.IPropertyValueListProvider;
 import com.seizia.chromite.model.meta.Property;
 import com.seizia.chromite.model.runtime.DBRProgressMonitor;
 import com.seizia.chromite.model.runtime.VoidProgressMonitor;
+import com.seizia.chromite.model.sql.SQLUtils;
 import com.seizia.chromite.model.struct.DBSObject;
 import org.jkiss.utils.StandardConstants;
 
@@ -38,6 +39,10 @@ import java.util.Map;
 
 /**
  * PostgreExtension
+ *
+ * 변경 이력:
+ * - 2026-12-30 Chromite: the commented DROP has the comment sign before each line of the name (task 1324,
+ *   docs/chromite/script-comments.md)
  */
 public class PostgreExtension implements PostgreObject, PostgreScriptObject, DBPSystemInfoObject {
 
@@ -169,8 +174,8 @@ public class PostgreExtension implements PostgreObject, PostgreScriptObject, DBP
     public String getObjectDefinitionText(@NotNull DBRProgressMonitor monitor, @NotNull Map<String, Object> options) throws DBException {
         String lineBreak = System.getProperty(StandardConstants.ENV_LINE_SEPARATOR);
         return
-            "-- Extension: " + getName() + lineBreak + lineBreak +
-            "-- DROP EXTENSION " + getName() + ";" + lineBreak + lineBreak +
+            SQLUtils.toCommentLines(getDataSource(), "Extension: " + getName()) + lineBreak + lineBreak +
+            SQLUtils.toCommentLines(getDataSource(), "DROP EXTENSION " + getName() + ";") + lineBreak + lineBreak +
             "CREATE EXTENSION " + getName() + lineBreak + "\t" +
             "SCHEMA \"" + getSchema() + "\"" + lineBreak + "\t" +
             "VERSION " + version;

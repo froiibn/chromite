@@ -102,6 +102,8 @@ import java.util.stream.Collectors;
  * - 2026-12-29 Chromite: {@link #isRelationNameUsed} (작업 1122, docs/chromite/swing-table-designer.md
  *   "테이블의 새 이름은 저장까지 디자이너에만")
  * - 2026-12-29 Chromite: 읽지 못한 열과 제약, 모델에 없는 열을 쓰는 키와 인덱스를 테이블에 적음 (작업 1083, docs/chromite/unread-table-parts.md)
+ * - 2026-12-30 Chromite: 주석으로 쓰는 DROP 문은 이름의 줄마다 주석 기호를 붙임 (작업 1324,
+ *   docs/chromite/script-comments.md)
  */
 public class PostgreSchema implements
     DBSSchema,
@@ -636,7 +638,7 @@ public class PostgreSchema implements
     @Override
     public String getObjectDefinitionText(@NotNull DBRProgressMonitor monitor, @NotNull Map<String, Object> options) throws DBException {
         StringBuilder sql = new StringBuilder();
-        sql.append("-- DROP SCHEMA ").append(DBUtils.getQuotedIdentifier(this)).append(";\n\n");
+        sql.append(SQLUtils.toCommentLines(getDataSource(), "DROP SCHEMA " + DBUtils.getQuotedIdentifier(this) + ";")).append("\n\n");
         sql.append("CREATE SCHEMA ").append(DBUtils.getQuotedIdentifier(this));
         PostgreRole owner = getOwner(monitor);
         if (owner != null) {

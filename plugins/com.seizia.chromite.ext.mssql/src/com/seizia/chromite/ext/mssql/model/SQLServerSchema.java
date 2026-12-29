@@ -120,6 +120,8 @@ import java.util.concurrent.atomic.AtomicInteger;
  *   docs/chromite/model-fixes.md "따옴표로 싸인 것처럼 보이는 이름")
  * - 2026-12-29 Chromite: 메모리 최적화 테이블인지를 테이블 목록과 함께 읽고, 해시 인덱스의 형식을 알려 줌 (작업 1270,
  *   docs/chromite/mssql-schema-ddl.md "메모리 최적화 테이블")
+ * - 2026-12-30 Chromite: 주석으로 쓰는 DROP 문은 이름의 줄마다 주석 기호를 붙임 (작업 1324,
+ *   docs/chromite/script-comments.md)
 */
 public class SQLServerSchema implements DBSSchema, DBPSaveableObject, DBPQualifiedObject, DBPRefreshableObject, DBPSystemObject, SQLServerObject, DBSProcedureContainer, DBSObjectWithScript, DBPObjectStatisticsCollector {
 
@@ -458,7 +460,7 @@ public class SQLServerSchema implements DBSSchema, DBPSaveableObject, DBPQualifi
         // A schema every database has (dbo, guest, a fixed role's) exists wherever the script runs and can't be dropped
         if (!isCreatedWithDatabase()) {
             StringBuilder schemaDDL = new StringBuilder();
-            schemaDDL.append("-- DROP SCHEMA ").append(DBUtils.getQuotedIdentifier(this)).append(";\n\n");
+            schemaDDL.append(SQLUtils.toCommentLines(getDataSource(), "DROP SCHEMA " + DBUtils.getQuotedIdentifier(this) + ";")).append("\n\n");
             schemaDDL.append("CREATE SCHEMA ").append(DBUtils.getQuotedIdentifier(this));
             String ownerError = null;
             try {

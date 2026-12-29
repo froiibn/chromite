@@ -141,6 +141,8 @@ import java.util.stream.Stream;
  * - 2026-12-29 Chromite: {@link #isWholeNumberType} for transfers, which refuse a fraction there (task 1251,
  *   docs/chromite/swing-data-transfer.md "정수 열로 옮기는 소수")
  * - 2026-12-29 {@link #findSameColumnNames}: 대상이 한 이름으로 보는 두 열 (작업 1282)
+ * - 2026-12-30 Chromite: {@link #getObjectNameComment} stays one line when the name has line breaks (task 1324,
+ *   docs/chromite/script-comments.md)
  */
 public final class DBStructUtils {
 
@@ -504,7 +506,9 @@ public final class DBStructUtils {
             return "";
         }
         String lf = GeneralUtils.getDefaultLineSeparator();
-        return singleLineComments[0].trim() + " " + DBUtils.getObjectFullName(object, DBPEvaluationContext.DDL) +
+        // One line, as withoutObjectNameComment looks for it: a line break in the name would end the comment
+        return singleLineComments[0].trim() + " " +
+            CommonUtils.getSingleLineString(DBUtils.getObjectFullName(object, DBPEvaluationContext.DDL)) +
             " " + comment + lf + lf;
     }
 

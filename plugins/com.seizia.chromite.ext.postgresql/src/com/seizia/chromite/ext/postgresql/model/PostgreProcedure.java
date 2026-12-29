@@ -135,6 +135,8 @@ import java.util.stream.Collectors;
  *   routine by an unsure signature (task 1187, same document).
  * - 2026-12-29 Chromite: 서버의 이름은 따옴표로 싸인 것처럼 보여도 다시 쌈. 다른 객체를 가리켰다 (작업 869 PR 2,
  *   docs/chromite/model-fixes.md "따옴표로 싸인 것처럼 보이는 이름")
+ * - 2026-12-30 Chromite: the commented DROP has the comment sign before each line of the name (task 1324,
+ *   docs/chromite/script-comments.md)
  */
 public class PostgreProcedure extends AbstractProcedure<PostgreDataSource, PostgreSchema>
     implements PostgreObject, PostgreScriptObject, PostgrePrivilegeOwner, DBPUniqueObject,
@@ -591,7 +593,7 @@ public class PostgreProcedure extends AbstractProcedure<PostgreDataSource, Postg
         boolean omitHeader = CommonUtils.getOption(options, OPTION_DEBUGGER_SOURCE);
         String procDDL = omitHeader || CommonUtils.getOption(options, OPTION_SKIP_DROPS) ?
             "" :
-            "-- DROP " + getProcedureTypeName() + " " + getFullQualifiedSignature() + ";\n\n";
+            SQLUtils.toCommentLines(getDataSource(), "DROP " + getProcedureTypeName() + " " + getFullQualifiedSignature() + ";") + "\n\n";
         if (isPersisted() && (!getDataSource().getServerType().supportsFunctionDefRead() || omitHeader) && !isAggregate) {
             if (procSrc == null) {
                 try (JDBCSession session = DBUtils.openMetaSession(monitor, this, "Read procedure body")) {

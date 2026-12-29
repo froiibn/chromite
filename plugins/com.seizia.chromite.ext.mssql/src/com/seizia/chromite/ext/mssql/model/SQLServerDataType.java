@@ -81,6 +81,8 @@ import java.util.Map;
  *   docs/chromite/swing-data-transfer.md "SQL Server의 기하 열")
  * - 2026-12-29 Chromite: 서버의 이름은 따옴표로 싸인 것처럼 보여도 다시 쌈. 다른 객체를 가리켰다 (작업 869 PR 2,
  *   docs/chromite/model-fixes.md "따옴표로 싸인 것처럼 보이는 이름")
+ * - 2026-12-30 Chromite: 주석으로 쓰는 DROP 문과 읽지 못한 CLR 형식의 주석은 이름의 줄마다 주석 기호를 붙임 (작업 1324,
+ *   docs/chromite/script-comments.md)
  */
 public class SQLServerDataType implements DBSDataType, SQLServerObject, DBPQualifiedObject, DBPScriptObject, DBSObjectWithScript, DBSEntity,
     SQLGeneratorKindLiteral, DBSAttributeKeyReader {
@@ -233,7 +235,8 @@ public class SQLServerDataType implements DBSDataType, SQLServerObject, DBPQuali
     @Property(hidden = true, editable = true, updatable = true, order = -1)
     public String getObjectDefinitionText(@NotNull DBRProgressMonitor monitor, @NotNull Map<String, Object> options) throws DBException {
         StringBuilder sql = new StringBuilder();
-        sql.append("-- DROP TYPE ").append(getFullyQualifiedName(DBPEvaluationContext.DDL)).append(";\n\n"); //$NON-NLS-1$ //$NON-NLS-2$
+        sql.append(SQLUtils.toCommentLines(getDataSource(), "DROP TYPE " + getFullyQualifiedName(DBPEvaluationContext.DDL) + ";")) //$NON-NLS-1$ //$NON-NLS-2$
+            .append("\n\n"); //$NON-NLS-1$
         if (assemblyType) {
             sql.append(getAssemblyTypeDefinition(monitor));
         } else if (tableTypeId == 0) {
@@ -327,7 +330,8 @@ public class SQLServerDataType implements DBSDataType, SQLServerObject, DBPQuali
         }
         String typeName = getFullyQualifiedName(DBPEvaluationContext.DDL);
         if (CommonUtils.isEmpty(assemblyName) || CommonUtils.isEmpty(assemblyClass)) {
-            return "-- CREATE TYPE " + typeName + " EXTERNAL NAME: the assembly of this CLR type can't be read\n";
+            return SQLUtils.toCommentLines(
+                getDataSource(), "CREATE TYPE " + typeName + " EXTERNAL NAME: the assembly of this CLR type can't be read") + "\n";
         }
         // The class name holds its namespace's dots: always bracketed
         return "CREATE TYPE " + typeName + "\nEXTERNAL NAME " + getDataSource().getSQLDialect().getQuotedObjectName(assemblyName) + "." +
