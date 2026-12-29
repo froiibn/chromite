@@ -588,8 +588,8 @@ topExpression: TOP anyValue PERCENT? (WITH TIES)?;
 updateStatement: UPDATE anyWordsWithProperty?? tableReference? (SET setClauseList? fromClause? whereClause? orderByClause? limitClause? anyWordsWithProperty??)?;
 setClauseList: setClause (Comma setClause)*;
 setClause: ((setTarget | setTargetList) (EqualsOperator updateSource?)?)|anyUnexpected??;
-setTarget: columnName;
-setTargetList: LeftParen columnNameList? RightParen?;
+setTarget: columnName|qualifiedName;
+setTargetList: LeftParen (setTarget (Comma setTarget?)*)? RightParen?;
 updateSource: updateValue | (LeftParen updateValue (Comma updateValue)* RightParen?);
 updateValue: valueExpression|DEFAULT;
 

@@ -38,6 +38,13 @@ import java.util.stream.Collectors;
 
 /**
  * Describes UPDATE statement
+ * <p>
+ * 설계: SET의 대상은 두 가지로 푼다. 이름 하나로 쓴 열({@link SQLQueryValueTargetReferenceExpression})은 바꾸는 테이블에서만 찾고, 앞에
+ * 테이블이나 별칭을 붙인 열은 FROM의 원본에서도 찾는다. T-SQL은 {@code UPDATE l SET l.x = … FROM t l}처럼 바꾸는 테이블의 별칭을 FROM에서 준다.
+ * <p>
+ * 변경 이력:
+ * - 2026-12-29 Chromite: SET의 대상에 붙은 테이블·별칭과 괄호로 묶은 대상 목록을 읽음 (작업 1250,
+ *   docs/chromite/swing-sql-completion.md "UPDATE의 SET 대상")
  */
 public class SQLQueryUpdateModel extends SQLQueryModelContent {
     @Nullable
@@ -108,21 +115,11 @@ public class SQLQueryUpdateModel extends SQLQueryModelContent {
                     List<SQLQueryValueExpression> targets = setTargetNode == null
                         ? Collections.emptyList()
                         : switch (setTargetNode.getNodeKindId()) {
-                            case SQLStandardParser.RULE_setTarget -> {
-                                STMTreeNode targetNameNode = setTargetNode.findFirstNonErrorChild();
-                                STMTreeNode identifier = targetNameNode == null ? null
-                                    : STMKnownRuleNames.identifier.equals(targetNameNode.getNodeName()) ? targetNameNode
-                                    : targetNameNode.findFirstChildOfName(STMKnownRuleNames.identifier);
-                                SQLQuerySymbolEntry targetName = identifier == null
-                                    ? null : recognizer.collectLocalVariableName(identifier);
-                                yield List.of(new SQLQueryValueTargetReferenceExpression(setTargetNode, targetName));
-                            }
+                            case SQLStandardParser.RULE_setTarget -> List.of(collectTarget(recognizer, setTargetNode));
                             case SQLStandardParser.RULE_setTargetList ->
-                                STMUtils.expandSubtree(
-                                    setTargetNode,
-                                    Set.of(STMKnownRuleNames.setTargetList),
-                                    Set.of(STMKnownRuleNames.valueReference)
-                                ).stream().map(cn -> recognizer.collectValueExpression(cn, targetsScope)).collect(Collectors.toList());
+                                setTargetNode.findChildrenOfName(STMKnownRuleNames.setTarget).stream()
+                                    .map(target -> collectTarget(recognizer, target))
+                                    .toList();
                             case SQLStandardParser.RULE_anyUnexpected ->
                                 // error in query text, ignoring it
                                 Collections.emptyList();
@@ -206,6 +203,20 @@ public class SQLQueryUpdateModel extends SQLQueryModelContent {
         return new SQLQueryUpdateModel(node, targetSet, setClauseList, sourceSet, whereClauseExpr, orderByExpr, targetsScope, conditionsScope, tailScope);
     }
 
+    @NotNull
+    private static SQLQueryValueExpression collectTarget(@NotNull SQLQueryModelRecognizer recognizer, @NotNull STMTreeNode setTargetNode) {
+        SQLQueryValueExpression qualifiedTarget = recognizer.collectColumnReferenceExpression(setTargetNode, false);
+        if (qualifiedTarget != null) {
+            return qualifiedTarget;
+        }
+        STMTreeNode targetNameNode = setTargetNode.findFirstNonErrorChild();
+        STMTreeNode identifier = targetNameNode == null ? null
+            : STMKnownRuleNames.identifier.equals(targetNameNode.getNodeName()) ? targetNameNode
+            : targetNameNode.findFirstChildOfName(STMKnownRuleNames.identifier);
+        SQLQuerySymbolEntry targetName = identifier == null ? null : recognizer.collectLocalVariableName(identifier);
+        return new SQLQueryValueTargetReferenceExpression(setTargetNode, targetName);
+    }
+
     @Nullable
     public SQLQueryRowsSourceModel getTargetRows() {
         return targetRows;
@@ -241,7 +252,9 @@ public class SQLQueryUpdateModel extends SQLQueryModelContent {
                 for (SQLQueryUpdateSetClauseModel updateSetClauseModel : this.setClauseList) {
                     // resolve target columns against target set
                     for (SQLQueryValueExpression valueExpression : updateSetClauseModel.targets) {
-                        valueExpression.resolveRowSources(targetContext, statistics);
+                        if (valueExpression instanceof SQLQueryValueTargetReferenceExpression) {
+                            valueExpression.resolveRowSources(targetContext, statistics);
+                        }
                     }
                 }
             }
@@ -260,7 +273,12 @@ public class SQLQueryUpdateModel extends SQLQueryModelContent {
 
         if (this.setClauseList != null) {
             for (SQLQueryUpdateSetClauseModel setClauseModel : this.setClauseList) {
-                // resolve source value expressions against combined participating sets
+                // resolve qualified targets and source value expressions against combined participating sets
+                for (SQLQueryValueExpression valueExpression : setClauseModel.targets) {
+                    if (!(valueExpression instanceof SQLQueryValueTargetReferenceExpression)) {
+                        valueExpression.resolveRowSources(context, statistics);
+                    }
+                }
                 for (SQLQueryValueExpression valueExpression : setClauseModel.sources) {
                     valueExpression.resolveRowSources(context, statistics);
                 }
@@ -291,7 +309,8 @@ public class SQLQueryUpdateModel extends SQLQueryModelContent {
                 for (SQLQueryUpdateSetClauseModel updateSetClauseModel : this.setClauseList) {
                     // resolve target columns against target set
                     for (SQLQueryValueExpression valueExpression : updateSetClauseModel.targets) {
-                        if (!valueExpression.tryResolveValueRelations(targetContext, statistics)) {
+                        if (valueExpression instanceof SQLQueryValueTargetReferenceExpression
+                            && !valueExpression.tryResolveValueRelations(targetContext, statistics)) {
                             return false;
                         }
                     }
@@ -318,7 +337,13 @@ public class SQLQueryUpdateModel extends SQLQueryModelContent {
         
         if (this.setClauseList != null) {
             for (SQLQueryUpdateSetClauseModel setClauseModel : this.setClauseList) {
-                // resolve source value expressions against combined participating sets
+                // resolve qualified targets and source value expressions against combined participating sets
+                for (SQLQueryValueExpression valueExpression : setClauseModel.targets) {
+                    if (!(valueExpression instanceof SQLQueryValueTargetReferenceExpression)
+                        && !valueExpression.tryResolveValueRelations(context, statistics)) {
+                        return false;
+                    }
+                }
                 for (SQLQueryValueExpression valueExpression : setClauseModel.sources) {
                     if (!valueExpression.tryResolveValueRelations(context, statistics)) {
                         return false;
