@@ -46,6 +46,7 @@ import java.util.Set;
  *
  * 변경 이력:
  * - 2026-12-26 최초 작성 (작업 721, docs/chromite/production-protection.md "무엇이 쓰기인가")
+ * - 2026-12-29 {@link #isUseOnly}: 스크립트 작업이 첫 문장으로 DB를 정하는지 봄 (작업 1237, docs/chromite/swing-database-tasks.md "스크립트가 도는 세션과 DB")
  */
 public final class SQLSessionStatementCheck {
 
@@ -97,6 +98,23 @@ public final class SQLSessionStatementCheck {
             i = end;
         }
         return !tokens.isEmpty();
+    }
+
+    /**
+     * Whether the text the query sends is one {@code USE name} and nothing else but comments: after it the session is in that
+     * database, or the statement failed. Not with a comment whose content only some servers run (MySQL {@code /*!}).
+     */
+    public static boolean isUseOnly(@NotNull DBPDataSource dataSource, @NotNull SQLQuery query) {
+        SQLDialect dialect = dataSource.getSQLDialect();
+        String text = query.getText();
+        if (!SQLUtils.getExecutedText(dialect, text).equals(text)) {
+            return false;
+        }
+        SQLSyntaxManager syntaxManager = SQLReadOnlyCheck.createSyntaxManager(dataSource);
+        List<CodeToken> tokens = SQLReadOnlyCheck.getCodeTokens(dataSource, syntaxManager, text);
+        Check check = new Check(dataSource, syntaxManager, text, tokens, SQLReadOnlyCheck.isTransactSql(dialect));
+        int end = check.word(0).equals("USE") && !check.hasHiddenSeparator() ? check.readName(1) : -1; //$NON-NLS-1$
+        return end > 0 && (end == tokens.size() || check.is(end, ";") && end + 1 == tokens.size()); //$NON-NLS-1$
     }
 
     /**

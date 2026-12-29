@@ -46,6 +46,7 @@ import com.seizia.chromite.registry.task.ReadOnlyConnectionGuard;
 import com.seizia.chromite.runtime.DBInterruptedException;
 import com.seizia.chromite.runtime.DBWorkbench;
 import com.seizia.chromite.tools.sql.SQLScriptExecuteSettings;
+import com.seizia.chromite.tools.sql.SessionPlace;
 import com.seizia.chromite.tools.transfer.DataTransferSettings;
 import com.seizia.chromite.tools.transfer.database.DatabaseTransferConsumer;
 import com.seizia.chromite.tools.transfer.stream.StreamTransferProducer;
@@ -139,6 +140,8 @@ import java.util.Map;
  *   "스크립트가 도는 세션과 DB")
  * - 2026-12-27 {@link #describeError}: 원인의 글에 예외 이름만 붙인 글은 더 말하는 것이 없으므로 가장 안쪽 원인을 보임. 커밋의 답이 오지 않은
  *   전송이 "Error while finishing result set fetching"으로만 보였다 (작업 883, docs/chromite/swing-database-tasks.md "실패의 까닭")
+ * - 2026-12-29 {@link #describeStartPlace}: 작업에도 연결에도 DB가 없으면(MySQL) 실행 확인이 "데이터베이스 없음"이라고 함 (작업 1237,
+ *   docs/chromite/swing-database-tasks.md "스크립트가 도는 세션과 DB")
  */
 final class DatabaseTasksPanel extends JPanel implements DBTTaskListener {
 
@@ -664,17 +667,21 @@ final class DatabaseTasksPanel extends JPanel implements DBTTaskListener {
     }
 
     /**
-     * A connection of a script task and the database (and schema) the scripts start in there: {@code name (database.schema)}.
+     * A connection of a script task and the database (and schema) the scripts start in there: {@code name (database.schema)},
+     * or that there is none.
      */
     @NotNull
     private static String describeStartPlace(@NotNull SQLScriptExecuteSettings settings, @NotNull DBPDataSourceContainer connection) {
         String place = settings.getStartPlace(connection).getDisplayName();
         if (place.isEmpty()) {
-            if (connection.isConnected()) {
+            if (SessionPlace.isWithoutDatabase(connection)) {
+                place = DatabaseTasksMessages.tasks_run_confirm_no_database;
+            } else if (connection.isConnected()) {
                 // No databases or schemas (SQLite)
                 return connection.getName();
+            } else {
+                place = DatabaseTasksMessages.tasks_run_confirm_default_database;
             }
-            place = DatabaseTasksMessages.tasks_run_confirm_default_database;
         }
         return connection.getName() + " (" + place + ")"; //$NON-NLS-1$ //$NON-NLS-2$
     }

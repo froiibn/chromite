@@ -49,6 +49,7 @@ import java.util.Map;
  * 변경 이력:
  * - 2026-12-26 연결마다 DB·스키마({@link #getPlace}, {@link #getStartPlace}). 전에는 저장하지 않아 스크립트가 주 세션이 그때 있던 DB에서 돌았다
  *   (작업 742, docs/chromite/swing-database-tasks.md "스크립트가 도는 세션과 DB")
+ * - 2026-12-29 {@link #isOtherDatabase}: 단일 연결의 세션이 있는 스키마를 아무도 정하지 않은 것으로 볼 수 있는지 (작업 1237, 같은 문서 같은 절)
  */
 public class SQLScriptExecuteSettings implements DBTTaskSettings {
 
@@ -102,12 +103,25 @@ public class SQLScriptExecuteSettings implements DBTTaskSettings {
     @NotNull
     public SessionPlace getStartPlace(@NotNull DBPDataSourceContainer dataSource) {
         SessionPlace place = getPlace(dataSource);
-        DBCCachedContextDefaults start = dataSource instanceof DataSourceDescriptor descriptor ? descriptor.getStartDefaults() : null;
-        if (start == null || place.database() != null && !place.database().equals(start.catalogName())) {
-            // The default schema of another database is not known
+        DBCCachedContextDefaults start = getStartDefaults(dataSource);
+        if (start == null || isOtherDatabase(dataSource)) {
             return place;
         }
         return new SessionPlace(start.catalogName(), place.schema() != null ? place.schema() : start.schemaName());
+    }
+
+    /**
+     * Whether the task names another database than the connection's default one: its default schema is not known.
+     */
+    public boolean isOtherDatabase(@NotNull DBPDataSourceContainer dataSource) {
+        String database = getPlace(dataSource).database();
+        DBCCachedContextDefaults start = getStartDefaults(dataSource);
+        return database != null && (start == null || !database.equals(start.catalogName()));
+    }
+
+    @Nullable
+    private static DBCCachedContextDefaults getStartDefaults(@NotNull DBPDataSourceContainer dataSource) {
+        return dataSource instanceof DataSourceDescriptor descriptor ? descriptor.getStartDefaults() : null;
     }
 
     public boolean isIgnoreErrors() {

@@ -50,6 +50,7 @@ import com.seizia.chromite.model.rm.RMControllerProvider;
 import com.seizia.chromite.model.runtime.DBRProgressMonitor;
 import com.seizia.chromite.model.runtime.DBRRunnableContext;
 import com.seizia.chromite.model.runtime.PrintStreamProgressMonitor;
+import com.seizia.chromite.model.sql.SQLQuery;
 import com.seizia.chromite.model.sql.SQLScriptCommitType;
 import com.seizia.chromite.model.sql.SQLScriptContext;
 import com.seizia.chromite.model.sql.SQLScriptElement;
@@ -57,6 +58,7 @@ import com.seizia.chromite.model.sql.SQLScriptErrorHandling;
 import com.seizia.chromite.model.sql.exec.SQLIncludedScriptException;
 import com.seizia.chromite.model.sql.exec.SQLScriptBatches;
 import com.seizia.chromite.model.sql.exec.SQLScriptProcessor;
+import com.seizia.chromite.model.sql.exec.SQLSessionStatementCheck;
 import com.seizia.chromite.model.struct.rdb.DBSCatalog;
 import com.seizia.chromite.model.struct.rdb.DBSSchema;
 import com.seizia.chromite.model.task.*;
@@ -100,7 +102,8 @@ import java.util.WeakHashMap;
  *     <li>끝나면 세션을 닫는다. 트랜잭션을 열어 두기로 했으면(예약 실행은 늘) 닫지 않는다: 닫으면 롤백된다. 그 세션은 {@link #KEPT_SESSIONS}가 기억하고,
  *     같은 작업의 다음 실행이 먼저 그 트랜잭션을 묻는다({@link #endKeptSessions}). 새 세션이 그 잠금을 기다리며 멈추지 않게 하기 위해서다.</li>
  *     <li>세션이 하나뿐인 연결({@link #isSingleSession})은 주 세션에서 돈다. 그 세션이 작업의 DB에 있을 때만 돌고, 아니면 옮기지 않고 거절한다.
- *     스크립트의 {@code USE}가 옮긴 세션은 끝날 때 있던 곳으로 되돌린다.</li>
+ *     스크립트의 {@code USE}가 옮긴 세션은 끝날 때 있던 곳으로 되돌린다. 작업에도 연결에도 DB가 없는데 세션이 어느 DB에 있으면 그곳은 사용자나 앞의 작업이
+ *     고른 곳이므로 거절한다({@link #checkSingleSession}). 첫 스크립트의 첫 문장이 {@code USE}면 그 DB가 작업에 적힌 것이라 실행한다({@link #startsWithUse}).</li>
  *     <li>SWT는 "자동 커밋"을 끄면 커밋 방식 {@code AT_END}로 스크립트 끝에 커밋하고 오류면 롤백했으며, 자동 커밋 연결에서는
  *     세션을 수동 커밋으로 바꿨다가 되돌려(JDBC가 그때 커밋) 결국 묻지 않고 커밋했다. 이제 세션의 커밋 방식은 바꾸지 않는다:
  *     자동 커밋 세션은 {@code AUTOCOMMIT}, 수동 커밋 세션은 {@code NO_COMMIT}로 돌린다. 작업의 "자동 커밋"을 켜면 사용자가 고른
@@ -154,6 +157,8 @@ import java.util.WeakHashMap;
  *   묻지 않고 커밋하지 않음. 다음 스크립트는 그 트랜잭션에 들어가고 끝에서 함께 묻는다 (작업 988, docs/chromite/transactions.md "입력한 SET autocommit")
  * - 2026-12-29 단일 연결의 세션이 어디 있는지 서버가 답하지 않으면 그 까닭으로, 어느 DB에도 있지 않으면 그렇다고 거절함 (작업 1219,
  *   docs/chromite/swing-database-tasks.md "스크립트가 도는 세션과 DB")
+ * - 2026-12-29 단일 연결에서 작업에도 연결에도 DB(또는 스키마)가 없으면 세션이 있던 곳에서 돌던 것을 거절함. 사용자의 {@code USE}나 앞에 돈 작업이 옮긴 DB에
+ *   아무 말 없이 썼다 (작업 1237, 같은 문서 같은 절)
  */
 public class SQLScriptExecuteHandler implements DBTTaskHandler, DBTTaskImportTransformer {
 
@@ -369,15 +374,14 @@ public class SQLScriptExecuteHandler implements DBTTaskHandler, DBTTaskImportTra
         if (dataSource == null) {
             throw new DBException("Can't obtain data source connection");
         }
-        SessionPlace start = settings.getStartPlace(container);
         if (isSingleSession(container)) {
             DBCExecutionContext context = dataSource.getDefaultInstance().getDefaultContext(monitor, false);
-            checkSingleSession(monitor, context, start);
+            checkSingleSession(monitor, task, settings, context);
             if (!askOpenTransaction(monitor, task, context, DTMessages.sql_script_task_txn_before, logStream)) {
                 return null;
             }
             // A rollback takes back a change of the schema made in the transaction (PostgreSQL)
-            checkSingleSession(monitor, context, start);
+            checkSingleSession(monitor, task, settings, context);
             return new ScriptSession(context, SessionPlace.read(monitor, context));
         }
         if (!endKeptSessions(monitor, task, dataSource, logStream)) {
@@ -386,7 +390,7 @@ public class SQLScriptExecuteHandler implements DBTTaskHandler, DBTTaskImportTra
         DBCExecutionContext context = dataSource.getDefaultInstance().openIsolatedContext(
             monitor, "SQL script task <" + task.getName() + ">", null); //$NON-NLS-1$ //$NON-NLS-2$
         try {
-            start.apply(monitor, context);
+            settings.getStartPlace(container).apply(monitor, context);
         } catch (Throwable e) {
             context.close();
             throw new DBException(NLS.bind(DTMessages.sql_script_task_not_run, describeReason(e)));
@@ -396,23 +400,57 @@ public class SQLScriptExecuteHandler implements DBTTaskHandler, DBTTaskImportTra
 
     /**
      * Refuses the run when the connection's only session is not where the scripts start: the session is the user's too, so
-     * the task does not move it.
+     * the task does not move it. When neither the task nor the connection says where they start, only a session that is
+     * nowhere will do: any other place was chosen by somebody else.
      */
     private static void checkSingleSession(
         @NotNull DBRProgressMonitor monitor,
-        @NotNull DBCExecutionContext context,
-        @NotNull SessionPlace start
+        @NotNull DBTTask task,
+        @NotNull SQLScriptExecuteSettings settings,
+        @NotNull DBCExecutionContext context
     ) throws DBException {
+        DBPDataSourceContainer container = context.getDataSource().getContainer();
+        SessionPlace start = settings.getStartPlace(container);
+        SessionPlace unchosen;
         try {
             start.check(monitor, context);
+            unchosen = start.findUnchosen(monitor, context, settings.isOtherDatabase(container));
         } catch (DBCException e) {
             // Not another place: the server did not tell where the session is
             throw new DBException(NLS.bind(DTMessages.sql_script_task_not_run, describeReason(e)));
         } catch (DBException e) {
             String actual = SessionPlace.read(monitor, context).getDisplayName();
             throw new DBException(NLS.bind(DTMessages.sql_script_task_not_run, NLS.bind(DTMessages.sql_script_task_single_session,
-                new Object[]{context.getDataSource().getContainer().getName(),
+                new Object[]{container.getName(),
                     actual.isEmpty() ? DTMessages.sql_script_task_no_database : actual, start.getDisplayName()})));
+        }
+        if (unchosen != null && !startsWithUse(monitor, task, settings, context.getDataSource())) {
+            throw new DBException(NLS.bind(DTMessages.sql_script_task_not_run, NLS.bind(
+                unchosen.schema() == null ? DTMessages.sql_script_task_choose_database : DTMessages.sql_script_task_choose_schema,
+                container.getName(), unchosen.getDisplayName())));
+        }
+    }
+
+    /**
+     * Whether the first statement of the first script is a {@code USE}: then the task itself says where it starts, wherever
+     * the session is. Not when errors are ignored: a {@code USE} that fails would leave the next statements where the session is.
+     */
+    private static boolean startsWithUse(
+        @NotNull DBRProgressMonitor monitor,
+        @NotNull DBTTask task,
+        @NotNull SQLScriptExecuteSettings settings,
+        @NotNull DBPDataSource dataSource
+    ) throws DBException {
+        if (settings.isIgnoreErrors() || settings.getScriptFiles().isEmpty()) {
+            return false;
+        }
+        String filePath = settings.getScriptFiles().getFirst();
+        try {
+            List<SQLScriptElement> elements = SQLScriptBatches.extractTaskQueries(
+                dataSource, readScript(monitor, task.getProject(), filePath).text());
+            return !elements.isEmpty() && elements.getFirst() instanceof SQLQuery query && SQLSessionStatementCheck.isUseOnly(dataSource, query);
+        } catch (IOException e) {
+            throw new DBException(describeFailure(filePath, e), e);
         }
     }
 
