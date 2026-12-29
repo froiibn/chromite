@@ -50,6 +50,8 @@ import java.sql.SQLException;
  * - 2026-12-28 Chromite: 소수의 글자에 지수를 쓰지 않음(1E+10) (작업 992, 같은 문서 "이진 열과 CLOB에 넣는 수")
  * - 2026-12-29 Chromite: 배열과 복합 값은 원본 DB의 글({@link JDBCDataSource#getServerText}). 앱의 글 {@code {'a','b'}}가 저장되었다
  *   (작업 1199, 같은 문서 "글자 열에 넣는 배열과 복합 값")
+ * - 2026-12-29 Chromite: {@link #checkValueToBind}: 다른 DB에서 온 값을 처리기마다 바인딩하기 전에 거절할 자리
+ *   (작업 1260, docs/chromite/array-text.md)
  */
 public abstract class JDBCAbstractValueHandler extends BaseValueHandler {
 
@@ -82,6 +84,7 @@ public abstract class JDBCAbstractValueHandler extends BaseValueHandler {
         @Nullable Object value
     ) throws DBCException {
         try {
+            checkValueToBind(value);
             // JDBC uses 1-based indexes
             this.bindParameter((JDBCSession) session, (JDBCPreparedStatement) statement, columnMetaData, index + 1, value);
         }
@@ -120,6 +123,12 @@ public abstract class JDBCAbstractValueHandler extends BaseValueHandler {
     private static String getObjectName(@NotNull Object value) {
         // As Object.toString() writes it
         return value.getClass().getName() + "@" + Integer.toHexString(value.hashCode());
+    }
+
+    /**
+     * Refuses a value that this handler can't store as it is. Before {@link #bindParameter}, which subclasses replace.
+     */
+    protected void checkValueToBind(@Nullable Object value) throws DBCException {
     }
 
     @Nullable

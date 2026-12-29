@@ -30,6 +30,7 @@ import com.seizia.chromite.model.DBPDataSourceContainer;
 import com.seizia.chromite.model.DBUtils;
 import com.seizia.chromite.model.DBValueFormatting;
 import com.seizia.chromite.model.data.DBDAttributeBinding;
+import com.seizia.chromite.model.data.DBDCollection;
 import com.seizia.chromite.model.data.DBDComplexValue;
 import com.seizia.chromite.model.data.DBDContent;
 import com.seizia.chromite.model.data.DBDDisplayFormat;
@@ -46,6 +47,7 @@ import com.seizia.chromite.model.exec.DBCSession;
 import com.seizia.chromite.model.exec.DBExecUtils;
 import com.seizia.chromite.model.gis.DBGeometry;
 import com.seizia.chromite.model.impl.data.ResultSetHintContext;
+import com.seizia.chromite.model.impl.jdbc.data.JDBCCollectionString;
 import com.seizia.chromite.model.impl.jdbc.data.handlers.JDBCStructValueHandler;
 import com.seizia.chromite.model.messages.ModelMessages;
 import com.seizia.chromite.model.runtime.VoidProgressMonitor;
@@ -141,6 +143,8 @@ import java.util.Set;
  * - 2026-12-29 새 행의 NULL이 넣거나 복사한 값인지 아직 값이 없는 칸인지 나눔({@link Row#isGiven}) (작업 1194, 같은 문서 "새 행의 NULL")
  * - 2026-12-29 앞부분만 보이는 값은 글로 고치지 않음({@link #isInlineEditable}): 나머지를 잃었다
  *   (작업 1209, docs/chromite/swing-data-transfer.md "잘린 글")
+ * - 2026-12-29 요소가 어디서 나뉘는지 확실하지 않은 배열의 글을 칠 때 바로 거절함({@link #parseObject}). 저장할 때에야 알았다.
+ *   값이 없는 칸의 배열 대화상자는 빈 배열로 엶({@link #makeEmptyArray}) (작업 1260, docs/chromite/array-text.md)
  */
 final class ResultSetEditModel implements DBDResultSetModel {
 
@@ -892,6 +896,30 @@ final class ResultSetEditModel implements DBDResultSetModel {
             throw new DBCException(binding.getDataKind() == DBPDataKind.ARRAY
                 ? ValueEditMessages.valueedit_collection_dialog_only : ValueEditMessages.valueedit_struct_dialog_only);
         }
+        Object value = makeValue(binding, object);
+        if (object instanceof String && value instanceof JDBCCollectionString array && !array.isCertain()) {
+            throw new DBCException(ValueEditMessages.valueedit_array_text_uncertain);
+        }
+        return value;
+    }
+
+    /**
+     * An array without elements for the value editor of a cell that holds no value object.
+     */
+    @Nullable
+    Object makeEmptyArray(int column) throws DBCException {
+        Object value = makeValue(bindings[column], "{}"); //$NON-NLS-1$
+        if (value instanceof JDBCCollectionString array) {
+            // A handler that reads no array text takes it as one element
+            DBDCollection empty = (DBDCollection) array.cloneValue(new VoidProgressMonitor());
+            empty.setContents(new Object[0]);
+            return empty;
+        }
+        return value;
+    }
+
+    @Nullable
+    private Object makeValue(@NotNull DBDAttributeBinding binding, @Nullable Object object) throws DBCException {
         try (DBCSession session = executionContext.openSession(new VoidProgressMonitor(), DBCExecutionPurpose.UTIL, "Make cell value from editor")) {
             return binding.getValueHandler().getValueFromObject(session, binding, object, false, true);
         }
