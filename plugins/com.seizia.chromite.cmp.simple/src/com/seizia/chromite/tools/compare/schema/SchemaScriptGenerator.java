@@ -4128,7 +4128,7 @@ public final class SchemaScriptGenerator {
     /**
      * Whether the key's first columns are these, in this order (case ignored).
      */
-    private static boolean isPrefix(@NotNull List<String> columns, @NotNull List<String> keyColumns) {
+    static boolean isPrefix(@NotNull List<String> columns, @NotNull List<String> keyColumns) {
         if (columns.isEmpty() || columns.size() > keyColumns.size()) {
             return false;
         }
