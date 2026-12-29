@@ -33,7 +33,6 @@ import com.seizia.chromite.ext.postgresql.PostgreConstants;
 import com.seizia.chromite.ext.sqlite.model.SQLiteDataSource;
 import com.seizia.chromite.model.DBPDataSource;
 import com.seizia.chromite.model.DBPDataSourceContainer;
-import com.seizia.chromite.model.DBUtils;
 import com.seizia.chromite.model.ai.AIFunctionDescriptor;
 import com.seizia.chromite.model.ai.AITextUtils;
 import com.seizia.chromite.model.ai.agent.AIPendingTransaction;
@@ -163,6 +162,8 @@ import java.util.Set;
  * - 2026-12-29 암묵적 커밋 앞의 질문이 호출이 쓰는 세션의 트랜잭션만 끝냄 (작업 1175, docs/chromite/ai-agent.md "암묵적 커밋 앞의 질문")
  * - 2026-12-29 {@code copyTable}의 원본 연결에도 그 연결의 규칙을 적용 (작업 1231,
  *   docs/chromite/ai-agent.md "둘째 연결의 규칙")
+ * - 2026-12-29 열 이름을 서버의 이름으로 씀. 이름이 따옴표째 {@code "v"}인 열의 값이 열 {@code v}로 갔다 (작업 979, docs/chromite/ai-agent.md
+ *   "이름이 따옴표째인 열")
  */
 public class TransferTools extends AgentTool
     implements AIToolAccessClassifier, AIToolOtherConnections, AIToolPreviewProvider, AIToolTransactionGuard,
@@ -623,7 +624,7 @@ public class TransferTools extends AgentTool
         }
         StringBuilder sql = new StringBuilder("INSERT INTO ").append(table.quoted(dataSource)).append(" (");
         for (int i = 0; i < targetColumns.size(); i++) {
-            sql.append(i > 0 ? ", " : "").append(DBUtils.getQuotedIdentifier(dataSource, targetColumns.get(i)));
+            sql.append(i > 0 ? ", " : "").append(dataSource.getSQLDialect().getQuotedObjectName(targetColumns.get(i)));
         }
         String rowValues = "(" + "?, ".repeat(targetColumns.size() - 1) + "?)";
         sql.append(") VALUES ").append(rowValues);
@@ -809,7 +810,7 @@ public class TransferTools extends AgentTool
                         if (AgentValues.isBitString(meta, i, sourceFamily)) {
                             bitColumns.add(i - 1);
                         }
-                        createColumns.add(DBUtils.getQuotedIdentifier(targetDs, meta.getColumnName(i)) + " " +
+                        createColumns.add(targetDs.getSQLDialect().getQuotedObjectName(meta.getColumnName(i)) + " " +
                             (declaredType != null ? declaredType : targetType(meta, i, sourceFamily, targetFamily)) +
                             (meta.isNullable(i) == ResultSetMetaData.columnNoNulls ? " NOT NULL" : ""));
                     }

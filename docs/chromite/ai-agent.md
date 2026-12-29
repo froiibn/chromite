@@ -4367,6 +4367,15 @@ origin/command 빌드(전)와 이 변경의 빌드(후)를 각각 빈 작업 공
 - Oracle의 VARRAY는 전에도 값이 맞았다: 수, 글, 날짜, `TIMESTAMP(9)`, 시간대가 있는 시각, `RAW`, VARRAY의 VARRAY. MySQL, MariaDB, SQL Server, SQLite에는 배열 형식이 없다.
 - 남은 것: `exportData`의 CSV는 Oracle의 VARRAY와 객체를 드라이버 객체의 이름(`oracle.sql.ARRAY@…`)으로 쓴다. PostgreSQL 배열은 서버의 글이다.
 
+## 이름이 따옴표째인 열 (작업 979, 2026-12-29)
+
+`insertRows`, `updateRows`, `deleteRows`, `importCsv`, `copyTable`은 열 이름을 사용자가 친 이름처럼 SQL에 썼다. 그래서 이름이 따옴표째 `"v"`인 열의 값이 열 `v`로 갔고, 답은 성공이었다. 26.5.1까지 전용
+드라이버의 연결에서도 그랬다. 이제 도구가 아는 열 이름은 서버가 준 이름이므로 `SQLDialect.getQuotedObjectName`으로 쓴다.
+
+서버의 이름이 그대로인지 모르는 연결(Generic 드라이버)에서 열 `v`도 있으면 `"v"`를 첫 문장 전에 거절한다(`AgentValues.TableColumns.column`). `profileColumns`는 그 열에 오류를 적고 다른 열은 그대로 센다.
+
+테이블 이름과 DDL 도구의 이름은 모델이 친 이름이라 바뀌지 않았다: `"v"`는 `v`다.
+
 ## 이진 열에 주는 글 (작업 989, 2026-12-28)
 
 - 증상: `insertRows`·`updateRows`·`importCsv`가 MySQL·MariaDB·SQLite의 이진 열에 `0x00ff`를 여섯 글자로 저장하고 성공이라고 답했다. CSV로 내보낸 테이블을 다시 넣으면 이진 값이 모두 바뀌었다.
@@ -5066,6 +5075,8 @@ SQL Server와 PostgreSQL의 문장은 스키마까지만 말한다. 26.5.1까지
 같은 말을 쓰는 다른 곳(권한 정책 화면의 읽기 전용 연결 설명, 읽기 전용 연결의 거절)은 그 판단이 맞는 호출에만 나와 그대로 두었다.
 
 ## 변경 이력
+- 2026-12-29 작업 979(`chromite/task-979-quoted-column-names`): 행 도구가 열 이름을 서버의 이름으로 씀(위 "이름이 따옴표째인 열"). `model.ai.tools`의 `AgentValues`, `DataTools`, `TransferTools`. 회귀 테스트는 실행하지 않았다.
+  영향받을 수 있는 기능: Agent의 행 도구와 `profileColumns`.
 - 2026-12-29 작업 1257(`chromite/task-1257-agent-arrays`): PostgreSQL 배열의 요소를 열의 값처럼 읽고, 배열의 배열과 Oracle 객체를 JSON 배열로 씀(위 "배열과 객체"). `model.ai.tools`의 `AgentJson`. 회귀 테스트는 실행하지 않았다.
   영향받을 수 있는 기능: 배열이나 객체 열이 있는 읽기 도구의 결과, `exportData`의 JSON.
 - 2026-12-29 작업 1265(`chromite/task-1265-question-title`): 데이터베이스를 바꾸지 않는 도구의 질문 제목(위 "질문의 제목"). 회귀 테스트는 실행하지 않았다.

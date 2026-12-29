@@ -115,6 +115,8 @@ import java.util.TreeMap;
  *   (작업 1216, docs/chromite/ai-agent.md "호출의 DB와 드라이버")
  * - 2026-12-29 {@code compareQueryResults}의 {@code connectionB}에도 그 연결의 규칙을 적용 (작업 1231,
  *   docs/chromite/ai-agent.md "둘째 연결의 규칙")
+ * - 2026-12-29 열 이름을 서버의 이름으로 씀. 이름이 따옴표째 {@code "v"}인 열의 값이 열 {@code v}로 갔다 (작업 979, docs/chromite/ai-agent.md
+ *   "이름이 따옴표째인 열")
  */
 public class DataTools extends AgentTool implements AIToolOtherConnections, AIToolPreviewProvider {
 
@@ -227,9 +229,15 @@ public class DataTools extends AgentTool implements AIToolOtherConnections, AITo
                 if (runner.getMonitor().isCanceled()) {
                     break;
                 }
-                String q = DBUtils.getQuotedIdentifier(dataSource, column);
+                String q = dataSource.getSQLDialect().getQuotedObjectName(column);
                 JsonObject profile = new JsonObject();
                 profile.addProperty("column", column);
+                String refusal = columns.getRefusal(column);
+                if (refusal != null) {
+                    profile.addProperty("error", refusal);
+                    result.add(profile);
+                    continue;
+                }
                 profile.add("counts", tryQuery(connection, runner, family,
                     "SELECT COUNT(*) AS total_rows, COUNT(" + q + ") AS non_null, COUNT(DISTINCT " + q + ") AS distinct_values FROM " + from, one));
                 profile.add("range", tryQuery(connection, runner, family,
@@ -564,7 +572,7 @@ public class DataTools extends AgentTool implements AIToolOtherConnections, AITo
         }
         StringBuilder sql = new StringBuilder("INSERT INTO ").append(quotedTable).append(" (");
         for (int i = 0; i < names.size(); i++) {
-            sql.append(i > 0 ? ", " : "").append(DBUtils.getQuotedIdentifier(dataSource, names.get(i)));
+            sql.append(i > 0 ? ", " : "").append(dataSource.getSQLDialect().getQuotedObjectName(names.get(i)));
         }
         sql.append(") VALUES (").append("?, ".repeat(Math.max(0, names.size() - 1))).append(names.isEmpty() ? "" : "?").append(')');
         try (PreparedStatement statement = connection.prepareStatement(sql.toString())) {
@@ -667,7 +675,7 @@ public class DataTools extends AgentTool implements AIToolOtherConnections, AITo
                         boolean first = true;
                         for (Map.Entry<String, JsonElement> e : valuesArg.getAsJsonObject().entrySet()) {
                             String column = columns.column(e.getKey());
-                            sql.append(first ? "" : ", ").append(DBUtils.getQuotedIdentifier(dataSource, column)).append(" = ?");
+                            sql.append(first ? "" : ", ").append(dataSource.getSQLDialect().getQuotedObjectName(column)).append(" = ?");
                             values.add(e.getValue());
                             types.add(columns.type(column));
                             first = false;
@@ -679,7 +687,7 @@ public class DataTools extends AgentTool implements AIToolOtherConnections, AITo
                     // The columns whose value is looked for as bytes and as the text that shows them
                     Map<String, String> bytesOrText = new LinkedHashMap<>();
                     for (Map.Entry<String, Object> e : storedKey.entrySet()) {
-                        where.append(first ? "" : " AND ").append(DBUtils.getQuotedIdentifier(dataSource, e.getKey()));
+                        where.append(first ? "" : " AND ").append(dataSource.getSQLDialect().getQuotedObjectName(e.getKey()));
                         byte[] shownBytes = AgentValues.getShownBytes(e.getValue(), columns.type(e.getKey()));
                         if (e.getValue() instanceof JsonElement json && json.isJsonNull()) {
                             where.append(" IS NULL");
@@ -707,7 +715,7 @@ public class DataTools extends AgentTool implements AIToolOtherConnections, AITo
                     }
                     if (rows > 1) {
                         for (Map.Entry<String, String> e : bytesOrText.entrySet()) {
-                            String isBytes = " AND typeof(" + DBUtils.getQuotedIdentifier(dataSource, e.getKey()) + ") = 'blob'";
+                            String isBytes = " AND typeof(" + dataSource.getSQLDialect().getQuotedObjectName(e.getKey()) + ") = 'blob'";
                             long rowsOfBytes = countRows(connection, runner, quoted + where + isBytes, keyValues, keyTypes);
                             if (rowsOfBytes > 0 && rowsOfBytes < rows) {
                                 throw new AgentSql.PartialResultException("The key " + key.keySet() +
@@ -874,7 +882,7 @@ public class DataTools extends AgentTool implements AIToolOtherConnections, AITo
             if (!AgentValues.mayBeMoved(e.getValue(), type)) {
                 continue;
             }
-            String sql = "SELECT " + DBUtils.getQuotedIdentifier(dataSource, e.getKey()) + " FROM " + from;
+            String sql = "SELECT " + dataSource.getSQLDialect().getQuotedObjectName(e.getKey()) + " FROM " + from;
             try (PreparedStatement statement = connection.prepareStatement(sql)) {
                 for (int i = 0; i < keyValues.size(); i++) {
                     AgentValues.bind(statement, i + 1, keyValues.get(i), keyTypes.get(i));
