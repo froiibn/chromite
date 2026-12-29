@@ -100,6 +100,8 @@ import java.util.Set;
  *   데이터베이스는 그대로다 (작업 1165, docs/chromite/idle-transactions.md "커밋하는 다른 문장")
  * - 2026-12-29 Chromite: {@link #getJoinKinds}를 추가. 쿼리 디자이너가 서버에 있는 조인만 제안하도록 방언이 알린다
  *   (docs/chromite/query-designer.md)
+ * - 2026-12-29 Chromite: {@link MultiValueInsertMode#SINGLE_ROW}. 여러 행 INSERT를 받지 않는 DB와 답한 적이 없는 DB를 구별할 수 없어, 받지 않는 DB의
+ *   SQL 내보내기가 실행되지 않았다 (작업 1075, docs/chromite/swing-data-transfer.md "SQL 내보내기의 문장당 행 수")
  */
 public interface SQLDialect {
 
@@ -111,11 +113,21 @@ public interface SQLDialect {
     int USAGE_PRIV = 8;
     int USAGE_ALL = Integer.MAX_VALUE;
 
+    /**
+     * How the database takes several rows in one INSERT.
+     */
     enum MultiValueInsertMode {
+        /**
+         * The dialect doesn't say: the database may take them.
+         */
         NOT_SUPPORTED,
         GROUP_ROWS,
         PLAIN,
-        INSERT_ALL
+        INSERT_ALL,
+        /**
+         * It doesn't: one row per INSERT.
+         */
+        SINGLE_ROW
     }
 
     @NotNull
