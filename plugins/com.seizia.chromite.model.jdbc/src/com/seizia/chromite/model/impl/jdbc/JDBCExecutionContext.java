@@ -220,6 +220,10 @@ import java.util.stream.Stream;
  *   docs/chromite/transactions.md "목록을 읽는 두 스레드")
  * - 2026-12-28 {@link #isManualCommitTyped}: 지금의 수동 커밋을 입력한 글이 정했는지 기억함. 스마트 커밋이 입력한 방식을 자기가 바꾼 것으로 보고
  *   커밋 뒤에 자동 커밋으로 되돌렸다 (작업 1043, docs/chromite/connection-lifecycle.md "입력한 커밋 방식")
+ * - 2026-12-29 {@link #isOtherModeReported}: MySQL 서버가 답마다 알리는 커밋 방식을 보고 이 문맥과 드라이버가 따름. MySQL의 드라이버는 입력한
+ *   {@code SET autocommit}을 모르고, 프로시저가 바꾼 것은 어느 드라이버에서도 보지 않아, 창은 수동 커밋이라고 하는데 INSERT마다 바로 커밋됐다.
+ *   드라이버 호출 하나의 앞과 뒤만 비교한다({@link #noticeReportedMode}): Agent의 읽기 호출처럼 앱이 이 문맥 모르게 드라이버만 바꾸는 일이 있다
+ *   (작업 1188, docs/chromite/transactions.md "MySQL이 알리는 커밋 방식")
  */
 public class JDBCExecutionContext extends AbstractExecutionContext<JDBCDataSource, JDBCRemoteInstance>
     implements DBCTransactionManager, DBCTransactionProbe, DBPAdaptable {
@@ -269,6 +273,13 @@ public class JDBCExecutionContext extends AbstractExecutionContext<JDBCDataSourc
     private volatile ModeBefore modeBefore;
     // A text may have set the commit mode on the server, and the server could not be asked yet (followServerCommitMode)
     private volatile boolean serverModeUnread;
+    // Whether the server reports its commit mode with each answer (isOtherModeReported). Checked at each switch: a server that
+    // only speaks the protocol may always report the same
+    private volatile boolean serverModeReported;
+    // The mode the server had reported when the thread's tracked driver call began (noticeReportedMode)
+    private final Map<Thread, Boolean> modeBeforeCall = new ConcurrentHashMap<>();
+    // A statement set another commit mode on the server than this context has, and the context has not followed yet
+    private volatile boolean modeSetOnServer;
     // Whether a text set the commit mode after the app last switched it (isManualCommitTyped)
     private volatile boolean commitModeTyped;
     // The server has another commit mode than the driver says, because a transaction is open that the driver's switch could end
@@ -427,6 +438,8 @@ public class JDBCExecutionContext extends AbstractExecutionContext<JDBCDataSourc
                 Boolean driverMode = readDriverMode(connection);
                 this.autoCommit = driverMode != null ? driverMode : switched && autoCommit;
                 driverManualCommit = Boolean.FALSE.equals(driverMode);
+                serverModeReported = this.autoCommit.equals(readReportedMode(connection));
+                modeSetOnServer = false;
                 serverModeUnread = false;
                 driverModeBehind = false;
             }
@@ -840,7 +853,9 @@ public class JDBCExecutionContext extends AbstractExecutionContext<JDBCDataSourc
     @Override
     public void setAutoCommit(@NotNull DBRProgressMonitor monitor, boolean autoCommit)
         throws DBCException {
-        if (this.autoCommit != null && this.autoCommit == autoCommit) {
+        if (this.autoCommit != null && this.autoCommit == autoCommit
+            && !isOtherModeReported() && !(serverModeReported && serverModeUnread)
+        ) {
             return;
         }
         if (isSessionGone() && !isTransactionRecorded()) {
@@ -858,6 +873,8 @@ public class JDBCExecutionContext extends AbstractExecutionContext<JDBCDataSourc
             switchDriverCommitMode(dbCon, autoCommit);
             Boolean driverMode = readDriverMode(dbCon);
             commitModeTyped = false;
+            // The server has just reported this mode
+            serverModeUnread = serverModeUnread && !serverModeReported;
             // The switch succeeded: a driver that can't say its mode is in the one it was given
             commitModeSwitched(dbCon, driverMode == null ? autoCommit : driverMode);
         } catch (SQLException e) {
@@ -962,6 +979,10 @@ public class JDBCExecutionContext extends AbstractExecutionContext<JDBCDataSourc
                 dbCon.setAutoCommit(autoCommit);
             }
             driverModeBehind = false;
+            serverModeReported = serverModeReported && Boolean.valueOf(autoCommit).equals(readReportedMode(dbCon));
+            // The app's switch, not a statement's
+            modeBeforeCall.remove(Thread.currentThread());
+            modeSetOnServer = false;
             // A session may switch the driver only (JDBCConnectionImpl.setAutoCommit), without the mode of this context
             driverManualCommit = !autoCommit && Boolean.FALSE.equals(readDriverMode(dbCon));
             forgetWork();
@@ -1666,11 +1687,16 @@ public class JDBCExecutionContext extends AbstractExecutionContext<JDBCDataSourc
             int calls;
             DBCServerTransaction answer;
             int retries = PROBE_RETRIES;
+            // The error of the last statement reported no mode. This answer does
+            Boolean reportedBefore = getReportedMode();
             do {
                 calls = transactionCallCount.get();
                 answer = JDBCTransactionProbe.probe(dataSource, dbCon);
             } while (transactionCallCount.get() != calls && retries-- > 0);
-            if (serverModeUnread || driverModeBehind && answer != null && answer.kind() == DBCServerTransaction.Kind.NONE) {
+            noticeReportedMode(reportedBefore);
+            if (serverModeUnread || driverModeBehind && answer != null && answer.kind() == DBCServerTransaction.Kind.NONE
+                || isOtherModeReported()
+            ) {
                 readServerCommitMode(dbCon);
             }
             return answer;
@@ -1680,9 +1706,10 @@ public class JDBCExecutionContext extends AbstractExecutionContext<JDBCDataSourc
     }
 
     /**
-     * After a statement whose text may have set the commit mode on the server without the driver noticing (SQL Server
-     * {@code SET IMPLICIT_TRANSACTIONS}): asks the server, and the context and the driver take its mode. Without it the window
-     * says manual commit while every change is final.
+     * After a statement that set the commit mode on the server without the driver noticing (MySQL {@code SET autocommit}), or
+     * whose text may have (SQL Server {@code SET IMPLICIT_TRANSACTIONS}): asks the server, and the context and the driver take
+     * its mode. Without it the window says manual commit while every change is final. Where the server reports its mode with
+     * each answer, the text doesn't matter and nothing is asked while the mode is the same.
      * <p>
      * The driver is switched only right after the answer, while no other statement can start, and only when that ends no
      * transaction ({@link JDBCTransactionProbe.CommitMode#driverMayFollow}). Otherwise it follows when the server says that the
@@ -1691,7 +1718,12 @@ public class JDBCExecutionContext extends AbstractExecutionContext<JDBCDataSourc
      * changes, and the server is asked again with the next question about the transaction.
      */
     public void followServerCommitMode(@Nullable String query) {
-        if (query == null || !(dataSource.getSQLDialect() instanceof JDBCTransactionProbe probe) || !probe.maySetCommitMode(query)) {
+        if (!(dataSource.getSQLDialect() instanceof JDBCTransactionProbe probe)) {
+            return;
+        }
+        boolean maySet = serverModeReported ? isOtherModeReported()
+            : query != null && (probe.maySetCommitMode(query) || maySetAutoCommit(query));
+        if (!maySet) {
             return;
         }
         serverModeUnread = true;
@@ -1703,6 +1735,57 @@ public class JDBCExecutionContext extends AbstractExecutionContext<JDBCDataSourc
             readServerCommitMode(dbCon);
         } finally {
             endDirectCall();
+        }
+    }
+
+    /**
+     * After a driver call: whether the server reports another commit mode than before it. Then a statement, or a procedure or
+     * block that it ran, has set the mode. The app itself switches the driver alone too, without this context (the Chromite
+     * Agent's calls in its own session): that happens between the calls, so the mode of this context says nothing about who
+     * set the reported one. An error reports no mode. What a failed statement set shows with the next call's answer, or not at
+     * all when the app switches the driver first, which sets it anew. After an agent's failed statement the server is asked
+     * at once ({@link #statementExecuteEnded(Object, String, Throwable)}).
+     */
+    private void noticeReportedMode(@Nullable Boolean before) {
+        Boolean reported = before == null ? null : getReportedMode();
+        if (reported == null) {
+            return;
+        }
+        if (reported.equals(autoCommit)) {
+            modeSetOnServer = false;
+        } else if (!reported.equals(before)) {
+            modeSetOnServer = true;
+        }
+    }
+
+    /**
+     * Whether a statement set another commit mode on the server than this context has ({@link #noticeReportedMode}). No round
+     * trip.
+     */
+    private boolean isOtherModeReported() {
+        Boolean reported = modeSetOnServer ? getReportedMode() : null;
+        return reported != null && !reported.equals(autoCommit);
+    }
+
+    @Nullable
+    private Boolean getReportedMode() {
+        Connection dbCon = this.connection;
+        return serverModeReported && dbCon != null ? readReportedMode(dbCon) : null;
+    }
+
+    @Nullable
+    private Boolean readReportedMode(@NotNull Connection dbCon) {
+        return dataSource.getSQLDialect() instanceof JDBCTransactionProbe probe ? probe.readReportedCommitMode(dbCon) : null;
+    }
+
+    // Any answer reports the mode
+    private void refreshReportedMode(@NotNull Connection dbCon) {
+        try {
+            if (dataSource.getSQLDialect() instanceof JDBCTransactionProbe probe) {
+                probe.readCommitMode(dataSource, dbCon);
+            }
+        } catch (Throwable e) {
+            log.debug("Can't read the commit mode after an error: " + e.getMessage());
         }
     }
 
@@ -1723,11 +1806,13 @@ public class JDBCExecutionContext extends AbstractExecutionContext<JDBCDataSourc
                 driverMode = mode.autoCommit();
             }
             serverModeUnread = false;
+            modeSetOnServer = false;
             boolean wasBehind = driverModeBehind;
             driverModeBehind = driverMode != mode.autoCommit();
             // Manual commit only together with the driver: one that says auto-commit does not end a transaction
             boolean newMode = mode.autoCommit() || driverMode;
             if (!Boolean.valueOf(newMode).equals(autoCommit) || wasBehind && !driverModeBehind) {
+                commitModeTyped = true;
                 commitModeSwitched(dbCon, newMode);
             }
         } catch (Throwable e) {
@@ -2877,6 +2962,17 @@ public class JDBCExecutionContext extends AbstractExecutionContext<JDBCDataSourc
             }
         }
         JDBCTransactionRestore.End end = null;
+        Connection dbCon = this.connection;
+        Boolean reportedBefore = modeBeforeCall.get(Thread.currentThread());
+        if (dbCon != null && error != null && reportedBefore != null) {
+            // The error reported no mode, and the agent's next question or its own switch would hide who set it
+            refreshReportedMode(dbCon);
+        }
+        noticeReportedMode(reportedBefore);
+        if (dbCon != null && isOtherModeReported()) {
+            // No close of the statement layer follows the server (followServerCommitMode)
+            readServerCommitMode(dbCon);
+        }
         if (session != null) {
             end = readEndedTransaction(stmt, query, error);
             if (end != null) {
@@ -3026,6 +3122,13 @@ public class JDBCExecutionContext extends AbstractExecutionContext<JDBCDataSourc
         }
         ModeBefore before = modeBefore;
         Connection dbCon = this.connection;
+        noticeReportedMode(modeBeforeCall.get(Thread.currentThread()));
+        if (dbCon != null && !(stmt instanceof DBCStatement) && isOtherModeReported()) {
+            // No statement of the statement layer, whose close would follow the server (followServerCommitMode)
+            modeBefore = null;
+            readServerCommitMode(dbCon);
+            return autoCommit;
+        }
         if (before == null || before.statement() != stmt) {
             return null;
         }
@@ -3165,6 +3268,11 @@ public class JDBCExecutionContext extends AbstractExecutionContext<JDBCDataSourc
         }
         passCancelGate(() -> {
             driverCallsInProgress.incrementAndGet();
+            Boolean reported = getReportedMode();
+            if (reported != null) {
+                // The first of nested calls: the span of an Agent statement goes on around the calls inside it
+                modeBeforeCall.putIfAbsent(Thread.currentThread(), reported);
+            }
             if (atStart != null) {
                 atStart.run();
             } else {
@@ -3201,6 +3309,7 @@ public class JDBCExecutionContext extends AbstractExecutionContext<JDBCDataSourc
      * A tracked driver call of this context ended.
      */
     public void driverCallEnded() {
+        noticeReportedMode(modeBeforeCall.remove(Thread.currentThread()));
         driverCallsInProgress.decrementAndGet();
         if (transactionCalls.contains(Thread.currentThread())) {
             endTransactionCall();

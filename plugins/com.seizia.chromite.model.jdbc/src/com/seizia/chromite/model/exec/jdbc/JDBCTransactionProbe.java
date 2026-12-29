@@ -52,6 +52,8 @@ import java.sql.SQLFeatureNotSupportedException;
  *   (docs/chromite/transactions.md "중첩 트랜잭션의 커밋")
  * - 2026-12-28 {@link #maySetCommitMode}, {@link #readCommitMode}, {@link #enterManualCommit}: 드라이버가 모르게 문장이 바꾸는 커밋 방식(SQL Server
  *   {@code IMPLICIT_TRANSACTIONS})을 서버에 물음 (작업 998, docs/chromite/transactions.md "입력한 IMPLICIT_TRANSACTIONS")
+ * - 2026-12-29 {@link #readReportedCommitMode}: MySQL 서버가 답마다 알리는 커밋 방식을 묻지 않고 읽음 (작업 1188,
+ *   docs/chromite/transactions.md "MySQL이 알리는 커밋 방식")
  */
 public interface JDBCTransactionProbe {
 
@@ -71,6 +73,17 @@ public interface JDBCTransactionProbe {
      * @param driverMayFollow whether the driver can be switched to this mode now without ending a transaction
      */
     record CommitMode(boolean autoCommit, boolean driverMayFollow) {
+    }
+
+    /**
+     * The commit mode the server reported with its last answer, as the driver keeps it. No round trip, and no wait for a
+     * statement of another thread. Must not throw. An error answer may report nothing: then it is the mode from before it.
+     *
+     * @return true for auto-commit, or null when the server or the driver tells no such thing
+     */
+    @Nullable
+    default Boolean readReportedCommitMode(@NotNull Connection connection) {
+        return null;
     }
 
     /**
