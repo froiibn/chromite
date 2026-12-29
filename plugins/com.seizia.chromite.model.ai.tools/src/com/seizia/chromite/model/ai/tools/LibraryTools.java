@@ -117,6 +117,7 @@ import java.util.regex.Pattern;
  * - 2026-12-29 날짜 매개변수가 앱처럼 {@code yesterday}, {@code first day of last month}도 받음: 정의의 기본값일 수 있다
  *   (로드맵 8, docs/chromite/swing-query-library.md "상대 날짜")
  * - 2026-12-29 암묵적 커밋 앞의 질문이 호출이 쓰는 세션의 트랜잭션만 끝냄 (작업 1175, docs/chromite/ai-agent.md "암묵적 커밋 앞의 질문")
+ * - 2026-12-29 읽지 못한 파일을 목록과 점검에 까닭과 함께 보임 (작업 1079, docs/chromite/script-file-charset.md)
  */
 public class LibraryTools extends AgentTool
     implements AIToolAccessClassifier, AIToolOtherConnections, AIToolPreviewProvider, AIToolTransactionGuard {
@@ -150,7 +151,7 @@ public class LibraryTools extends AgentTool
             if (!matchesFolder(item, folder)) {
                 continue;
             }
-            if (contains != null && !(item.name() + " " + item.description() + " " + item.sql()).toLowerCase(Locale.ROOT)
+            if (item.error() == null && contains != null && !(item.name() + " " + item.description() + " " + item.sql()).toLowerCase(Locale.ROOT)
                 .contains(contains.toLowerCase(Locale.ROOT))) {
                 continue;
             }
@@ -186,6 +187,10 @@ public class LibraryTools extends AgentTool
         }
         json.addProperty("root", item.root());
         json.addProperty("folder", item.folder());
+        if (item.error() != null) {
+            json.addProperty("error", "Can't read the file: " + item.error());
+            return json;
+        }
         if (item.targetName() != null || item.targetId() != null) {
             json.addProperty("target", item.targetName() != null ? item.targetName() : item.targetId());
         }
@@ -360,7 +365,12 @@ public class LibraryTools extends AgentTool
                 break;
             }
             JsonObject check;
-            if (item.parameters().stream().anyMatch(p -> p.required() && p.defaultValue() == null)) {
+            if (item.error() != null) {
+                check = new JsonObject();
+                check.addProperty("query", item.name());
+                check.addProperty("status", "ERROR");
+                check.addProperty("error", "Can't read the library file: " + item.error());
+            } else if (item.parameters().stream().anyMatch(p -> p.required() && p.defaultValue() == null)) {
                 check = new JsonObject();
                 check.addProperty("query", item.name());
                 check.addProperty("status", "SKIPPED");

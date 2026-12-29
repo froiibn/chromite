@@ -73,6 +73,8 @@ import java.util.*;
  *   docs/chromite/swing-backup-restore.md "로컬 클라이언트")
  * - 2026-12-27 Chromite: 취소로 끝낸 도구는 종료 코드의 오류가 아니라 중단으로 끝남
  *   (작업 847, docs/chromite/swing-backup-restore.md "작업 창의 끝")
+ * - 2026-12-29 Chromite: 스크립트를 UTF-8로 읽어 다시 쓰던 {@code TextFileTransformerJob}을 지움: 읽지 못한 바이트를 대체 문자로 바꿔 보냈다. 이제 모든
+ *   도구가 파일을 바이트 그대로 받는다 (작업 1079, docs/chromite/script-file-charset.md)
  */
 public abstract class AbstractNativeToolHandler<SETTINGS extends AbstractNativeToolSettings<BASE_OBJECT>, BASE_OBJECT extends DBSObject, PROCESS_ARG> implements DBTTaskHandler, DBTTaskImportTransformer, DBTTaskInfoCollector {
 
@@ -467,57 +469,6 @@ public abstract class AbstractNativeToolHandler<SETTINGS extends AbstractNativeT
         }
     }
 
-    public static class TextFileTransformerJob extends Thread {
-        private final DBRProgressMonitor monitor;
-        private final DBTTask task;
-        private final OutputStream output;
-        private final Path inputFile;
-        private final String inputCharset;
-        private final String outputCharset;
-        private final Log log;
-
-        public TextFileTransformerJob(DBRProgressMonitor monitor, DBTTask task, Path inputFile, OutputStream stream, String inputCharset, String outputCharset, Log log) {
-            super(task.getName());
-            this.monitor = monitor;
-            this.task = task;
-            this.output = stream;
-            this.inputFile = inputFile;
-            this.inputCharset = inputCharset;
-            this.outputCharset = outputCharset;
-            this.log = log;
-        }
-
-        @Override
-        public void run() {
-            try {
-                try (InputStream scriptStream = new ProgressStreamReader(
-                    monitor,
-                    task.getName(),
-                    Files.newInputStream(inputFile),
-                    Files.size(inputFile))
-                ) {
-                    BufferedReader reader = new BufferedReader(new InputStreamReader(scriptStream, inputCharset));
-                    PrintWriter writer = new PrintWriter(new OutputStreamWriter(output, outputCharset));
-                    while (!monitor.isCanceled()) {
-                        String line = reader.readLine();
-                        if (line == null) {
-                            break;
-                        }
-                        writer.println(line);
-                        writer.flush();
-                    }
-                    output.flush();
-                } finally {
-                    IOUtils.close(output);
-                }
-            } catch (IOException e) {
-                log.error(e);
-            } finally {
-                monitor.done();
-            }
-        }
-    }
-
     public static class BinaryFileTransformerJob extends Thread {
         private final DBRProgressMonitor monitor;
         private final DBTTask task;
@@ -685,14 +636,6 @@ public abstract class AbstractNativeToolHandler<SETTINGS extends AbstractNativeT
                 // just skip
             }
         }
-    }
-
-    protected String getInputCharset() {
-        return GeneralUtils.UTF8_ENCODING;
-    }
-
-    protected String getOutputCharset() {
-        return GeneralUtils.UTF8_ENCODING;
     }
 
     protected String getDataSourcePassword(DBRProgressMonitor monitor, SETTINGS settings) {

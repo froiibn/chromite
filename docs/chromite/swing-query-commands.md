@@ -87,7 +87,7 @@ DDL 뒤 탐색기 갱신이 있었다. Swing 쿼리 창에는 이것들이 없�
 
 | 위치 | 역할 |
 |---|---|
-| `model.sql` `commands.SQLCommandInclude` (다시 만듦) | `@include`·`SOURCE` 처리기: 파일 찾기(상대 경로, 변수, 따옴표), 포함 고리 거절, 읽기(BOM·UTF-8·OS 기본 문자 집합), 연결 방언으로 나누기(`SQLScriptBatches`), 포함 파일의 스크립트 문맥 만들기 |
+| `model.sql` `commands.SQLCommandInclude` (다시 만듦) | `@include`·`SOURCE` 처리기: 파일 찾기(상대 경로, 변수, 따옴표), 포함 고리 거절, 읽기(쿼리 창과 같은 규칙, [script-file-charset.md](script-file-charset.md)), 연결 방언으로 나누기(`SQLScriptBatches`), 포함 파일의 스크립트 문맥 만들기 |
 | `model.sql` `SQLIncludedScript` (새로 만듦) | 포함한 파일의 문장, 글, 실제 경로, 스크립트 문맥. `SQLScript`를 상속해 `SQLControlResult.transform`으로 돌려준다 |
 | `model.sql` `exec.SQLQueryExecuteJob` | 포함한 문장을 남은 문장 앞에 끼워 같은 루프로 실행, 문장마다 그 파일의 스크립트 문맥, `getCurrentScriptContext`, 다시 실행하면 처음 문장부터 |
 | `model.sql` `exec.SQLQueryExecuteHandler` | `confirmIncludedScript`: 끼우기 전에 프런트엔드가 검사(기본 true). false는 사용자의 취소, 거절은 예외 |
