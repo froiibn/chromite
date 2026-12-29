@@ -2590,6 +2590,13 @@ strict 모드의 서버에는 전과 똑같이 보낸다.
   - H2 1.x는 서버가 없어 확인하지 못했다. 드라이버가 말하는 소수 자릿수가 9보다 크면 쓰지 않는다.
   - 새 `TIMESTAMP` 열의 소수 자릿수 칸은 쓰이지 않는다. 형식에 `TIMESTAMP(9)`로 적는다.
 
+### 소수 열의 Infinity
+
+- 증상(2026-12-29, 작업 914): H2 `DECFLOAT`의 `Infinity`와 `-Infinity`를 H2나 PostgreSQL의 `numeric`으로 옮기면 "can't be read as a value"로 거절되었다. 칸에 친 값도 같았다. `NaN`은
+  되었다. 26.5.0까지의 앱도 같은 코드다.
+- 원인: H2 드라이버는 이 값을 수로 주지 않아 앱이 글로 읽는다. 그 글을 소수 열의 값으로 바꾸는 `BigDecimal`에는 무한대가 없다. 실수 열은 `Double`이라 전부터 받았다.
+- 고침: `DBValueFormatting`이 소수 열에서도 `Infinity`를 실수 열처럼 읽는다. 그리드, 붙여 넣기, CSV 가져오기도 이 길을 쓴다. 담지 못하는 서버는 저장할 때 거절한다.
+
 ### 도메인과 uuid
 
 - 증상(26.5.0까지, 작업 903의 셋째): PostgreSQL 도메인 열을 다른 종류의 DB로 복사하거나 스키마 비교로 만들면 바탕 형식의 열과 다른 형식이 되었다.
@@ -3081,3 +3088,5 @@ MariaDB `items`·`tags`, SQL Server `dbo.customers`에 지울 행 2개). 한국�
   테이블 복사와 스키마 비교, TiDB 그리드의 `YEAR` 열
 - 2026-12-29 PostgreSQL 도메인 열이 다른 종류의 DB에서 바탕 형식의 열과 같은 형식이 됨. H2로 가는 uuid는 `UUID`(작업 903, `chromite/task-903-3-domains`, 위 "도메인과 uuid").
   회귀 테스트는 실행하지 않았다. 영향받을 수 있는 기능: PostgreSQL에서 다른 DB로 가는 복사와 스키마 비교, H2의 `UUID` 열
+- 2026-12-29 소수 열이 `Infinity`를 받음(작업 914, `chromite/task-914-unscaled-numbers`, 위 "소수 열의 Infinity"). 회귀 테스트는 실행하지 않았다. 영향받을 수 있는 기능: 소수 열의 칸 편집, 붙여 넣기,
+  CSV 가져오기, 데이터 전송
