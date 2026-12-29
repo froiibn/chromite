@@ -78,6 +78,8 @@ import java.util.regex.Pattern;
  *   (작업 1176, docs/chromite/variables.md)
  * - 2026-12-29 Chromite: {@link #getVariableEnd}: 명령줄을 나눌 때 변수 하나를 통째로 읽음
  *   (작업 1176, docs/chromite/shell-command-approval.md "변수")
+ * - 2026-12-29 Chromite: {@link #replaceVariables}가 글 처음의 변수 뒤에 글자가 하나뿐이어도 그 글자를 남기고, {@code ''}를 모든 변수에서
+ *   빈 값으로 읽고, 자리마다 자기 기본값을 씀. 전에는 글의 첫 변수만 달랐다(작업 1180, docs/chromite/variables.md)
  */
 public class GeneralUtils {
     private static final Log log = Log.getLog(GeneralUtils.class);
@@ -708,7 +710,8 @@ public class GeneralUtils {
 
     /**
      * Puts the values of the variables into a text. A value may name variables too, and a name may be put together from
-     * variables ({@code ${a${b}}}), so the text is searched again after each value.
+     * variables ({@code ${a${b}}}), so the text is searched again after each value. The value {@link #EMPTY_ENV_VARIABLE_VALUE}
+     * stands for an empty one: some systems can't have an environment variable without a value.
      * <p>
      * A variable inside its own value, directly or through others, stays as it is written. When values name others without
      * end in sight ({@link #MAX_NESTED_VARIABLES}, {@link #MAX_NESTED_LENGTH}), the text is returned as it was given.
@@ -724,7 +727,10 @@ public class GeneralUtils {
             return string;
         }
         String original = string;
-        Map<String, String> resolvedVars = null;
+        // One value for a name in the whole text
+        Map<String, String> resolvedVars = new HashMap<>();
+        // The first default of a name: for the places of the same name that have none
+        Map<String, String> defaults = new HashMap<>();
         // Where the values stand in the text: the same name inside one of them would never end
         List<VariableEntryInfo> values = new ArrayList<>();
         // Of the variable of the text itself that is being replaced
@@ -748,24 +754,25 @@ public class GeneralUtils {
                 if (inOwnValue) {
                     continue;
                 }
-                String varValue = resolvedVars == null ? null : resolvedVars.get(varName);
+                String varValue = resolvedVars.get(varName);
                 if (varValue == null) {
                     varValue = resolver.get(varName);
-                    if (varValue == null) {
-                        varValue = matcher.group(3);
-                        if (varValue != null && varValue.startsWith(":")) {
-                            varValue = varValue.substring(1);
-                        }
-                    }
-                    if (varValue != null && resolvedVars == null) {
-                        resolvedVars = new HashMap<>();
-                        if (EMPTY_ENV_VARIABLE_VALUE.equals(varValue)) {
-                            varValue = "";
-                        }
+                    if (varValue != null) {
                         resolvedVars.put(varName, varValue);
+                    } else {
+                        varValue = matcher.group(3);
+                        if (varValue != null) {
+                            varValue = varValue.substring(1);
+                            defaults.putIfAbsent(varName, varValue);
+                        } else {
+                            varValue = defaults.get(varName);
+                        }
                     }
                 }
                 if (varValue != null) {
+                    if (EMPTY_ENV_VARIABLE_VALUE.equals(varValue)) {
+                        varValue = "";
+                    }
                     string = substituteVariable(string, matcher, varValue);
                     addValue(values, varName, matcher.start(), matcher.end(), varValue.length());
                     if (!inValue) {
@@ -806,11 +813,7 @@ public class GeneralUtils {
 
     @NotNull
     private static String substituteVariable(@NotNull String string, @NotNull Matcher matcher, @NotNull String varValue) {
-        if (matcher.start() == 0 && matcher.end() >= string.length() - 1) {
-            return varValue;
-        } else {
-            return string.substring(0, matcher.start()) + varValue + string.substring(matcher.end());
-        }
+        return string.substring(0, matcher.start()) + varValue + string.substring(matcher.end());
     }
 
     @Nullable
