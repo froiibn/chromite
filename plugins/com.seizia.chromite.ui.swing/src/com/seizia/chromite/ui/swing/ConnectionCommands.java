@@ -35,11 +35,13 @@ import com.seizia.chromite.model.DBPDataSourceContainer;
 import com.seizia.chromite.model.DBPDataSourceFolder;
 import com.seizia.chromite.model.access.DBAUserPasswordManager;
 import com.seizia.chromite.model.access.DBAuthUtils;
+import com.seizia.chromite.model.access.SessionPasswordChange;
 import com.seizia.chromite.model.app.DBPDataSourceRegistry;
 import com.seizia.chromite.model.app.DBPProject;
 import com.seizia.chromite.model.connection.DBPAuthInfo;
 import com.seizia.chromite.model.connection.DBPCompanyPolicy;
 import com.seizia.chromite.model.connection.DBPWriteHours;
+import com.seizia.chromite.model.exec.DBCExecutionContext;
 import com.seizia.chromite.model.navigator.DBNDataSource;
 import com.seizia.chromite.model.runtime.VoidProgressMonitor;
 import com.seizia.chromite.registry.DataSourceDescriptor;
@@ -113,6 +115,8 @@ import java.util.Set;
  * - 2026-12-26 회사가 주는 연결은 지우거나 이름, 읽기 전용을 바꾸지 않음 (작업 740, docs/chromite/company-policy.md "회사가 주는 연결")
  * - 2026-12-27 연결 끊기 질문의 주인이 진행 창이 되지 않게 함: 진행 창이 끝나면 답하기 전에 함께 닫혔다 (작업 843,
  *   docs/chromite/cancel-busy-connection.md "창이 일보다 먼저 닫힘")
+ * - 2026-12-29 {@link #changePassword}: 사용자의 세션에서 바꾸는 연결이면 열린 트랜잭션을 먼저 묻고, 바꾼 뒤 바로 커밋 (작업 1309,
+ *   docs/chromite/swing-conn-advanced.md "비밀번호 바꾸기")
  */
 final class ConnectionCommands {
 
@@ -157,7 +161,8 @@ final class ConnectionCommands {
 
     /**
      * Changes the password of the connected user in the database (ChangePasswordDialogHandler): the model asks for the
-     * new password, runs the database's own statement and then asks whether to save it in the connection.
+     * new password, runs the database's own statement and then asks whether to save it in the connection. Asks about an open
+     * transaction first when the statement runs in the user's session ({@link SessionPasswordChange}).
      */
     static void changePassword(@NotNull DBPDataSourceContainer dataSource) {
         DBAUserPasswordManager manager = getPasswordManager(dataSource);
@@ -166,14 +171,26 @@ final class ConnectionCommands {
             ConnectionMessages.commands_change_password)) {
             return;
         }
+        DBPDataSource database = dataSource.getDataSource();
+        if (database == null) {
+            return;
+        }
+        DBAUserPasswordManager sessionManager = new SessionPasswordChange(database, manager);
         DBAUserPasswordManager checkedManager = (monitor, userName, newPassword, oldPassword) -> {
             String refusal = DBPWriteHours.getRefusal(dataSource);
             if (refusal != null) {
                 throw new DBException(refusal);
             }
-            manager.changeUserPassword(monitor, userName, newPassword, oldPassword);
+            sessionManager.changeUserPassword(monitor, userName, newPassword, oldPassword);
         };
         try {
+            DBCExecutionContext userSession = SessionPasswordChange.getUserSession(database);
+            if (userSession != null
+                && ProgressDialog.runTask(ConnectionMessages.commands_change_password,
+                    monitor -> SessionPasswordChange.isUserTransactionOpen(userSession))
+                && !ExitTransactionCheck.confirmPasswordChange(SwingPlatformUI.getDialogParent(), userSession)) {
+                return;
+            }
             ProgressDialog.runTask(ConnectionMessages.commands_change_password,
                 monitor -> DBAuthUtils.promptAndChangePasswordForCurrentUser(monitor, dataSource, checkedManager));
         } catch (DBException e) {

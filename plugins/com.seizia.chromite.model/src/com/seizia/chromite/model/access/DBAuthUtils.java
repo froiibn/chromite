@@ -27,12 +27,18 @@ import com.seizia.chromite.model.messages.ModelMessages;
 import com.seizia.chromite.model.runtime.DBRProgressMonitor;
 import com.seizia.chromite.runtime.DBWorkbench;
 import com.seizia.chromite.utils.GeneralUtils;
+import org.eclipse.osgi.util.NLS;
 import org.jkiss.utils.CommonUtils;
 
 import java.io.InputStream;
 import java.nio.charset.StandardCharsets;
 import java.util.Objects;
 
+/**
+ * 변경 이력:
+ * - 2026-12-29 비밀번호가 바뀌었는지 알 수 없으면 그렇게 말하고 저장을 묻지 않음 (작업 1309,
+ *   docs/chromite/swing-conn-advanced.md "비밀번호 바꾸기")
+ */
 public class DBAuthUtils {
     private static final Log log = Log.getLog(DBAuthUtils.class);
     private static final String RUNTIME_ATTR_PASSWORD_CHANGE_INFO = "chromite.password-change.info";
@@ -90,6 +96,13 @@ public class DBAuthUtils {
                     }
                     return true;
                 }
+            } catch (SessionPasswordChange.UnknownResultException e) {
+                log.warn("It is not known whether the password was changed", e);
+                // Not showError: for a lost connection it shows the question about reconnecting, without this message
+                DBWorkbench.getPlatformUI().showMessageBox(
+                    ModelMessages.dialog_user_password_change_label,
+                    NLS.bind(ModelMessages.dialog_user_password_change_unknown_message, userName) + "\n\n" + e.getMessage(),
+                    true);
             } catch (DBException e) {
                 DBWorkbench.getPlatformUI().showError(
                     ModelMessages.dialog_user_password_change_label,

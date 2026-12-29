@@ -136,6 +136,7 @@ import java.util.function.Function;
  *   "잠금 유지 또는 명시적으로 시작함"이라고 했다 (작업 902, docs/chromite/transactions.md "답이 오지 않은 커밋")
  * - 2026-12-29 세션 목록을 읽지 못한 연결을 묻지 않고 넘기지 않음: 주 세션을 "확인할 수 없음"으로 물음 (작업 1296,
  *   docs/chromite/idle-transactions.md "앱의 기록이 없을 때")
+ * - 2026-12-29 {@link #confirmPasswordChange} (작업 1309, docs/chromite/swing-conn-advanced.md "비밀번호 바꾸기")
  */
 final class ExitTransactionCheck {
 
@@ -238,6 +239,17 @@ final class ExitTransactionCheck {
     static boolean confirmWindowLeave(@Nullable Component parent, @NotNull DBCExecutionContext context) {
         return confirmMainSession(parent, context, context.getOwnerInstance().getName(), ConnectionMessages.window_leave_txn_message,
             ConnectionMessages.window_txn_error);
+    }
+
+    /**
+     * Before the password of the connected user is changed in the user's session: the question of {@link #confirmObjectChange},
+     * for that session only. Call in the EDT.
+     *
+     * @return true when the password may be changed: no open transaction, or it was committed or rolled back as asked
+     */
+    static boolean confirmPasswordChange(@Nullable Component parent, @NotNull DBCExecutionContext context) {
+        return confirmMainSession(parent, context, "", NavigatorMessages.navigator_change_txn_message, //$NON-NLS-1$
+            NavigatorMessages.navigator_change_txn_error);
     }
 
     /**

@@ -265,6 +265,8 @@ public class ModelMessages extends NLS {
     public static String dialog_user_password_change_question_label;
     public static String dialog_user_password_change_question_message;
     public static String dialog_user_password_change_error_message;
+    public static String dialog_user_password_change_unknown_message;
+    public static String dialog_user_password_change_open_transaction_message;
 
     public static String dbutils_type_name_unknown;
 
