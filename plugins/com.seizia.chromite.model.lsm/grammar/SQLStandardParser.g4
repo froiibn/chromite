@@ -322,7 +322,7 @@ pattern: characterValueExpression;
 escapeCharacter: characterValueExpression;
 inPredicateValue: (tableSubquery|(LeftParen (valueExpression (Comma valueExpression)*) RightParen));
 
-rowValueConstructor: (rowValueConstructorElement|LeftParen rowValueConstructorList anyUnexpected?? RightParen|rowSubquery);
+rowValueConstructor: (rowValueConstructorElement|LeftParen rowValueConstructorList unexpectedValueTail?? RightParen|rowSubquery);
 rowValueConstructorElement: (valueExpression|defaultSpecification);
 nullSpecification: NULL;
 defaultSpecification: DEFAULT;
@@ -440,7 +440,7 @@ valueExpressionPrimary: valueExpressionAtom valueExpressionAttributeSpec? valueE
 valueExpressionAttributeSpec: Colon Identifier; // https://docs.snowflake.com/en/user-guide/tutorials/json-basics-tutorial
 valueExpressionCastSpec: TypeCast dataType typeModifier*;
 valueExpressionAtom: unsignedNumericLiteral|generalLiteral|countAllExpression
-    |scalarSubquery|caseExpression|LeftParen valueExpression anyUnexpected?? RightParen|castSpecification
+    |scalarSubquery|caseExpression|LeftParen valueExpression unexpectedValueTail?? RightParen|castSpecification
     |nullSpecification|truthValue|variableExpression|generalValueSpecification|functionCallExpression|aggregateExpression|valueReference|anyWordsWithProperty;
 
 variableExpression: BatchVariableName|ClientVariableName|namedParameter|anonymouseParameter;
@@ -787,3 +787,10 @@ proceduralExceptionDeclaration: identifier EXCEPTION;
 assignmentOperator: (Colon|CustomNamedParameterPrefix) EqualsOperator;
 // PL/SQL type definitions (TABLE OF, VARRAY, RECORD, REF CURSOR) declare no rows or variables; the body stays opaque.
 proceduralTypeDeclaration: TYPE identifier (IS|AS) (~(Semicolon|BEGIN|DECLARE|END))+;
+// What may follow a value in parentheses. The terms of a condition are left out: otherwise (a.x = b.y) is read as the value
+// a.x with unknown text after it, and booleanPrimary never gets to read the condition and its names.
+unexpectedValueTail: (~(LeftParen|RightParen|Period|Semicolon|Comma|
+THEN|GROUP|HAVING|UNION|EXCEPT|WITH|INTERSECT|ORDER|ON|USING|WHERE|INTO|FROM|
+EqualsOperator|NotEqualsOperator|LessThanOperator|GreaterThanOperator|LessThanOrEqualsOperator|GreaterThanOrEqualsOperator|Tilda|REGEXP|
+AND|OR|IS|IN|NOT|BETWEEN|LIKE|ILIKE|MATCH|OVERLAPS
+)|(identifier Period)|(LeftParen anyUnexpected* RightParen))+;
