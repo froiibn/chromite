@@ -52,13 +52,13 @@ import java.sql.Types;
  * 형식 이름(스키마를 붙인 {@code OracleDataType} 이름)이다. 요소는 드라이버가 받는 값으로 바꾼다: 컬렉션은 다시 Oracle 배열(이름은 요소
  * 형식), 객체는 {@link #makeStruct}, 나머지 값 객체는 원래 값. NULL은 형식 이름과 함께 바인딩한다(ORA-17068).
  * 글자로는 컬렉션을 만들지 않는다: 일반 변환은 글자 전체를 문자열 요소 하나로 만들어 잘못된 값이 조용히 저장될 수 있다.
- * 새 행의 값은 NULL 컬렉션이다(객체 형식 열과 같음). 일반 처리기는 드라이버로 빈 배열을 만들려다 실패했다.
  *
  * 변경 이력:
  * - 2026-12-17 최초 작성: Oracle 컬렉션 값을 저장하지 못했다(ORA-17023, ORA-17068, 새 행 추가 실패) (결함 432,
  *   docs/chromite/swing-value-editors.md)
  * - 2026-12-29 안에 객체와 이미 읽은 CLOB가 있는 객체는 읽은 구조체 그대로 보냄: 속성 값으로 다시 만들어 CLOB가 NULL이 되었다. 형식을 읽지 못한
  *   객체도 같음. 고친 객체의 LOB는 임시 LOB로 보냄({@link #toLob}) (작업 1224, docs/chromite/oracle-new-types.md "객체 안의 LOB")
+ * - 2026-12-29 새 행의 NULL 컬렉션을 만드는 메서드를 지움: 일반 처리기가 같은 값을 만든다 (작업 1225, docs/chromite/array-text.md)
  */
 public class OracleCollectionValueHandler extends JDBCArrayValueHandler {
 
@@ -79,11 +79,6 @@ public class OracleCollectionValueHandler extends JDBCArrayValueHandler {
             throw new DBCException("Oracle collection values can't be made from text: edit them in the value editor");
         }
         return super.getValueFromObject(session, type, object, copy, validateValue);
-    }
-
-    @Override
-    public Object createNewValueObject(@NotNull DBCSession session, @NotNull DBSTypedObject type) throws DBCException {
-        return getValueFromObject(session, type, null, false, false);
     }
 
     @Override

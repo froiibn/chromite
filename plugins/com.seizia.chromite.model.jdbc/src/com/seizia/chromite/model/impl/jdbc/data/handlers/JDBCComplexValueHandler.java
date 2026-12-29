@@ -21,6 +21,7 @@ import org.jkiss.code.NotNull;
 import org.jkiss.code.Nullable;
 import com.seizia.chromite.Log;
 import com.seizia.chromite.model.data.DBDComplexValue;
+import com.seizia.chromite.model.data.DBDContentCached;
 import com.seizia.chromite.model.data.DBDDisplayFormat;
 import com.seizia.chromite.model.data.DBDValue;
 import com.seizia.chromite.model.data.DBDValueHandler;
@@ -29,6 +30,7 @@ import com.seizia.chromite.model.exec.DBCSession;
 import com.seizia.chromite.model.exec.jdbc.JDBCPreparedStatement;
 import com.seizia.chromite.model.exec.jdbc.JDBCResultSet;
 import com.seizia.chromite.model.exec.jdbc.JDBCSession;
+import com.seizia.chromite.model.impl.jdbc.data.JDBCContentBytes;
 import com.seizia.chromite.model.impl.jdbc.data.JDBCContentLOB;
 import com.seizia.chromite.model.struct.DBSTypedObject;
 
@@ -49,6 +51,9 @@ import java.sql.SQLException;
  *   docs/chromite/swing-value-editors.md).
  * - 2026-12-29 Chromite: {@link #getDriverValue}: a LOB in an object that was already read was sent as NULL
  *   (작업 1224, docs/chromite/oracle-new-types.md "객체 안의 LOB").
+ * - 2026-12-29 Chromite: binary attributes of a structure are the dialect's literal as in an array. An Oracle RAW, or a BLOB
+ *   that was read, was shown and written to files as its characters (작업 1225, docs/chromite/oracle-new-types.md
+ *   "객체 안의 이진 값").
  *
  * @author Serge Rider
  */
@@ -101,7 +106,8 @@ public abstract class JDBCComplexValueHandler extends JDBCAbstractValueHandler {
      * {@link #getElementFormat format}, quoted where it could be read as more than one element or as NULL. A number, a
      * boolean and a nested array or structure (inside its own brackets) are written as they are, a date or time too unless
      * its display format has a comma, quote or bracket; other text is quoted, its quotes doubled ({@code 'a,b'},
-     * {@code 'O''Brien'}).
+     * {@code 'O''Brien'}). Bytes in memory are the dialect's binary literal: those that can't be shown as characters would be
+     * lost in a file.
      */
     @NotNull
     public static String getElementDisplayString(
@@ -110,6 +116,11 @@ public abstract class JDBCComplexValueHandler extends JDBCAbstractValueHandler {
         @NotNull Object element,
         @NotNull DBDDisplayFormat format
     ) {
+        if (element instanceof JDBCContentBytes || element instanceof JDBCContentLOB lob
+            && lob.getLoadedContents() instanceof DBDContentCached cached && cached.getCachedValue() instanceof byte[]
+        ) {
+            return handler.getValueDisplayString(type, element, DBDDisplayFormat.NATIVE);
+        }
         String text = handler.getValueDisplayString(type, element, getElementFormat(format, element));
         if (element instanceof DBDComplexValue) {
             return text;
