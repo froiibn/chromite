@@ -26,6 +26,10 @@
 | `ext.exasol` | `ExasolUtils.generateDDLforSchema`, `ExasolPrimaryKeyManager`, `ExasolForeignKeyManager`, `ExasolFunctionManager`, `ExasolScriptManager` | 스키마, 스키마의 소유자, 켜고 끄는 제약조건, `OPEN SCHEMA`의 스키마 |
 | `ext.hana` | `HANAUserPasswordManager.quoteUserName`(암호 바꾸기, 만료된 암호 바꾸기) | 사용자 |
 | `ext.firebird` | `FireBirdUtils.getTriggerSourceWithHeader`, `getViewSourceWithHeader` | 트리거, 뷰 |
+| `ext.hive` | `HiveIndexManager` | 인덱스, 테이블 |
+| `ext.gaussdb` | `GaussDBPackageManager` | 지우는 패키지 |
+| `ext.netezza` | `NetezzaMetaModel.getViewDDL` | 뷰 |
+| `ext.kingbase` | `KingbaseProcedure.generateFunctionDeclaration` | 언어(`PostgreProcedure.getLanguageNameInSQL`) |
 
 ## 설계 결정
 
@@ -54,3 +58,5 @@
   정렬 규칙을 쓰는 열도 같다. 회귀 테스트는 실행하지 않았다. 영향받을 수 있는 기능: 인덱스 만들기, 도메인 DDL, 테이블 만들기와 열 형식 바꾸기.
 - 2026-12-30 작업 1344(`chromite/task-1344-quote-names`): Exasol, SAP HANA, Firebird의 이름과 Oracle SQL*Plus 로그온. 서버 없이 코드로만 확인했다. 회귀 테스트는 실행하지
   않았다. 영향받을 수 있는 기능: Exasol의 스키마 DDL·제약조건·함수·스크립트 저장, HANA의 암호 바꾸기, Firebird의 뷰·트리거 DDL, 네이티브 클라이언트로 스크립트 실행(Oracle)의 미리 보기와 실행.
+- 2026-12-30 작업 1344(`chromite/task-1344b-quote-names`): Hive, GaussDB, Netezza, KingbaseES의 이름. 서버 없이 코드로만 확인했다. 회귀 테스트는 실행하지 않았다. 영향받을 수
+  있는 기능: Hive의 인덱스 만들기와 지우기, GaussDB의 패키지 지우기와 저장, Netezza의 뷰 DDL, KingbaseES의 함수 선언.
