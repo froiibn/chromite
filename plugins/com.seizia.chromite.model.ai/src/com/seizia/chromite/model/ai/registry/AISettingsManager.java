@@ -32,9 +32,11 @@ import com.seizia.chromite.model.ai.engine.AIEngineProperties;
 import com.seizia.chromite.model.ai.engine.openai.OpenAIProperties;
 import com.seizia.chromite.model.ai.internal.AIMessages;
 import com.seizia.chromite.model.app.DBPApplication;
+import com.seizia.chromite.model.messages.ModelMessages;
 import com.seizia.chromite.model.rm.RMConstants;
 import com.seizia.chromite.runtime.DBWorkbench;
 import com.seizia.chromite.utils.PropertySerializationUtils;
+import com.seizia.chromite.utils.UnreadFiles;
 import org.jkiss.utils.CommonUtils;
 
 import java.io.IOException;
@@ -42,6 +44,10 @@ import java.lang.reflect.Type;
 import java.util.*;
 import java.util.function.Consumer;
 
+/**
+ * 변경 이력:
+ * - 2026-12-29 읽지 못한 설정 파일에 쓰지 않음({@link UnreadFiles}). 비밀도 저장하기 전에 살핀다 (작업 1281, docs/chromite/settings-files.md)
+ */
 public class AISettingsManager {
     private static final Log log = Log.getLog(AISettingsManager.class);
 
@@ -120,7 +126,7 @@ public class AISettingsManager {
             }
             return settings;
         } catch (Exception e) {
-            log.error("Error loading AI settings, falling back to defaults.", e);
+            UnreadFiles.add(AI_CONFIGURATION_FILE_NAME, ModelMessages.settings_unread_agent, e);
             return new AISettings();
         }
     }
@@ -150,6 +156,7 @@ public class AISettingsManager {
                 return;
             }
 
+            UnreadFiles.checkCanSave(AI_CONFIGURATION_FILE_NAME);
             if (!saveSecretsAsPlainText()) {
                 AIConfigurationProfile defaultProfile = settings.getDefaultConfigurationOrNull();
                 for (AIConfigurationProfile profile : settings.getConfigurations()) {

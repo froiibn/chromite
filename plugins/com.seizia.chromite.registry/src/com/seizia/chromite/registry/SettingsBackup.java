@@ -77,6 +77,7 @@ import java.util.zip.ZipOutputStream;
  * - 2026-12-29 가져온 연결을 지우고 끝에 한 번 저장({@link DataSourceRegistry#saveTogether}) (작업 1173)
  * - 2026-12-29 연결을 저장할 수 없으면 되돌리기를 시작하지 않음 (작업 1203, docs/chromite/connection-files.md)
  * - 2026-12-29 되돌리는 파일도 {@link WholeFileWriter}로 씀 (작업 1207, docs/chromite/settings-files.md)
+ * - 2026-12-29 스크립트의 연결을 저장할 수 없으면 되돌리기를 시작하지 않음 (작업 1281, docs/chromite/settings-files.md)
  */
 public final class SettingsBackup {
 
@@ -408,6 +409,12 @@ public final class SettingsBackup {
         @NotNull List<SettingsTransfer.ConfigFile> configFiles,
         @Nullable ConnectionTransfer.ImportFile replacedConnections
     ) throws DBException {
+        for (JsonElement element : getArray(KEY_RESOURCES)) {
+            if (DBWorkbench.getPlatform().getWorkspace().getProjectById(CommonUtils.notEmpty(
+                SettingsTransfer.getString(element.getAsJsonObject(), KEY_PROJECT))) instanceof BaseProjectImpl project) {
+                project.checkCanSaveMetadata();
+            }
+        }
         UndoResult result = new UndoResult();
         undoConnections(monitor, replacedConnections, result);
         undoPreferences(result);
@@ -588,7 +595,7 @@ public final class SettingsBackup {
         if (registry == null) {
             return;
         }
-        // The first step of the undo: nothing is undone then
+        // Nothing is undone yet
         ConnectionTransfer.getRegistry(registry).checkCanSave();
         boolean changed = false;
         JsonArray imported = record.getAsJsonArray(KEY_IMPORTED);

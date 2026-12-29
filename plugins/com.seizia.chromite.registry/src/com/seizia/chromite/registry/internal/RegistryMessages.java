@@ -106,8 +106,6 @@ public class RegistryMessages extends NLS {
     public static String tasks_not_saved;
     public static String tasks_not_saved_unread;
     public static String tasks_damaged;
-    public static String settings_unread_title;
-    public static String settings_unread;
     public static String settings_unread_schedules;
     public static String connections_title;
     public static String connections_damaged;

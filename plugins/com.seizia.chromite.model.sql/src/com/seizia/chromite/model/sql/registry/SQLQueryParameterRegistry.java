@@ -22,8 +22,10 @@ import org.jkiss.code.NotNull;
 import org.jkiss.code.Nullable;
 import org.jkiss.dbeaver.DBException;
 import com.seizia.chromite.Log;
+import com.seizia.chromite.model.messages.ModelMessages;
 import com.seizia.chromite.runtime.DBWorkbench;
 import com.seizia.chromite.utils.GeneralUtils;
+import com.seizia.chromite.utils.UnreadFiles;
 import com.seizia.chromite.utils.WholeFileWriter;
 import org.jkiss.utils.xml.SAXListener;
 import org.jkiss.utils.xml.SAXReader;
@@ -44,6 +46,7 @@ import java.util.Map;
 /**
  * 변경 이력:
  * - 2026-12-29 저장이 끊겨도 파일이 온전하게 {@link WholeFileWriter}로 씀 (작업 1213, docs/chromite/settings-files.md)
+ * - 2026-12-29 읽지 못한 파일에 쓰지 않음({@link UnreadFiles}). 쿼리는 기다리지 않는다 (작업 1281, docs/chromite/settings-files.md)
  */
 public class SQLQueryParameterRegistry {
     private static final Log log = Log.getLog(SQLQueryParameterRegistry.class);
@@ -104,15 +107,16 @@ public class SQLQueryParameterRegistry {
             } catch (XMLException ex) {
                 throw new DBException("Parameters binding parse error", ex);
             }
-        } catch (DBException ex) {
-            log.warn("Can't load parameters binding from " + storeFile, ex);
-        } catch (IOException ex) {
-            log.warn("IO error", ex);
+        } catch (DBException | IOException ex) {
+            UnreadFiles.add(storeFile.toString(), ModelMessages.settings_unread_parameters, ex);
         }
     }
 
     public void save() {
         Path storeFile = DBWorkbench.getPlatform().getLocalConfigurationFile(CONFIG_FILE_NAME);
+        if (UnreadFiles.refuseSave(storeFile.toString())) {
+            return;
+        }
         try {
             ByteArrayOutputStream os = new ByteArrayOutputStream();
             XMLBuilder xml = new XMLBuilder(os, GeneralUtils.UTF8_ENCODING);
