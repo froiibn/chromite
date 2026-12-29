@@ -38,6 +38,8 @@ import com.seizia.chromite.model.impl.app.BaseProjectImpl;
 import com.seizia.chromite.model.rm.RMConstants;
 import com.seizia.chromite.model.runtime.DBRProgressMonitor;
 import com.seizia.chromite.model.task.*;
+import com.seizia.chromite.registry.SaveErrorNotice;
+import com.seizia.chromite.registry.internal.RegistryMessages;
 import com.seizia.chromite.registry.timezone.TimezoneRegistry;
 import com.seizia.chromite.runtime.DBWorkbench;
 import com.seizia.chromite.utils.GeneralUtils;
@@ -60,6 +62,7 @@ import java.util.concurrent.CopyOnWriteArraySet;
  * 변경 이력(Chromite):
  * - 2026-11-12 작업의 앱 안 예약을 tasks.json의 {@code schedule}에 읽고 씀(없으면 쓰지 않음) (앱 변경 #104, docs/chromite/task-scheduling.md "저장")
  * - 2026-12-26 같은 작업의 실행이 있으면 새 실행을 거절함. 확인과 등록이 한 잠금 안이라 손 실행과 예약 실행이 동시에 시작해도 하나만 돎(결함 725)
+ * - 2026-12-29 작업을 저장하지 못하면 화면에 보임 (작업 1221, docs/chromite/settings-files.md)
  */
 public class TaskManagerImpl implements DBTTaskManager {
 
@@ -79,6 +82,7 @@ public class TaskManagerImpl implements DBTTaskManager {
     private final List<TaskImpl> tasks = new ArrayList<>();
     private final List<TaskFolderImpl> tasksFolders = new ArrayList<>();
     private final Path statisticsFolder;
+    private final SaveErrorNotice saveError = new SaveErrorNotice();
 
     public TaskManagerImpl(BaseProjectImpl projectMetadata, Path statisticsFolder) {
         this.projectMetadata = projectMetadata;
@@ -540,6 +544,7 @@ public class TaskManagerImpl implements DBTTaskManager {
         try {
             if (tasks.isEmpty() && CommonUtils.isEmpty(tasksFolders)) {
                 DBWorkbench.getPlatform().getTaskController().saveTaskConfigurationFile(project.getId(), TaskConstants.CONFIG_FILE, null);
+                saveError.saved();
                 return;
             }
         } catch (Exception e) {
@@ -554,7 +559,7 @@ public class TaskManagerImpl implements DBTTaskManager {
                 }
             }
         } catch (IOException e) {
-            log.error(e);
+            saveError.failed(RegistryMessages.tasks_title, RegistryMessages.tasks_not_saved, e);
             return;
         }
 
@@ -562,8 +567,9 @@ public class TaskManagerImpl implements DBTTaskManager {
             DBWorkbench.getPlatform().getTaskController().saveTaskConfigurationFile(
                 project.getId(),
                 TaskConstants.CONFIG_FILE, dsConfigBuffer.toString(StandardCharsets.UTF_8));
+            saveError.saved();
         } catch (Exception e) {
-            log.error("Error saving configuration to a file " + TaskConstants.CONFIG_FILE, e);
+            saveError.failed(RegistryMessages.tasks_title, RegistryMessages.tasks_not_saved, e);
         }
     }
 

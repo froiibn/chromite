@@ -33,6 +33,7 @@ import com.seizia.chromite.model.preferences.DBPPreferenceListener;
 import com.seizia.chromite.model.preferences.DBPPreferenceStore;
 import com.seizia.chromite.registry.driver.DriverDescriptor;
 import com.seizia.chromite.registry.driver.DriverDescriptorSerializerLegacy;
+import com.seizia.chromite.registry.internal.RegistryMessages;
 import com.seizia.chromite.runtime.DBWorkbench;
 import com.seizia.chromite.utils.GeneralUtils;
 import org.jkiss.utils.CommonUtils;
@@ -73,6 +74,7 @@ import java.util.stream.Collectors;
  *   ({@link DBPConnectionType#isAlertSessionLimit})과 비율도 같은 방식 (작업 816)
  * - 2026-12-28 Chromite: 디스크 공간 알림({@link DBPConnectionType#isAlertDiskSpace})과 비율도 같은 방식 (작업 816)
  * - 2026-12-28 Chromite: 복사한 드라이버가 원본의 설정을 받음 (작업 954, docs/chromite/driver-copies.md)
+ * - 2026-12-29 Chromite: 연결 유형을 저장하지 못하면 화면에 보임 (작업 1221, docs/chromite/settings-files.md)
  */
 public class DataSourceProviderRegistry implements DBPDataSourceProviderRegistry {
     private static final Log log = Log.getLog(DataSourceProviderRegistry.class);
@@ -99,6 +101,7 @@ public class DataSourceProviderRegistry implements DBPDataSourceProviderRegistry
     private final List<DataSourceHandlerDescriptor> dataSourceHandlers = new ArrayList<>();
     private final Map<String, DBPConnectionType> connectionTypes = new LinkedHashMap<>();
     private final Object connectionTypesReloadLock = new Object();
+    private final SaveErrorNotice typesSaveError = new SaveErrorNotice();
     private final Map<String, ExternalResourceDescriptor> resourceContributions = new LinkedHashMap<>();
 
     private final List<EditorContributionDescriptor> editorContributors = new ArrayList<>();
@@ -870,8 +873,9 @@ public class DataSourceProviderRegistry implements DBPDataSourceProviderRegistry
             DBWorkbench.getPlatform().getConfigurationController().saveConfigurationFile(
                 RegistryConstants.CONNECTION_TYPES_FILE_NAME,
                 baos.toString(StandardCharsets.UTF_8));
+            typesSaveError.saved();
         } catch (Exception ex) {
-            log.warn("Error saving drivers", ex);
+            typesSaveError.failed(RegistryMessages.connection_types_title, RegistryMessages.connection_types_not_saved, ex);
         }
     }
 
