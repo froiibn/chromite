@@ -80,6 +80,7 @@ import java.util.Set;
  *   (작업 914, docs/chromite/swing-data-transfer.md "정밀도 없는 수")
  * - 2026-12-29 Chromite: 배열을 {@code ARRAY[…]}로, NaN과 무한대를 CAST로 씀({@link #escapeScriptValue}). {@code {1,2}}와 {@code NaN}은 H2가
  *   거절했음 (작업 1204, docs/chromite/swing-result-generate-sql.md "H2의 배열")
+ * - 2026-12-29 Chromite: {@link #getExtendedWKB}를 값 처리기도 씀 (작업 1315, docs/chromite/swing-data-transfer.md "H2의 기하 열")
  */
 public class H2SQLDialect extends GenericSQLDialect {
 
@@ -180,7 +181,7 @@ public class H2SQLDialect extends GenericSQLDialect {
      * The form H2 stores: WKB with the SRID and the Z and M that the geometry has.
      */
     @NotNull
-    private static byte[] getExtendedWKB(@NotNull Geometry geometry) {
+    public static byte[] getExtendedWKB(@NotNull Geometry geometry) {
         EnumSet<Ordinate> ordinates = getOrdinates(geometry);
         WKBWriter writer = new WKBWriter(ordinates.size(), ByteOrderValues.BIG_ENDIAN, geometry.getSRID() != 0);
         writer.setOutputOrdinates(ordinates);
