@@ -18,6 +18,7 @@ package com.seizia.chromite.ui.swing;
 
 import com.seizia.chromite.model.sql.SQLFileText;
 import com.seizia.chromite.ui.swing.internal.CoreMessages;
+import com.seizia.chromite.utils.WholeFileWriter;
 import org.eclipse.osgi.util.NLS;
 import org.jkiss.code.NotNull;
 
@@ -60,6 +61,7 @@ import java.nio.file.Path;
  * - 2026-12-28 읽는 규칙을 {@link #decode}로 나눔: 결과 칸에 불러오는 글 파일도 같은 규칙으로 읽는다. 시스템 문자 집합이 UTF-8이면 "UTF-8도 UTF-8도
  *   아니다" 대신 올바른 UTF-8이 아니라고 알린다 (작업 1061, docs/chromite/swing-grid-editing.md "글 파일의 문자 집합")
  * - 2026-12-29 읽는 규칙을 스크립트 작업, {@code @include}와 함께 쓰는 {@link SQLFileText}로 옮김 (작업 1079, docs/chromite/script-file-charset.md)
+ * - 2026-12-29 {@link #write}: 디스크가 가득 차도 파일의 옛 내용이 남음 (작업 1213, docs/chromite/settings-files.md "사용자의 파일")
  */
 record SqlFileContent(@NotNull String text, @NotNull Charset charset, boolean bom, @NotNull String lineSeparator) {
 
@@ -165,6 +167,6 @@ record SqlFileContent(@NotNull String text, @NotNull Charset charset, boolean bo
         byte[] bytes = new byte[bomBytes.length + encoded.remaining()];
         System.arraycopy(bomBytes, 0, bytes, 0, bomBytes.length);
         encoded.get(bytes, bomBytes.length, encoded.remaining());
-        Files.write(file, bytes);
+        WholeFileWriter.writeInPlace(file, bytes);
     }
 }
