@@ -238,6 +238,7 @@ import java.util.function.Supplier;
  *   "바꿀 테이블을 서버에 묻기")
  * - 2026-12-29 삭제와 이름 바꾸기는 읽은 뒤 바뀐 테이블을 거절함({@link #checkTablesOnServer}). MySQL, MariaDB, SQLite에는 객체 번호가 없어, 열을 읽지 않은
  *   테이블의 이름을 넘겨받은 다른 테이블이 지워졌다 (작업 1112, docs/chromite/swing-explorer-object-actions.md "바꿀 테이블을 서버에 묻기")
+ * - 2026-12-29 끌기에 이름과 함께 개체를 실음({@link DragNames#getObjects}): 쿼리 디자이너가 놓은 테이블을 앎 (docs/chromite/query-designer.md)
  */
 final class ExplorerObjectCommands {
 
@@ -517,10 +518,20 @@ final class ExplorerObjectCommands {
      */
     static final class DragNames extends StringSelection {
         private final List<DragName> names;
+        private final List<DBSObject> objects;
 
-        DragNames(@NotNull List<DragName> names) {
+        /**
+         * @param objects the objects of the names, for drop targets that take tables; empty for names of no object
+         */
+        DragNames(@NotNull List<DragName> names, @NotNull List<DBSObject> objects) {
             super(getText(names, null, null));
             this.names = names;
+            this.objects = objects;
+        }
+
+        @NotNull
+        List<DBSObject> getObjects() {
+            return objects;
         }
 
         /**
@@ -644,14 +655,16 @@ final class ExplorerObjectCommands {
             }
         }
         List<DragName> names = new ArrayList<>();
+        List<DBSObject> objects = new ArrayList<>();
         for (DBNNode node : named) {
             DBSObject object = getObject(node);
             if (object == null) {
                 return null;
             }
             names.add(createDragName(object));
+            objects.add(object);
         }
-        return names.isEmpty() ? null : new DragNames(names);
+        return names.isEmpty() ? null : new DragNames(names, objects);
     }
 
     /**

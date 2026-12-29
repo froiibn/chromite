@@ -59,6 +59,7 @@ import java.util.*;
  * - 2026-12-20 저장한 배치의 열쇠를 읽을 때의 이름으로 둠({@link Entity#getLayoutKey}). 전에는 그때그때 객체의 이름을 읽어, 모델이 이름을 바꾼 뒤
  *   열쇠가 제목·부모 이름과 어긋났다 (결함 595, docs/chromite/swing-erd.md "이름을 바꾸면")
  * - 2026-12-29 고른 테이블만 읽음({@link #loadTables}): 쿼리 디자이너가 같은 상자와 외래 키를 씀 (docs/chromite/query-designer.md)
+ * - 2026-12-29 외래 키가 아닌 선({@link Link#isForeignKey}): 쿼리 디자이너에서 그은 선 (docs/chromite/query-designer.md)
  */
 final class ErdDiagramModel {
 
@@ -139,7 +140,10 @@ final class ErdDiagramModel {
     }
 
     /**
-     * A foreign key: from the referencing table (source, foreign key side) to the referenced one (target, key side).
+     * A foreign key: from the referencing table (source, foreign key side) to the referenced one (target, key side); or a line
+     * of the query designer that is none.
+     *
+     * @param typeId the constraint type, empty when the line is no foreign key
      */
     record Link(
         @NotNull Entity source,
@@ -152,6 +156,9 @@ final class ErdDiagramModel {
         @NotNull End sourceEnd,
         @NotNull End targetEnd
     ) {
+        boolean isForeignKey() {
+            return !typeId.isEmpty();
+        }
     }
 
     final DBSObject root;

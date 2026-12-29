@@ -35,7 +35,7 @@ import java.util.List;
  *
  * 설계: Swing의 끌어 놓기는 커서 아래에서 가장 안쪽의, 놓기 대상이 있는 컴포넌트가 받고 부모로 넘기지 않는다. 그래서 메인 창 자체
  * ({@link JFrame#setTransferHandler})는 자기 처리기가 없는 곳(도구 막대, 문서 탭 줄, 시작 화면, 상태 표시줄)의 놓기를 받고, 넓은 자리를 차지하며
- * 자기 처리기를 가진 SQL 편집 영역과 Object Explorer 트리는 그 처리기에서 {@link #acceptsFiles}·{@link #importFiles}로 같은 길에 넘긴다.
+ * 자기 처리기를 가진 SQL 편집 영역, Object Explorer 트리, 쿼리 디자이너의 캔버스는 그 처리기에서 {@link #acceptsFiles}·{@link #importFiles}로 같은 길에 넘긴다.
  * 결과 표, Query Library(자기 파일 놓기가 있음), Registered Servers 트리는 넘기지 않는다.
  * 파일은 결과가 보이고 쓸 수 있는 곳에서만 받는다({@link #acceptsFiles}): 놓은 자리의 창이 메인 창이나 따로 띄운 쿼리 창
  * ({@link QueryWindowFrame})일 때다. 대화상자 안의 SQL 편집 영역(스크립트 미리 보기, 필터 등)에 놓으면 받지 않는다: 열리는 창이 대화상자 뒤의

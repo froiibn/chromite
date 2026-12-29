@@ -1646,11 +1646,7 @@ final class ObjectExplorerPanel extends JPanel {
         ContextMenus.set(selectToMenu, canSelect, true);
         ContextMenus.set(viewDdlAction, canScript, true);
         ContextMenus.set(viewDiagramAction, ErdDiagramModel.canShow(object), true);
-        List<DBSObject> queryTables = getSelectedObjects();
-        boolean fewTables = queryTables.size() <= QueryDesignerModel.MAX_TABLES;
-        ContextMenus.set(designQueryAction, QueryDesignerModel.canDesign(queryTables), fewTables);
-        designQueryAction.putValue(Action.SHORT_DESCRIPTION,
-            fewTables ? null : NLS.bind(QueryDesignerMessages.qd_too_many_tables, QueryDesignerModel.MAX_TABLES));
+        QueryDesignerModel.updateAction(designQueryAction, getSelectedObjects());
         ContextMenus.set(descriptionColumnsAction, DictionaryColumnsDialog.canEdit(object), true);
         // On a connection node the tasks act on its only database, known once it is connected and read (DataTransferObjects)
         DBSObject transferObject = getTransferObject();

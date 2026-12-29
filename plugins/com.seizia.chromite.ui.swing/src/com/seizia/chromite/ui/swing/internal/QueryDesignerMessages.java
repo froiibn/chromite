@@ -35,11 +35,16 @@ public class QueryDesignerMessages extends NLS {
     public static String qd_tab_tooltip;
     public static String qd_load_failed;
     public static String qd_too_many_tables;
+    public static String qd_drop_tables_only;
+    public static String qd_drop_other_connection;
+    public static String qd_drop_other_database;
     public static String qd_join;
     public static String qd_join_kept;
     public static String qd_join_all_rows;
     public static String qd_join_lost_rows;
     public static String qd_join_remove;
+    public static String qd_line_not_comparable;
+    public static String qd_line_different_kinds;
     public static String qd_add_again;
     public static String qd_remove;
     public static String qd_problem_no_table;
