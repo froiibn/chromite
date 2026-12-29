@@ -24,7 +24,6 @@ import org.jkiss.dbeaver.DBException;
 import com.seizia.chromite.Log;
 import com.seizia.chromite.ext.postgresql.PostgreConstants;
 import com.seizia.chromite.model.DBUtils;
-import com.seizia.chromite.model.exec.DBCExecutionPurpose;
 import com.seizia.chromite.model.exec.jdbc.JDBCPreparedStatement;
 import com.seizia.chromite.model.exec.jdbc.JDBCResultSet;
 import com.seizia.chromite.model.exec.jdbc.JDBCSession;
@@ -53,6 +52,8 @@ import java.util.*;
  *   standalone composite type by it (defect 521, docs/chromite/postgresql-schema-ddl.md).
  * - 2026-12-28 Chromite: a domain read again has the type ID and kind of its base type, as when the list is read (task 1063,
  *   docs/chromite/swing-data-transfer.md "PostgreSQL 값의 글").
+ * - 2026-12-29 Chromite: a type is found by its OID also when the list of schemas doesn't have its schema (task 1187,
+ *   docs/chromite/postgresql-unlisted-types.md).
  */
 public class PostgreDataTypeCache extends JDBCObjectCache<PostgreSchema, PostgreDataType>
 {
@@ -150,13 +151,17 @@ public class PostgreDataTypeCache extends JDBCObjectCache<PostgreSchema, Postgre
     @Override
     public void clearCache() {
         super.clearCache();
-        dataTypeMap.clear();
+        synchronized (dataTypeMap) {
+            dataTypeMap.clear();
+        }
     }
 
     @Override
     public void removeObject(@NotNull PostgreDataType object, boolean resetFullCache) {
         super.removeObject(object, resetFullCache);
-        dataTypeMap.remove(object.getObjectId());
+        synchronized (dataTypeMap) {
+            dataTypeMap.remove(object.getObjectId());
+        }
     }
 
     @Override
@@ -166,7 +171,9 @@ public class PostgreDataTypeCache extends JDBCObjectCache<PostgreSchema, Postgre
         } else {
             super.cacheObject(object);
             if (!object.isAlias() || object.isExtraDataType()) {
-                dataTypeMap.put(object.getObjectId(), object);
+                synchronized (dataTypeMap) {
+                    dataTypeMap.put(object.getObjectId(), object);
+                }
             }
         }
     }
@@ -174,9 +181,11 @@ public class PostgreDataTypeCache extends JDBCObjectCache<PostgreSchema, Postgre
     @Override
     public void setCache(@NotNull List<PostgreDataType> postgreDataTypes) {
         super.setCache(postgreDataTypes);
-        for (PostgreDataType dt : postgreDataTypes) {
-            if (!dt.isAlias()) {
-                dataTypeMap.put(dt.getObjectId(), dt);
+        synchronized (dataTypeMap) {
+            for (PostgreDataType dt : postgreDataTypes) {
+                if (!dt.isAlias()) {
+                    dataTypeMap.put(dt.getObjectId(), dt);
+                }
             }
         }
     }
@@ -220,7 +229,7 @@ public class PostgreDataTypeCache extends JDBCObjectCache<PostgreSchema, Postgre
     @Override
     protected PostgreDataType fetchObject(@NotNull JDBCSession session, @NotNull PostgreSchema owner, @NotNull JDBCResultSet dbResult) throws SQLException, DBException
     {
-        return PostgreDataType.readDataType(session, owner.getDatabase(), dbResult, true);
+        return PostgreDataType.readDataType(session, owner, dbResult, true);
     }
 
     @Override
@@ -233,7 +242,9 @@ public class PostgreDataTypeCache extends JDBCObjectCache<PostgreSchema, Postgre
     }
 
     public PostgreDataType getDataType(long oid) {
-        return dataTypeMap.get(oid);
+        synchronized (dataTypeMap) {
+            return dataTypeMap.get(oid);
+        }
     }
 
     /**
@@ -268,8 +279,10 @@ public class PostgreDataTypeCache extends JDBCObjectCache<PostgreSchema, Postgre
         deepCopyCachedObject(newType, type);
         type.resolveValueTypeFromBaseType(monitor);
         if (type.getObjectId() != oldId) {
-            dataTypeMap.remove(oldId);
-            dataTypeMap.put(type.getObjectId(), type);
+            synchronized (dataTypeMap) {
+                dataTypeMap.remove(oldId);
+                dataTypeMap.put(type.getObjectId(), type);
+            }
         }
         return type;
     }
@@ -277,7 +290,7 @@ public class PostgreDataTypeCache extends JDBCObjectCache<PostgreSchema, Postgre
     @NotNull
     static PostgreDataType resolveDataType(@NotNull DBRProgressMonitor monitor, @NotNull PostgreDatabase database, long oid) throws SQLException, DBException {
         // Initially cache only base types (everything but composite and arrays)
-        try (JDBCSession session = database.getDefaultContext(monitor, true).openSession(monitor, DBCExecutionPurpose.META, "Resolve data type by OID")) {
+        try (JDBCSession session = database.openTypeSession(monitor, "Resolve data type by OID")) {
             try (final JDBCPreparedStatement dbStat = session.prepareStatement(
                 "SELECT t.oid,t.*,c.relkind," + getBaseTypeNameClause(database.getDataSource()) + " FROM pg_catalog.pg_type t" +
                     "\nLEFT OUTER JOIN pg_class c ON c.oid=t.typrelid" +
@@ -287,11 +300,16 @@ public class PostgreDataTypeCache extends JDBCObjectCache<PostgreSchema, Postgre
                 try (JDBCResultSet dbResult = dbStat.executeQuery()) {
                     if (dbResult.next()) {
                         long schemaOid = JDBCUtils.safeGetLong(dbResult, "typnamespace");
-                        PostgreSchema schema = database.getSchema(monitor, schemaOid);
+                        PostgreSchema schema = database.getTypeSchema(monitor, schemaOid);
                         if (schema == null) {
                             throw new DBException("Schema " + schemaOid + " not found for data type " + oid);
                         }
-                        PostgreDataType dataType = PostgreDataType.readDataType(session, database, dbResult, false);
+                        // The schema can have been read with its types only now
+                        PostgreDataType knownType = schema.getDataTypeCache().getDataType(oid);
+                        if (knownType != null) {
+                            return knownType;
+                        }
+                        PostgreDataType dataType = PostgreDataType.readDataType(session, schema, dbResult, false);
                         if (dataType != null) {
                             return dataType;
                         }
@@ -302,24 +320,36 @@ public class PostgreDataTypeCache extends JDBCObjectCache<PostgreSchema, Postgre
         }
     }
 
+    /**
+     * @param typeSchema the schema of the type, or null for any of the listed ones: only a name with its schema means a type of
+     *     a schema that the list doesn't have
+     */
     @NotNull
-    static PostgreDataType resolveDataType(@NotNull DBRProgressMonitor monitor, @NotNull PostgreDatabase database, String name) throws SQLException, DBException {
+    static PostgreDataType resolveDataType(
+        @NotNull DBRProgressMonitor monitor,
+        @NotNull PostgreDatabase database,
+        @Nullable PostgreSchema typeSchema,
+        @NotNull String name
+    ) throws SQLException, DBException {
         // Initially cache only base types (everything but composite and arrays)
-        try (JDBCSession session = database.getDefaultContext(monitor, true).openSession(monitor, DBCExecutionPurpose.META, "Resolve data type by name")) {
+        try (JDBCSession session = database.openTypeSession(monitor, "Resolve data type by name")) {
             try (final JDBCPreparedStatement dbStat = session.prepareStatement(
                 "SELECT t.oid,t.*,c.relkind," + getBaseTypeNameClause(database.getDataSource()) + " FROM pg_catalog.pg_type t" +
                     "\nLEFT OUTER JOIN pg_class c ON c.oid=t.typrelid" +
                     "\nLEFT OUTER JOIN pg_catalog.pg_description d ON t.oid=d.objoid" +
-                    "\nWHERE t.typname=? ")) {
+                    "\nWHERE t.typname=? " + (typeSchema == null ? "" : "AND t.typnamespace=?"))) {
                 dbStat.setString(1, name);
+                if (typeSchema != null) {
+                    dbStat.setLong(2, typeSchema.getObjectId());
+                }
                 try (JDBCResultSet dbResult = dbStat.executeQuery()) {
                     if (dbResult.next()) {
                         long schemaOid = JDBCUtils.safeGetLong(dbResult, "typnamespace");
-                        PostgreSchema schema = database.getSchema(monitor, schemaOid);
+                        PostgreSchema schema = typeSchema != null ? typeSchema : database.getSchema(monitor, schemaOid);
                         if (schema == null) {
                             throw new DBException("Schema " + schemaOid + " not found for data type " + name);
                         }
-                        PostgreDataType dataType = PostgreDataType.readDataType(session, database, dbResult, false);
+                        PostgreDataType dataType = PostgreDataType.readDataType(session, schema, dbResult, false);
                         if (dataType != null) {
                             return dataType;
                         }

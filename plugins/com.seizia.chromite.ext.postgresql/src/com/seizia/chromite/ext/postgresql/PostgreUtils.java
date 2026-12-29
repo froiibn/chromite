@@ -100,6 +100,9 @@ import java.util.regex.Pattern;
  *   docs/chromite/swing-data-transfer.md "PostgreSQL 값의 글").
  * - 2026-12-29 Chromite: {@link #getDomainOverBaseType}, which has the length and the digits of the base type (task 903,
  *   docs/chromite/swing-data-transfer.md "도메인과 uuid").
+ * - 2026-12-29 Chromite: a type name with a schema is found also when the list of schemas doesn't have that schema. The type of a
+ *   result's column is that of its table's column: by its name alone, a type of that name in another schema was taken, and
+ *   changing an array or composite was refused (task 1187, docs/chromite/postgresql-unlisted-types.md).
  */
 public class PostgreUtils {
 
@@ -471,8 +474,8 @@ public class PostgreUtils {
     ) throws DBCException {
         if (type instanceof PostgreDataType dt) {
             return dt;
-        } else if (type instanceof PostgreAttribute<?> attr) {
-            return attr.getDataType();
+        } else if (type instanceof DBSTypedObjectEx typedObject && typedObject.getDataType() instanceof PostgreDataType dt) {
+            return dt;
         } else {
             DBRProgressMonitor monitor = session.getProgressMonitor();
             PostgreDatabase lookedUpDatabase = null;
@@ -509,9 +512,9 @@ public class PostgreUtils {
                                         // Try to find data type in the schema data type cache
                                         // Do not forget to turn on the PG connection setting "Read all data types" to have arrays, tables, etc. types in the data type cache
                                         String schemaName = identifiers[0];
-                                        PostgreSchema schema = database.getSchema(monitor, schemaName);
+                                        PostgreSchema schema = database.getTypeSchema(monitor, schemaName);
                                         if (schema != null) {
-                                            PostgreDataType dataType = schema.getDataTypeCache().getObject(monitor, schema, typeName);
+                                            PostgreDataType dataType = database.getDataType(monitor, schema, typeName);
                                             if (dataType != null) {
                                                 return dataType;
                                             }
@@ -594,7 +597,7 @@ public class PostgreUtils {
             return dataType;
         } else if (parts.length > 1) {
             // Search data type in schema from fullTypeName part
-            PostgreSchema resolvedSchema = database.getSchema(monitor, parts[0]);
+            PostgreSchema resolvedSchema = database.getTypeSchema(monitor, parts[0]);
             if (resolvedSchema != null) {
                 String schemaTypeName;
                 if (parts.length == 2) {
@@ -630,7 +633,7 @@ public class PostgreUtils {
                     return dataType;
                 } else if (parts.length > 2) {
                     // Search data type in database and schema from fullTypeName part
-                    PostgreSchema resolvedSchema = resolvedDatabase.getSchema(monitor, parts[1]);
+                    PostgreSchema resolvedSchema = resolvedDatabase.getTypeSchema(monitor, parts[1]);
                     if (resolvedSchema != null) {
                         String dbSchemaTypeName;
                         if (parts.length == 3) {
