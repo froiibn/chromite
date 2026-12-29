@@ -38,6 +38,7 @@ import com.seizia.chromite.ext.mysql.MySQLUtils;
 import com.seizia.chromite.ext.postgresql.PostgreConstants;
 import com.seizia.chromite.ext.sqlite.SQLiteUtils;
 import com.seizia.chromite.ext.sqlite.model.SQLiteDataSource;
+import com.seizia.chromite.ext.sqlite.model.data.SQLiteGeometryValueHandler;
 import com.seizia.chromite.model.DBPDataSource;
 import com.seizia.chromite.model.DBPDataSourceContainer;
 import com.seizia.chromite.model.DBValueFormatting;
@@ -183,6 +184,8 @@ import java.util.regex.Pattern;
  *   docs/chromite/swing-grid-editing.md "정수 열에 넣은 소수")
  * - 2026-12-29 PostgreSQL과 H2의 배열 열에 JSON 배열을 받음({@link #getArray}): 읽는 도구가 보이는 대로 넣으면 PostgreSQL은 거절했고, H2는 그 글 하나를
  *   원소로 저장했다 (작업 1294, 1306, docs/chromite/ai-agent.md "배열 열에 넣는 값")
+ * - 2026-12-29 GeoPackage의 기하 열에 WKT를 GeoPackage 값으로 넣고, 읽는 도구가 보인 16진수를 SQLite의 기하 열에 바이트로 넣음({@link #getGeometry}).
+ *   둘 다 글로 저장되었다 (작업 1295, docs/chromite/ai-agent.md "SQLite의 기하 열에 넣는 값")
  */
 final class AgentValues {
 
@@ -236,6 +239,7 @@ final class AgentValues {
      *                   its own for it, such as /1/ for a hierarchyid of SQL Server
      * @param spatial    geometry or geography for a column of these types of SQL Server, else null
      * @param wholeNumber whether the server rounds a fraction for this DECIMAL column (10,0)
+     * @param geometry   how a geometry column of SQLite holds its values, null for every other column
      * @param array      how an array column of PostgreSQL or H2 takes its values, null for every other column
      * @param limit      the longest text of the column, null for a column whose texts the server refuses itself or has no limit for
      * @param characters refuses a text whose characters SQL Server would store as other ones, null for a column that holds all
@@ -253,6 +257,7 @@ final class AgentValues {
         boolean ownText,
         @Nullable String spatial,
         boolean wholeNumber,
+        @Nullable GeometryForm geometry,
         @Nullable ArrayForm array,
         @Nullable TextLimit limit,
         @Nullable DBSAttributeValueGuard characters
@@ -267,8 +272,14 @@ final class AgentValues {
 
         @NotNull
         ColumnType withShown(boolean shown) {
-            return sqliteType == null ? this : new ColumnType(jdbcType, precision, mysqlType, sqliteType, driverDate, shown, oracle, postgresql, sqlServer, ownText, spatial, wholeNumber, array, limit, characters);
+            return sqliteType == null ? this : new ColumnType(jdbcType, precision, mysqlType, sqliteType, driverDate, shown, oracle, postgresql, sqlServer, ownText, spatial, wholeNumber, geometry, array, limit, characters);
         }
+    }
+
+    /**
+     * @param geoPackageSRID the SRID of the GeoPackage values, null for a column of texts (WKT) or without values
+     */
+    record GeometryForm(@Nullable Integer geoPackageSRID) {
     }
 
     /**
@@ -327,7 +338,7 @@ final class AgentValues {
 
         @NotNull
         ColumnType type(@NotNull String column) {
-            return types.getOrDefault(column, new ColumnType(Types.VARCHAR, 0, null, null, false, false, false, false, false, false, null, false, null, null, null));
+            return types.getOrDefault(column, new ColumnType(Types.VARCHAR, 0, null, null, false, false, false, false, false, false, null, false, null, null, null, null));
         }
     }
 
@@ -384,6 +395,7 @@ final class AgentValues {
                     !BINARY_NAME.matcher(CommonUtils.notEmpty(meta.getColumnTypeName(i))).find(),
                     spatial,
                     !sqlite && isRoundedDecimal(meta, i),
+                    sqlite ? getGeometryForm(connection, dataSource, table, quotedTable, meta.getColumnName(i), sqliteType) : null,
                     getArrayForm(meta, i, postgresql),
                     sqlite ? null : getTextLimit(connection, meta, i, postgresql),
                     characters.get(meta.getColumnName(i))
@@ -429,6 +441,26 @@ final class AgentValues {
             log.debug("Can't read the collations of " + quotedTable, e);
         }
         return guards;
+    }
+
+    @Nullable
+    private static GeometryForm getGeometryForm(
+        @NotNull Connection connection,
+        @NotNull DBPDataSource dataSource,
+        @NotNull AgentNames.QName table,
+        @NotNull String quotedTable,
+        @NotNull String column,
+        @NotNull String type
+    ) throws SQLException {
+        if (!List.of(SQLiteGeometryValueHandler.GEOMETRY_TYPES).contains(type.toUpperCase(Locale.ROOT))) {
+            return null;
+        }
+        try {
+            return new GeometryForm(SQLiteGeometryValueHandler.getGeoPackageSRID(
+                connection, table.name(), column, quotedTable, dataSource.getSQLDialect().getQuotedObjectName(column)));
+        } catch (DBCException e) {
+            throw new SQLException(e.getMessage(), e);
+        }
     }
 
     @Nullable
@@ -647,6 +679,10 @@ final class AgentValues {
                 statement.setArray(index, statement.getConnection().createArrayOf("VARCHAR", getArrayElements(array, type.array())));
                 return;
             }
+        }
+        if (type.geometry() != null && !type.shown() && (value instanceof String || value instanceof JsonPrimitive primitive && primitive.isString()
+            || value instanceof JsonElement json && !json.isJsonNull() && type.geometry().geoPackageSRID() != null)) {
+            value = getGeometry(value instanceof JsonElement json ? getText(json) : value.toString(), type.geometry());
         }
         if (value instanceof JsonElement json && !json.isJsonNull() && holdsBytes(type)) {
             // A key of SQLite can be a number
@@ -870,6 +906,28 @@ final class AgentValues {
         return text.toString();
     }
 
+    /**
+     * What a text means for a geometry column of SQLite: bytes as the read tools show them, or WKT, which a column of a GeoPackage
+     * holds in the GeoPackage form. SQLite would store any text.
+     *
+     * @return bytes or the text
+     */
+    @NotNull
+    private static Object getGeometry(@NotNull String text, @NotNull GeometryForm form) throws SQLException {
+        if (text.trim().regionMatches(true, 0, HEX_PREFIX, 0, HEX_PREFIX.length())) {
+            return getHexBytes(text);
+        }
+        if (form.geoPackageSRID() == null) {
+            return text;
+        }
+        try {
+            return SQLiteGeometryValueHandler.toGeoPackage(text.trim(), form.geoPackageSRID());
+        } catch (DBCException e) {
+            throw new SQLException("Value '" + shorten(text) + "' does not fit a geometry column of a GeoPackage: Give WKT such as " +
+                "POINT (1 2), or bytes as 0x and two hexadecimal digits for each", e);
+        }
+    }
+
     @NotNull
     private static byte[] getHexBytes(@NotNull String text) throws SQLException {
         String hex = text.trim();
@@ -959,7 +1017,7 @@ final class AgentValues {
     static void toGivenKey(@NotNull List<Object> values, @NotNull List<ColumnType> types) {
         for (int i = 0; i < types.size(); i++) {
             // Bytes and their text (getShownBytes) have no other form
-            if (!holdsBytes(types.get(i)) && values.get(i) instanceof JsonElement) {
+            if (!holdsBytes(types.get(i)) && types.get(i).geometry() == null && values.get(i) instanceof JsonElement) {
                 types.set(i, types.get(i).withShown(false));
             }
         }
@@ -1009,7 +1067,7 @@ final class AgentValues {
     private static boolean takesBytes(@NotNull ColumnType type) {
         return switch (type.jdbcType()) {
             case Types.BINARY, Types.VARBINARY, Types.LONGVARBINARY, Types.BLOB, SQLSERVER_SQL_VARIANT -> true;
-            default -> keepsAnyValue(type);
+            default -> keepsAnyValue(type) || type.geometry() != null;
         };
     }
 

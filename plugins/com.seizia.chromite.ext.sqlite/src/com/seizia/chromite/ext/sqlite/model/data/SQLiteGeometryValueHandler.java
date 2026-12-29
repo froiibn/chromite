@@ -56,6 +56,7 @@ import org.locationtech.jts.io.WKBWriter;
 
 import java.nio.ByteBuffer;
 import java.nio.ByteOrder;
+import java.sql.Connection;
 import java.sql.SQLException;
 import java.sql.Types;
 import java.util.Arrays;
@@ -71,6 +72,8 @@ import java.util.EnumSet;
  * 변경 이력:
  * - 2026-12-28 Chromite: 기하를 WKT 글자로 써서 GeoPackage 열의 형식과 SRID를 잃고, 다른 DB에서 온 NULL을 Java 객체 이름으로 저장하던 것을
  *   고침. 헤더보다 짧은 이진 값을 읽지 못해 내보내기가 실패하던 것도 고침 (작업 980, docs/chromite/swing-data-transfer.md "기하 값")
+ * - 2026-12-29 Chromite: 열의 형식과 WKT를 GeoPackage 값으로 바꾸는 것을 Agent의 행 도구도 씀({@link #getGeoPackageSRID}) (작업 1295,
+ *   docs/chromite/ai-agent.md "SQLite의 기하 열에 넣는 값")
  */
 public class SQLiteGeometryValueHandler extends JDBCAbstractValueHandler {
     public static final String[] GEOMETRY_TYPES = new String[]{
@@ -211,7 +214,8 @@ public class SQLiteGeometryValueHandler extends JDBCAbstractValueHandler {
             return value;
         }
         if (columnForm == null) {
-            columnForm = ColumnForm.read(jdbcSession, tableColumn);
+            columnForm = ColumnForm.read(jdbcSession, tableColumn.getTable().getName(), tableColumn.getName(),
+                tableColumn.getTable().getFullyQualifiedName(DBPEvaluationContext.DML), DBUtils.getQuotedIdentifier(tableColumn));
         }
         if (columnForm.text()) {
             return value.getGeometry() == null ? value : new DBGeometry(value.getString(), GisConstants.SRID_SIMPLE);
@@ -235,6 +239,36 @@ public class SQLiteGeometryValueHandler extends JDBCAbstractValueHandler {
         }
         return geometry.getSRID() == GisConstants.SRID_SIMPLE ?
             new DBGeometry((Object) geometry.getGeometry(), columnForm.geoPackageSRID()) : geometry;
+    }
+
+    /**
+     * The SRID of the GeoPackage geometries of a column, as a save finds it.
+     *
+     * @return null if the column holds texts, or holds nothing yet and no GeoPackage declares it
+     */
+    @Nullable
+    public static Integer getGeoPackageSRID(
+        @NotNull Connection connection,
+        @NotNull String table,
+        @NotNull String column,
+        @NotNull String quotedTable,
+        @NotNull String quotedColumn
+    ) throws DBCException {
+        return ColumnForm.read(connection, table, column, quotedTable, quotedColumn).geoPackageSRID();
+    }
+
+    /**
+     * @param wkt  WKT, or EWKT with an SRID of its own
+     * @param srid the SRID of a text without one
+     */
+    @NotNull
+    public static byte[] toGeoPackage(@NotNull String wkt, int srid) throws DBCException {
+        DBGeometry value = WKGUtils.parseWKT(wkt);
+        Geometry geometry = value.getGeometry();
+        if (geometry == null) {
+            throw new DBCException("GeoPackage can't hold the geometry");
+        }
+        return toGeoPackage(geometry, value.getSRID() == GisConstants.SRID_SIMPLE ? srid : value.getSRID());
     }
 
     /**
@@ -319,24 +353,29 @@ public class SQLiteGeometryValueHandler extends JDBCAbstractValueHandler {
     private record ColumnForm(boolean text, @Nullable Integer geoPackageSRID) {
 
         @NotNull
-        private static ColumnForm read(@NotNull JDBCSession session, @NotNull SQLiteTableColumn column) throws DBCException {
+        private static ColumnForm read(
+            @NotNull Connection connection,
+            @NotNull String table,
+            @NotNull String column,
+            @NotNull String quotedTable,
+            @NotNull String quotedColumn
+        ) throws DBCException {
             try {
-                if (JDBCUtils.queryString(session, "SELECT name FROM sqlite_master WHERE name='gpkg_geometry_columns'") != null) {
-                    Number srid = JDBCUtils.queryObject(session,
+                if (JDBCUtils.queryString(connection, "SELECT name FROM sqlite_master WHERE name='gpkg_geometry_columns'") != null) {
+                    Number srid = JDBCUtils.queryObject(connection,
                         "SELECT srs_id FROM gpkg_geometry_columns WHERE lower(table_name)=lower(?) AND lower(column_name)=lower(?)",
-                        column.getTable().getName(), column.getName());
+                        table, column);
                     if (srid != null) {
                         return new ColumnForm(false, srid.intValue());
                     }
                 }
-                Object value = JDBCUtils.queryObject(session, "SELECT substr(c,1," + GeoPackageHeader.MIN_LENGTH + ") FROM (SELECT "
-                    + DBUtils.getQuotedIdentifier(column) + " AS c FROM "
-                    + column.getTable().getFullyQualifiedName(DBPEvaluationContext.DML) + " LIMIT " + FORM_SAMPLE_ROWS
+                Object value = JDBCUtils.queryObject(connection, "SELECT substr(c,1," + GeoPackageHeader.MIN_LENGTH + ") FROM (SELECT "
+                    + quotedColumn + " AS c FROM " + quotedTable + " LIMIT " + FORM_SAMPLE_ROWS
                     + ") WHERE c IS NOT NULL LIMIT 1");
                 GeoPackageHeader header = value instanceof byte[] bytes ? GeoPackageHeader.read(bytes) : null;
                 return new ColumnForm(value instanceof String, header == null ? null : header.srid());
             } catch (SQLException e) {
-                throw new DBCException("Error reading the geometry form of column " + column.getName(), e);
+                throw new DBCException("Error reading the geometry form of column " + column, e);
             }
         }
     }

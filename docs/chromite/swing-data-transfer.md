@@ -1804,7 +1804,6 @@ SQLite의 기하 열은 글자(WKT)나 GeoPackage의 이진 값(머리말, 좌�
   - MySQL·MariaDB의 기하 열을 SQLite의 새 테이블로 옮기면 열이 `BLOB`이 되고 값은 WKT 글자다. SRID가 없어진다.
   - MySQL·MariaDB의 기하 열을 새 테이블로 옮기면 SQL Server, PostgreSQL, Oracle은 형식이 맞지 않는다고 거절한다. 대상의 열을 글자로 만들어 두면 WKT로 들어간다.
     SQL Server는 열을 `geometry`나 `geography`로 만들어 두어도 된다(아래 "SQL Server의 기하 열").
-  - Agent의 `insertRows`는 준 글자를 그대로 넣어, GeoPackage 열에도 WKT 글자가 저장된다.
   - WKT 글자는 좌표의 열일곱째 유효 숫자를 잃을 수 있다. GeoPackage 값끼리는 바이트라서 해당하지 않는다.
   - 그리드에서 기하 칸은 고칠 수 없다. 전과 같다.
   - 확인하지 못한 것: LibSQL과 Cloudflare D1, SQL Server의 기하를 SQLite의 기하 열로 옮기기, 글자로 나타낼 수 없는 값의 거절(앱에서 이 거절에 닿은 복사가 없었다).
