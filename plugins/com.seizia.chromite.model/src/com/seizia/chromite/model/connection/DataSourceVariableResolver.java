@@ -24,13 +24,17 @@ import com.seizia.chromite.model.DBPDataSourceContainer;
 import com.seizia.chromite.model.DBPDataSourceOrigin;
 import com.seizia.chromite.model.net.DBWHandlerConfiguration;
 import com.seizia.chromite.model.net.DBWUtils;
+import com.seizia.chromite.model.runtime.DBRShellCommandLine;
 import com.seizia.chromite.runtime.DBWorkbench;
+import com.seizia.chromite.runtime.IVariableResolver;
+import com.seizia.chromite.utils.GeneralUtils;
 import com.seizia.chromite.utils.RuntimeUtils;
 import com.seizia.chromite.utils.SystemVariablesResolver;
 import org.jkiss.utils.BeanUtils;
 import org.jkiss.utils.CommonUtils;
 
 import java.util.Collection;
+import java.util.HashMap;
 import java.util.HashSet;
 import java.util.List;
 import java.util.Map;
@@ -42,12 +46,16 @@ import java.util.Set;
  * 변경 이력:
  * - 2026-12-29 비밀을 뜻하는 변수({@link #isSecretVariable}), 비밀 값({@link #getSecretValues}), 앱이 스스로 넣은 값({@link #getApprovedValue}):
  *   셸 명령의 승인에 쓴다(작업 1176, docs/chromite/shell-command-approval.md "변수")
+ * - 2026-12-29 {@link #maskUrl}: 초기화 SQL과 SQLite 확장의 승인이 보이는 URL
+ *   (작업 1192, docs/chromite/connection-lifecycle.md "초기화 SQL과 SQLite 확장 승인")
  */
 public class DataSourceVariableResolver extends SystemVariablesResolver {
     private static final Log log = Log.getLog(DataSourceVariableResolver.class);
 
     private static final String APPROVED_NAME = "\0%s\0";
     private static final int MIN_AUTH_VALUE = 4;
+    // Stands for a secret until all of them are replaced; no URL has it
+    private static final String SECRET_MARK = "\0";
 
     private final DBPDataSourceContainer dataSourceContainer;
     private final DBPConnectionConfiguration configuration;
@@ -124,6 +132,47 @@ public class DataSourceVariableResolver extends SystemVariablesResolver {
         }
         values.removeIf(CommonUtils::isEmpty);
         return values;
+    }
+
+    /**
+     * The URL of this connection with the secrets masked that variables brought into it. Without a variable nothing is looked
+     * for: a text of the URL that only equals a password is no secret, and masking it would tell the password.
+     */
+    @NotNull
+    public String maskUrl(@NotNull String url) {
+        if (dataSourceContainer == null) {
+            return url;
+        }
+        // The stored settings: those of an open connection have the values in the place of the variables
+        DBPConnectionConfiguration stored = dataSourceContainer.getConnectionConfiguration();
+        Map<String, String> used = new HashMap<>();
+        IVariableResolver recorder = name -> {
+            String value = get(name);
+            if (value != null) {
+                used.put(name, value);
+            }
+            return value;
+        };
+        for (String text : new String[]{
+            stored.getUrl(), stored.getHostName(), stored.getHostPort(), stored.getServerName(), stored.getDatabaseName(), stored.getUserName()
+        }) {
+            GeneralUtils.replaceVariables(CommonUtils.notEmpty(text), recorder);
+        }
+        List<String> secrets = DBRShellCommandLine.getSecrets(getSecretValues(), this);
+        Set<String> hidden = new HashSet<>();
+        used.forEach((name, value) -> {
+            if (isSecretVariable(name)) {
+                hidden.add(value);
+            } else {
+                String resolved = GeneralUtils.replaceVariables(value, this);
+                secrets.stream().filter(resolved::contains).forEach(hidden::add);
+            }
+        });
+        String marked = url;
+        for (String secret : DBRShellCommandLine.getSecrets(hidden, this)) {
+            marked = marked.replace(secret, SECRET_MARK);
+        }
+        return marked.replace(SECRET_MARK, DBRShellCommandLine.MASK);
     }
 
     private static void addSecrets(@NotNull Set<String> values, @NotNull Map<String, String> properties) {

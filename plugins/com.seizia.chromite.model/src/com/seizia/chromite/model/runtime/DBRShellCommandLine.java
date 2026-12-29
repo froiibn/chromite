@@ -24,6 +24,7 @@ import org.jkiss.code.NotNull;
 import org.jkiss.code.Nullable;
 import org.jkiss.utils.CommonUtils;
 
+import java.util.Collection;
 import java.util.Comparator;
 import java.util.HashMap;
 import java.util.HashSet;
@@ -108,12 +109,7 @@ public final class DBRShellCommandLine {
         // A value may be a part of the name of another variable: then the names lead elsewhere, and only the values tell what runs
         this.approvedArguments = names.equals(values.keySet()) ? approved : arguments;
 
-        List<String> secrets = resolver.getSecretValues().stream()
-            .flatMap(secret -> List.of(secret, GeneralUtils.replaceVariables(secret, resolver)).stream())
-            .filter(secret -> !secret.isEmpty())
-            .distinct()
-            .sorted(Comparator.comparingInt(String::length).reversed())
-            .toList();
+        List<String> secrets = getSecrets(resolver.getSecretValues(), resolver);
         List<String> marked = split(text, name -> markSecrets(name, values.get(name), secrets), false);
         this.shownArguments = marked.stream().map(argument -> argument.replace(String.valueOf(SECRET_MARK), MASK)).toList();
         this.programHidden = !marked.isEmpty() && marked.getFirst().indexOf(SECRET_MARK) >= 0;
@@ -221,6 +217,20 @@ public final class DBRShellCommandLine {
             escaped[0] = escaped[0].substring(1, escaped[0].length() - 1);
         }
         return List.of(escaped);
+    }
+
+    /**
+     * What to mask: the values as they are and with their variables replaced, the longest first, so that a value that is a part
+     * of another one leaves nothing of it.
+     */
+    @NotNull
+    public static List<String> getSecrets(@NotNull Collection<String> values, @NotNull IVariableResolver resolver) {
+        return values.stream()
+            .flatMap(secret -> List.of(secret, GeneralUtils.replaceVariables(secret, resolver)).stream())
+            .filter(secret -> !secret.isEmpty())
+            .distinct()
+            .sorted(Comparator.comparingInt(String::length).reversed())
+            .toList();
     }
 
     @Nullable
