@@ -4546,7 +4546,7 @@ Oracle 진단 결과의 대문자 열 이름(소문자로 맞춤), PostgreSQL에
   실패했다. WKT 글은 전에도 되었다.
 - 원인: 드라이버는 이 두 형식에 자기 번호(-157, -158)를 말하면서 그 번호로는 NULL을 받지 않는다. Agent는 그 번호로 NULL을 묶고, 이진 형식이 아니라고 보아 바이트를 16진수 글로 보냈다.
 - 고침(`AgentValues`): 두 형식을 `hierarchyid`처럼 다룬다. NULL과 바이트는 이진 값으로, 글은 글로 보낸다. SQL Server끼리의 복사는 SRID, Z와 M, 곡선을 지킨다.
-- MySQL과 MariaDB의 기하는 바이트의 형식이 달라 `copyTable`이 WKT로 바꾼다. SRID가 바뀔 값은 데이터 전송과 같은 규칙으로 거절한다(`SQLServerSpatialValueHandler.checkSRID`, [swing-data-transfer.md](swing-data-transfer.md)
+- MySQL과 MariaDB의 기하는 바이트의 형식이 달라 `copyTable`이 WKT로 바꾼다. SRID가 바뀔 값은 거절한다(`SQLServerSpatialValueHandler.checkSRID`. 데이터 전송은 작업 1100부터 SRID와 함께 저장한다, [swing-data-transfer.md](swing-data-transfer.md)
   "SQL Server의 기하 열"). 한 행이라도 거절하면 아무 행도 쓰지 않는다: `Row 2: Value [POINT (1 2)] of the SRID 4269 can't be stored in column 'g' (geography): it would get the SRID 4326. No row was written.`
 - `hierarchyid` 열에 빈 글을 넣으면 루트(`/`)로 저장되었다. 이제 서버가 거절한다.
 - 확인: SQL Server 2022에서 `insertRows`, `updateRows`, `importCsv`, `copyTable`(있는 테이블, 새 테이블). 원본은 SQL Server, MariaDB(SRID 0, 4326, 4269), MySQL(SRID 4326, `point`와 `geometrycollection` 열).

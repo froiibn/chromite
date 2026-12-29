@@ -20,6 +20,7 @@ import com.seizia.chromite.ext.mssql.SQLServerConstants;
 import com.seizia.chromite.model.DBPDataSource;
 import com.seizia.chromite.model.data.DBDContent;
 import com.seizia.chromite.model.data.DBDDisplayFormat;
+import com.seizia.chromite.model.data.DBDValueBinder;
 import com.seizia.chromite.model.exec.DBCException;
 import com.seizia.chromite.model.exec.DBCSession;
 import com.seizia.chromite.model.gis.DBGeometry;
@@ -31,18 +32,25 @@ import org.jkiss.code.NotNull;
 import org.jkiss.code.Nullable;
 import org.jkiss.utils.CommonUtils;
 
+import java.util.regex.Matcher;
+import java.util.regex.Pattern;
+
 /**
  * Handler of geometry and geography.
  *
  * 설계: 값은 서버의 이진 형식 그대로 다룬다. 좌표계 번호(SRID)가 그 안에 있어 복제와 복사가 값을 바꾸지 않는다. 다른 DB의 기하는 WKT 글로 묶고, 서버는
- * 글에 없는 SRID를 정해진 값으로 채운다. 값의 SRID가 그와 다르면 말없이 다른 좌표계의 값이 되므로 거절한다. 이진 형식을 여기서 만들지 않는 까닭은
- * 그 안에 도형이 올바른지도 적혀 있고, 그것은 서버만 확인하기 때문이다.
+ * 글에 없는 SRID를 정해진 값으로 채운다. 값의 SRID가 그와 다르면 말없이 다른 좌표계의 값이 되므로, 그런 값은 SRID를 앞에 붙인 글({@code SRID=n;WKT})로
+ * 묶고 문장이 그 글에서 SRID를 읽어 {@code STGeomFromText}에 준다. 매개 변수가 하나여야 매개 변수를 세는 전송 엔진을 그대로 쓰고, SRID가 문장이 아니라
+ * 값에 있어야 SRID가 다른 행도 문장 하나로 보낸다. 이진 형식을 여기서 만들지 않는 까닭은 그 안에 도형이 올바른지도 적혀 있고, 그것은 서버만 확인하기
+ * 때문이다.
  *
  * 변경 이력:
  * - 2026-12-28 최초 작성 (작업 1056, docs/chromite/swing-data-transfer.md "SQL Server의 기하 열")
  * - 2026-12-28 {@link #checkSRID}: Agent도 같은 규칙을 씀 (작업 1108, docs/chromite/ai-agent.md "SQL Server의 기하 열")
+ * - 2026-12-29 다른 SRID의 값을 거절하지 않고 SRID와 함께 저장함({@link #makeQueryBind}). 글자 열과 CSV의 WKT를 16진수로 읽지 않고 받음
+ *   (작업 1100, docs/chromite/swing-data-transfer.md "SQL Server의 기하 열")
  */
-public class SQLServerSpatialValueHandler extends JDBCContentValueHandler {
+public class SQLServerSpatialValueHandler extends JDBCContentValueHandler implements DBDValueBinder {
 
     public static final SQLServerSpatialValueHandler INSTANCE = new SQLServerSpatialValueHandler();
 
@@ -50,6 +58,16 @@ public class SQLServerSpatialValueHandler extends JDBCContentValueHandler {
     private static final int GEOGRAPHY_SRID = 4326;
     private static final int GEOMETRY_SRID = 0;
     private static final int MAX_ERROR_VALUE_LENGTH = 100;
+
+    private static final String SRID_PREFIX = "SRID=";
+    // The server's function gets both arguments from the one parameter
+    private static final String BIND_WITH_SRID = "(SELECT %s::STGeomFromText(STUFF(v,1,CHARINDEX(';',v),''),"
+        + "CONVERT(int,SUBSTRING(v,6,CHARINDEX(';',v)-6))) FROM (SELECT CONVERT(nvarchar(max),?) v) p)";
+    // No value in hexadecimal digits looks like this. The groups are the SRID and the shapes
+    private static final Pattern WKT = Pattern.compile(
+        "\\s*(?:SRID\\s*=\\s*(\\d{1,9})\\s*;)?\\s*([A-Z]+(?:\\s+(?:Z|M|ZM))?(?:\\s*\\(.*|\\s+EMPTY\\s*)|FULLGLOBE\\s*)",
+        Pattern.CASE_INSENSITIVE | Pattern.DOTALL);
+    private static final Pattern Z_WORD = Pattern.compile("\\bZM?(?=\\s*(?:\\(|EMPTY))", Pattern.CASE_INSENSITIVE);
 
     @Override
     public DBDContent getValueFromObject(
@@ -59,35 +77,78 @@ public class SQLServerSpatialValueHandler extends JDBCContentValueHandler {
         boolean copy,
         boolean validateValue
     ) throws DBCException {
-        if (object instanceof DBGeometry geometry && !geometry.isNull()) {
-            checkSRID(geometry, type.getTypeName(), type instanceof DBSAttributeBase column
-                ? "column '" + column.getName() + "' (" + type.getFullTypeName() + ")"
-                : type.getFullTypeName());
+        if (object instanceof String string && string.isBlank()) {
+            // As for a number: no value of these types is empty
+            return super.getValueFromObject(session, type, null, copy, validateValue);
         }
-        return super.getValueFromObject(session, type, object, copy, validateValue);
+        String text = object instanceof DBGeometry geometry && !geometry.isNull() ? geometry.toString()
+            : object instanceof String string ? string
+            : null;
+        Matcher wkt = text == null ? null : WKT.matcher(text);
+        if (wkt == null || !wkt.matches()) {
+            if (text != null && object instanceof DBGeometry geometry) {
+                checkSRID(geometry, type.getTypeName(), type.getFullTypeName());
+            }
+            return super.getValueFromObject(session, type, object, copy, validateValue);
+        }
+        int srid = wkt.group(1) != null ? Integer.parseInt(wkt.group(1)) : object instanceof DBGeometry geometry ? geometry.getSRID() : 0;
+        // The server reads the third and the fourth number as Z and M, and refuses the words for them
+        String shape = Z_WORD.matcher(wkt.group(2)).replaceAll("");
+        return new JDBCContentChars(
+            session.getExecutionContext(),
+            isServerSRID(srid, type.getTypeName()) ? shape : SRID_PREFIX + srid + ";" + shape);
     }
 
     /**
-     * Refuses a value that goes to the server as WKT, which has no SRID, if the server would give it another one.
+     * A plain parameter for bytes, NULL and a text that gets its SRID from the server.
+     */
+    @NotNull
+    @Override
+    public String makeQueryBind(@NotNull DBSAttributeBase attribute, @Nullable Object value) {
+        return getTextWithSRID(value) == null ? "?" : BIND_WITH_SRID.formatted(attribute.getTypeName());
+    }
+
+    @Nullable
+    private static String getTextWithSRID(@Nullable Object value) {
+        return value instanceof JDBCContentChars chars && chars.getRawValue() instanceof String text && text.startsWith(SRID_PREFIX)
+            ? text
+            : null;
+    }
+
+    private static boolean isServerSRID(int srid, @NotNull String typeName) {
+        // 0 stands for a value that knows none
+        return srid == 0 || srid == getServerSRID(typeName);
+    }
+
+    private static int getServerSRID(@NotNull String typeName) {
+        return SQLServerConstants.TYPE_GEOGRAPHY.equals(typeName) ? GEOGRAPHY_SRID : GEOMETRY_SRID;
+    }
+
+    /**
+     * Refuses a value if the server would give it another SRID. For a text that is sent without {@link #makeQueryBind}.
      *
      * @param typeName geometry or geography
      * @param target   what the message calls the place of the value
      */
     public static void checkSRID(@NotNull DBGeometry geometry, @NotNull String typeName, @NotNull String target) throws DBCException {
-        int srid = SQLServerConstants.TYPE_GEOGRAPHY.equals(typeName) ? GEOGRAPHY_SRID : GEOMETRY_SRID;
-        // 0 stands for a value that knows none
-        if (geometry.getSRID() != 0 && geometry.getSRID() != srid) {
+        if (!isServerSRID(geometry.getSRID(), typeName)) {
             throw new DBCException("Value [" + CommonUtils.truncateString(geometry.toString(), MAX_ERROR_VALUE_LENGTH) + "] of the SRID " +
-                geometry.getSRID() + " can't be stored in " + target + ": it would get the SRID " + srid);
+                geometry.getSRID() + " can't be stored in " + target + ": it would get the SRID " + getServerSRID(typeName));
         }
     }
 
     @Nullable
     @Override
     public String getValueLiteral(@NotNull DBPDataSource dataSource, @NotNull DBSTypedObject type, @NotNull Object value) {
+        String text = getTextWithSRID(value);
+        if (text != null) {
+            int end = text.indexOf(';');
+            return type.getTypeName() + "::STGeomFromText(" + dataSource.getSQLDialect().getQuotedString(text.substring(end + 1))
+                + ", " + text.substring(SRID_PREFIX.length(), end) + ")";
+        }
         // The data kind is binary, so a text would be written without quotes
-        return value instanceof JDBCContentChars text
-            ? dataSource.getSQLDialect().getQuotedString(CommonUtils.notEmpty(text.getDisplayString(DBDDisplayFormat.EDIT)))
+        return value instanceof JDBCContentChars chars
+            ? dataSource.getSQLDialect().getQuotedString(CommonUtils.notEmpty(chars.getDisplayString(DBDDisplayFormat.EDIT)))
             : null;
     }
 }

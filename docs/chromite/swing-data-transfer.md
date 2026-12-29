@@ -1799,16 +1799,25 @@ SQLite의 기하 열은 글자(WKT)나 GeoPackage의 이진 값(머리말, 좌�
   - 다른 DB의 기하는 WKT 글로 보낸다. 글에는 SRID가 없고, 서버는 글로 받은 값에 정해진 SRID를 준다: `geography`는 4326, `geometry`는 0.
 - 고침
   - `geometry`도 이진 값이다(`SQLServerDataType`). SQL Server끼리는 서버의 바이트가 그대로 가므로 SRID, Z와 M, 곡선이 남는다.
-  - 다른 DB의 값은 SRID가 바뀔 때 거절한다(`SQLServerSpatialValueHandler`): `Value [POINT (1 2)] of the SRID 4269 can't be stored in column 'g' (geography): it would get the SRID 4326`.
+  - 다른 DB의 값은 SRID와 함께 저장한다(`SQLServerSpatialValueHandler`, 작업 1100). 26.5.1까지는 SRID가 바뀔 값을 거절했다.
   - 값을 글자로 쓰는 전송은 WKT에 따옴표를 붙인다. 전에는 구문 오류로 실패했다.
 
 | 원본 값의 SRID | `geography` 열 | `geometry` 열 |
 |---|---|---|
-| 4326 | 저장(4326) | 거절. 0이 되기 때문이다 |
+| 4326 | 저장(4326) | 저장(4326). 26.5.1까지는 거절 |
 | 0 또는 모름 | 저장. 전처럼 4326이 된다 | 저장(0) |
-| 그 밖의 값 | 거절. 전에는 4326으로 저장했다 | 거절 |
+| 그 밖의 값 | 저장(그 값). 26.5.1까지는 거절 | 저장(그 값). 26.5.1까지는 거절 |
+| `sys.spatial_reference_systems`에 없는 값(평면 좌표계 등) | 서버가 거절(24204) | 저장(그 값) |
 
-- **달라지는 곳:** 다른 SRID의 기하를 `geography` 열로 옮기던 저장된 전송 작업은 이제 멈추고 알린다. 4326으로 바꿔도 되는 값이면 원본 쿼리에서 바꾼다(MySQL 8 `ST_Transform(g, 4326)`).
+- **SRID를 함께 보내는 방법**(작업 1100)
+  - 값은 `SRID=4269;POINT(1 2)`라는 글 하나로 묶고, 문장의 식이 그 글을 나눠 `STGeomFromText`에 준다(`DBDValueBinder`). 전송 엔진은 열마다 매개 변수가 하나라고 세므로 둘로 나누지 않았다.
+  - SRID가 문장이 아니라 값에 있어 SRID가 다른 행도 같은 문장으로 간다. NULL, 바이트, 서버가 SRID를 정하는 글은 전처럼 매개 변수 하나다.
+  - `STGeomFromText`는 도형이 올바른지를 서버가 확인하게 한다. 바이트를 앱에서 만들면 그 표시도 앱이 정해야 한다.
+  - 값을 글자로 쓰면 `geometry::STGeomFromText(N'POINT(1 2)', 4269)`가 된다. SQL Server는 `POINT Z (1 2 3)`의 `Z`와 `ZM`을 읽지 못하고 세 번째와 네 번째 수를 Z와 M으로 읽으므로 그 낱말을 뺀다.
+- **글자 열과 CSV의 WKT**(작업 1100): `POINT(1 2)`나 `SRID=4269;POINT(1 2)`를 받는다. 26.5.1까지는 모든 글을 16진수로 읽어 "Invalid hexadecimal digit"으로 거절했다. 괄호나 `EMPTY`가 있는 글은
+  16진수일 수 없으므로 둘이 섞이지 않는다. 빈 글은 숫자 열처럼 NULL이 된다.
+- **문장 다시 쓰기**(작업 1100, `ExecuteBatchImpl.getStatementForm`): 묶음은 NULL의 자리가 같으면 앞 행의 문장을 다시 썼다. 매개 변수를 식으로 감싸는 열은 식이 값마다 다를 수 있어 그 글도 비교한다. Altibase 계열의
+  기하는 식에 SRID가 들어 있어(`GEOMFROMTEXT(?, 4326)`) 다음 행이 앞 행의 SRID로 저장될 수 있었다. 값을 글자로 쓰는 전송은 이런 열에 값 대신 `?`를 남겼다. 두 가지는 코드에서 확인했다. Altibase 계열과 Hive 서버는 없다.
 - **26.4.3까지 옮긴 테이블 확인:** 원본에서 `SELECT ST_SRID(g), COUNT(*) FROM t GROUP BY ST_SRID(g)`, 대상에서 `SELECT g.STSrid, COUNT(*) FROM t GROUP BY g.STSrid`를 실행해 비교한다. 원본에
   4326과 0이 아닌 SRID가 있는데 대상이 모두 4326이면 그 행이 잘못 저장된 것이다. 앱이 자동으로 고치지는 않는다.
 - PostgreSQL과 MariaDB의 새 테이블로 옮기면 열이 `bytea`와 `LONGBLOB`이 되고 값은 SQL Server의 형식이다. 거기서 기하로 쓸 수 없다. MariaDB의 `GEOMETRY` 열로 옮기는 것은 전처럼 거절한다.
@@ -1817,10 +1826,11 @@ SQLite의 기하 열은 글자(WKT)나 GeoPackage의 이진 값(머리말, 좌�
   - SQL Server끼리: NULL, SRID가 다른 점과 다각형, Z와 M이 있는 점, 호. 이미 있는 테이블과 새 테이블.
   - 위의 전송은 묶음, 한 행씩, 값을 글자로 쓰기, 여러 행 INSERT로 실행했다. 새 테이블은 묶음으로, MySQL은 묶음으로만 실행했다.
   - 격자의 행 복제, 칸 고치기, 행 지우기와 그 실행 취소 스크립트, 16진수로 편집, 공간 보기, SQL 생성, Copy As SQL, 데이터 비교(SRID만 다른 값도 다르다고 나온다)와 그 스크립트.
+  - 작업 1100: MariaDB와 MySQL의 SRID 0, 4326, 4269, 4258, 26910과 NULL, CSV와 PostgreSQL 글자 열의 WKT(SRID가 있는 것과 없는 것, Z, ZM, 빈 도형, 16진수, 빈 글)를 두 형식의 열로. 묶음, 한 행씩, 여러 행 INSERT, 값을
+    글자로 쓰기. MySQL의 위도와 경도도 그대로다. 테이블의 UPDATE와 그 스크립트.
 - 남은 것
-  - WKT 글자가 든 열이나 CSV를 두 형식의 열로 옮기면 전처럼 거절한다("Invalid hexadecimal digit"). 글을 16진수로 읽기 때문이다.
-  - SRID를 가진 채 저장하기는 작업 1100이다. 바이트를 앱에서 만들면 안 된다. 그 안에 도형이 올바른지가 적혀 있고 서버만 확인한다.
-  - Chromite Agent의 `insertRows`와 `copyTable`은 자기 바인딩을 쓴다. 같은 규칙을 작업 1108에서 넣었다([ai-agent.md](ai-agent.md) "SQL Server의 기하 열").
+  - `POINT M (1 2 3)`처럼 M만 있는 WKT는 서버가 거절한다(24142).
+  - Chromite Agent의 `copyTable`은 자기 바인딩을 써서 SRID가 바뀔 값을 지금도 거절한다(작업 1108, [ai-agent.md](ai-agent.md) "SQL Server의 기하 열").
   - 확인하지 못한 것: PostGIS(시험 서버에 확장이 없다), SQL Server 2025의 `json`과 `vector`, 사용자 CLR 형식.
 
 ## 트리거가 결과를 내는 테이블 (2026-12-28, 작업 959)
@@ -3500,3 +3510,5 @@ MySQL, MariaDB, Oracle은 사용자가 `INVISIBLE`로 선언한 열을 `SELECT *
   영향받을 수 있는 기능: SQL Server의 `decimal`·`numeric` 열이 있는 데이터 전송, 가져오기, 그리드 저장과 필터, 소수 자리가 28개를 넘는 그런 열의 SQL 내보내기
 - 2026-12-29 작업 1228(`chromite/task-1228-multi-row-null`): 여러 행 INSERT도 `NOT NULL` 열과 데이터베이스가 값을 만드는 열의 NULL은 열을 뺌, SQL Server의 NULL인 `time`과 identity, MariaDB `INET4`·`INET6`("여러 행 INSERT와 NULL").
   회귀 테스트는 실행하지 않았다. 영향받을 수 있는 기능: 테이블 복사·가져오기의 여러 행 INSERT(중복 키일 때 갱신 포함), SQL Server로 옮기기, 그리드에서 SQL Server `time`을 NULL로 저장, MariaDB의 두 형식 열 편집
+- 2026-12-29 "SQL Server의 기하 열"(작업 1100, `chromite/task-1100-mssql-geometry-srid`): 다른 DB의 기하를 SRID와 함께 저장하고, 글자 열과 CSV의 WKT를 받음. 매개 변수를 식으로 감싸는 열은 식이 다르면 문장을 새로 준비함.
+  회귀 테스트는 실행하지 않았다. 영향받을 수 있는 기능: SQL Server의 `geometry`와 `geography` 열, 모든 DB의 묶음 INSERT와 UPDATE, Altibase 계열의 기하 열, Hive의 이진 열

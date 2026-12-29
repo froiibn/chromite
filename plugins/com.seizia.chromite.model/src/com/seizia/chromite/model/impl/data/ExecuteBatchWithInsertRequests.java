@@ -54,6 +54,7 @@ import java.util.Map;
  * 변경 이력:
  * - 2026-12-28 최초 작성 (작업 959, docs/chromite/swing-data-transfer.md "트리거가 결과를 내는 테이블")
  * - 2026-12-29 보내는 NULL은 행을 나누지 않음 (작업 1191, 같은 문서 "기본값이 있는 열의 NULL")
+ * - 2026-12-29 Chromite: 함께 보낼 행을 {@link ExecuteBatchImpl#getStatementForm}으로 고름 (작업 1100, docs/chromite/swing-data-transfer.md "SQL Server의 기하 열")
  */
 public abstract class ExecuteBatchWithInsertRequests extends ExecuteInsertBatchImpl {
 
@@ -110,7 +111,7 @@ public abstract class ExecuteBatchWithInsertRequests extends ExecuteInsertBatchI
         DBCStatistics statistics = new DBCStatistics();
         DBCStatement statement = null;
         int statementRows = 0;
-        boolean[] statementNulls = null;
+        String[] statementForm = null;
         int applied = getAppliedRowCount();
         int failFrom = applied;
         int failTo = applied;
@@ -120,8 +121,8 @@ public abstract class ExecuteBatchWithInsertRequests extends ExecuteInsertBatchI
                 if (session.getProgressMonitor().isCanceled()) {
                     break;
                 }
-                boolean[] nulls = getPreparedNulls(handlers, values.get(applied));
-                int rows = getRequestRows(handlers, applied, nulls);
+                String[] form = getStatementForm(handlers, values.get(applied));
+                int rows = getRequestRows(handlers, applied, form);
                 for (int i = applied; i < applied + rows; i++) {
                     failFrom = i;
                     failTo = i + 1;
@@ -129,12 +130,12 @@ public abstract class ExecuteBatchWithInsertRequests extends ExecuteInsertBatchI
                 }
                 failFrom = applied;
                 failTo = applied + rows;
-                if (statement == null || rows != statementRows || !Arrays.equals(nulls, statementNulls)) {
+                if (statement == null || rows != statementRows || !Arrays.equals(form, statementForm)) {
                     DBUtils.closeSafely(statement);
                     statement = null;
                     statement = prepareRequest(session, handlers, values.get(applied), rows, options);
                     statementRows = rows;
-                    statementNulls = nulls;
+                    statementForm = form;
                     statistics.setQueryText(statement.getQueryString());
                 }
                 int paramIndex = 0;
@@ -173,7 +174,7 @@ public abstract class ExecuteBatchWithInsertRequests extends ExecuteInsertBatchI
         return statement;
     }
 
-    private int getRequestRows(@NotNull DBDValueHandler[] handlers, int from, @NotNull boolean[] nulls) {
+    private int getRequestRows(@NotNull DBDValueHandler[] handlers, int from, @NotNull String[] form) throws DBCException {
         Object[] row = values.get(from);
         int parameters = 0;
         for (int i = 0; i < row.length; i++) {
@@ -183,18 +184,9 @@ public abstract class ExecuteBatchWithInsertRequests extends ExecuteInsertBatchI
         }
         int limit = Math.min(Math.min(MAX_ROWS, values.size() - from), Math.max(1, maxParameters / Math.max(1, parameters)));
         int rows = 1;
-        while (rows < limit && Arrays.equals(nulls, getPreparedNulls(handlers, values.get(from + rows)))) {
+        while (rows < limit && Arrays.equals(form, getStatementForm(handlers, values.get(from + rows)))) {
             rows++;
         }
         return Integer.highestOneBit(rows);
-    }
-
-    @NotNull
-    private boolean[] getPreparedNulls(@NotNull DBDValueHandler[] handlers, @NotNull Object[] row) {
-        boolean[] nulls = new boolean[row.length];
-        for (int i = 0; i < row.length; i++) {
-            nulls[i] = DBUtils.isNullValue(row[i]) && isPreparedForNull(i, handlers[i]);
-        }
-        return nulls;
     }
 }

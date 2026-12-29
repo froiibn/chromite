@@ -84,10 +84,14 @@ import java.util.Map;
  *   INSERT는 NULL인 열이 달라도 같은 문장이다 (작업 1191, 같은 문서 "기본값이 있는 열의 NULL")
  * - 2026-12-29 Chromite: 값을 문장에 글로 쓸 때({@link #makeLiteral}) 읽지 못한 큰 값은 열 이름을 말하는 오류. NULL로 저장되고 성공으로
  *   끝났다 (작업 1020, 같은 문서 "읽지 못한 큰 값")
+ * - 2026-12-29 Chromite: 값마다 다른 매개 변수의 글({@link DBDValueBinder})이 달라져도 문장을 새로 준비함({@link #getStatementForm}). 앞 행의 SRID로
+ *   기하를 넣을 수 있었다. 글로 쓸 때 그 글도 함께 바꿈 (작업 1100, docs/chromite/swing-data-transfer.md "SQL Server의 기하 열")
 */
 public abstract class ExecuteBatchImpl implements DBSDataManipulator.ExecuteBatch {
 
     private static final Log log = Log.getLog(ExecuteBatchImpl.class);
+
+    static final String PARAMETER = "?";
 
     protected final DBSAttributeBase[] attributes;
     protected final List<Object[]> values = new ArrayList<>();
@@ -252,12 +256,11 @@ public abstract class ExecuteBatchImpl implements DBSDataManipulator.ExecuteBatc
         try {
             // Here we'll try to reuse prepared statement.
             // It makes a great sense in case of data transfer where we need millions of inserts.
-            // We must be aware of nulls because actual insert statements may differ depending on null values
-            // (of the columns isPreparedForNull tells).
-            // So if row nulls aren't the same as in previous row we need to prepare new statement and restart batch.
+            // We must be aware of nulls and of values with an own parameter text (getStatementForm) because actual insert
+            // statements may differ depending on them.
+            // So if row form isn't the same as in previous row we need to prepare new statement and restart batch.
             // Quite complicated but works.
-            boolean[] prevNulls = new boolean[attributes.length];
-            boolean[] nulls = new boolean[attributes.length];
+            String[] prevForm = null;
             int statementsInBatch = 0;
 
             for (int rowIndex = applied; rowIndex < values.size(); rowIndex++) {
@@ -271,16 +274,14 @@ public abstract class ExecuteBatchImpl implements DBSDataManipulator.ExecuteBatc
 
                 boolean reuse = !skipBindValues && reuseStatement;
                 if (reuse) {
-                    for (int i = 0; i < rowValues.length; i++) {
-                        nulls[i] = DBUtils.isNullValue(rowValues[i]) && isPreparedForNull(i, handlers[i]);
-                    }
+                    String[] form = getStatementForm(handlers, rowValues);
                     // Checked against the prepared statement, not the batch: without batches (rows executed one by one,
                     // or a script) the statement of other NULL columns was reused, kept the previous row's value for the
                     // new NULL column and shifted the following parameters
-                    if (!Arrays.equals(prevNulls, nulls) && statement != null) {
+                    if (!Arrays.equals(prevForm, form) && statement != null) {
                         reuse = false;
                     }
-                    System.arraycopy(nulls, 0, prevNulls, 0, nulls.length);
+                    prevForm = form;
                     if (!reuse && statement != null) {
                         // Flush batch
                         if (actions == null && statementsInBatch > 0) {
@@ -380,8 +381,36 @@ public abstract class ExecuteBatchImpl implements DBSDataManipulator.ExecuteBatc
     /**
      * @return true if the statement for a NULL in the column is another one than for a value
      */
-    protected boolean isPreparedForNull(int attributeIndex, @NotNull DBDValueHandler handler) {
+    protected boolean isPreparedForNull(int attributeIndex) {
         return true;
+    }
+
+    /**
+     * What the text of a row's statement depends on. A statement can be used again for a row of the same form only: it would
+     * write the row's geometry with the SRID of the row it was prepared for.
+     *
+     * @return the text of the parameter of each attribute, null for a NULL that makes another statement
+     */
+    @NotNull
+    final String[] getStatementForm(@NotNull DBDValueHandler[] handlers, @NotNull Object[] rowValues) throws DBCException {
+        String[] form = new String[rowValues.length];
+        for (int i = 0; i < form.length; i++) {
+            if (DBUtils.isNullValue(rowValues[i])) {
+                form[i] = isPreparedForNull(i) ? null : PARAMETER;
+            } else {
+                form[i] = i < getWrittenAttributeCount() ? getParameterText(attributes[i], handlers[i], rowValues[i]) : PARAMETER;
+            }
+        }
+        return form;
+    }
+
+    /**
+     * The text of a value's parameter in the statement: a question mark, which a binder may put into an expression.
+     */
+    @NotNull
+    static String getParameterText(@NotNull DBSAttributeBase attribute, @NotNull DBDValueHandler handler, @Nullable Object value)
+        throws DBCException {
+        return handler instanceof DBDValueBinder binder && !DBUtils.isNullValue(value) ? binder.makeQueryBind(attribute, value) : PARAMETER;
     }
 
     @NotNull
@@ -437,6 +466,25 @@ public abstract class ExecuteBatchImpl implements DBSDataManipulator.ExecuteBatc
         }
     }
 
+    /**
+     * A literal in place of the whole text of the value's parameter.
+     */
+    @NotNull
+    static String makeParameterLiteral(
+        @NotNull DBCSession session,
+        @NotNull DBSAttributeBase attribute,
+        @NotNull DBDValueHandler handler,
+        @Nullable Object value
+    ) throws DBCException {
+        String literal = makeLiteral(session, attribute, handler, value);
+        String parameter = getParameterText(attribute, handler, value);
+        int position = parameter.indexOf(PARAMETER);
+        // A handler's own literal is already the whole value
+        return position < 0 || parameter.equals(PARAMETER) || handler.getValueLiteral(session.getDataSource(), attribute, value) != null
+            ? literal
+            : parameter.substring(0, position) + literal + parameter.substring(position + 1);
+    }
+
     String formatQueryParameters(
         DBCSession session, String queryString, DBDValueHandler[] handlers, Object[] rowValues
     ) throws DBCException {
@@ -458,6 +506,17 @@ public abstract class ExecuteBatchImpl implements DBSDataManipulator.ExecuteBatc
                     if (paramIndex >= handlers.length) {
                         log.error("Parameter index out of range (" + paramIndex + " > " + handlers.length + ")");
                         continue;
+                    }
+                    if (paramIndex < getWrittenAttributeCount()) {
+                        String parameter = getParameterText(attributes[paramIndex], handlers[paramIndex], rowValues[paramIndex]);
+                        int prefix = parameter.indexOf(PARAMETER);
+                        if (prefix > 0 && queryString.startsWith(parameter, i - prefix)) {
+                            formatted.setLength(formatted.length() - prefix);
+                            formatted.append(makeParameterLiteral(
+                                session, attributes[paramIndex], handlers[paramIndex], rowValues[paramIndex]));
+                            i += parameter.length() - prefix - 1;
+                            continue;
+                        }
                     }
                     String paramValue = makeLiteral(
                         session, attributes[paramIndex], handlers[paramIndex], rowValues[paramIndex]);
