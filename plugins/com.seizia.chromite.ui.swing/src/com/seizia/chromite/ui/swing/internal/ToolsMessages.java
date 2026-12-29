@@ -41,6 +41,8 @@ import org.eclipse.osgi.util.NLS;
  * - 2026-12-27 {@code transfer_duplicates_skipped}(작업 915)를 지움: 모델의 글을 함께 씀 (작업 919,
  *   docs/chromite/swing-data-transfer.md "INSERT 변형이 넣지 않은 행")
  * - 2026-12-29 {@code designer_notice_unread} (작업 1083, docs/chromite/unread-table-parts.md)
+ * - 2026-12-30 내보내기의 이진 인코딩 "이진"을 "글"로 부름(export_encoding_binary): 바이트를 글로 읽어 쓴다 (작업 1332,
+ *   docs/chromite/swing-data-transfer.md "내보낸 이진 값")
  */
 public class ToolsMessages extends NLS {
     private static final String BUNDLE_NAME = "com.seizia.chromite.ui.swing.internal.ToolsMessages"; //$NON-NLS-1$

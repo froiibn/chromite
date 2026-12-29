@@ -207,7 +207,7 @@ SQLite의 이진 값을 SQL 글에 `0x0102`로 썼다. SQLite에서 `0x…`는 �
 - **원인:** `SQLiteSQLDialect`가 일반 형식(`BinaryFormatterHexNative`)을 물려받았다.
 - **고침:** `SQLiteSQLDialect.getNativeBinaryFormatter`가 `BinaryFormatterHexString`(`x'0102'`, 빈 값은 `x''`)을 준다.
 - **같은 글을 쓰는 곳:** SQL 내보내기, SQL 생성, Copy As SQL, 값으로 필터, 리터럴로 넣는 데이터 전송(여러 행 INSERT).
-- **함께 바뀌는 글:** 내보내기의 이진 인코딩에서 "네이티브"를 고르면 CSV 등에도 `x'0102'`가 쓰인다. 전에는 `0x0102`였다. 기본값(이진)으로 내보낸 CSV와 JSON, 결과 표의 글은 그대로다.
+- **함께 바뀌는 글:** 내보내기의 이진 인코딩에서 "네이티브"를 고르면 CSV 등에도 `x'0102'`가 쓰인다. 전에는 `0x0102`였다. 다른 인코딩으로 내보낸 CSV와 JSON, 결과 표의 글은 그대로다.
 - **되돌리기 스크립트**는 전부터 `X'…'`를 따로 써서 맞았다. 바꾸지 않았다.
 
 확인: 1, 8, 9, 0바이트와 NULL을 담은 테이블을 앱에서 다루고, 저장된 값을 `typeof`와 `hex`로 읽었다.
