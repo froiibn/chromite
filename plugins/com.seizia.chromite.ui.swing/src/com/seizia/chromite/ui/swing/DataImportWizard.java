@@ -127,6 +127,7 @@ import java.util.Set;
  *   버려졌다 (작업 1106, docs/chromite/swing-database-tasks.md)
  * - 2026-12-29 여러 행 INSERT를 쓰지 않는 대상이면 그 칸을 끄고 까닭을 알림 (작업 1075, docs/chromite/swing-data-transfer.md "여러 행 INSERT를 쓰지
  *   않는 대상")
+ * - 2026-12-29 연 작업이 옮기던 열이 파일에 없으면 매핑 화면에 이름을 적음 (작업 1304, docs/chromite/swing-data-transfer.md "원본에서 사라진 열")
  */
 final class DataImportWizard extends DataTransferWizard {
 
@@ -199,6 +200,10 @@ final class DataImportWizard extends DataTransferWizard {
      */
     @Nullable
     private Map<String, ColumnPreset> columnPresets;
+    /**
+     * The columns that the saved task transfers and its file didn't have when the wizard was opened.
+     */
+    private List<String> columnsGone = List.of();
 
     /**
      * A saved task's choice for a source column: skipped, or the target column (and the type of a new column).
@@ -381,6 +386,7 @@ final class DataImportWizard extends DataTransferWizard {
         }
         if (loadedMapping != null) {
             wizard.columnPresets = readColumnPresets(loadedConsumer, loadedMapping);
+            wizard.columnsGone = loadedMapping.getColumnsGone();
         }
         wizard.truncateCheck.setSelected(loadedConsumer.isTruncateBeforeLoad());
         wizard.newConnectionCheck.setSelected(loadedConsumer.isOpenNewConnections());
@@ -770,6 +776,8 @@ final class DataImportWizard extends DataTransferWizard {
         private final JScrollPane tableScroll = new JScrollPane(mappingTable);
         private final JTextArea existingNote = DataTransferObjects.createNote(ToolsMessages.import_mapping_note);
         private final JTextArea newNote = DataTransferObjects.createNote(DbCopyMessages.dbnode_import_mapping_note_new);
+        private final JTextArea columnsGoneNote = DataTransferObjects.createColumnsGoneNote();
+        private final JPanel notes = new JPanel(new BorderLayout(0, 4));
         /**
          * A new table: its columns and the DDL that creates it (as the Copy Tables mapping page).
          */
@@ -788,7 +796,9 @@ final class DataImportWizard extends DataTransferWizard {
                     updateDdl();
                 }
             });
-            panel.add(existingNote, BorderLayout.NORTH);
+            notes.add(columnsGoneNote, BorderLayout.SOUTH);
+            notes.add(existingNote, BorderLayout.CENTER);
+            panel.add(notes, BorderLayout.NORTH);
             panel.add(tableScroll, BorderLayout.CENTER);
         }
 
@@ -821,13 +831,16 @@ final class DataImportWizard extends DataTransferWizard {
          */
         private void showLayout() {
             BorderLayout layout = (BorderLayout) panel.getLayout();
-            for (Object constraint : new Object[]{BorderLayout.NORTH, BorderLayout.CENTER}) {
-                Component component = layout.getLayoutComponent(constraint);
-                if (component != null) {
-                    panel.remove(component);
-                }
+            Component component = layout.getLayoutComponent(BorderLayout.CENTER);
+            if (component != null) {
+                panel.remove(component);
             }
-            panel.add(creating ? newNote : existingNote, BorderLayout.NORTH);
+            notes.remove(creating ? existingNote : newNote);
+            notes.add(creating ? newNote : existingNote, BorderLayout.CENTER);
+            // The user can have chosen another file since
+            List<String> gone = new ArrayList<>(columnsGone);
+            gone.removeIf(name -> attributeMappings.stream().anyMatch(attribute -> name.equalsIgnoreCase(attribute.getSource().getName())));
+            DataTransferObjects.showColumnsGone(columnsGoneNote, gone);
             if (creating) {
                 tabs.removeAll();
                 tabs.addTab(DbCopyMessages.mapping_tab_columns, tableScroll);
