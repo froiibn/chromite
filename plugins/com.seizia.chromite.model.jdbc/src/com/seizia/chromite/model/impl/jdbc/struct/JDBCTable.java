@@ -91,6 +91,8 @@ import java.util.stream.Collectors;
  * - 2026-12-28 {@link #findChangedOnServer}: 객체 번호가 없는 DB에서 읽은 뒤 바뀐 테이블을 찾음 (작업 1112, 같은 문서)
  * - 2026-12-29 읽지 못한 열·키·인덱스({@link #getUnreadParts})와, 목록보다 새로운 열({@link #readNewColumns}) (작업 1083,
  *   docs/chromite/unread-table-parts.md)
+ * - 2026-12-29 {@link #FLAG_SEPARATE_COLUMNS}로 읽으면 열을 이름으로 읽음 (작업 1229, docs/chromite/swing-data-transfer.md
+ *   "결과에 없는 원본 열")
  */
 public abstract class JDBCTable<DATASOURCE extends DBPDataSource, CONTAINER extends DBSObject>
     extends AbstractTable<DATASOURCE, CONTAINER>
@@ -330,7 +332,14 @@ public abstract class JDBCTable<DATASOURCE extends DBPDataSource, CONTAINER exte
 
         StringBuilder query = new StringBuilder(100);
         query.append("SELECT ");
-        appendSelectSource(monitor, query, tableAlias, rowIdAttribute);
+        List<? extends DBSEntityAttribute> separateColumns = (flags & FLAG_SEPARATE_COLUMNS) != 0 && rowIdAttribute == null
+            && this instanceof DBSEntitySeparateColumns table ? table.getSeparateColumns(monitor) : null;
+        if (separateColumns == null) {
+            appendSelectSource(monitor, query, tableAlias, rowIdAttribute);
+        } else {
+            String prefix = tableAlias == null ? "" : tableAlias + "."; //$NON-NLS-1$ //$NON-NLS-2$
+            query.append(separateColumns.stream().map(column -> prefix + DBUtils.getQuotedIdentifier(column)).collect(Collectors.joining(", "))); //$NON-NLS-1$
+        }
         query.append(" FROM ").append(tableFullName);
         if (tableAlias != null) {
             if (dataSource.getSQLDialect().supportsAsKeywordBeforeAliasInFromClause()) {

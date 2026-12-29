@@ -36,6 +36,7 @@ import com.seizia.chromite.model.meta.Property;
 import com.seizia.chromite.model.runtime.DBRProgressMonitor;
 import com.seizia.chromite.model.struct.*;
 import com.seizia.chromite.model.struct.rdb.DBSCheckConstraintContainer;
+import org.jkiss.utils.CommonUtils;
 
 import java.sql.ResultSet;
 import java.sql.SQLException;
@@ -59,11 +60,16 @@ import java.util.Map;
  *   "일반 SQL Server 모델의 테이블 통계")
  * - 2026-12-29 Chromite: 시스템 버전 관리(이력 테이블, 보존 기간)를 테이블 목록과 함께 읽음({@link #getSystemVersioning}). 버전 관리 테이블이
  *   DDL과 새 테이블에서 보통 테이블이 되었다 (작업 1212, docs/chromite/mssql-schema-ddl.md "시스템 버전 관리 테이블")
+ * - 2026-12-29 Chromite: 열 집합이 있는 테이블의 열({@link #getSeparateColumns}) (작업 1229, docs/chromite/swing-data-transfer.md
+ *   "결과에 없는 원본 열")
  * - 2026-12-28 Chromite: Babelfish인지를 드라이버가 아니라 서버의 답으로 (작업 954, docs/chromite/sqlserver-server-kind.md)
  */
 public class SQLServerTable extends SQLServerTableBase
-        implements DBPObjectStatistics, DBSCheckConstraintContainer, DBPReferentialIntegrityController, DBSEntityConstrainable {
+        implements DBPObjectStatistics, DBSCheckConstraintContainer, DBPReferentialIntegrityController, DBSEntityConstrainable,
+        DBSEntitySeparateColumns {
     private static final Log log = Log.getLog(SQLServerTable.class);
+
+    private static final int MAX_SELECT_COLUMNS = 4096;
 
     private static final String DISABLE_REFERENTIAL_INTEGRITY_STATEMENT = "ALTER TABLE ? NOCHECK CONSTRAINT ALL";
     private static final String ENABLE_REFERENTIAL_INTEGRITY_STATEMENT = "ALTER TABLE ? WITH CHECK CHECK CONSTRAINT ALL";
@@ -106,6 +112,21 @@ public class SQLServerTable extends SQLServerTableBase
                 this.historyRetention = retention + " " + JDBCUtils.safeGetString(dbResult, "history_retention_period_unit_desc");
             }
         }
+    }
+
+    /**
+     * The columns of a table with a column set: {@code SELECT *} gives the set's XML instead of the sparse columns. A SELECT takes
+     * fewer names than a table can have sparse columns.
+     */
+    @Nullable
+    @Override
+    public List<SQLServerTableColumn> getSeparateColumns(@NotNull DBRProgressMonitor monitor) throws DBException {
+        List<SQLServerTableColumn> columns = new ArrayList<>(CommonUtils.safeCollection(getAttributes(monitor)));
+        if (!columns.removeIf(SQLServerTableColumn::isColumnSet)) {
+            return null;
+        }
+        columns.removeIf(SQLServerTableColumn::isHidden);
+        return columns.size() > MAX_SELECT_COLUMNS ? null : columns;
     }
 
     /**

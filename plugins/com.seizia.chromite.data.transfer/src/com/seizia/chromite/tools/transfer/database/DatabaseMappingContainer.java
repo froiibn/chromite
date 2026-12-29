@@ -57,6 +57,8 @@ import java.util.*;
  * - 2026-12-28 Chromite: 새 열이 있으면 SQLite 원본 테이블의 키를 대응을 정한 뒤에 읽어 둠({@link #readSourceKeys}). 마법사가 화면 스레드에서
  *   형식을 보일 때 읽지 않게 한다 (작업 1060, docs/chromite/sqlite-text-length.md)
  * - 2026-12-28 Chromite: 키를 읽지 못한 테이블을 기억함({@link #hasUnreadKeys}). 전에는 화면 스레드가 형식마다 다시 읽었다 (작업 1098)
+ * - 2026-12-29 Chromite: 다른 열을 모아 주는 열(SQL Server의 열 집합)은 잇지 않음 (작업 1229, docs/chromite/swing-data-transfer.md
+ *   "결과에 없는 원본 열")
  */
 public class DatabaseMappingContainer implements DatabaseMappingObject {
 
@@ -337,8 +339,11 @@ public class DatabaseMappingContainer implements DatabaseMappingObject {
     }
 
     private void readAttributes(@NotNull DBRProgressMonitor monitor) throws DBException {
+        List<? extends DBSEntityAttribute> separateColumns = source instanceof DBSEntitySeparateColumns table ? table.getSeparateColumns(monitor) : null;
         for (DBSAttributeBase attr : DTUtils.getAttributes(monitor, source, this)) {
-            addAttributeMapping(monitor, attr);
+            if (separateColumns == null || separateColumns.contains(attr)) {
+                addAttributeMapping(monitor, attr);
+            }
         }
     }
 
