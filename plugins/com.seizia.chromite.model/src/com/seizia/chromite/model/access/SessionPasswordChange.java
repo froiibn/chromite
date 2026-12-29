@@ -36,8 +36,6 @@ import org.jkiss.code.NotNull;
 import org.jkiss.code.Nullable;
 import org.jkiss.dbeaver.DBException;
 
-import java.sql.SQLException;
-
 /**
  * Changes the password of a connected user so that the change is final when it returns, and ends no transaction of the user's.
  *
@@ -134,24 +132,9 @@ public final class SessionPasswordChange implements DBAUserPasswordManager {
         try {
             manager.changeUserPassword(monitor, userName, newPassword, oldPassword);
         } catch (DBException e) {
-            DBException error = withoutStatement(e);
+            DBException error = DBExecUtils.withoutStatement(e);
             throw DBExecUtils.isStatementAnswerLost(dataSource, e) ? new UnknownResultException(error) : error;
         }
-    }
-
-    /**
-     * Oracle's driver puts the statement, with the password in it, in the cause of its error, and the log prints the causes.
-     */
-    @NotNull
-    private static DBException withoutStatement(@NotNull DBException error) {
-        for (Throwable cause = error.getCause(); cause != null && cause.getCause() != cause; cause = cause.getCause()) {
-            if (cause instanceof SQLException sql) {
-                SQLException copy = new SQLException(sql.getMessage(), sql.getSQLState(), sql.getErrorCode());
-                copy.setStackTrace(sql.getStackTrace());
-                return new DBCException(error.getMessage(), copy);
-            }
-        }
-        return error;
     }
 
     /**

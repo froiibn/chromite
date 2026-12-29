@@ -90,6 +90,8 @@ import java.util.Set;
  *   (작업 894, docs/chromite/transactions.md "드라이버가 만든 취소")
  * - 2026-12-29 Chromite: 서버의 이름은 따옴표로 싸인 것처럼 보여도 다시 쌈. 다른 객체를 가리켰다 (작업 869 PR 2,
  *   docs/chromite/model-fixes.md "따옴표로 싸인 것처럼 보이는 이름")
+ * - 2026-12-29 {@link #execute}: 암호가 든 문의 오류에서 문을 뺌. Oracle이 거절한 문의 암호가 디버그 로그에 남았다 (작업 1316,
+ *   docs/chromite/password-handling.md "거절된 문장의 오류")
  */
 public abstract class SecurityDialect {
 
@@ -489,15 +491,16 @@ public abstract class SecurityDialect {
                     rollback(txnManager, session);
                 }
                 int applied = undone ? 0 : executed;
+                SQLException shown = current != null && current.secret() ? DBExecUtils.withoutStatement(e) : e;
                 if (DBExecUtils.isCanceledByUser(monitor, getDataSource(), e)) {
                     if (!undone && DBExecUtils.isStatementAnswerLost(getDataSource(), e)) {
                         throw new CanceledChangesException(applied, true);
                     }
                     // The cancel stopped this statement: only the ones before it stay
-                    throw applied == 0 ? new DBInterruptedException("Canceled by the user", e) : new CanceledChangesException(applied); //$NON-NLS-1$
+                    throw applied == 0 ? new DBInterruptedException("Canceled by the user", shown) : new CanceledChangesException(applied); //$NON-NLS-1$
                 }
                 throw current == null ? new DBDatabaseException(e, getDataSource())
-                    : new ExecutionException(current, applied, e, getDataSource());
+                    : new ExecutionException(current, applied, shown, getDataSource());
             } finally {
                 monitor.done();
             }

@@ -60,6 +60,21 @@
 | `ext.cubrid` `CubridUserManager` | `CREATE USER … PASSWORD '…'` | 암호가 있을 때 기록 끔(`buildBody`가 암호를 썼는지 알려 줌) |
 | `ext.cubrid` `CubridServerManager` | `CREATE SERVER (… PASSWORD='…')`, `ALTER SERVER … CHANGE PASSWORD='…'` | 기록 끔 |
 
+### 거절된 문장의 오류 (2026-12-29, 작업 1316)
+
+Oracle 드라이버는 서버가 거절한 문장을 오류의 원인(`OracleDatabaseException`)에 넣는다. 로그는 원인까지 쓰므로, 26.5.1까지는 거절된 문장의 비밀번호가
+`chromite-debug.log`에 남았다. 화면의 오류에는 보이지 않는다.
+
+기록하지 않는 문장이 실패하면 `DBExecUtils.withoutStatement`가 드라이버의 메시지, SQLState, 오류 번호, 스택만 담은 오류로 바꾼다. 데이터베이스를 가리지
+않는다. 쓰는 곳:
+
+- `AbstractCommandContext`: `setDisableSessionLogging(true)`인 명령. Oracle·YashanDB 스키마, PostgreSQL 역할, SQL Server 로그인, Exasol 사용자와 CONNECTION,
+  Mimer 사용자와 프로그램, CUBRID 사용자와 서버.
+- `SecurityDialect.execute`: 비밀번호가 든 문(`SecurityStatement.secret`). 로그인, 사용자, 역할 속성 창.
+- `SessionPasswordChange`: 메뉴의 비밀번호 바꾸기([swing-conn-advanced.md](swing-conn-advanced.md) "사용자의 세션에서 바꾸는 비밀번호").
+
+연결하는 중에 바꾸는 만료된 비밀번호(MySQL, DB2, SAP HANA)는 이 길을 지나지 않는다.
+
 ### Exasol
 
 - **LDAP·Kerberos:** `CREATE/ALTER USER … AT LDAP AS '…'`와 `… BY KERBEROS PRINCIPAL '…'`가 값을 그대로 넣었다(`'`가 든 DN이면
@@ -186,3 +201,5 @@
 - 2026-11-08 후속 29 g 코드 검토(`chromite/followups-5`): HANA 사용자 이름 따옴표의 틀리는 경우와 고치지 않은 이유를 "남긴 것"에 적음(코드 변경 없음, 서버로 확인하지 못함).
 - 2026-12-29 기록하지 않는 문장이 실패한 저장의 나머지 문장도 기록함(작업 1310, `chromite/task-1310-logging-after-failure`). 회귀 테스트는 실행하지 않았다
   (영향받을 수 있는 기능: 객체 저장, 쿼리 관리자의 기록).
+- 2026-12-29 거절된 문장의 비밀번호가 디버그 로그에 남지 않음(작업 1316, `chromite/task-1316-password-in-debug-log`). 회귀 테스트는 실행하지 않았다
+  (영향받을 수 있는 기능: 객체 저장과 로그인·사용자·역할 창의 오류).
