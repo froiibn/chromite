@@ -50,6 +50,8 @@ import java.util.stream.Stream;
  * - 2026-12-29 Chromite: {@link #getContentStringValue}와 {@link #getContentBinaryValue}가 읽지 못한 값에 오류를 냄. 전에는 화면의 글
  *   ({@code [CLOB]})이나 null을 주어, 복사한 행에 그 값이 저장되고 성공으로 끝났다 (작업 1020,
  *   docs/chromite/swing-data-transfer.md "읽지 못한 큰 값")
+ * - 2026-12-29 Chromite: {@link #makeFileBackup}이 빈 파일을 백업하지 않음. 전에는 온전한 백업을 빈 파일로 바꿨다 (작업 1288,
+ *   docs/chromite/settings-files.md "하루 한 번의 백업")
  */
 public class ContentUtils {
 
@@ -399,6 +401,10 @@ public class ContentUtils {
             }
         }
         try {
+            if (Files.size(file) == 0) {
+                // Nothing to keep, and as today's backup it would also stand in the way of a real one
+                return;
+            }
             Files.copy(file, backupFile, StandardCopyOption.REPLACE_EXISTING);
         } catch (Exception e) {
             log.error("Error creating backup copy of " + file.toAbsolutePath(), e);
