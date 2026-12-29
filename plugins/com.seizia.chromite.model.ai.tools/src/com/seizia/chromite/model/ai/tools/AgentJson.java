@@ -45,6 +45,7 @@ import java.sql.ResultSet;
 import java.sql.ResultSetMetaData;
 import java.sql.SQLException;
 import java.sql.SQLXML;
+import java.sql.Struct;
 import java.sql.Time;
 import java.sql.Timestamp;
 import java.sql.Types;
@@ -114,6 +115,8 @@ import java.util.regex.Pattern;
  *   {@code 0000-00-00}이 NULL로 나갔다 (작업 1113, docs/chromite/mysql-zero-dates.md)
  * - 2026-12-29 H2의 옛 날짜와 시각을 java.time으로 다시 읽음({@link #readH2Time}): 1500-01-01이 1499-12-23으로 나가, 그 값을 키로 돌려주면
  *   행을 찾지 못했다. 배열의 요소도 같다 (작업 1214, docs/chromite/bc-dates.md "H2")
+ * - 2026-12-29 PostgreSQL 배열의 요소를 열의 값처럼 읽고, 배열의 배열과 Oracle 객체를 JSON 배열로 씀({@link #toJson}): 시각의 소수부와
+ *   오프셋이 빠지고, 드라이버 객체의 이름이 나가고, {@code money[]}가 있는 질의는 실패했다 (작업 1257, docs/chromite/ai-agent.md "배열과 객체")
  */
 public final class AgentJson {
 
@@ -134,6 +137,7 @@ public final class AgentJson {
     private static final String ORACLE_TIMESTAMP_CLASS = "oracle.sql.TIMESTAMP";
     // The driver's array, also of an element that is an array
     private static final String H2_ARRAY_CLASS = "org.h2.jdbc.JdbcArray";
+    private static final String POSTGRESQL_ARRAY_CLASS = "org.postgresql.jdbc.PgArray";
     private static final Pattern YEAR = Pattern.compile("^-?\\d+(?=-)");
     private static final int BINARY_PREVIEW_BYTES = 64;
     private static final int READ_BUFFER_CHARACTERS = 8192;
@@ -724,6 +728,35 @@ public final class AgentJson {
     }
 
     /**
+     * The elements of an array, those of an array of arrays as arrays or Object[].
+     */
+    @NotNull
+    private static Object[] readElements(@NotNull Array array) throws SQLException {
+        return switch (array.getClass().getName()) {
+            case H2_ARRAY_CLASS -> readH2Elements(array);
+            case POSTGRESQL_ARRAY_CLASS -> readPostgreSQLElements(array);
+            default -> (Object[]) array.getArray();
+        };
+    }
+
+    /**
+     * The elements of a PostgreSQL array as the values of a column. As objects ({@code getArray}) a time has no fraction and no
+     * offset, and numeric NaN, money and bit(3) are an error that fails the whole query.
+     */
+    @NotNull
+    private static Object[] readPostgreSQLElements(@NotNull Array array) throws SQLException {
+        List<Object> elements = new ArrayList<>();
+        try (ResultSet rs = array.getResultSet()) {
+            // The first column is the number of the element
+            int sqlType = rs.getMetaData().getColumnType(2);
+            while (rs.next()) {
+                elements.add(readObject(rs, 2, sqlType));
+            }
+        }
+        return elements.toArray();
+    }
+
+    /**
      * The elements of an H2 array, with the dates and times as those of a column.
      */
     @NotNull
@@ -827,8 +860,12 @@ public final class AgentJson {
         if (value instanceof SQLXML xml) {
             return text(xml.getString(), maxChars);
         }
-        if (value instanceof Array array) {
-            Object[] items = array.getClass().getName().equals(H2_ARRAY_CLASS) ? readH2Elements(array) : (Object[]) array.getArray();
+        if (value instanceof Array || value instanceof Struct || value instanceof Object[]) {
+            Object[] items = switch (value) {
+                case Array array -> readElements(array);
+                case Struct struct -> struct.getAttributes();
+                default -> (Object[]) value;
+            };
             JsonArray json = new JsonArray();
             boolean cut = false;
             for (Object item : items) {
