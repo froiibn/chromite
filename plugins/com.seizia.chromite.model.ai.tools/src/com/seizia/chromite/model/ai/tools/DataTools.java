@@ -119,6 +119,7 @@ import java.util.TreeMap;
  *   "이름이 따옴표째인 열")
  * - 2026-12-29 insertRows·updateRows가 DECIMAL(10,0) 열에 넣는 소수를 거절함({@link AgentValues#checkWholeNumber}) (작업 1299)
  * - 2026-12-29 insertRows의 답이 넣은 번호보다 뒤처진 카운터를 알림({@link WrittenNumbers}) (작업 1298)
+ * - 2026-12-29 insertRows와 updateRows가 한 열을 뜻하는 두 이름을 거절함 (작업 1282)
  */
 public class DataTools extends AgentTool implements AIToolOtherConnections, AIToolPreviewProvider {
 
@@ -558,6 +559,7 @@ public class DataTools extends AgentTool implements AIToolOtherConnections, AITo
 
     private static void checkValues(@NotNull JsonObject row, @NotNull AgentValues.TableColumns columns, int rowNumber)
         throws AIToolArgumentException {
+        columns.columns(row.keySet());
         for (Map.Entry<String, JsonElement> e : row.entrySet()) {
             String column = columns.column(e.getKey());
             AgentValues.checkText(e.getValue(), column, columns.type(column), rowNumber, false);
@@ -662,6 +664,10 @@ public class DataTools extends AgentTool implements AIToolOtherConnections, AITo
             StoredRowKey storedRowKey = new StoredRowKey();
             if (!delete) {
                 checkValues(valuesArg.getAsJsonObject(), columns, 1);
+            }
+            for (JsonElement k : keys) {
+                // All keys before the first row is changed
+                AgentValues.keyColumns(k.getAsJsonObject(), columns);
             }
             try (MySQLWriteCheck check = delete ? null : MySQLWriteCheck.begin(connection, runner, dataSource, name, columns, 0)) {
                 for (JsonElement k : keys) {

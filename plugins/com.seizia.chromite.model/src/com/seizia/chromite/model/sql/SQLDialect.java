@@ -102,6 +102,7 @@ import java.util.Set;
  *   (docs/chromite/query-designer.md)
  * - 2026-12-29 Chromite: {@link MultiValueInsertMode#SINGLE_ROW}. 여러 행 INSERT를 받지 않는 DB와 답한 적이 없는 DB를 구별할 수 없어, 받지 않는 DB의
  *   SQL 내보내기가 실행되지 않았다 (작업 1075, docs/chromite/swing-data-transfer.md "SQL 내보내기의 문장당 행 수")
+ * - 2026-12-29 {@link #isSameColumnName}: 한 테이블이 함께 가질 수 없는 열 이름 (작업 1282)
  */
 public interface SQLDialect {
 
@@ -431,6 +432,12 @@ public interface SQLDialect {
 
     @NotNull
     DBPIdentifierCase storesQuotedCase();
+
+    /**
+     * Whether a table can't have two columns with these names, as the database stores them. The names of some databases are
+     * compared by a setting of the database: {@link com.seizia.chromite.model.struct.DBStructUtils#findSameColumnNames} asks it.
+     */
+    boolean isSameColumnName(@NotNull String first, @NotNull String second);
 
     /**
      * Enables to call particular cast operator or function for special attribute name.

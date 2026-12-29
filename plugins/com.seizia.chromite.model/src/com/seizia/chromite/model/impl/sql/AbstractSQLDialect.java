@@ -66,6 +66,7 @@ import java.util.concurrent.ConcurrentSkipListMap;
  * - 2026-12-28 Chromite: {@link #getQuotedObjectName}: 서버에서 읽은 이름 {@code "x"}의 따옴표는 이름의 글자라서 다시 싼다. 그대로 써서
  *   삭제가 다른 테이블 {@code x}로 갔다. {@link #setObjectNamePlain}을 부른 방언에서만 그렇다 (작업 869, docs/chromite/model-fixes.md
  *   "따옴표로 싸인 것처럼 보이는 이름")
+ * - 2026-12-29 {@link #isSameColumnName} (작업 1282)
  */
 public abstract class AbstractSQLDialect implements SQLDialect {
 
@@ -427,6 +428,16 @@ public abstract class AbstractSQLDialect implements SQLDialect {
     @Override
     public DBPIdentifierCase storesQuotedCase() {
         return DBPIdentifierCase.MIXED;
+    }
+
+    /**
+     * A database that changes the case of unquoted names has quoted ones as they are, so {@code a} and {@code A} are two. One that
+     * keeps the case of unquoted names finds them in any case.
+     */
+    @Override
+    public boolean isSameColumnName(@NotNull String first, @NotNull String second) {
+        return first.equals(second) || first.equalsIgnoreCase(second) && (storesUnquotedCase() == DBPIdentifierCase.MIXED
+            || storesQuotedCase() != DBPIdentifierCase.MIXED || useCaseInsensitiveNameLookup());
     }
 
     /**

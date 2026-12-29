@@ -35,6 +35,7 @@ import java.util.Arrays;
 /**
  * 변경 이력:
  * - 2026-12-29 Chromite: {@link #isAliasBeforeColumn} (작업 1047, docs/chromite/swing-grid-editing.md "결과 열이 어느 테이블의 열인지")
+ * - 2026-12-29 {@link #isSameColumnName}: 대소문자가 다르면 다른 열 (작업 1282)
  */
 public class ClickhouseSQLDialect extends GenericSQLDialect {
 
@@ -321,6 +322,14 @@ public class ClickhouseSQLDialect extends GenericSQLDialect {
     @Override
     public DBPIdentifierCase storesQuotedCase() {
         return DBPIdentifierCase.MIXED;
+    }
+
+    /**
+     * Names are case-sensitive in ClickHouse, quoted or not.
+     */
+    @Override
+    public boolean isSameColumnName(@NotNull String first, @NotNull String second) {
+        return first.equals(second);
     }
 
 }

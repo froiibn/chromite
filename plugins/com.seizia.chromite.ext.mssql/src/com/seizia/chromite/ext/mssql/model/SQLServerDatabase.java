@@ -27,6 +27,7 @@ import com.seizia.chromite.ext.mssql.SQLServerUtils;
 import com.seizia.chromite.model.*;
 import com.seizia.chromite.model.exec.DBCException;
 import com.seizia.chromite.model.exec.DBCExecutionContext;
+import com.seizia.chromite.model.exec.DBExecUtils;
 import com.seizia.chromite.model.exec.jdbc.JDBCPreparedStatement;
 import com.seizia.chromite.model.exec.jdbc.JDBCResultSet;
 import com.seizia.chromite.model.exec.jdbc.JDBCSession;
@@ -37,15 +38,19 @@ import com.seizia.chromite.model.impl.jdbc.cache.JDBCObjectLookupCache;
 import com.seizia.chromite.model.meta.Association;
 import com.seizia.chromite.model.meta.Property;
 import com.seizia.chromite.model.meta.PropertyLength;
+import com.seizia.chromite.model.qm.QMUtils;
 import com.seizia.chromite.model.runtime.DBRProgressMonitor;
 import com.seizia.chromite.model.runtime.VoidProgressMonitor;
 import com.seizia.chromite.model.sql.DBSQLException;
 import com.seizia.chromite.model.sql.SQLUtils;
 import com.seizia.chromite.model.struct.DBSCollationProvider;
+import com.seizia.chromite.model.struct.DBSColumnNameComparator;
 import com.seizia.chromite.model.struct.DBSObject;
 import com.seizia.chromite.model.struct.DBSObjectFilter;
 import com.seizia.chromite.model.struct.DBSObjectState;
+import com.seizia.chromite.model.struct.DBStructUtils;
 import com.seizia.chromite.model.struct.rdb.DBSCatalog;
+import com.seizia.chromite.runtime.DBInterruptedException;
 import org.jkiss.utils.ArrayUtils;
 import org.jkiss.utils.CommonUtils;
 import org.jkiss.utils.LongKeyMap;
@@ -82,6 +87,7 @@ import java.util.TreeSet;
 * - 2026-12-28 Chromite: Babelfish인지를 드라이버가 아니라 서버의 답으로 (작업 954, docs/chromite/sqlserver-server-kind.md)
 * - 2026-12-29 다른 연결이 만든 스키마의 테이블도 결과에서 편집되게 함: 없는 이름이면 목록을 다시 읽음 (작업 1183,
 *   docs/chromite/swing-grid-editing.md "다른 연결이 만든 테이블의 결과")
+* - 2026-12-29 {@link #findSameColumnNames}: 데이터베이스의 collation이 같은 이름으로 보는 두 열 (작업 1282)
 */
 public class SQLServerDatabase
     implements
@@ -93,7 +99,8 @@ public class SQLServerDatabase
         DBPObjectStatistics,
         DBPObjectWithLazyDescription,
         DBPStatefulObject,
-        DBSCollationProvider {
+        DBSCollationProvider,
+        DBSColumnNameComparator {
 
     private static final Log log = Log.getLog(SQLServerDatabase.class);
 
@@ -344,6 +351,50 @@ public class SQLServerDatabase
     @Property(viewable = true, order = 20)
     public String getDefaultCollation() {
         return collationName;
+    }
+
+    /**
+     * The server compares: a collation can take ß for ss and full-width letters for the others, and none looks at trailing spaces.
+     * The rule of the dialect answers when the server refuses the query, so that no transfer fails because of this check. It also
+     * answers inside an open transaction, which the metadata session has when the connection allows one session only: with
+     * XACT_ABORT ON a refused query rolls that transaction back.
+     */
+    @Nullable
+    @Override
+    public int[] findSameColumnNames(@NotNull DBRProgressMonitor monitor, @NotNull List<String> names) throws DBException {
+        if (names.size() < 2) {
+            return null;
+        }
+        // Not FROM (VALUES …): SQL Server 2005 and the dedicated pools of Azure Synapse don't take it
+        StringBuilder sql = new StringBuilder("SELECT MIN(n), MAX(n) FROM (SELECT 0 AS n, ? AS c");
+        for (int i = 1; i < names.size(); i++) {
+            sql.append(" UNION ALL SELECT ").append(i).append(", ?");
+        }
+        sql.append(") t GROUP BY c COLLATE ").append(collationName == null ? "DATABASE_DEFAULT" : collationName)
+            .append(" HAVING COUNT(*) > 1");
+        try (JDBCSession session = DBUtils.openMetaSession(monitor, this, "Compare column names")) {
+            DBCExecutionContext context = session.getExecutionContext();
+            if (QMUtils.isTransactionActive(context) || QMUtils.getTransactionState(context).isOpen()) {
+                return DBStructUtils.findSameColumnNames(dataSource.getSQLDialect(), names);
+            }
+            try (JDBCPreparedStatement dbStat = session.prepareStatement(sql.toString())) {
+                for (int i = 0; i < names.size(); i++) {
+                    dbStat.setString(i + 1, names.get(i));
+                }
+                try (JDBCResultSet dbResult = dbStat.executeQuery()) {
+                    return dbResult.next() ? new int[] {dbResult.getInt(1), dbResult.getInt(2)} : null;
+                }
+            }
+        } catch (SQLException e) {
+            if (monitor.isCanceled()) {
+                throw new DBInterruptedException("Canceled while the column names were compared", e, dataSource);
+            }
+            if (DBExecUtils.discoverErrorType(dataSource, e) == DBPErrorAssistant.ErrorType.CONNECTION_LOST) {
+                throw new DBDatabaseException(e, dataSource);
+            }
+            log.debug("Column names compared by the rule of the dialect: the server refused the query", e);
+            return DBStructUtils.findSameColumnNames(dataSource.getSQLDialect(), names);
+        }
     }
 
     @Override

@@ -90,6 +90,7 @@ import java.util.regex.Pattern;
  * - 2026-12-29 DECFLOAT은 NUMERIC(100000,0)이 아니라 NUMERIC (작업 914, docs/chromite/swing-data-transfer.md "정밀도 없는 수")
  * - 2026-12-29 {@link #getTypeNameWithDigits}: 테이블의 열이 아닌 쿼리 결과의 열은 형식 없는 새 열로 만듦. 첫 행의 형식으로 만들어 글 '007'이
  *   7로 저장되었다 (작업 1004, docs/chromite/sqlite-untyped-columns.md "쿼리 결과의 새 열")
+ * - 2026-12-29 {@link #isSameColumnName}: ASCII 글자의 대소문자만 같게 봄 (작업 1282)
  */
 public class SQLiteSQLDialect extends GenericSQLDialect implements JDBCTransactionRestore {
 
@@ -438,5 +439,25 @@ public class SQLiteSQLDialect extends GenericSQLDialect implements JDBCTransacti
             // The driver is in manual commit now; its BEGIN failed because the transaction is still open
             log.debug("Kept manual commit after a failed switch: " + e.getMessage());
         }
+    }
+
+    /**
+     * SQLite folds the case of the letters A to Z only.
+     */
+    @Override
+    public boolean isSameColumnName(@NotNull String first, @NotNull String second) {
+        return foldCase(first).equals(foldCase(second));
+    }
+
+    @NotNull
+    private static String foldCase(@NotNull String name) {
+        StringBuilder text = new StringBuilder(name);
+        for (int i = 0; i < text.length(); i++) {
+            char c = text.charAt(i);
+            if (c >= 'A' && c <= 'Z') {
+                text.setCharAt(i, Character.toLowerCase(c));
+            }
+        }
+        return text.toString();
     }
 }
