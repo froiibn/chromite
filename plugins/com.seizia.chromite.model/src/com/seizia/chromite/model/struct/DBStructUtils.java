@@ -128,6 +128,9 @@ import java.util.stream.Stream;
  * - 2026-12-29 Chromite: a number declared with its scale only becomes a decimal of its digits instead of DOUBLE
  *   ({@link DBSEntityAttribute#getImpliedPrecision}): keys of 17 digits in an Oracle INTEGER were rounded in MySQL, MariaDB and SQL
  *   Server (task 1206, docs/chromite/swing-data-transfer.md "Oracle의 INTEGER").
+ * - 2026-12-29 Chromite: a decimal without precision becomes the decimal type the dialect names for it instead of DOUBLE
+ *   ({@link SQLDataTypeConverter#getUnlimitedDecimalType}): MySQL, MariaDB and SQL Server kept about 16 digits (task 914,
+ *   docs/chromite/swing-data-transfer.md "정밀도 없는 수").
  */
 public final class DBStructUtils {
 
@@ -768,6 +771,14 @@ public final class DBStructUtils {
                     decimalType != null && CommonUtils.toInt(decimalType.getPrecision()) >= impliedPrecision
                 ) {
                     return decimalType.getTypeName() + "(" + impliedPrecision + "," + scale + ")";
+                }
+            }
+            if (dataKind == DBPDataKind.NUMERIC && isDecimalWithoutPrecision(srcTypedObject)) {
+                SQLDataTypeConverter converter = DBUtils.getAdapter(
+                    SQLDataTypeConverter.class, objectContainer.getDataSource().getSQLDialect());
+                String decimalType = converter == null ? null : converter.getUnlimitedDecimalType();
+                if (decimalType != null) {
+                    return decimalType;
                 }
             }
             if (dataKind == DBPDataKind.NUMERIC) {

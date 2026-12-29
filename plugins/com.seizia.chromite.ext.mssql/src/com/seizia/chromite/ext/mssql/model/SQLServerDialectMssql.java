@@ -93,6 +93,8 @@ import java.util.regex.Pattern;
  *   "원본에만 있는 형식").
  * - 2026-12-28 Chromite: MySQL YEAR is smallint (datetime refused its values), bit(n) varchar(n) (the server refuses bit(8)) and
  *   BIGINT UNSIGNED decimal(20,0) (task 903, docs/chromite/swing-data-transfer.md "대상이 거절하던 형식").
+ * - 2026-12-29 Chromite: {@link #getUnlimitedDecimalType}: a number without precision (Oracle NUMBER, PostgreSQL numeric) gets a
+ *   decimal(38,18) column. float kept about 16 digits without a message (task 914, docs/chromite/swing-data-transfer.md "정밀도 없는 수").
  */
 public class SQLServerDialectMssql extends SQLServerDialectBase implements JDBCTransactionProbe, JDBCServerSessionIdReader {
 
@@ -363,6 +365,13 @@ public class SQLServerDialectMssql extends SQLServerDialectBase implements JDBCT
 
     private static boolean isUnsigned(@NotNull DBSTypedObject type) {
         return CommonUtils.notEmpty(type.getFullTypeName()).toLowerCase(Locale.ENGLISH).contains("unsigned");
+    }
+
+    @Nullable
+    @Override
+    public String getUnlimitedDecimalType() {
+        // 38 digits is the most the type has: 20 before the decimal point and 18 after it
+        return SQLServerConstants.TYPE_DECIMAL + "(38,18)";
     }
 
     @Nullable
