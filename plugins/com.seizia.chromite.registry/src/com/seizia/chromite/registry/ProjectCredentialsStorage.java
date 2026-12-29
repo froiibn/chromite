@@ -147,6 +147,22 @@ public final class ProjectCredentialsStorage {
         return merged;
     }
 
+    /**
+     * What {@link #load} would return, without moving anything: for a trial read that may be given up.
+     *
+     * @throws DBException if the secure storage cannot be read
+     */
+    @Nullable
+    static synchronized Map<String, Map<String, Map<String, String>>> preview(
+        @NotNull Path metadataFolder,
+        @NotNull String fileName
+    ) throws DBException {
+        Map<String, Map<String, Map<String, String>>> stored = parse(ChromiteSecureStorage.get(getPath(metadataFolder, fileName)));
+        Path legacyFile = metadataFolder.resolve(fileName);
+        Map<String, Map<String, Map<String, String>>> legacy = Files.exists(legacyFile) ? readLegacyFile(legacyFile) : null;
+        return legacy == null ? stored : merge(stored, legacy);
+    }
+
     private static void rememberFile(@NotNull Path metadataFolder, @NotNull String fileName) {
         String id = getId(metadataFolder, fileName);
         unreadFiles.remove(id);

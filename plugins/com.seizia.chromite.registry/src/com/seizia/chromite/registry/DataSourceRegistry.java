@@ -79,6 +79,8 @@ import java.util.stream.Collectors;
  *   기본 파일이 없다고 빈 파일을 만들지 않음 (작업 1217, docs/chromite/connection-files.md)
  * - 2026-12-29 실행 중에 밖에서 바뀐 연결 파일을 덮어쓰지 않고 다시 읽을지 물음({@link #reloadChangedFiles}): 전에는 읽지 못한 연결이 있는
  *   파일만 보았다. 새로 고침도 열린 연결이 달라지면 다시 읽지 않음 (작업 1218, docs/chromite/connection-files.md "밖에서 바뀐 파일")
+ * - 2026-12-29 버릴 레지스트리에 먼저 읽을 때 예전 자격 증명 파일을 옮기지 않음({@link #isTrial}): 다른 파일을 읽지 못하면 옮긴 로그인을 아는 곳이
+ *   없어 다음 저장이 지웠다 (작업 1218)
  */
 public class DataSourceRegistry<T extends DataSourceDescriptor> implements DBPDataSourceRegistry,
     DataSourcePersistentRegistry, DBPDataSourceRegistryCache {
@@ -128,6 +130,8 @@ public class DataSourceRegistry<T extends DataSourceDescriptor> implements DBPDa
     // The question about files changed outside: open now, and when the last one was answered
     private final AtomicBoolean changedFilesAsked = new AtomicBoolean();
     private volatile long changedFilesAnswered = System.nanoTime();
+    // Only to see whether the files can be read: nothing may be changed for it, not even the stored logins
+    private boolean trial;
     private final Set<String> shownDamagedIds = ConcurrentHashMap.newKeySet();
     private volatile Throwable saveError;
     private volatile boolean saveErrorShown;
@@ -1273,6 +1277,10 @@ public class DataSourceRegistry<T extends DataSourceDescriptor> implements DBPDa
         }
     }
 
+    boolean isTrial() {
+        return trial;
+    }
+
     @NotNull
     ConnectionFileContents getFileContents() {
         return fileContents;
@@ -1388,6 +1396,7 @@ public class DataSourceRegistry<T extends DataSourceDescriptor> implements DBPDa
      */
     private void checkFilesReadable() throws DBException {
         DataSourceRegistry<DataSourceDescriptor> trial = new DataSourceRegistry<>(project, configurationManager, preferenceStore);
+        trial.trial = true;
         DataSourceParseResults results = trial.loadDataSources(
             configurationManager.getConfigurationStorages(), configurationManager, null, false, false);
         if (results != null) {

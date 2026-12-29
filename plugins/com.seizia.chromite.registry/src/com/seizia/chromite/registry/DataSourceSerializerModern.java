@@ -1251,7 +1251,7 @@ public class DataSourceSerializerModern<T extends DataSourceDescriptor> implemen
         }
         if (configurationManager instanceof DataSourceConfigurationManagerNIO files) {
             // Desktop project files: credentials are in the OS secure storage (an old file is moved there)
-            return files.loadCredentials(configurationStorage);
+            return registry.isTrial() ? files.previewCredentials(configurationStorage) : files.loadCredentials(configurationStorage);
         }
         final String name = DBPDataSourceRegistry.CREDENTIALS_CONFIG_FILE_PREFIX
                 + configurationStorage.getStorageSubId() + DBPDataSourceRegistry.CREDENTIALS_CONFIG_FILE_EXT;
