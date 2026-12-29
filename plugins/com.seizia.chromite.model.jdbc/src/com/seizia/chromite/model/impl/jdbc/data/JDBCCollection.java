@@ -48,6 +48,7 @@ import java.sql.*;
 import java.util.ArrayList;
 import java.util.Collection;
 import java.util.List;
+import java.util.regex.Matcher;
 import java.util.regex.Pattern;
 
 /**
@@ -72,6 +73,8 @@ import java.util.regex.Pattern;
  * - 2026-12-29 Chromite: the type of a value is read when it was made after the types were read: the objects in a VARRAY were
  *   written as {@code [STRUCT]}. {@link #getArrayValue} fails instead of sending a LOB that was read as NULL (작업 1224,
  *   docs/chromite/oracle-new-types.md).
+ * - 2026-12-29 Chromite: the type of the elements is known from the name of the array type where the driver gives no more
+ *   (작업 1260, docs/chromite/array-text.md).
  */
 public class JDBCCollection extends AbstractDatabaseList implements DBDValueCloneable {
 
@@ -79,6 +82,14 @@ public class JDBCCollection extends AbstractDatabaseList implements DBDValueClon
 
     // The type of an inner array, VARCHAR(20) ARRAY: the digits are those of its elements, without them it is the elements' type
     private static final Pattern ARRAY_TYPE_NAME = Pattern.compile(".*\\sARRAY(?:\\s*\\[\\s*\\d+\\s*])?", Pattern.CASE_INSENSITIVE | Pattern.DOTALL);
+
+    // INTEGER ARRAY, INTEGER ARRAY[10], INTEGER[], INTEGER[3]
+    private static final Pattern ARRAY_OF_TYPE_NAME = Pattern.compile(
+        "(.+?)(?:\\s+ARRAY(?:\\s*\\[\\s*\\d+\\s*])?|\\s*\\[\\s*\\d*\\s*])", Pattern.CASE_INSENSITIVE | Pattern.DOTALL);
+    // array(integer), array<int>, Array[Int8]
+    private static final Pattern ARRAY_WITH_TYPE_NAME = Pattern.compile(
+        "ARRAY\\s*(?:\\((.+)\\)|<(.+)>|\\[(.+)])", Pattern.CASE_INSENSITIVE | Pattern.DOTALL);
+    private static final Pattern TYPE_MODIFIERS = Pattern.compile("\\s*\\([^()]*\\)");
 
     private Object[] contents;
     private DBSDataType type;
@@ -525,8 +536,38 @@ public class JDBCCollection extends AbstractDatabaseList implements DBDValueClon
         return false;
     }
 
+    /**
+     * The name of the elements' type in the name of an array type, without its length. Most generic drivers list no array
+     * types, so that the name of the column's type is all that tells it.
+     *
+     * @return null when the name doesn't tell it, or when the elements are arrays
+     */
+    @Nullable
+    static String getElementTypeName(@NotNull String arrayTypeName) {
+        String name = arrayTypeName.trim();
+        Matcher matcher = ARRAY_WITH_TYPE_NAME.matcher(name);
+        if (matcher.matches()) {
+            name = matcher.group(1) != null ? matcher.group(1) : matcher.group(2) != null ? matcher.group(2) : matcher.group(3);
+        } else {
+            matcher = ARRAY_OF_TYPE_NAME.matcher(name);
+            if (!matcher.matches()) {
+                return null;
+            }
+            name = matcher.group(1);
+        }
+        name = name.trim();
+        if (ARRAY_WITH_TYPE_NAME.matcher(name).matches() || ARRAY_OF_TYPE_NAME.matcher(name).matches()) {
+            return null;
+        }
+        return TYPE_MODIFIERS.matcher(name).replaceAll("");
+    }
+
     @NotNull
-    public static DBDCollection makeCollectionFromString(@NotNull JDBCSession session, String value) throws DBCException {
+    public static DBDCollection makeCollectionFromString(
+        @NotNull JDBCSession session,
+        @NotNull DBSTypedObject column,
+        String value
+    ) throws DBCException {
         String stringType = DBUtils.getDefaultDataTypeName(session.getDataSource(), DBPDataKind.STRING);
         DBSDataType dataType = DBUtils.getLocalDataType(session.getDataSource(), stringType);
         DBDValueHandler valueHandler;
@@ -542,10 +583,10 @@ public class JDBCCollection extends AbstractDatabaseList implements DBDValueClon
             if (value.startsWith("[") && value.endsWith("]")) {
                 List<String> items = DBUtils.convertArrayStringToList(value);
 
-                return new JDBCCollectionString(session.getProgressMonitor(), dataType, valueHandler, value, items.toArray());
+                return new JDBCCollectionString(session.getProgressMonitor(), dataType, valueHandler, column, value, items.toArray());
             }
         }
-        return new JDBCCollectionString(session.getProgressMonitor(), dataType, valueHandler, value);
+        return new JDBCCollectionString(session.getProgressMonitor(), dataType, valueHandler, column, value);
     }
 
     //////////////////////////////////////////

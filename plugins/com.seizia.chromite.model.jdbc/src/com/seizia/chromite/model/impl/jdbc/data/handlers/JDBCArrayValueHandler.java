@@ -46,6 +46,8 @@ import java.util.Collection;
  *   docs/chromite/swing-value-editors.md).
  * - 2026-12-19 Chromite: the text of a collection is made in the format asked for; the SQL text was shown in the grid
  *   (defect 457, docs/chromite/swing-value-editors.md).
+ * - 2026-12-29 Chromite: a collection made from text knows the array column, so that a text whose elements are not certain is
+ *   refused when it is stored (작업 1260, docs/chromite/array-text.md).
  *
  * @author Serge Rider
  */
@@ -94,9 +96,9 @@ public class JDBCArrayValueHandler extends JDBCComplexValueHandler {
             return JDBCCollection.makeCollectionFromJavaCollection((JDBCSession) session, type, col);
         } else if (convertSingleValueToArray()) {
             if (object instanceof String string) {
-                return JDBCCollection.makeCollectionFromString((JDBCSession) session, string);
+                return JDBCCollection.makeCollectionFromString((JDBCSession) session, type, string);
             } else {
-                return JDBCCollection.makeCollectionFromString((JDBCSession) session, CommonUtils.toString(object));
+                return JDBCCollection.makeCollectionFromString((JDBCSession) session, type, CommonUtils.toString(object));
             }
         } else {
             return object;
