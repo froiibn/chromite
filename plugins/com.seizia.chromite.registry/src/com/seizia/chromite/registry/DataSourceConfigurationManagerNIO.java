@@ -178,6 +178,14 @@ public class DataSourceConfigurationManagerNIO implements DataSourceConfiguratio
     }
 
     /**
+     * The credentials without moving an old credentials file into the secure storage.
+     */
+    @Nullable
+    Map<String, Map<String, Map<String, String>>> previewCredentials(@NotNull DBPDataSourceConfigurationStorage storage) throws DBException {
+        return ProjectCredentialsStorage.preview(project.getMetadataFolder(false), getCredentialsName(storage));
+    }
+
+    /**
      * Whether an old credentials file was put next to the connection file since the credentials were read.
      */
     boolean isCredentialsFileChanged(@NotNull DBPDataSourceConfigurationStorage storage) throws DBException {
