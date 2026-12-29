@@ -37,8 +37,10 @@ import org.jkiss.code.Nullable;
 
 import java.lang.ref.SoftReference;
 import java.util.ArrayList;
+import java.util.BitSet;
 import java.util.List;
 import java.util.Map;
+import java.util.Objects;
 import java.util.concurrent.ConcurrentHashMap;
 import java.util.concurrent.CopyOnWriteArrayList;
 import java.util.concurrent.atomic.AtomicInteger;
@@ -60,10 +62,13 @@ import java.util.concurrent.atomic.AtomicInteger;
  * - 읽은 토큰의 종류: 시작한 뒤에 ANTLR이 글에서 보는 것은 이것뿐이다.
  * 어느 갈래도 이어지지 않는 글은 기억하지 않고 ANTLR에 맡긴다: 오류의 자리와 글이 그대로다. 겹침을 알리는 리스너 호출은 하지 않는다(듣는 곳이 없다).
  *
+ * 첫 단계의 상태는 ANTLR이 견주지 않는 것 하나를 더 견준다({@link MarkedState}). 그러지 않으면 같은 글이 앞서 읽은 글에 따라 다르게 읽힌다.
+ *
  * 둘째 단계는 한도를 따로 두고 약하게 쥔다. 한도를 넘거나, 힙이 모자라거나, 한동안 쓰지 않으면 이것만 버려지고, 다음 분석 한 번이 기억하지 않을 때만큼
  * 걸린다.
  *
  * 변경 이력:
+ * - 2026-12-29 {@code SELECT $1}을 읽은 뒤에는 {@code SELECT a OR (b FROM t}가 오류로 읽혔다. 문장의 종류를 아는 검사도 이 나무를 본다 (작업 934)
  * - 2026-12-28 긴 프로시저 본문을 고칠 때마다 몇 초씩 걸려 둘째 단계의 답도 기억한다 (작업 889)
  * - 2026-12-27 최초 작성: 큰 스크립트 여러 개를 분석하면 힙이 찼다 (작업 913, docs/chromite/sql-parser-memory.md)
  */
@@ -116,6 +121,43 @@ public final class LSMPredictionCache {
                 decisionToDFA[i] = new DFA(atn.getDecisionState(i), i);
             }
             return new Entries(decisionToDFA, new PredictionContextCache(), new AtomicInteger());
+        }
+    }
+
+    /**
+     * A state of the first stage that also tells which configurations have left the rule the prediction started in. Where no
+     * alternative goes on, ANTLR takes one that has: that mark decides between a tree and an error. But it leaves the mark out
+     * when it compares states, so the text that reached a state first would decide for all later ones.
+     */
+    private static final class MarkedState extends DFAState {
+        // Null where it can't matter: a prediction doesn't go on from an accept state
+        @Nullable
+        private final BitSet left;
+
+        MarkedState(@NotNull DFAState state) {
+            super(state.configs);
+            isAcceptState = state.isAcceptState;
+            prediction = state.prediction;
+            requiresFullContext = state.requiresFullContext;
+            predicates = state.predicates;
+            BitSet marks = null;
+            for (int i = 0; !isAcceptState && i < configs.size(); i++) {
+                if (configs.get(i).getOuterContextDepth() > 0) {
+                    marks = marks == null ? new BitSet(configs.size()) : marks;
+                    marks.set(i);
+                }
+            }
+            left = marks;
+        }
+
+        @Override
+        public int hashCode() {
+            return super.hashCode();
+        }
+
+        @Override
+        public boolean equals(Object other) {
+            return other instanceof MarkedState state && Objects.equals(left, state.left) && super.equals(state);
         }
     }
 
@@ -321,10 +363,15 @@ public final class LSMPredictionCache {
             return known == null ? state : known;
         }
 
+        /** ANTLR changes no state after it adds it, and looks up and adds under one lock. */
         @Override
         protected DFAState addDFAState(DFA dfa, DFAState state) {
-            DFAState kept = super.addDFAState(dfa, state);
-            if (kept == state && kept != ERROR) {
+            if (state == ERROR) {
+                return state;
+            }
+            DFAState marked = new MarkedState(state);
+            DFAState kept = super.addDFAState(dfa, marked);
+            if (kept == marked) {
                 own.states.incrementAndGet();
             }
             return kept;
