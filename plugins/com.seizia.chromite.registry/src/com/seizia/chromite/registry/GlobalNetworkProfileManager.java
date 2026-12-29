@@ -32,6 +32,7 @@ import com.seizia.chromite.model.net.DBWNetworkProfileManager;
 import com.seizia.chromite.model.net.DBWNetworkProfileProvider;
 import com.seizia.chromite.model.net.DBWNetworkProfileUsageProvider;
 import com.seizia.chromite.model.secret.DBSSecretController;
+import com.seizia.chromite.registry.internal.RegistryMessages;
 import com.seizia.chromite.runtime.DBWorkbench;
 import com.seizia.chromite.utils.RuntimeUtils;
 import org.jkiss.utils.CommonUtils;
@@ -43,6 +44,7 @@ import java.util.List;
 import java.util.Map;
 import java.util.Set;
 import java.util.concurrent.ConcurrentHashMap;
+import java.util.stream.Collectors;
 
 /**
  * Global network profile manager.
@@ -55,6 +57,7 @@ import java.util.concurrent.ConcurrentHashMap;
  * 변경 이력:
  * - 2026-12-19 다시 시작한 뒤 전역 프로필을 비밀 없이 읽어(연결할 때만 읽음), Network Profiles의 OK가 모든 전역 프로필의 저장된
  *   사용자 이름과 SSH·프록시 비밀번호를 지웠다. 읽을 때 비밀도 읽는다(결함 455, docs/chromite/swing-conn-advanced.md "네트워크 프로필")
+ * - 2026-12-29 저장하지 못한 것과 비밀을 읽지 못해 저장하지 않은 것을 화면에 보임 (작업 1221, docs/chromite/settings-files.md)
  */
 public final class GlobalNetworkProfileManager extends DBWNetworkProfileManager implements DBWNetworkProfileUsageProvider {
     public static final String CONFIG_FILE_NAME = "network-profiles.json";
@@ -64,6 +67,7 @@ public final class GlobalNetworkProfileManager extends DBWNetworkProfileManager 
     private final DBPPlatform platform;
     // IDs of the loaded profiles whose secrets could not be read
     private final Set<String> unreadSecrets = ConcurrentHashMap.newKeySet();
+    private final SaveErrorNotice saveError = new SaveErrorNotice();
 
     GlobalNetworkProfileManager(@NotNull DBPPlatform platform) {
         this.platform = platform;
@@ -168,16 +172,20 @@ public final class GlobalNetworkProfileManager extends DBWNetworkProfileManager 
             if (usesGlobalSecretController()) {
                 DBSSecretController secretController = getSecretController();
                 for (DBWNetworkProfile profile : profiles) {
-                    if (unreadSecrets.contains(profile.getProfileId())) {
-                        log.warn("Secrets of global network profile '" + profile.getProfileName() + "' were not read; they are not saved");
-                        continue;
+                    if (!unreadSecrets.contains(profile.getProfileId())) {
+                        profile.persistSecrets(secretController);
                     }
-                    profile.persistSecrets(secretController);
                 }
                 secretController.flushChanges();
+                String unread = profiles.stream().filter(profile -> unreadSecrets.contains(profile.getProfileId()))
+                    .map(DBWNetworkProfile::getProfileName).collect(Collectors.joining(", "));
+                if (!unread.isEmpty()) {
+                    throw new DBException("The saved logins of these profiles could not be read, so they were not changed: " + unread);
+                }
             }
+            saveError.saved();
         } catch (IOException | DBException e) {
-            log.error("Error saving global network profiles", e);
+            saveError.failed(RegistryMessages.network_profiles_title, RegistryMessages.network_profiles_not_saved, e);
         }
     }
 

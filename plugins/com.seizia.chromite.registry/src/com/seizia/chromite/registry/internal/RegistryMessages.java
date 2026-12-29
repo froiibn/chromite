@@ -92,6 +92,12 @@ public class RegistryMessages extends NLS {
 
     public static String task_read_only_refused;
 
+    public static String connection_types_title;
+    public static String connection_types_not_saved;
+    public static String network_profiles_title;
+    public static String network_profiles_not_saved;
+    public static String tasks_title;
+    public static String tasks_not_saved;
     public static String connections_title;
     public static String connections_damaged;
     public static String connections_unread;
