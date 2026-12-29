@@ -4310,7 +4310,7 @@ origin/command 빌드(전)와 이 변경의 빌드(후)를 각각 빈 작업 공
   PostgreSQL과 SQL Server에서 참거짓 열을 만들어 값이 모두 0이 되었다.
 - 원인: JDBC 형식 `BIT`을 모두 참거짓으로 보고 `1`과 `true`가 아니면 거짓으로 넣었다.
 - 고침(`AgentValues.bindBits`): 정밀도가 1보다 크면 JSON의 수는 수로, 글자는 비트(`101`, `b'101'`, `0b101`)나 읽기 도구가 보여 주는 16진수(`0x05`)로 읽는다. 다른 글자와 너무 긴 비트는 거절한다. `BIT(1)`과 SQL Server `bit`은 전과 같다.
-- `copyTable`은 MySQL·MariaDB에 `BIT(n)`을, 다른 DB에 글자 열을 만든다. 글자는 16진수(`0x05`)다. 데이터 전송과 같은 형식 매핑은 작업 904에서 다룬다.
+- `copyTable`은 MySQL·MariaDB에 `BIT(n)`을, 다른 DB에 글자 열을 만든다. 글자는 16진수(`0x05`)다. 작업 904는 소수의 형식만 데이터 전송과 맞추었다.
 - 정수와 참거짓 열(작업 937): `BIGINT UNSIGNED`에 2^63 이상의 수를 넣는다. MySQL·MariaDB의 정수와 비트 열에 들어가지 않는 수는 거절한다: strict 모드가 아니면 서버가 가장 가까운 값을 저장하고 도구는 성공이라고 답했다. PostgreSQL `boolean`과 SQL Server `bit`에 주는 수는 0만 거짓이다. 전에는 1만 참이었다. MySQL·MariaDB의 `BIT(1)`은 0과 1만 받는다(작업 946). 참거짓 열에 주는 글자는 `true`, `false`, `yes`, `no`, `on`, `off`, `1`, `0`과 그 앞부분만 받고 나머지는 거절한다(작업 946). 전에는 `1`, `t`, `true`, `y`, `yes`가 아니면 거짓이 되었다. 까닭은 [swing-data-transfer.md](swing-data-transfer.md) "정수 열에 들어가지 않는 수".
 - 확인(MySQL 8.4, MariaDB 11.8): 위 다섯 도구와 `deleteRows`(`BIT(64)` 키), 최댓값과 NULL, 맨 위 비트, PostgreSQL `bit(8)`에서 `BIT(8)`로.
 - PostgreSQL의 `bit`과 `varbit`은 비트의 글(`0110`)과 JSON의 `true`, `false`, 1, 0을 받는다(작업 972). 다른 수는 거절한다: 10이 수인지 두 비트인지 알 수 없다.
@@ -4436,6 +4436,25 @@ origin/command 빌드(전)와 이 변경의 빌드(후)를 각각 빈 작업 공
   - PostgreSQL `timestamptz`의 글에는 오프셋이 없다. 앱의 시간대에 서머타임이 있으면 두 번 있는 시각의 두 순간이 같은 글로 보인다.
   - MySQL 연결의 드라이버 속성 `preserveInstants`를 켜면 읽은 `TIMESTAMP`의 글이 앱의 시간대라서, 그 글을 키로 주면 행을 찾지 못한다. 오프셋이 있는 글은 이 설정에서도 맞는 순간을 저장한다.
   - Oracle 세션의 시간대가 앱의 시간대와 다르면 1908년 전의 `WITH LOCAL TIME ZONE` 값은 글로 옮길 때 지방 평균시만큼 밀린다.
+
+## copyTable이 만드는 수와 시각의 열 (작업 904, 2026-12-29)
+
+- 증상(26.5.1까지, 26.5.1은 코드로 확인): `createTarget`으로 다른 종류의 DB에 새 테이블을 만들면 소수가 정수로 반올림되고 도구는 성공이라고 답했다. PostgreSQL `numeric`과 `numeric(50,20)`, Oracle `NUMBER`와
+  `FLOAT`이 MySQL·MariaDB·SQL Server에서, `DECIMAL(65,30)`이 SQL Server와 MariaDB(MySQL에서)에서 그랬다. 1234.56789가 1235, 1.5가 2, 0.1이 0이 되었다.
+- 원인: 도구가 자기 형식 표를 썼고, 자릿수를 모르거나 38자리를 넘는 소수를 자릿수 없는 `DECIMAL`로 만들었다. 그 형식은 MySQL에서 `DECIMAL(10,0)`, SQL Server에서 `DECIMAL(18,0)`이다.
+- 고침(`CopyTypes`): 소수의 형식은 데이터 전송의 대응(`DBStructUtils.mapTargetDataType`)에서 얻는다([swing-data-transfer.md](swing-data-transfer.md) "정밀도 없는 수").
+  - 자릿수가 없는 소수는 MySQL·MariaDB `DECIMAL(65,30)`, SQL Server `decimal(38,18)`, PostgreSQL `numeric`, Oracle `NUMBER`, SQLite `NUMERIC`, H2 `DECFLOAT`이 된다.
+  - 대상이 자릿수를 다 담지 못하는 소수(SQL Server로 가는 `DECIMAL(65,30)`)도 그렇게 만든다. 자릿수를 38로 자른 `decimal(38,30)`보다 정수 자리가 많이 남는다.
+  - 소수 자릿수가 음수이거나 정밀도보다 큰 Oracle 형식은 같은 값을 담는 형식이 된다: `NUMBER(10,-2)`는 `(12,0)`, `NUMBER(2,5)`는 `(5,5)`.
+- **담지 못하는 수는 테이블을 만들기 전에 거절한다.** 규칙은 데이터 전송과 같다(`DBStructUtils.isNumberHeld`): 정수 자리가 모두 들어가고 유효 숫자가 15자리 이상 남아야 한다. NaN과 무한대도 거절한다.
+  오류가 행, 열, 값, 형식을 말하고, 맞는 형식의 테이블을 먼저 만든 뒤 `createTarget` 없이 복사하라고 한다. 행을 모두 읽은 뒤에 테이블을 만들므로 미리 볼 수 있다.
+- 15자리 이상 남기고 끝을 반올림한 수와 초의 소수 자리를 잃은 시각이 있으면 답의 `note`가 열과 개수를 말한다. PostgreSQL, MySQL, MariaDB는 초의 소수 6자리, SQL Server는 7자리까지 담는다.
+  Oracle에는 6자리가 넘으면 `TIMESTAMP(9)`로 만든다.
+- Oracle끼리: `FLOAT`(ORA-01727)과 `INTERVAL`(ORA-00902) 열이 있으면 테이블을 만들지 못했고, `TIMESTAMP(9)`는 6자리가 되었다. 드라이버가 자릿수와 이름을 다르게 말하기 때문이다.
+- 다른 형식은 전처럼 도구의 표에서 고른다. 데이터 전송이 고르는 형식(json, uuid, 시간대가 있는 시각)의 값은 전송의 값 처리기가 만드는데, 도구는 글로 읽어 JDBC로 바로 넣는다.
+- 그대로 둔 것
+  - 있는 테이블에 복사할 때는 서버가 열의 자릿수로 반올림한다. 사용자가 고른 형식이다.
+  - SQLite의 `DECIMAL(10,2)`처럼 자릿수를 지키지 않는 원본 열의 값이 새 열에 들어가지 않으면 거절한다.
 
 ## 설계 결정과 이유
 
@@ -5075,6 +5094,8 @@ SQL Server와 PostgreSQL의 문장은 스키마까지만 말한다. 26.5.1까지
 같은 말을 쓰는 다른 곳(권한 정책 화면의 읽기 전용 연결 설명, 읽기 전용 연결의 거절)은 그 판단이 맞는 호출에만 나와 그대로 두었다.
 
 ## 변경 이력
+- 2026-12-29 작업 904(`chromite/task-904-agent-copy-types`): `copyTable`의 `createTarget`이 소수를 정수로 반올림하던 것(위 "copyTable이 만드는 수와 시각의 열"). `model.ai.tools`의 `CopyTypes`, `TransferTools`, `ext.oracle`, `ext.sqlite`.
+  회귀 테스트는 실행하지 않았다. 영향받을 수 있는 기능: `copyTable`의 `createTarget`(채팅과 MCP).
 - 2026-12-29 작업 979(`chromite/task-979-quoted-column-names`): 행 도구가 열 이름을 서버의 이름으로 씀(위 "이름이 따옴표째인 열"). `model.ai.tools`의 `AgentValues`, `DataTools`, `TransferTools`. 회귀 테스트는 실행하지 않았다.
   영향받을 수 있는 기능: Agent의 행 도구와 `profileColumns`.
 - 2026-12-29 작업 1257(`chromite/task-1257-agent-arrays`): PostgreSQL 배열의 요소를 열의 값처럼 읽고, 배열의 배열과 Oracle 객체를 JSON 배열로 씀(위 "배열과 객체"). `model.ai.tools`의 `AgentJson`. 회귀 테스트는 실행하지 않았다.

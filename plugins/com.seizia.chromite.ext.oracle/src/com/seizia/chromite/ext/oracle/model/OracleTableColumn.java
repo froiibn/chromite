@@ -237,7 +237,7 @@ public class OracleTableColumn extends JDBCTableColumn<OracleTableBase> implemen
     }
 
     @Nullable
-    static String getTypeWithDigits(@NotNull String name, @Nullable Integer precision, @Nullable Integer scale) {
+    public static String getTypeWithDigits(@NotNull String name, @Nullable Integer precision, @Nullable Integer scale) {
         String leading = precision == null || precision == OracleConstants.INTERVAL_DEFAULT_YEAR_DAY_PRECISION ? "" : "(" + precision + ")";
         if (name.equals(OracleConstants.TYPE_INTERVAL_YEAR_MONTH)) {
             return "INTERVAL YEAR" + leading + " TO MONTH";
@@ -481,13 +481,20 @@ public class OracleTableColumn extends JDBCTableColumn<OracleTableBase> implemen
         return virtual || identity == OracleTableColumnIdentity.GENERATED_ALWAYS;
     }
 
-    /**
-     * NUMBER has 20 pairs of digits, which start at an even distance from the decimal point: 39 digits if the first pair has one
-     * digit only, 40 otherwise.
-     */
     @Nullable
     @Override
     public Integer getKeptScale(@NotNull BigDecimal number) {
+        return getNumberScale(number);
+    }
+
+    /**
+     * NUMBER has 20 pairs of digits, which start at an even distance from the decimal point: 39 digits if the first pair has one
+     * digit only, 40 otherwise.
+     *
+     * @return {@link #getKeptScale} of a NUMBER column, also for one that is yet to be created
+     */
+    @Nullable
+    public static Integer getNumberScale(@NotNull BigDecimal number) {
         int wholeDigits = number.precision() - number.scale();
         if (wholeDigits > NUMBER_MAX_WHOLE_DIGITS || wholeDigits < NUMBER_MIN_WHOLE_DIGITS) {
             return null;

@@ -2951,7 +2951,7 @@ strict 모드의 서버에는 전과 똑같이 보낸다.
 - SQLite의 실수는 십진수로 바꿔 보낸다. SQL Server는 실수 0.1을 `decimal(38,18)`에 0.100000000000000006으로 저장한다.
 - 원본 열의 NOT NULL은 다른 형식과 같은 규칙으로 옮긴다("새 테이블의 NOT NULL").
 - 스키마 비교는 전에 앱이 만든 열을 다르다고 보여 준다: H2의 `DOUBLE` 열은 `DECFLOAT | DOUBLE PRECISION`, MySQL과 MariaDB의 `DOUBLE`, SQL Server의 `float` 열도 새 형식과 나란히 나온다. 이미 만든 복사본의 값은 돌아오지 않는다.
-- 그대로 둔 것: Agent의 `copyTable`은 자기 표를 쓴다(작업 904). DB2와 Firebird는 서버가 없어 확인하지 못했다.
+- 그대로 둔 것: Agent의 `copyTable`은 소수만 이 대응을 쓴다([ai-agent.md](ai-agent.md) "copyTable이 만드는 수와 시각의 열"). DB2와 Firebird는 서버가 없어 확인하지 못했다.
 
 ### Oracle의 INTEGER
 
@@ -2967,7 +2967,7 @@ strict 모드의 서버에는 전과 똑같이 보낸다.
 - 스키마 비교는 전에 앱이 만든 열을 `NUMERIC(38,0) | double`(SQL Server는 `numeric(38,0) | float`)로 보여 준다. 스크립트가 형식을 고쳐도 이미 줄어든 값은 돌아오지 않는다.
 - Oracle의 `INTEGER` 식별 열을 스키마 비교로 MySQL이나 MariaDB에 만들 때는 `BIGINT`가 된다([schema-compare.md](schema-compare.md) "소수 형식의 식별 열").
 - `NUMBER(*,-2)`처럼 소수 자릿수가 음수인 열은 정밀도 없는 수와 같다(위 "정밀도 없는 수").
-- 그대로 둔 것: Agent의 `copyTable`은 자기 표를 쓴다(작업 904).
+- 그대로 둔 것: Agent의 `copyTable`은 소수만 이 대응을 쓴다([ai-agent.md](ai-agent.md) "copyTable이 만드는 수와 시각의 열").
 
 ### 도메인과 uuid
 
