@@ -367,6 +367,8 @@ public class CoreMessages extends NLS {
     public static String app_error_init;
     public static String app_cant_lock_title;
     public static String app_cant_lock_message;
+    public static String app_cant_open_title;
+    public static String app_cant_open_message;
     public static String workspace_locked_other;
     public static String workspace_menu_switch;
     public static String workspace_menu_other;
