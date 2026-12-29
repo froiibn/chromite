@@ -58,6 +58,7 @@ import java.util.*;
  * - 2026-12-19 저장할 때 비운 사용자 이름·비밀번호와 뺀 저장소의 인증 정보를 보안 저장소에서 지움. 전에는 값이 있을 때만 써서 지운 값이
  *   다시 시작한 뒤 되살아났다(결함 456, docs/chromite/swing-options.md).
  * - 2026-12-29 읽지 못한 저장소 파일에 쓰지 않음({@link UnreadFiles}) (작업 1281, docs/chromite/settings-files.md).
+ * - 2026-12-29 한 저장소의 로그인을 읽지 못해도 나머지 저장소를 읽고, 읽지 못한 로그인은 덮어쓰지 않음 (작업 1281, 같은 문서).
  */
 public class MavenRegistry {
     private static final Log log = Log.getLog(MavenRegistry.class);
@@ -84,6 +85,8 @@ public class MavenRegistry {
     private final Map<String, MavenArtifactVersion> notFoundArtifacts = new HashMap<>();
     // Added repositories taken out since the last save: the save removes their user name and password from the secure storage
     private final Set<String> removedRepositoryIds = new HashSet<>();
+    // Repositories whose stored user name and password could not be read: a save leaves the stored ones, unless the user entered new ones
+    private final Set<String> unreadLoginIds = new HashSet<>();
 
     private MavenRegistry() {
     }
@@ -184,9 +187,21 @@ public class MavenRegistry {
                 repo.setOrder(CommonUtils.toInt(repoElement.getAttribute("order")));
                 repo.setEnabled(CommonUtils.toBoolean(repoElement.getAttribute("enabled")));
 
-                DBSSecretController secrets = DBSSecretController.getGlobalSecretController();
-                String authUser = secrets.getPrivateSecretValue("maven/" + repoID + "/auth-user");
-                String authPassword = secrets.getPrivateSecretValue("maven/" + repoID + "/auth-password");
+                String authUser = null;
+                String authPassword = null;
+                try {
+                    DBSSecretController secrets = DBSSecretController.getGlobalSecretController();
+                    authUser = secrets.getPrivateSecretValue("maven/" + repoID + "/auth-user");
+                    authPassword = secrets.getPrivateSecretValue("maven/" + repoID + "/auth-password");
+                } catch (DBException e) {
+                    if (repoElement.hasAttribute("auth-user")) {
+                        // A save would drop the login that an earlier version left in the file
+                        throw e;
+                    }
+                    log.error("Can't read the user name and password of Maven repository '" + repoID + "'", e);
+                    authUser = null;
+                    unreadLoginIds.add(repoID);
+                }
 
                 // Backward compatibility
                 if (CommonUtils.isEmpty(authUser)) {
@@ -341,10 +356,13 @@ public class MavenRegistry {
                         // An empty value removes the stored one. The password goes only with a user name, as it is read
                         final DBPAuthInfo authInfo = repository.getAuthInfo();
                         String authUser = CommonUtils.nullIfEmpty(authInfo.getUserName());
-                        secrets.setPrivateSecretValue("maven/" + repository.getId() + "/auth-user", authUser);
-                        secrets.setPrivateSecretValue("maven/" + repository.getId() + "/auth-password",
-                            authUser == null ? null : CommonUtils.nullIfEmpty(authInfo.getUserPassword()));
-                        secrets.flushChanges();
+                        if (authUser != null || !unreadLoginIds.contains(repository.getId())) {
+                            secrets.setPrivateSecretValue("maven/" + repository.getId() + "/auth-user", authUser);
+                            secrets.setPrivateSecretValue("maven/" + repository.getId() + "/auth-password",
+                                authUser == null ? null : CommonUtils.nullIfEmpty(authInfo.getUserPassword()));
+                            secrets.flushChanges();
+                            unreadLoginIds.remove(repository.getId());
+                        }
                     }
                 }
             }
