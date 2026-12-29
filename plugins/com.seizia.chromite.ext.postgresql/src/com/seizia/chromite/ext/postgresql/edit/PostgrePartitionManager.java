@@ -20,7 +20,6 @@ package com.seizia.chromite.ext.postgresql.edit;
 import org.jkiss.code.NotNull;
 import org.jkiss.code.Nullable;
 import org.jkiss.dbeaver.DBException;
-import com.seizia.chromite.Log;
 import com.seizia.chromite.ext.postgresql.model.*;
 import com.seizia.chromite.model.DBPEvaluationContext;
 import com.seizia.chromite.model.edit.DBECommandContext;
@@ -34,10 +33,11 @@ import java.util.Map;
 
 /**
  * PostgrePartitionManager
+ *
+ * 변경 이력:
+ * - 2026-12-29 Chromite: 상위 테이블을 읽지 못하면 이름 없는 {@code PARTITION OF} 대신 오류 (작업 1083, docs/chromite/table-ddl-read-errors.md)
  */
 public class PostgrePartitionManager extends PostgreTableManager {
-
-    private static final Log log = Log.getLog(PostgrePartitionManager.class);
 
     private static final Class<? extends DBSObject>[] CHILD_TYPES_PART = CommonUtils.array(
         PostgreTableConstraint.class,
@@ -55,21 +55,13 @@ public class PostgrePartitionManager extends PostgreTableManager {
         return new PostgreTablePartition((PostgreTable) container);
     }
 
-    private String getParentTable(@NotNull DBRProgressMonitor monitor, @NotNull PostgreTablePartition partition) {
-
-        List<PostgreTableBase> superTables;
-        try {
-            superTables = partition.getSuperTables(monitor);
-        } catch (DBException e) {
-            log.error("Unable to get parent", e);
-            return "";//$NON-NLS-1$
-        }
-
+    @NotNull
+    private String getParentTable(@NotNull DBRProgressMonitor monitor, @NotNull PostgreTablePartition partition) throws DBException {
+        List<PostgreTableBase> superTables = partition.getSuperTables(monitor);
         if (superTables == null && partition.getPartitionOf() != null) {
             return partition.getPartitionOf().getFullyQualifiedName(DBPEvaluationContext.DDL);
         } else if (CommonUtils.isEmpty(superTables) || superTables.size() > 1) {
-            log.error("Unable to get parent");
-            return "";//$NON-NLS-1$
+            throw new DBException("Can't read the parent table of partition " + partition.getFullyQualifiedName(DBPEvaluationContext.DDL));
         }
 
         return superTables.get(0).getFullyQualifiedName(DBPEvaluationContext.DDL);
@@ -80,8 +72,8 @@ public class PostgrePartitionManager extends PostgreTableManager {
         @NotNull DBRProgressMonitor monitor,
         @NotNull PostgreTableBase table,
         @NotNull String tableName,
-        @NotNull Map<String, Object> options) {
-
+        @NotNull Map<String, Object> options
+    ) throws DBException {
         return "CREATE " + getCreateTableType(table) + " " + tableName //$NON-NLS-1$
             + " PARTITION OF " + getParentTable(monitor, (PostgreTablePartition) table) + " "; //$NON-NLS-1$ //$NON-NLS-2$
     }

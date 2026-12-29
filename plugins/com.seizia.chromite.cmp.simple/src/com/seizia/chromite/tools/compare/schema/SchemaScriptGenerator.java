@@ -313,6 +313,7 @@ import java.util.regex.Pattern;
  *   docs/chromite/unread-table-parts.md)
  * - 2026-12-29 저장된 값이 바뀌는 열을 볼 때 도메인을 바탕 형식으로 봄({@link #keepStoredValues}) (작업 903, docs/chromite/swing-data-transfer.md
  *   "도메인과 uuid")
+ * - 2026-12-29 서버가 읽기를 거절한 객체와 설명: 문장 대신 이유를 쓴 주석 (작업 1083, 같은 문서)
  * - 2026-12-29 매개변수 형식을 읽지 못한 이름의 루틴은 문장 대신 주석 (작업 1187, docs/chromite/postgresql-unlisted-types.md)
  * - 2026-12-29 새 열에 원본의 자릿수를 옮기는 규칙을 데이터 옮기기와 함께 씀({@link DBStructUtils#copyDigits}) (작업 914)
  */
@@ -773,8 +774,20 @@ public final class SchemaScriptGenerator {
     // Items
 
     private void addItem(@NotNull SchemaCompareItem item) throws DBException {
-        if (item.isUnread() && item.getParent() != null
-            && item.getParent().getDifferences().stream().anyMatch(d -> d.property() == SchemaCompareItem.Property.UNREAD)) {
+        if (item.getUnreadReason() != null) {
+            List<DBEPersistAction> phase = switch (item.getKind()) {
+                case SEQUENCE -> sequences;
+                case TABLE -> columns;
+                default -> createCode;
+            };
+            phase.add(noteRefused(item.getTarget() != null ? item.getTarget() : requireSource(item), item.getUnreadReason()));
+            return;
+        }
+        if (item.getUnreadDescriptionReason() != null && item.isOwnSelected()) {
+            descriptions.add(comment(NLS.bind(SchemaCompareMessages.script_description_unread,
+                getNoteName(requireTarget(item)), item.getUnreadDescriptionReason())));
+        }
+        if (item.isUnread() && item.getParent() != null && item.getParent().getDifferences().stream().anyMatch(SchemaScriptGenerator::isPartUnread)) {
             DBSObject object = item.getTarget() != null ? item.getTarget() : requireSource(item);
             columns.add(comment(NLS.bind(SchemaCompareMessages.script_object_held, item.getKind() == SchemaCompareItem.Kind.COLUMN
                 ? getNoteName(object.getParentObject()) + "." + object.getName() : getNoteName(object)))); //$NON-NLS-1$
@@ -797,6 +810,26 @@ public final class SchemaScriptGenerator {
             case ONLY_IN_SOURCE -> create(item);
             case DIFFERENT -> change(item);
         }
+    }
+
+    @NotNull
+    private DBEPersistAction noteRefused(@NotNull DBSObject object, @NotNull String reason) throws DBException {
+        return comment(NLS.bind(SchemaCompareMessages.script_object_unread, getNoteName(object), reason));
+    }
+
+    /**
+     * Whether columns, keys or indexes of a table are unread, not its description.
+     */
+    private static boolean isPartUnread(@NotNull SchemaCompareItem.Difference difference) {
+        return difference.property() == SchemaCompareItem.Property.UNREAD && (difference.sourceValue() != null || difference.targetValue() != null);
+    }
+
+    /**
+     * Whether the object stays as it is but for its description, which may be unread.
+     */
+    private static boolean isDescription(@NotNull SchemaCompareItem.Difference difference) {
+        return difference.property() == SchemaCompareItem.Property.DESCRIPTION
+            || difference.property() == SchemaCompareItem.Property.UNREAD && !isPartUnread(difference);
     }
 
     @NotNull
@@ -874,7 +907,7 @@ public final class SchemaScriptGenerator {
         DBSObject source = requireSource(item);
         DBSObject target = requireTarget(item);
         // Only the description differs: it is set in place, the object stays
-        boolean descriptionOnly = item.getDifferences().stream().allMatch(d -> d.property() == SchemaCompareItem.Property.DESCRIPTION);
+        boolean descriptionOnly = item.getDifferences().stream().allMatch(SchemaScriptGenerator::isDescription);
         if (descriptionOnly && item.getKind() != SchemaCompareItem.Kind.COLUMN) {
             changeDescription(item, null);
             return;
@@ -955,7 +988,7 @@ public final class SchemaScriptGenerator {
     private void noteTableDifferences(@NotNull SchemaCompareItem item) throws DBException {
         String table = getNoteName(requireTarget(item));
         for (SchemaCompareItem.Difference difference : item.getDifferences()) {
-            if (difference.property() == SchemaCompareItem.Property.UNREAD) {
+            if (isPartUnread(difference)) {
                 columns.add(comment(NLS.bind(SchemaCompareMessages.script_table_unread, new Object[]{table,
                     CommonUtils.isEmpty(difference.sourceValue()) ? "-" : difference.sourceValue(), //$NON-NLS-1$
                     CommonUtils.isEmpty(difference.targetValue()) ? "-" : difference.targetValue()}))); //$NON-NLS-1$
@@ -1065,7 +1098,7 @@ public final class SchemaScriptGenerator {
      * some of the managers write the descriptions of the columns.
      */
     private void describeNew(@NotNull DBSEntity table, @NotNull DBSObject object, @NotNull DBSObject source) throws DBException {
-        String description = isDescribedInDeclaration(object) ? null : SchemaComparer.readDescription(monitor, source);
+        String description = isDescribedInDeclaration(object) ? null : readNewDescription(source);
         if (description == null) {
             return;
         }
@@ -1090,6 +1123,20 @@ public final class SchemaScriptGenerator {
         }
     }
 
+    /**
+     * The description for a new object. One that the server refuses to read gets a note: the object is made without it.
+     */
+    @Nullable
+    private String readNewDescription(@NotNull DBSObject source) throws DBException {
+        try {
+            return SchemaComparer.readDescription(monitor, source);
+        } catch (DBException e) {
+            SchemaComparer.checkRefused(monitor, e, source);
+            descriptions.add(comment(NLS.bind(SchemaCompareMessages.script_description_unread, getNoteName(source), SchemaComparer.getReason(e))));
+            return null;
+        }
+    }
+
     private void addNew(@NotNull DBSObject source, @NotNull List<DBEPersistAction> phase, @NotNull DBEPersistAction action) throws DBException {
         phase.add(action);
         noteDescription(source, action);
@@ -1105,7 +1152,7 @@ public final class SchemaScriptGenerator {
             || source instanceof DBSTrigger && DIALECT_ORACLE.equals(source.getDataSource().getSQLDialect().getDialectId())) {
             return;
         }
-        String description = SchemaComparer.readDescription(monitor, source);
+        String description = readNewDescription(source);
         if (description == null || action.getScript().contains(SQLUtils.quoteString(source, description))) {
             return;
         }
@@ -1753,7 +1800,7 @@ public final class SchemaScriptGenerator {
                     table.getName() + "." + sourceColumn.getName()))); //$NON-NLS-1$
             }
         }
-        String description = isDescribedInDeclaration(column) ? SchemaComparer.readDescription(monitor, sourceColumn) : null;
+        String description = isDescribedInDeclaration(column) ? readNewDescription(sourceColumn) : null;
         if (description != null) {
             setDescription(new PropertySourceEditable(context, column, column), column, description);
         }
@@ -1927,7 +1974,8 @@ public final class SchemaScriptGenerator {
      * GENERATED BY DEFAULT), or null for no identity. {@link #NOT_WRITABLE} for a property of another type.
      */
     @Nullable
-    private Object getAutoGenerationValue(@NotNull ObjectPropertyDescriptor property, @NotNull DBSEntityAttribute sourceColumn) {
+    private Object getAutoGenerationValue(@NotNull ObjectPropertyDescriptor property, @NotNull DBSEntityAttribute sourceColumn)
+        throws DBException {
         if (result.isSameDialect()) {
             return SchemaComparer.readAutoGeneration(monitor, sourceColumn);
         }
@@ -2208,7 +2256,8 @@ public final class SchemaScriptGenerator {
      * are or the server refuses the change.
      */
     @Nullable
-    private String getValueChange(@NotNull DBSEntityAttribute sourceColumn, @NotNull DBSEntityAttribute targetColumn, @NotNull String typeAfter) {
+    private String getValueChange(@NotNull DBSEntityAttribute sourceColumn, @NotNull DBSEntityAttribute targetColumn, @NotNull String typeAfter)
+        throws DBException {
         String dialect = targetDataSource.getSQLDialect().getDialectId();
         if (!TYPES_SHORTENED_AS_TEXT.containsKey(dialect) || !TEXT_TYPES.contains(getPlainTypeName(typeAfter))) {
             return null;
@@ -2236,7 +2285,7 @@ public final class SchemaScriptGenerator {
      * Whether MySQL gives a column that becomes text, which takes the default character set of its table, the one that the app
      * writes text as bytes in. The bytes then read as the same text, and others are refused (1366).
      */
-    private boolean isTextInUtf8(@NotNull DBSEntity table) {
+    private boolean isTextInUtf8(@NotNull DBSEntity table) throws DBException {
         return SchemaComparer.readProperty(monitor, table, List.of(PROP_CHARSET)) instanceof DBPNamedObject charset
             && UTF8_CHARSETS.contains(charset.getName());
     }
@@ -2244,7 +2293,8 @@ public final class SchemaScriptGenerator {
     /**
      * Sets or removes (null) the ON UPDATE clause of a MySQL or MariaDB column. Its other attributes in the same text stay.
      */
-    private void setOnUpdate(@NotNull PropertySourceEditable properties, @NotNull DBSEntityAttribute column, @Nullable String onUpdate) {
+    private void setOnUpdate(@NotNull PropertySourceEditable properties, @NotNull DBSEntityAttribute column, @Nullable String onUpdate)
+        throws DBException {
         Object extra = SchemaComparer.readProperty(monitor, column, List.of(SchemaComparer.PROP_EXTRA_INFO));
         String others = SchemaComparer.ON_UPDATE.matcher(extra == null ? "" : extra.toString()).replaceFirst("") //$NON-NLS-1$ //$NON-NLS-2$
             // MariaDB: "on update current_timestamp(), INVISIBLE"
@@ -2256,7 +2306,8 @@ public final class SchemaScriptGenerator {
     /**
      * Hides a MySQL or MariaDB column from {@code SELECT *}, or shows it. Its other attributes in the same text stay.
      */
-    private void setInvisible(@NotNull PropertySourceEditable properties, @NotNull DBSEntityAttribute column, boolean invisible) {
+    private void setInvisible(@NotNull PropertySourceEditable properties, @NotNull DBSEntityAttribute column, boolean invisible)
+        throws DBException {
         Object extra = SchemaComparer.readProperty(monitor, column, List.of(SchemaComparer.PROP_EXTRA_INFO));
         String others = SchemaComparer.INVISIBLE.matcher(extra == null ? "" : extra.toString()).replaceFirst("").strip(); //$NON-NLS-1$ //$NON-NLS-2$
         setProperty(properties, column, SchemaComparer.PROP_EXTRA_INFO, invisible ? (others + " " + CLAUSE_INVISIBLE).strip() : others); //$NON-NLS-1$
@@ -2453,7 +2504,7 @@ public final class SchemaScriptGenerator {
                         // The script drops and makes it again (addDependentForeignKeys), unless its item changes its description alone
                         SchemaCompareItem item = findForeignKeyItem(key);
                         return item == null || !item.isSelected() || item.getStatus() == SchemaCompareItem.Status.ONLY_IN_TARGET
-                            || item.getDifferences().stream().anyMatch(d -> d.property() != SchemaCompareItem.Property.DESCRIPTION);
+                            || !item.getDifferences().stream().allMatch(SchemaScriptGenerator::isDescription);
                     }
                 }
                 return false;
@@ -2464,7 +2515,7 @@ public final class SchemaScriptGenerator {
             }
             case OBSTACLE_VIEW, OBSTACLE_FUNCTION -> {
                 for (SchemaCompareItem item : result.getItems()) {
-                    if (item.isSelected() && item.getTarget() != null
+                    if (isScripted(item) && item.getTarget() != null
                         && (item.getKind() == SchemaCompareItem.Kind.VIEW || item.getKind() == SchemaCompareItem.Kind.ROUTINE)
                         && name.equalsIgnoreCase(result.getTarget().getName() + "." + item.getTarget().getName())) { //$NON-NLS-1$
                         return isDroppedBefore(item);
@@ -2593,7 +2644,7 @@ public final class SchemaScriptGenerator {
                 continue;
             }
             boolean changed = child.getStatus() == SchemaCompareItem.Status.DIFFERENT;
-            if (changed && child.getDifferences().stream().allMatch(d -> d.property() == SchemaCompareItem.Property.DESCRIPTION)) {
+            if (changed && child.getDifferences().stream().allMatch(SchemaScriptGenerator::isDescription)) {
                 continue;
             }
             // One that the target can't have in its new form stays (keepTargetKey)
@@ -2699,7 +2750,7 @@ public final class SchemaScriptGenerator {
     }
 
     @Nullable
-    private String getCharsetName(@NotNull DBSEntityAttribute column) {
+    private String getCharsetName(@NotNull DBSEntityAttribute column) throws DBException {
         return SchemaComparer.readProperty(monitor, column, List.of(PROP_CHARSET)) instanceof DBPNamedObject charset ? charset.getName() : null;
     }
 
@@ -3377,7 +3428,7 @@ public final class SchemaScriptGenerator {
                 switch (child.getKind()) {
                     case PRIMARY_KEY, UNIQUE_KEY, INDEX -> {
                         // A key or index whose description alone differs stays (changeDescription)
-                        if (kept && child.getDifferences().stream().allMatch(d -> d.property() == SchemaCompareItem.Property.DESCRIPTION)) {
+                        if (kept && child.getDifferences().stream().allMatch(SchemaScriptGenerator::isDescription)) {
                             continue;
                         }
                         DBSEntityConstraint dropped = (DBSEntityConstraint) child.getTarget();
@@ -3756,7 +3807,14 @@ public final class SchemaScriptGenerator {
             phase.add(comment(NLS.bind(SchemaCompareMessages.script_other_database, getFullName(source))));
             return;
         }
-        String definition = readScriptDefinition(source);
+        String definition;
+        try {
+            definition = readScriptDefinition(source);
+        } catch (DBException e) {
+            SchemaComparer.checkRefused(monitor, e, source);
+            phase.add(noteRefused(source, SchemaComparer.getReason(e)));
+            return;
+        }
         if (definition == null) {
             phase.add(comment(NLS.bind(SchemaCompareMessages.script_no_definition, getFullName(source))));
             return;

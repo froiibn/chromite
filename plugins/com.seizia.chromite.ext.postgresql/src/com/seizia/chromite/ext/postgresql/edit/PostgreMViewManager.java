@@ -48,6 +48,8 @@ import java.util.Map;
  * 변경 이력:
  * - 2026-12-21 Chromite: Modify writes the view's comment again after making it; dropping the view dropped the comment without
  *   a word (defect 643, docs/chromite/model-fixes.md "일반 모델 구체화된 뷰의 Modify").
+ * - 2026-12-29 Chromite: a tablespace that isn't found is a comment in the DDL; the clause was missing without a word (task 1083,
+ *   docs/chromite/table-ddl-read-errors.md).
  */
 public class PostgreMViewManager extends PostgreViewManager {
 
@@ -93,6 +95,8 @@ public class PostgreMViewManager extends PostgreViewManager {
         PostgreTablespace tablespace = mview.getTablespace(monitor);
         if (tablespace  != null) {
             sqlBuf.append("\nTABLESPACE ").append(DBUtils.getQuotedIdentifier(tablespace));
+        } else if (mview.isPersisted()) {
+            sqlBuf.append("\n/* TABLESPACE is not written: the tablespace of the view was not found */");
         }
     }
 

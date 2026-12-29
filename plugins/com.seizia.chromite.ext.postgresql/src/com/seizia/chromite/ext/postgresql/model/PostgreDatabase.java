@@ -1021,6 +1021,17 @@ public class PostgreDatabase extends JDBCRemoteInstance
         return new PostgreSchema(owner, name, postgreRole);
     }
 
+    /**
+     * The parent of a table that inherits or of a partition, also when the list doesn't have its schema ({@link #getTypeSchema}):
+     * without it the table's DDL would lose the columns it inherits.
+     */
+    @Nullable
+    PostgreTableBase findSuperTable(@NotNull DBRProgressMonitor monitor, long schemaId, long tableId, @Nullable String tableName)
+        throws DBException {
+        PostgreSchema schema = getTypeSchema(monitor, schemaId);
+        return schema == null ? null : schema.findTable(monitor, tableId, tableName);
+    }
+
     @Nullable
     PostgreTableBase findTable(@NotNull DBRProgressMonitor monitor, long schemaId, long tableId, @Nullable String tableName)
         throws DBException {

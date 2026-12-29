@@ -47,6 +47,9 @@ import java.util.Map;
  *   docs/chromite/postgresql-schema-ddl.md)
  * - 2026-12-26 Chromite: {@link #supportsMaterializedViewDataChanges}는 기본 거짓. PostgreSQL과 그 계열은 구체화된 뷰의 행 변경을 늘
  *   거절한다(작업 761, docs/chromite/materialized-view-data-changes.md)
+ * - 2026-12-29 Chromite: {@link #getTableModifiers}가 읽기 오류를 올림. 로그에만 남아 INHERITS, TABLESPACE, SERVER가 없는 문장이 나왔다.
+ *   찾지 못한 상위 테이블도 오류이고, 찾지 못한 테이블스페이스는 주석이다
+ *   (작업 1083, docs/chromite/table-ddl-read-errors.md)
  */
 public abstract class PostgreServerExtensionBase implements PostgreServerExtension {
 
@@ -298,22 +301,22 @@ public abstract class PostgreServerExtensionBase implements PostgreServerExtensi
 
     @NotNull
     @Override
-    public String getTableModifiers(@NotNull DBRProgressMonitor monitor, @NotNull PostgreTableBase tableBase, boolean alter, @NotNull String delimiter) {
+    public String getTableModifiers(@NotNull DBRProgressMonitor monitor, @NotNull PostgreTableBase tableBase, boolean alter, @NotNull String delimiter)
+        throws DBException {
         StringBuilder ddl = new StringBuilder();
         if (tableBase instanceof PostgreTable table) {
             if (!alter) {
-                try {
-                    final List<PostgreTableInheritance> superTables = table.getSuperInheritance(monitor);
-                    if (!CommonUtils.isEmpty(superTables) && ! tableBase.isPartition()) {
-                        ddl.append(delimiter).append("INHERITS (");
-                        for (int i = 0; i < superTables.size(); i++) {
-                            if (i > 0) ddl.append(",");
-                            ddl.append(superTables.get(i).getAssociatedEntity().getFullyQualifiedName(DBPEvaluationContext.DDL));
-                        }
-                        ddl.append(")");
+                final List<PostgreTableInheritance> superTables = table.getSuperInheritance(monitor);
+                if (table.isSuperTableMissing() && !table.isPartition()) {
+                    throw new DBException("Can't read the parent table of " + table.getFullyQualifiedName(DBPEvaluationContext.DDL));
+                }
+                if (!CommonUtils.isEmpty(superTables) && ! tableBase.isPartition()) {
+                    ddl.append(delimiter).append("INHERITS (");
+                    for (int i = 0; i < superTables.size(); i++) {
+                        if (i > 0) ddl.append(",");
+                        ddl.append(superTables.get(i).getAssociatedEntity().getFullyQualifiedName(DBPEvaluationContext.DDL));
                     }
-                } catch (DBException e) {
-                    log.error(e);
+                    ddl.append(")");
                 }
                 if (!CommonUtils.isEmpty(table.getPartitionKey())) {
                     ddl.append(delimiter).append("PARTITION BY ").append(table.getPartitionKey());
@@ -334,44 +337,41 @@ public abstract class PostgreServerExtensionBase implements PostgreServerExtensi
         }
 
         if (tableBase instanceof PostgreTableRegular table) {
-            try {
-                if (!alter) {
-                    ddl.append(createWithClause(table, tableBase));
-                }
-                boolean hasOtherSpecs = false;
-                if (table.isTablespaceSpecified()) {
-                    PostgreTablespace tablespace = table.getTablespace(monitor);
-                    if (tablespace != null) {
-                        if (!alter) {
-                            ddl.append(delimiter).append("TABLESPACE ").append(tablespace.getName());
-                        }
-                        hasOtherSpecs = true;
+            if (!alter) {
+                ddl.append(createWithClause(table, tableBase));
+            }
+            boolean hasOtherSpecs = false;
+            if (table.isTablespaceSpecified()) {
+                PostgreTablespace tablespace = table.getTablespace(monitor);
+                if (tablespace != null) {
+                    if (!alter) {
+                        ddl.append(delimiter).append("TABLESPACE ").append(tablespace.getName());
                     }
+                    hasOtherSpecs = true;
+                } else if (!alter) {
+                    ddl.append(delimiter).append("/* TABLESPACE is not written: the tablespace of the table was not found */");
+                    hasOtherSpecs = true;
                 }
-                if (!alter && hasOtherSpecs) {
-                    ddl.append(delimiter);
-                }
-            } catch (DBException e) {
-                log.error(e);
+            }
+            if (!alter && hasOtherSpecs) {
+                ddl.append(delimiter);
             }
         } else if (tableBase instanceof PostgreTableForeign table) {
-            try {
-                String foreignServerName = table.getForeignServerName();
-                if (CommonUtils.isEmpty(foreignServerName)) {
-                    PostgreForeignServer foreignServer = table.getForeignServer(monitor);
-                    if (foreignServer != null) {
-                        foreignServerName = DBUtils.getQuotedIdentifier(foreignServer);
-                    }
+            String foreignServerName = table.getForeignServerName();
+            if (CommonUtils.isEmpty(foreignServerName)) {
+                PostgreForeignServer foreignServer = table.getForeignServer(monitor);
+                if (foreignServer != null) {
+                    foreignServerName = DBUtils.getQuotedIdentifier(foreignServer);
+                } else if (table.isPersisted()) {
+                    throw new DBException("Can't read the foreign server of table " + table.getFullyQualifiedName(DBPEvaluationContext.DDL));
                 }
-                if (foreignServerName != null) {
-                    ddl.append(delimiter).append("SERVER ").append(foreignServerName);
-                }
-                String[] foreignOptions = table.getForeignOptions(monitor);
-                if (!ArrayUtils.isEmpty(foreignOptions)) {
-                    ddl.append(delimiter).append("OPTIONS ").append(PostgreUtils.getOptionsString(table.getDataSource(), foreignOptions));
-                }
-            } catch (DBException e) {
-                log.error(e);
+            }
+            if (foreignServerName != null) {
+                ddl.append(delimiter).append("SERVER ").append(foreignServerName);
+            }
+            String[] foreignOptions = table.getForeignOptions(monitor);
+            if (!ArrayUtils.isEmpty(foreignOptions)) {
+                ddl.append(delimiter).append("OPTIONS ").append(PostgreUtils.getOptionsString(table.getDataSource(), foreignOptions));
             }
         }
         tableBase.appendTableModifiers(monitor, ddl);

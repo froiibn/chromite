@@ -21,7 +21,6 @@ import org.jkiss.code.NotNull;
 import org.jkiss.code.Nullable;
 import com.seizia.chromite.DBDatabaseException;
 import org.jkiss.dbeaver.DBException;
-import com.seizia.chromite.Log;
 import com.seizia.chromite.ext.postgresql.PostgreConstants;
 import com.seizia.chromite.ext.postgresql.PostgreUtils;
 import com.seizia.chromite.model.DBPEvaluationContext;
@@ -80,11 +79,11 @@ import java.util.Map;
  *   {@code ALTER SEQUENCE … OWNED BY}로 써서 스키마 DDL로 다시 만들어도 소유가 남는다(docs/chromite/postgresql-schema-ddl.md, 결함 563)
  * - 2026-12-20 소유한 열이 이 시퀀스로 serial로 읽힐 때만 열의 시퀀스로 봄. 열의 형식만 보아 serial 열이 소유한 다른 시퀀스를 스키마 DDL에서
  *   뺐다. 카탈로그가 같다고 알려진 서버 형식에서만, 다른 서버 형식은 전의 규칙 그대로(docs/chromite/postgresql-schema-ddl.md, 결함 567)
+ * - 2026-12-29 값이나 소유한 열을 읽지 못하면 오류. 로그에만 남아 DDL과 스키마 비교가 {@code MINVALUE 0 MAXVALUE 0}을 썼다(작업 1083,
+ *   docs/chromite/table-ddl-read-errors.md)
  */
 public class PostgreSequence extends PostgreTableBase implements DBSSequence, DBPQualifiedObject
 {
-    private static final Log log = Log.getLog(PostgreSequence.class);
-
     // pg_depend.deptype of a sequence made by an identity column and of one owned by a column (serial, OWNED BY)
     private static final String DEPENDENCY_IDENTITY = "i"; //$NON-NLS-1$
     private static final String DEPENDENCY_AUTO = "a"; //$NON-NLS-1$
@@ -223,7 +222,10 @@ public class PostgreSequence extends PostgreTableBase implements DBSSequence, DB
         return additionalInfo;
     }
 
-    public void loadAdditionalInfo(DBRProgressMonitor monitor) {
+    /**
+     * @throws DBCException the values could not be read: the zeros they start with would be written as the sequence's options
+     */
+    protected void loadAdditionalInfo(@NotNull DBRProgressMonitor monitor) throws DBCException {
         try (JDBCSession session = DBUtils.openMetaSession(monitor, this, "Load sequence additional info")) {
             if (getDataSource().isServerVersionAtLeast(10, 0)) {
                 try (JDBCPreparedStatement dbSeqStat = session.prepareStatement(
@@ -240,6 +242,8 @@ public class PostgreSequence extends PostgreTableBase implements DBSSequence, DB
                             additionalInfo.incrementBy = JDBCUtils.safeGetLong(seqResults, "increment_by");
                             additionalInfo.cacheValue = JDBCUtils.safeGetLong(seqResults, "cache_size");
                             additionalInfo.isCycled = JDBCUtils.safeGetBoolean(seqResults, "cycle");
+                        } else if (isPersisted()) {
+                            throw new DBCException("Sequence " + getFullyQualifiedName(DBPEvaluationContext.UI) + " not found");
                         }
                     }
                 }
@@ -260,8 +264,8 @@ public class PostgreSequence extends PostgreTableBase implements DBSSequence, DB
                 }
             }
             additionalInfo.loaded = true;
-        } catch (Exception e) {
-            log.warn("Error reading sequence values", e);
+        } catch (SQLException e) {
+            throw new DBCException("Error reading the values of sequence " + getFullyQualifiedName(DBPEvaluationContext.UI), e);
         }
     }
 
@@ -272,7 +276,7 @@ public class PostgreSequence extends PostgreTableBase implements DBSSequence, DB
     @Nullable
     @Property(order = 30)
     @LazyProperty(cacheValidator = IdentityOfValidator.class)
-    public String getIdentityOf(@NotNull DBRProgressMonitor monitor) {
+    public String getIdentityOf(@NotNull DBRProgressMonitor monitor) throws DBException {
         if (!identityOfLoaded && isPersisted()) {
             identityOf = readIdentityOf(monitor);
         }
@@ -281,7 +285,7 @@ public class PostgreSequence extends PostgreTableBase implements DBSSequence, DB
     }
 
     @Nullable
-    private String readIdentityOf(@NotNull DBRProgressMonitor monitor) {
+    private String readIdentityOf(@NotNull DBRProgressMonitor monitor) throws DBException {
         try (JDBCSession session = DBUtils.openMetaSession(monitor, this, "Read the column of sequence " + getName())) {
             try (JDBCPreparedStatement dbStat = session.prepareStatement(
                 "SELECT d.refobjid, a.attname, d.deptype FROM pg_catalog.pg_depend d\n" +
@@ -319,9 +323,8 @@ public class PostgreSequence extends PostgreTableBase implements DBSSequence, DB
                     return table.getName() + "." + column.getName();
                 }
             }
-        } catch (Exception e) {
-            log.warn("Error reading the column of sequence " + getName(), e);
-            return null;
+        } catch (SQLException e) {
+            throw new DBDatabaseException(e, getDataSource());
         }
     }
 
@@ -472,7 +475,7 @@ public class PostgreSequence extends PostgreTableBase implements DBSSequence, DB
         throws DBCException {
         AdditionalInfo info = getAdditionalInfo(monitor);
         // The server's defaults of MINVALUE, MAXVALUE and START follow the sign of the increment, so it is written
-        // whatever its sign; zero is only an unread value
+        // whatever its sign; zero is only the value of a new sequence
         if (info.getIncrementBy() != 0) {
             addIndentation(sql, hasIndentation);
             sql.append("INCREMENT BY ").append(info.getIncrementBy());

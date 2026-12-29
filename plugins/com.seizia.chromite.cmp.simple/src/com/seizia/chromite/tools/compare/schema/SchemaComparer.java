@@ -16,6 +16,7 @@
  */
 package com.seizia.chromite.tools.compare.schema;
 
+import com.seizia.chromite.DBDatabaseException;
 import com.seizia.chromite.Log;
 import com.seizia.chromite.ext.generic.model.GenericProcedure;
 import com.seizia.chromite.ext.generic.model.GenericStructContainer;
@@ -24,6 +25,7 @@ import com.seizia.chromite.ext.generic.model.GenericTableIndex;
 import com.seizia.chromite.model.DBConstants;
 import com.seizia.chromite.model.DBPDataSource;
 import com.seizia.chromite.model.DBPDataTypeProvider;
+import com.seizia.chromite.model.DBPErrorAssistant;
 import com.seizia.chromite.model.DBPEvaluationContext;
 import com.seizia.chromite.model.DBPNamedObject;
 import com.seizia.chromite.model.DBPOverloadedObject;
@@ -31,6 +33,8 @@ import com.seizia.chromite.model.DBPQualifiedObject;
 import com.seizia.chromite.model.DBPScriptObject;
 import com.seizia.chromite.model.DBPSystemObject;
 import com.seizia.chromite.model.DBUtils;
+import com.seizia.chromite.model.exec.DBCConnectException;
+import com.seizia.chromite.model.exec.DBExecUtils;
 import com.seizia.chromite.model.navigator.DBNDatabaseFolder;
 import com.seizia.chromite.model.navigator.DBNDatabaseNode;
 import com.seizia.chromite.model.navigator.meta.DBXTreeItem;
@@ -73,6 +77,7 @@ import com.seizia.chromite.runtime.properties.ObjectAttributeDescriptor;
 import com.seizia.chromite.runtime.properties.ObjectPropertyDescriptor;
 import com.seizia.chromite.runtime.properties.PropertyCollector;
 import com.seizia.chromite.runtime.properties.PropertySourceEditable;
+import com.seizia.chromite.utils.GeneralUtils;
 import org.jkiss.code.NotNull;
 import org.jkiss.code.Nullable;
 import org.jkiss.dbeaver.DBException;
@@ -259,6 +264,10 @@ import java.util.stream.Stream;
  *   docs/chromite/unread-table-parts.md)
  * - 2026-12-29 매개변수 형식을 읽지 못한 루틴과 이름이 같은 루틴을 지우거나 만들지 않음({@link #holdUnreadRoutines}) (작업 1187,
  *   docs/chromite/postgresql-unlisted-types.md)
+ * - 2026-12-29 속성이나 키의 열을 읽다 난 오류를 올림({@link #readProperty}, {@link #getKeySignature}): 로그에만 남아 값이 없는 것이나 다른 키로 보였다
+ *   (작업 1083, docs/chromite/unread-table-parts.md)
+ * - 2026-12-29 서버가 읽기를 거절한 객체는 그것만 보류하고 비교를 계속함({@link #checkRefused}): 읽을 수 없는 객체 하나가 모든 비교를 막지 않게 한다
+ *   (작업 1083, 같은 문서)
  */
 public final class SchemaComparer {
 
@@ -492,8 +501,13 @@ public final class SchemaComparer {
                 for (Pair<DBSObject> pair : pairs) {
                     SchemaCompareSide.checkCanceled(monitor);
                     if (pair.source() != null && pair.target() != null && !isLeftOut(kind, pair)) {
-                        readUnreadParts(monitor, (DBSEntity) pair.source());
-                        readUnreadParts(monitor, (DBSEntity) pair.target());
+                        try {
+                            readUnreadParts(monitor, (DBSEntity) pair.source());
+                            readUnreadParts(monitor, (DBSEntity) pair.target());
+                        } catch (DBException e) {
+                            // The comparison of the table reads them again and holds it
+                            checkRefused(e);
+                        }
                     }
                 }
             }
@@ -602,13 +616,19 @@ public final class SchemaComparer {
      * Whether a sequence is made by a column's definition (identity, serial), so it is created and dropped with the column.
      * SQLite has no other ones: they are the counters of its AUTOINCREMENT columns.
      */
-    private boolean isColumnSequence(@NotNull DBSObject sequence) {
+    private boolean isColumnSequence(@NotNull DBSObject sequence) throws DBException {
         if (sequence.getDataSource() != null
             && SchemaScriptGenerator.DIALECT_SQLITE.equals(sequence.getDataSource().getSQLDialect().getDialectId())) {
             return true;
         }
-        Object column = readProperty(monitor, sequence, SEQUENCE_COLUMN_PROPERTIES);
-        return column != null && !CommonUtils.isEmptyTrimmed(column.toString());
+        try {
+            Object column = readProperty(monitor, sequence, SEQUENCE_COLUMN_PROPERTIES);
+            return column != null && !CommonUtils.isEmptyTrimmed(column.toString());
+        } catch (DBException e) {
+            // Its comparison reads it again and holds it (checkSequence)
+            checkRefused(e);
+            return false;
+        }
     }
 
     @Nullable
@@ -748,19 +768,45 @@ public final class SchemaComparer {
     //////////////////////////////////////////////////////////
     // Top-level objects
 
+    /**
+     * An object that the server refuses to read (a missing right, dropped meanwhile, a view that is invalid now) is held
+     * ({@link SchemaCompareItem#getUnreadReason}): it must not stop the comparison of all others. An error that would hit the
+     * others too ends it ({@link #checkRefused}).
+     */
     @Nullable
     private SchemaCompareItem compareObjects(
         @NotNull SchemaCompareItem.Kind kind,
         @Nullable DBSObject sourceObject,
         @Nullable DBSObject targetObject
     ) throws DBException {
-        if (targetObject == null) {
-            return new SchemaCompareItem(kind, getObjectKey(Objects.requireNonNull(sourceObject)), SchemaCompareItem.Status.ONLY_IN_SOURCE, sourceObject, null);
+        SchemaCompareItem.Status status = targetObject == null ? SchemaCompareItem.Status.ONLY_IN_SOURCE
+            : sourceObject == null ? SchemaCompareItem.Status.ONLY_IN_TARGET : SchemaCompareItem.Status.DIFFERENT;
+        SchemaCompareItem item = new SchemaCompareItem(
+            kind, getObjectKey(Objects.requireNonNull(targetObject == null ? sourceObject : targetObject)), status, sourceObject, targetObject);
+        try {
+            if (kind == SchemaCompareItem.Kind.SEQUENCE) {
+                checkSequence(sourceObject);
+                checkSequence(targetObject);
+            }
+            if (sourceObject != null && targetObject != null) {
+                compareObjects(item, kind, sourceObject, targetObject);
+                if (item.getChildren().isEmpty() && item.getDifferences().isEmpty()) {
+                    return null;
+                }
+            }
+        } catch (DBException e) {
+            checkRefused(e);
+            item.setUnread(getReason(e));
         }
-        if (sourceObject == null) {
-            return new SchemaCompareItem(kind, getObjectKey(targetObject), SchemaCompareItem.Status.ONLY_IN_TARGET, null, targetObject);
-        }
-        SchemaCompareItem item = new SchemaCompareItem(kind, getObjectKey(targetObject), SchemaCompareItem.Status.DIFFERENT, sourceObject, targetObject);
+        return item;
+    }
+
+    private void compareObjects(
+        @NotNull SchemaCompareItem item,
+        @NotNull SchemaCompareItem.Kind kind,
+        @NotNull DBSObject sourceObject,
+        @NotNull DBSObject targetObject
+    ) throws DBException {
         switch (kind) {
             case TABLE -> {
                 tablePairs.put((DBSEntity) sourceObject, (DBSEntity) targetObject);
@@ -770,10 +816,65 @@ public final class SchemaComparer {
             case VIEW -> compareView(item, sourceObject, targetObject);
             default -> compareDefinition(item, sourceObject, targetObject);
         }
-        if (item.getChildren().isEmpty() && item.getDifferences().isEmpty()) {
-            return null;
+    }
+
+    /**
+     * Reads the values of a sequence and the column it belongs to, also of one on a single side: without them it can be neither
+     * made nor dropped. Some drivers read the values lazily with a monitor (PostgreSequence.getAdditionalInfo) and the
+     * DBSSequence getters return unread zeros; making the definition reads them, as the View DDL command does.
+     */
+    private void checkSequence(@Nullable DBSObject sequence) throws DBException {
+        if (sequence != null) {
+            readProperty(monitor, sequence, SEQUENCE_COLUMN_PROPERTIES);
+            if (sameDialect) {
+                readDefinition(monitor, sequence);
+            }
         }
-        return item;
+    }
+
+    /**
+     * Throws an error that isn't about the object that was read: the connection is lost, a timeout, a cancel, or a transaction
+     * that takes no more statements. All other reads would fail as well.
+     */
+    private void checkRefused(@NotNull DBException error) throws DBException {
+        checkRefused(monitor, error, source, target);
+    }
+
+    /**
+     * @param sides one of them was read: their drivers know what the error means when it doesn't have the driver itself
+     */
+    static void checkRefused(@NotNull DBRProgressMonitor monitor, @NotNull DBException error, @NotNull DBSObject... sides) throws DBException {
+        List<DBPDataSource> dataSources = new ArrayList<>();
+        for (Throwable cause = error; cause != null; cause = cause.getCause()) {
+            if (cause instanceof DBCConnectException) {
+                throw error;
+            }
+            if (cause instanceof DBDatabaseException databaseError && databaseError.getDataSource() != null && dataSources.isEmpty()) {
+                dataSources.add(databaseError.getDataSource());
+            }
+        }
+        if (dataSources.isEmpty()) {
+            for (DBSObject side : sides) {
+                dataSources.add(side.getDataSource());
+            }
+        }
+        for (DBPDataSource dataSource : dataSources) {
+            if (monitor.isCanceled() || DBExecUtils.isAnswerLost(dataSource, error) || DBExecUtils.isExecutionCanceled(dataSource, error)
+                || DBExecUtils.discoverErrorType(dataSource, error) == DBPErrorAssistant.ErrorType.TRANSACTION_ABORTED) {
+                throw error;
+            }
+        }
+        log.debug("The server refused to read an object of the schema compare", error); //$NON-NLS-1$
+    }
+
+    /**
+     * The first line of the error for a comment of the script, with that of its cause when it doesn't say it.
+     */
+    @NotNull
+    static String getReason(@NotNull DBException error) {
+        String reason = CommonUtils.notEmpty(GeneralUtils.getFirstMessage(error)).strip().lines().findFirst().orElse(""); //$NON-NLS-1$
+        String cause = CommonUtils.notEmpty(GeneralUtils.getFirstMessage(CommonUtils.getRootCause(error))).strip().lines().findFirst().orElse(""); //$NON-NLS-1$
+        return reason.contains(cause) ? reason : reason + ": " + cause; //$NON-NLS-1$
     }
 
     /**
@@ -796,13 +897,22 @@ public final class SchemaComparer {
      * Adds a description difference when the two objects' descriptions ({@link #readDescription}) differ, in the same
      * database type only: between types a description is not copied (as definitions are not). Not when both
      * descriptions are part of their objects' own definitions ({@link #isInDefinition}): the definition compare has them.
+     * A description that the server refuses to read is left alone, the rest of the object is compared.
      */
     private void compareDescription(@NotNull SchemaCompareItem item, @NotNull DBSObject sourceObject, @NotNull DBSObject targetObject) throws DBException {
         if (!sameDialect) {
             return;
         }
-        String sourceDescription = readDescription(monitor, sourceObject);
-        String targetDescription = readDescription(monitor, targetObject);
+        String sourceDescription;
+        String targetDescription;
+        try {
+            sourceDescription = readDescription(monitor, sourceObject);
+            targetDescription = readDescription(monitor, targetObject);
+        } catch (DBException e) {
+            checkRefused(e);
+            item.setDescriptionUnread(getReason(e));
+            return;
+        }
         if (Objects.equals(sourceDescription, targetDescription)
             || isInDefinition(sourceObject, sourceDescription) && isInDefinition(targetObject, targetDescription)) {
             return;
@@ -834,7 +944,7 @@ public final class SchemaComparer {
      * table status), else the model's description.
      */
     @Nullable
-    static String readDescription(@NotNull DBRProgressMonitor monitor, @NotNull DBSObject object) {
+    static String readDescription(@NotNull DBRProgressMonitor monitor, @NotNull DBSObject object) throws DBException {
         Object value = readProperty(monitor, object, DESCRIPTION_PROPERTIES);
         String text = value != null ? value.toString() : object.getDescription();
         return CommonUtils.isEmpty(text) ? null : text;
@@ -885,10 +995,6 @@ public final class SchemaComparer {
             notCompared++;
             return;
         }
-        // Some drivers read the values lazily with a monitor (PostgreSequence.getAdditionalInfo) and the DBSSequence
-        // getters return unread zeros; making the definition reads them, as the View DDL command does
-        readDefinition(monitor, sourceSequence);
-        readDefinition(monitor, targetSequence);
         // The current value is data, not structure
         compareValue(item, SchemaCompareItem.Property.INCREMENT, sourceSequence.getIncrementBy(), targetSequence.getIncrementBy());
         compareValue(item, SchemaCompareItem.Property.MIN_VALUE, sourceSequence.getMinValue(), targetSequence.getMinValue());
@@ -926,7 +1032,7 @@ public final class SchemaComparer {
         @NotNull DBRProgressMonitor monitor,
         @NotNull DBSObject source,
         @NotNull DBSObject target
-    ) {
+    ) throws DBException {
         Map<ObjectPropertyDescriptor, Object> changed = new LinkedHashMap<>();
         Class<?> sequenceClass = ObjectAttributeDescriptor.getObjectClass(target);
         if (ObjectAttributeDescriptor.getObjectClass(source) != sequenceClass) {
@@ -942,13 +1048,9 @@ public final class SchemaComparer {
                 || !property.isPropertyVisible(source, source) && !property.isPropertyVisible(target, target)) {
                 continue;
             }
-            try {
-                Object sourceValue = property.readValue(source, monitor, false);
-                if (!isSameValue(sourceValue, property.readValue(target, monitor, false))) {
-                    changed.put(property, sourceValue);
-                }
-            } catch (Exception e) {
-                log.debug("Can't read " + property.getId() + " of " + target.getName(), e); //$NON-NLS-1$ //$NON-NLS-2$
+            Object sourceValue = readHiddenValue(monitor, source, property);
+            if (!isSameValue(sourceValue, readHiddenValue(monitor, target, property))) {
+                changed.put(property, sourceValue);
             }
         }
         return changed;
@@ -1701,7 +1803,7 @@ public final class SchemaComparer {
      * between types only whether the database generates the values, as the target writes it in its own way.
      */
     @NotNull
-    private String getAutoGenerationText(@NotNull DBSEntityAttribute column) {
+    private String getAutoGenerationText(@NotNull DBSEntityAttribute column) throws DBException {
         String text = null;
         if (sameDialect) {
             Object value = readAutoGeneration(monitor, column);
@@ -1733,7 +1835,7 @@ public final class SchemaComparer {
      * {@link DBSEntityAttribute#isAutoGenerated}, unless the driver's own identity property says no. SQL Server counts
      * computed and timestamp columns as auto-generated too, but they are not identities and must not become one.
      */
-    static boolean isIdentity(@NotNull DBRProgressMonitor monitor, @NotNull DBSEntityAttribute column) {
+    static boolean isIdentity(@NotNull DBRProgressMonitor monitor, @NotNull DBSEntityAttribute column) throws DBException {
         return column.isAutoGenerated() && !Boolean.FALSE.equals(readAutoGeneration(monitor, column));
     }
 
@@ -1742,7 +1844,7 @@ public final class SchemaComparer {
      * or null if it has none.
      */
     @Nullable
-    static Object readAutoGeneration(@NotNull DBRProgressMonitor monitor, @NotNull DBSEntityAttribute column) {
+    static Object readAutoGeneration(@NotNull DBRProgressMonitor monitor, @NotNull DBSEntityAttribute column) throws DBException {
         return readProperty(monitor, column, AUTO_GENERATION_PROPERTIES);
     }
 
@@ -1751,15 +1853,12 @@ public final class SchemaComparer {
      * (empty for drivers without them).
      */
     @NotNull
-    static Map<String, Object> readAutoGenerationOptions(@NotNull DBRProgressMonitor monitor, @NotNull DBSEntityAttribute column) {
+    static Map<String, Object> readAutoGenerationOptions(@NotNull DBRProgressMonitor monitor, @NotNull DBSEntityAttribute column)
+        throws DBException {
         Map<String, Object> options = new LinkedHashMap<>();
         for (String id : AUTO_GENERATION_OPTION_PROPERTIES) {
             if (findHiddenProperty(null, column, id) instanceof ObjectPropertyDescriptor property) {
-                try {
-                    options.put(id, property.readValue(column, monitor, false));
-                } catch (Exception e) {
-                    log.debug("Can't read " + id + " of " + column.getName(), e); //$NON-NLS-1$ //$NON-NLS-2$
-                }
+                options.put(id, readHiddenValue(monitor, column, property));
             }
         }
         return options;
@@ -1787,19 +1886,17 @@ public final class SchemaComparer {
 
     /**
      * The value of the first of these driver properties the object's class has, or null if it has none.
+     *
+     * @throws DBException the read failed: null would be taken for a property without a value
      */
     @Nullable
-    static Object readProperty(@NotNull DBRProgressMonitor monitor, @NotNull DBSObject object, @NotNull List<String> ids) {
+    static Object readProperty(@NotNull DBRProgressMonitor monitor, @NotNull DBSObject object, @NotNull List<String> ids)
+        throws DBException {
         PropertyCollector properties = new PropertyCollector(object, false);
         properties.collectProperties();
         for (String id : ids) {
             if (properties.getProperty(id) instanceof ObjectPropertyDescriptor property) {
-                try {
-                    return property.readValue(object, monitor, false);
-                } catch (Exception e) {
-                    log.debug("Can't read " + id + " of " + object.getName(), e); //$NON-NLS-1$ //$NON-NLS-2$
-                    return null;
-                }
+                return readHiddenValue(monitor, object, property);
             }
         }
         return null;
@@ -1809,7 +1906,7 @@ public final class SchemaComparer {
      * What a MySQL or MariaDB column gets when another one of the row changes, in the text that both servers take, or null.
      */
     @Nullable
-    static String readOnUpdate(@NotNull DBRProgressMonitor monitor, @NotNull DBSEntityAttribute column) {
+    static String readOnUpdate(@NotNull DBRProgressMonitor monitor, @NotNull DBSEntityAttribute column) throws DBException {
         Matcher matcher = ON_UPDATE.matcher(readMySQLExtraInfo(monitor, column));
         return !matcher.find() ? null
             : CommonUtils.isEmpty(matcher.group(1)) ? "CURRENT_TIMESTAMP" : "CURRENT_TIMESTAMP(" + matcher.group(1) + ")"; //$NON-NLS-1$ //$NON-NLS-2$ //$NON-NLS-3$
@@ -1818,17 +1915,17 @@ public final class SchemaComparer {
     /**
      * Whether {@code SELECT *} leaves out a column of MySQL or MariaDB.
      */
-    static boolean isInvisible(@NotNull DBRProgressMonitor monitor, @NotNull DBSEntityAttribute column) {
+    static boolean isInvisible(@NotNull DBRProgressMonitor monitor, @NotNull DBSEntityAttribute column) throws DBException {
         return INVISIBLE.matcher(readMySQLExtraInfo(monitor, column)).find();
     }
 
     @NotNull
-    private String visibility(@NotNull DBSEntityAttribute column) {
+    private String visibility(@NotNull DBSEntityAttribute column) throws DBException {
         return isInvisible(monitor, column) ? SchemaScriptGenerator.CLAUSE_INVISIBLE : "VISIBLE"; //$NON-NLS-1$
     }
 
     @NotNull
-    private static String readMySQLExtraInfo(@NotNull DBRProgressMonitor monitor, @NotNull DBSEntityAttribute column) {
+    private static String readMySQLExtraInfo(@NotNull DBRProgressMonitor monitor, @NotNull DBSEntityAttribute column) throws DBException {
         return SchemaScriptGenerator.DIALECT_MYSQL.equals(column.getDataSource().getSQLDialect().getDialectId())
             && readProperty(monitor, column, List.of(PROP_EXTRA_INFO)) instanceof String extra ? extra : ""; //$NON-NLS-1$
     }
@@ -2230,19 +2327,21 @@ public final class SchemaComparer {
      * {@code UQ__…}, Oracle {@code SYS_C…}).
      */
     @NotNull
-    private String getKeySignature(@NotNull DBSEntityConstraint key) {
-        try {
-            return String.join(",", getColumnNames(monitor, key)).toLowerCase(Locale.ROOT); //$NON-NLS-1$
-        } catch (DBException e) {
-            log.debug("Can't read key " + key.getName(), e); //$NON-NLS-1$
-            return key.getName();
-        }
+    private String getKeySignature(@NotNull DBSEntityConstraint key) throws DBException {
+        return String.join(",", getColumnNames(monitor, key)).toLowerCase(Locale.ROOT); //$NON-NLS-1$
     }
 
     private void compareUniqueKeys(@NotNull SchemaCompareItem item, @NotNull DBSEntity sourceTable, @NotNull DBSEntity targetTable) throws DBException {
-        List<Pair<DBSEntityConstraint>> pairs = match(getUniqueKeys(monitor, sourceTable),
-            getUniqueKeys(monitor, targetTable),
-            List.of(this::getKeySignature, k -> k.getName().toLowerCase(Locale.ROOT)));
+        List<DBSEntityConstraint> sourceKeys = getUniqueKeys(monitor, sourceTable);
+        List<DBSEntityConstraint> targetKeys = getUniqueKeys(monitor, targetTable);
+        Map<DBSEntityConstraint, String> signatures = new IdentityHashMap<>();
+        for (List<DBSEntityConstraint> keys : List.of(sourceKeys, targetKeys)) {
+            for (DBSEntityConstraint key : keys) {
+                signatures.put(key, getKeySignature(key));
+            }
+        }
+        List<Pair<DBSEntityConstraint>> pairs = match(sourceKeys, targetKeys,
+            List.of(signatures::get, k -> k.getName().toLowerCase(Locale.ROOT)));
         for (Pair<DBSEntityConstraint> pair : pairs) {
             DBSEntityConstraint sourceKey = pair.source();
             DBSEntityConstraint targetKey = pair.target();
@@ -2289,20 +2388,23 @@ public final class SchemaComparer {
      * whatever their names. The referenced columns are the foreign key's own ({@link #getReferencedColumnNames}).
      */
     @NotNull
-    private String getForeignKeySignature(@NotNull DBSEntityAssociation key) {
-        try {
-            DBSEntity referenced = key.getAssociatedEntity();
-            return (String.join(",", getColumnNames(monitor, key)) + "->" + (referenced == null ? "?" : referenced.getName()) //$NON-NLS-1$ //$NON-NLS-2$ //$NON-NLS-3$
-                + "(" + String.join(",", getReferencedColumnNames(monitor, key)) + ")").toLowerCase(Locale.ROOT); //$NON-NLS-1$ //$NON-NLS-2$ //$NON-NLS-3$
-        } catch (DBException e) {
-            log.debug("Can't read foreign key " + key.getName(), e); //$NON-NLS-1$
-            return key.getName();
-        }
+    private String getForeignKeySignature(@NotNull DBSEntityAssociation key) throws DBException {
+        DBSEntity referenced = key.getAssociatedEntity();
+        return (String.join(",", getColumnNames(monitor, key)) + "->" + (referenced == null ? "?" : referenced.getName()) //$NON-NLS-1$ //$NON-NLS-2$ //$NON-NLS-3$
+            + "(" + String.join(",", getReferencedColumnNames(monitor, key)) + ")").toLowerCase(Locale.ROOT); //$NON-NLS-1$ //$NON-NLS-2$ //$NON-NLS-3$
     }
 
     private void compareForeignKeys(@NotNull SchemaCompareItem item, @NotNull DBSEntity sourceTable, @NotNull DBSEntity targetTable) throws DBException {
-        List<Pair<DBSEntityAssociation>> pairs = match(getForeignKeys(monitor, sourceTable), getForeignKeys(monitor, targetTable),
-            List.of(this::getForeignKeySignature, k -> k.getName().toLowerCase(Locale.ROOT)));
+        List<DBSEntityAssociation> sourceKeys = getForeignKeys(monitor, sourceTable);
+        List<DBSEntityAssociation> targetKeys = getForeignKeys(monitor, targetTable);
+        Map<DBSEntityAssociation, String> signatures = new IdentityHashMap<>();
+        for (List<DBSEntityAssociation> keys : List.of(sourceKeys, targetKeys)) {
+            for (DBSEntityAssociation key : keys) {
+                signatures.put(key, getForeignKeySignature(key));
+            }
+        }
+        List<Pair<DBSEntityAssociation>> pairs = match(sourceKeys, targetKeys,
+            List.of(signatures::get, k -> k.getName().toLowerCase(Locale.ROOT)));
         // A key without a pair may be one of the other side's that wasn't read, under another name
         boolean sourceUnread = false;
         boolean targetUnread = false;
@@ -2338,8 +2440,8 @@ public final class SchemaComparer {
             }
             SchemaCompareItem child = new SchemaCompareItem(SchemaCompareItem.Kind.FOREIGN_KEY, targetKey.getName(),
                 SchemaCompareItem.Status.DIFFERENT, sourceKey, targetKey);
-            String sourceSignature = getForeignKeySignature(sourceKey);
-            String targetSignature = getForeignKeySignature(targetKey);
+            String sourceSignature = signatures.get(sourceKey);
+            String targetSignature = signatures.get(targetKey);
             if ((isUnread(sourceKey) || isUnread(targetKey))
                 && !isToFilteredTable(sourceSide, sourceKey) && !isToFilteredTable(targetSide, targetKey)) {
                 child.addDifference(SchemaCompareItem.Property.REFERENCE, sourceSignature, targetSignature);
@@ -2780,7 +2882,12 @@ public final class SchemaComparer {
             } else {
                 SchemaCompareItem child = new SchemaCompareItem(SchemaCompareItem.Kind.TRIGGER, targetTrigger.getName(),
                     SchemaCompareItem.Status.DIFFERENT, sourceTrigger, targetTrigger);
-                compareDefinition(child, sourceTrigger, targetTrigger);
+                try {
+                    compareDefinition(child, sourceTrigger, targetTrigger);
+                } catch (DBException e) {
+                    checkRefused(e);
+                    child.setUnread(getReason(e));
+                }
                 if (!child.getDifferences().isEmpty()) {
                     item.addChild(child);
                 }

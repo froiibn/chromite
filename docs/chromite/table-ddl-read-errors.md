@@ -443,6 +443,15 @@ H2 2.x 뷰의 정의는 질의만이 아니라 H2가 스스로 쓰는 꼴의 `CR
     테이블, `DBMS_METADATA` 글)에도 `;`를 붙여 `;`만 있는 줄(빈 문)이 생겼다. 이제 끝의 공백을 보지 않으므로 그 줄이 없다. 구문 분석기는 그 줄을
     문으로 세지 않았으므로 나뉘는 문은 같다.
 
+- PostgreSQL 테이블의 `INHERITS`, `TABLESPACE`, 외부 테이블의 `SERVER`와 `OPTIONS`를 읽다 난 오류는 DDL을 오류로 멈춘다(`PostgreServerExtensionBase.getTableModifiers`). 이 절들은 `CREATE TABLE` 문의
+  일부라 한 줄 주석으로 바꿀 수 없고, 빠지면 실행은 되지만 다른 테이블이 된다. 저장된 외부 테이블의 서버와, 파티션과 상속하는 테이블의 상위 테이블은 오류가 없어도 찾지 못했으면 멈춘다(`PARTITION OF` 뒤에
+  이름이 없는 문장이 나왔다). 상위 테이블이 여럿이고 하나만 찾지 못해도 같다(`PostgreTable.isSuperTableMissing`). 테이블스페이스를 찾지 못하면(목록을 읽은 뒤에 만든 것) 그 자리에 주석을 쓴다. 테이블의 내용은 같기
+  때문이다. 구체화된 뷰도 같다. 속성을 저장할 때도 문장을 만들다 난 오류를 로그에만 남기지 않는다.
+- 상위 테이블의 스키마를 필터가 가렸거나 목록을 읽은 뒤에 만들었어도 상위 테이블을 읽는다(`PostgreDatabase.findSuperTable`,
+  [postgresql-unlisted-types.md](postgresql-unlisted-types.md)와 같은 방법). 전에는 `INHERITS`가 말없이 빠져, 상속받은 열이 없는 테이블의 DDL이 나왔다.
+- PostgreSQL 시퀀스의 값을 읽지 못하거나 시퀀스가 지워졌으면 오류다(`PostgreSequence.loadAdditionalInfo`). 전에는 로그만 남기고 0으로 두어, DDL과 Schema Compare의 스크립트가
+  `MINVALUE 0 MAXVALUE 0`을 썼다. 시퀀스를 만드는 열을 읽지 못한 것도 오류다. 열의 시퀀스가 따로 만든 것으로 보여 DDL이 둘을 만들게 된다.
+
 ## 같은 꼴을 찾아본 곳
 
 - `DBStructUtils.generateTableDDL`, `generateObjectDDL`, `getTableDDL`, `generateTableListDDL`: 오류를 잡지 않고 올린다(빠지는 것 없음).
@@ -1018,6 +1027,17 @@ Oracle AI Database 26ai Free(23.26), 시험용 사용자 `CHR_549`(로그인, `S
 `chr_554.lg`에 `fired in chr_554`를 쓴다. 연결을 끊고 다시 연 뒤에도 시퀀스 흉내(실패 뒤 주 세션 `chr_554_other`), 트리거의 클립보드 글(`USE` 없음),
 이벤트 창의 글(되돌리기 문장 포함)이 같았다.
 
+## 확인 (2026-12-29, 작업 1083)
+
+PostgreSQL 17에서 앱을 띄워 확인했다.
+
+- 필터가 가린 스키마와 목록을 읽은 뒤 만든 스키마에 상위 테이블을 두었다. 고치기 전에는 상속하는 테이블의 DDL에 `INHERITS`가 없었고 파티션은 `PARTITION OF FOR VALUES …`였다. 이제 가리지 않은
+  연결의 DDL과 같다.
+- 파티션과 상속하는 테이블의 상위 테이블, 외부 테이블의 서버를 찾지 못하게 하면 DDL이 그 테이블의 이름을 말하는 오류다. 전에는 상위 테이블 이름과 `INHERITS`, `SERVER` 절이 빠진 문장이 나왔다.
+- 테이블스페이스를 찾지 못하게 하면 테이블과 구체화된 뷰의 DDL에 주석이 있고, 그 DDL이 실행된다.
+- 목록을 읽은 뒤 다른 연결이 지운 시퀀스: DDL은 오류이고 속성은 값 대신 이유를 보인다.
+- 테이블스페이스 읽기 오류와 CockroachDB는 실행하지 못했다. 회귀 테스트는 실행하지 않았다.
+
 ## 변경 이력
 
 - 2026-12-19 최초 작성: 테이블 DDL의 묶음·개체를 따로 읽고 읽지 못한 것은 이유를 주석으로 씀, 주석 함수를 `model`로 옮겨 PostgreSQL과 함께 씀,
@@ -1116,3 +1136,5 @@ Oracle AI Database 26ai Free(23.26), 시험용 사용자 `CHR_549`(로그인, `S
   [generic-keys.md](generic-keys.md) "외래 키의 참조 열"). 전에는 키와 다른 순서로 가리키는 외래 키가 있는 테이블의 DDL이 멈췄다. 회귀 테스트는 실행하지 않았다.
 - 2026-12-29 테이블이 읽지 못한 열·키·외래 키·인덱스를 한 줄 주석으로 쓰고, 열 일부가 빠진 키와 인덱스의 문장은 쓰지 않음(`SQLTableManager.addUnreadParts`, 작업 1083,
   `chromite/task-1083-unread-parts`, [unread-table-parts.md](unread-table-parts.md)). 회귀 테스트는 실행하지 않았다. 영향받을 수 있는 기능: 테이블 DDL.
+- 2026-12-29 PostgreSQL 테이블 DDL이 상위 테이블, 테이블스페이스, 외부 서버의, 시퀀스 DDL이 값의 읽기 오류로 멈추고, 가려진 스키마의 상위 테이블을 읽음(작업 1083,
+  `chromite/task-1083-unread-parts-3`). 회귀 테스트는 실행하지 않았다. 영향받을 수 있는 기능: PostgreSQL 계열의 테이블·시퀀스 DDL과 속성, 상위 테이블 목록.

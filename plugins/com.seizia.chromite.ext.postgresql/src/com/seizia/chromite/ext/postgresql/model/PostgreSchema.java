@@ -525,7 +525,7 @@ public class PostgreSchema implements
         try (JDBCSession session = DBUtils.openMetaSession(monitor, this, "Load table inheritance info")) {
             try (JDBCPreparedStatement dbStat = session.prepareStatement(
                 """
-                    SELECT i.inhrelid relid, pc.relnamespace parent_ns, pc.oid parent_oid, i.inhseqno
+                    SELECT i.inhrelid relid, pc.relnamespace parent_ns, pc.oid parent_oid, pc.relname parent_name, i.inhseqno
                     FROM pg_catalog.pg_inherits i, pg_class rc, pg_class pc
                     WHERE rc.oid=i.inhrelid AND rc.relnamespace=? AND pc.oid=i.inhparent""")) {
                 dbStat.setLong(1, getObjectId());
@@ -534,17 +534,16 @@ public class PostgreSchema implements
                         final long tableId = JDBCUtils.safeGetLong(dbResult, "relid");
                         final long parentSchemaId = JDBCUtils.safeGetLong(dbResult, "parent_ns");
                         final long parentTableId = JDBCUtils.safeGetLong(dbResult, "parent_oid");
-                        PostgreSchema parentSchema = getDatabase().getSchema(monitor, parentSchemaId);
-                        if (parentSchema == null) {
-                            log.warn("Can't find parent table's schema '" + parentSchemaId + "'");
-                            continue;
-                        }
-                        PostgreTableBase parentTable = parentSchema.getTable(monitor, parentTableId);
-                        if (parentTable == null) {
-                            log.warn("Can't find parent table '" + parentTableId + "' in '" + parentSchema.getName() + "'");
-                            continue;
-                        }
+                        PostgreTableBase parentTable = getDatabase().findSuperTable(
+                            monitor, parentSchemaId, parentTableId, JDBCUtils.safeGetString(dbResult, "parent_name"));
                         PostgreTableBase curTable = getTable(monitor, tableId);
+                        if (parentTable == null) {
+                            log.warn("Can't find parent table '" + parentTableId + "' in schema '" + parentSchemaId + "'");
+                            if (curTable instanceof PostgreTable pgTable) {
+                                pgTable.setSuperTableMissing();
+                            }
+                            continue;
+                        }
                         if (curTable instanceof PostgreTable) {
                             int seqNum = JDBCUtils.safeGetInt(dbResult, "inhseqno");
                             ((PostgreTable) curTable).addSuperTableInheritance(parentTable, seqNum);
