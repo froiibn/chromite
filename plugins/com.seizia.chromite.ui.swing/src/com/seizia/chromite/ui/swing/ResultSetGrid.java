@@ -875,7 +875,7 @@ final class ResultSetGrid extends JPanel {
             return EditorMessages.editor_grid_invalid_editor;
         }
         try {
-            editModel.setTypedValue(row, column, editModel.parseObject(column, input));
+            editModel.setContent(row, column, editModel.parseObject(column, input), host.getCellValue(row, column));
         } catch (DBCException e) {
             return NLS.bind(EditorMessages.editor_grid_invalid_value, data.columns()[column], ErrorText.describeLine(e));
         }
@@ -1749,7 +1749,7 @@ final class ResultSetGrid extends JPanel {
         }
         try {
             Object value = options.isNull(text) ? null : editModel.parseObject(column, bytes != null ? bytes : text);
-            editModel.setTypedValue(row, column, value);
+            editModel.setContent(row, column, value, host.getCellValue(row, column));
             counts[0]++;
         } catch (DBCException e) {
             counts[1]++;

@@ -35,6 +35,7 @@ import com.seizia.chromite.model.data.DBDAttributeBinding;
 import com.seizia.chromite.model.data.DBDCollection;
 import com.seizia.chromite.model.data.DBDComplexValue;
 import com.seizia.chromite.model.data.DBDContent;
+import com.seizia.chromite.model.data.DBDContentCached;
 import com.seizia.chromite.model.data.DBDDisplayFormat;
 import com.seizia.chromite.model.data.DBDResultSetModel;
 import com.seizia.chromite.model.data.DBDRowIdentifier;
@@ -153,6 +154,8 @@ import java.util.Set;
  *   docs/chromite/sqlite-untyped-columns.md "친 글과 숫자")
  * - 2026-12-29 SQL Server sql_variant에서 이진 값이 든 칸에 넣은 {@code 0x…}는 이진 값으로, 수·날짜·시각·참거짓이 든 칸에 넣은 그 종류의 글은 그
  *   종류로 둠({@link #setTypedValue}): 말없이 nvarchar가 되었다 (작업 1254, docs/chromite/swing-data-transfer.md "sql_variant의 값")
+ * - 2026-12-29 그 이진 값의 편집은 {@code 0x…}로 시작함({@link #getEditText}). 이진 값을 바이트로 비교해 같은 값을 넣으면 바뀐 칸이 되지 않음
+ *   ({@link #setContent}): 같은 값의 UPDATE를 보냈다 (작업 1254, docs/chromite/swing-grid-editing.md "붙여넣기")
  */
 final class ResultSetEditModel implements DBDResultSetModel {
 
@@ -886,7 +889,8 @@ final class ResultSetEditModel implements DBDResultSetModel {
     }
 
     /**
-     * The text a cell editor starts with: the value in the editable format of its handler, empty for NULL.
+     * The text a cell editor starts with: the value in the editable format of its handler, empty for NULL. The bytes of a
+     * sql_variant in the form that {@link #setTypedValue} reads as bytes: the digits alone are a text there.
      */
     @NotNull
     String getEditText(int rowIndex, int column) {
@@ -895,6 +899,9 @@ final class ResultSetEditModel implements DBDResultSetModel {
             return "";
         }
         DBDAttributeBinding binding = bindings[column];
+        if (value instanceof byte[] bytes && isVariantColumn(binding)) {
+            return ResultSetExport.getBinaryText(bytes, bytes.length);
+        }
         return binding.getValueHandler().getValueDisplayString(binding, value, DBDDisplayFormat.EDIT);
     }
 
@@ -962,6 +969,22 @@ final class ResultSetEditModel implements DBDResultSetModel {
     }
 
     /**
+     * {@link #setTypedValue} for a cell of any column, also a LOB or binary one. The bytes that the cell was read with are no
+     * change, although the row does not hold them.
+     *
+     * @param read the value of the cell as the result viewer has it
+     */
+    void setContent(int rowIndex, int column, @Nullable Object value, @Nullable Object read) {
+        if (isUnread(rows.get(rowIndex), column) && read instanceof ResultSetCellContent content
+            && value instanceof DBDContentCached cached && cached.getCachedValue() instanceof byte[] bytes
+            && Arrays.equals(bytes, content.getBytesInMemory())
+        ) {
+            return;
+        }
+        setTypedValue(rowIndex, column, value);
+    }
+
+    /**
      * Sets a cell from a text that was typed, pasted or replaced. A value copied from another cell keeps its kind and goes
      * to {@link #setValue} directly.
      */
@@ -1002,7 +1025,7 @@ final class ResultSetEditModel implements DBDResultSetModel {
     private boolean applyValue(@NotNull Row row, int column, @Nullable Object value) {
         Object current = row.values[column];
         boolean unread = isUnread(row, column);
-        if (!unread && Objects.equals(current, value) && (row.state != RowState.ADDED || row.isCellChanged(column))) {
+        if (!unread && Objects.deepEquals(current, value) && (row.state != RowState.ADDED || row.isCellChanged(column))) {
             return false;
         }
         if (!row.originalValues.containsKey(column)) {
@@ -1011,7 +1034,7 @@ final class ResultSetEditModel implements DBDResultSetModel {
             if (unread) {
                 row.unknownOriginal.set(column);
             }
-        } else if (row.state != RowState.ADDED && !row.unknownOriginal.get(column) && Objects.equals(row.originalValues.get(column), value)) {
+        } else if (row.state != RowState.ADDED && !row.unknownOriginal.get(column) && Objects.deepEquals(row.originalValues.get(column), value)) {
             // Back to the value read from the database
             row.revertCell(column);
             return true;
