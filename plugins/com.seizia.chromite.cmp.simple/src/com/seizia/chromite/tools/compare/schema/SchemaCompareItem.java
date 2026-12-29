@@ -51,6 +51,7 @@ import java.util.List;
  * - 2026-12-29 테이블의 일부를 읽지 못함(UNREAD). {@link #isUnread}는 그 테이블의 열·키·인덱스에도 씀 (작업 1083, docs/chromite/unread-table-parts.md)
  * - 2026-12-29 서버가 읽기를 거절한 객체와 설명({@link #getUnreadReason}, {@link #getUnreadDescriptionReason}) (작업 1083, 같은 문서)
  * - 2026-12-29 메모리 최적화 테이블의 바꾸지 않는 열·키·인덱스({@link #isHeldInMemory}) (작업 1270, docs/chromite/schema-compare.md "메모리 최적화 테이블")
+ * - 2026-12-29 CHECK 제약 조건 항목(CHECK) (작업 1154, docs/chromite/schema-compare.md "CHECK 제약 조건")
  */
 public final class SchemaCompareItem {
 
@@ -63,6 +64,7 @@ public final class SchemaCompareItem {
         PRIMARY_KEY,
         UNIQUE_KEY,
         FOREIGN_KEY,
+        CHECK,
         INDEX,
         TRIGGER
     }
@@ -99,11 +101,12 @@ public final class SchemaCompareItem {
          */
         EXPRESSION,
         /**
-         * The conditions of a table's CHECK constraints that the other table does not have.
+         * The conditions of a table's CHECK constraints that the other table does not have and that are no items of their own:
+         * the script leaves them alone.
          */
         CHECK,
         /**
-         * The condition of a partial index.
+         * The condition of a partial index, or of a CHECK constraint with what follows it in the declaration (NOT ENFORCED).
          */
         CONDITION,
         /**
@@ -235,8 +238,8 @@ public final class SchemaCompareItem {
 
     /**
      * True for an item that can't be compared: the script leaves the target's object as it is and says so. A foreign key when
-     * one of the sides has it, or another key of the table that may be the same, without the table it references; a column, key
-     * or index when one of the sides could not read all that this one could be the same as or depends on ({@link Property#UNREAD});
+     * one of the sides has it, or another key of the table that may be the same, without the table it references; a column, key,
+     * CHECK or index when one of the sides could not read all that this one could be the same as or depends on ({@link Property#UNREAD});
      * a routine when the parameters of one of its name could not be read; any object whose own read the server refused
      * ({@link #getUnreadReason}).
      */

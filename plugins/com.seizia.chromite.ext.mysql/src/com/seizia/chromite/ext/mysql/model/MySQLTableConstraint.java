@@ -39,10 +39,16 @@ import java.util.List;
 
 /**
  * GenericPrimaryKey
+ *
+ * 변경 이력:
+ * - 2026-12-29 Chromite: CHECK가 켜져 있는지, 테이블의 것인지를 읽음({@link #getCheckState}): Schema Compare가 꺼진 CHECK를 켜거나
+ *   ALTER TABLE로 바꿀 수 없는 열의 CHECK를 바꾸려 하지 않게 함 (작업 1154, docs/chromite/schema-compare.md "CHECK 제약 조건")
  */
 public class MySQLTableConstraint extends MySQLTableConstraintBase {
     private final List<MySQLTableConstraintColumn> columns = new ArrayList<>();
     private String checkClause;
+    @Nullable
+    private String checkState;
 
     public MySQLTableConstraint(MySQLTable table, String name, String remarks, DBSEntityConstraintType constraintType, boolean persisted) {
         super(table, name, remarks, constraintType, persisted);
@@ -51,6 +57,9 @@ public class MySQLTableConstraint extends MySQLTableConstraintBase {
     public MySQLTableConstraint(MySQLTable table, String name, String description, DBSEntityConstraintType constraintType, boolean persisted, JDBCResultSet resultSet) {
         super(table, name, description, constraintType, persisted, resultSet);
         this.checkClause = JDBCUtils.safeGetString(resultSet, MySQLConstants.COL_CHECK_CLAUSE);
+        if (constraintType == DBSEntityConstraintType.CHECK) {
+            this.checkState = readCheckState(resultSet, table.getDataSource().isMariaDBServer());
+        }
     }
 
     // Copy constructor
@@ -93,6 +102,25 @@ public class MySQLTableConstraint extends MySQLTableConstraintBase {
     @Property(viewable = true, editable = true, order = 4, visibleIf = MySQLCheckConstraintsValueValidator.class)
     public String getCheckClause() {
         return checkClause;
+    }
+
+    /**
+     * What follows the condition of a CHECK in its declaration, empty for nothing. Null when the server doesn't say it (MariaDB
+     * before 10.5.10), and for one in the definition of a column (MariaDB), which ALTER TABLE changes with the column only.
+     */
+    @Nullable
+    @Property(hidden = true)
+    public String getCheckState() {
+        return checkState;
+    }
+
+    @Nullable
+    private static String readCheckState(@NotNull JDBCResultSet resultSet, boolean mariaDB) {
+        if (mariaDB) {
+            return "Table".equalsIgnoreCase(JDBCUtils.safeGetString(resultSet, "LEVEL")) ? "" : null;
+        }
+        String enforced = JDBCUtils.safeGetString(resultSet, "ENFORCED");
+        return "YES".equalsIgnoreCase(enforced) ? "" : "NO".equalsIgnoreCase(enforced) ? "NOT ENFORCED" : null;
     }
 
     public void addColumn(MySQLTableConstraintColumn column) {

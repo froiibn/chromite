@@ -81,6 +81,8 @@ import java.util.concurrent.ConcurrentHashMap;
  * - 2026-12-29 {@link #refreshObject}: 새로 고치면 문자 집합과 정렬 규칙도 다시 읽음. 밖에서 바꾼 뒤에도 앱이 만드는 테이블이 전의 문자 집합을 가졌다
  *   (작업 1201, docs/chromite/model-fixes.md "MySQL·MariaDB 데이터베이스를 새로 고칠 때의 문자 집합")
  * - 2026-12-29 모델에 없는 열을 쓰는 키와 인덱스를 테이블에 적음 (작업 1083, docs/chromite/unread-table-parts.md)
+ * - 2026-12-29 Chromite: CHECK의 조회가 ENFORCED와 LEVEL도 받음({@link MySQLTableConstraint#getCheckState}) (작업 1154,
+ *   docs/chromite/schema-compare.md "CHECK 제약 조건")
  */
 public class MySQLCatalog implements
     DBSCatalog, DBPSaveableObject, DBPRefreshableObject, DBPSystemObject,
@@ -1021,10 +1023,12 @@ public class MySQLCatalog implements
          * (dbeaver/dbeaver#41909). It also scopes check constraint names per table, so matching
          * on schema + name alone mixed up same-named constraints of different tables
          * (dbeaver/dbeaver#41941).
+         *
+         * <p>All columns, as older servers have no LEVEL ({@link MySQLTableConstraint#getCheckState}).
          */
         @NotNull
         private static String buildMariaDBCheckConstraintsQuery(boolean forSingleTable) {
-            return "SELECT cc.TABLE_NAME, cc.CONSTRAINT_NAME, cc.CHECK_CLAUSE\n" +
+            return "SELECT cc.*\n" +
                 "FROM INFORMATION_SCHEMA.CHECK_CONSTRAINTS cc\n" +
                 "WHERE cc.CONSTRAINT_SCHEMA = ?\n" +
                 (forSingleTable ? "AND cc.TABLE_NAME = ?\n" : "") +
@@ -1036,10 +1040,13 @@ public class MySQLCatalog implements
          * TABLE_CONSTRAINTS. Matching on the name alone is unambiguous there because MySQL
          * rejects duplicate check constraint names within a schema, and TABLE_CONSTRAINTS is
          * readable with plain SELECT.
+         *
+         * <p>All columns, as a server of the MySQL protocol can be without ENFORCED
+         * ({@link MySQLTableConstraint#getCheckState}).
          */
         @NotNull
         private static String buildMySQLCheckConstraintsQuery(boolean forSingleTable) {
-            return "SELECT tc.TABLE_NAME, cc.CONSTRAINT_NAME, cc.CHECK_CLAUSE\n" +
+            return "SELECT tc.*, cc.CHECK_CLAUSE\n" +
                 "FROM INFORMATION_SCHEMA.CHECK_CONSTRAINTS cc, INFORMATION_SCHEMA.TABLE_CONSTRAINTS tc\n" +
                 "WHERE tc.CONSTRAINT_SCHEMA = ?\n" +
                 "AND tc.CONSTRAINT_SCHEMA=cc.CONSTRAINT_SCHEMA AND tc.CONSTRAINT_NAME=cc.CONSTRAINT_NAME\n" +
