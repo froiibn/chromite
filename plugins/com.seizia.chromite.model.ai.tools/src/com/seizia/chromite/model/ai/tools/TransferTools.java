@@ -175,6 +175,7 @@ import java.util.Set;
  *   "내보내는 파일의 형식")
  * - 2026-12-29 copyTable·importCsv가 DECIMAL(10,0) 열에 넣는 소수를 거절함({@link AgentValues#checkWholeNumber}) (작업 1299)
  * - 2026-12-29 H2의 배열을 드라이버 객체의 글({@code ar3: ARRAY [1, 2]}) 대신 JSON 배열로 옮기고 내보냄 (작업 1306)
+ * - 2026-12-29 importCsv와 copyTable의 답이 넣은 번호보다 뒤처진 카운터를 알림({@link WrittenNumbers}) (작업 1298)
  */
 public class TransferTools extends AgentTool
     implements AIToolAccessClassifier, AIToolOtherConnections, AIToolPreviewProvider, AIToolTransactionGuard,
@@ -621,19 +622,23 @@ public class TransferTools extends AgentTool
         }
         List<List<String>> data = records.subList(1, Math.min(records.size(), maxRows + 1));
         String table = AgentArgs.require(args, "table");
+        WrittenNumbers numbers = new WrittenNumbers(family);
+        AgentNames.QName[] target = new AgentNames.QName[1];
         int inserted = AgentSql.run(context.getMonitor(), container, AgentArgs.getString(args, "database"), AgentSql.Mode.ATOMIC,
             (connection, runner) -> {
                 AgentNames.QName name = AgentNames.resolve(connection, family, table);
+                target[0] = name;
                 AgentValues.TableColumns columns = AgentValues.columns(connection, dataSource, name);
                 List<String> targetColumns = new ArrayList<>();
                 for (String h : header) {
                     targetColumns.add(columns.column(h.trim()));
                 }
-                return insertBatch(connection, runner, dataSource, name, columns, targetColumns, data, Set.of(), true);
+                return insertBatch(connection, runner, dataSource, name, columns, targetColumns, data, Set.of(), true, numbers);
             });
         JsonObject json = new JsonObject();
         json.addProperty("inserted", inserted);
         json.addProperty("truncated", records.size() - 1 > maxRows);
+        numbers.addNote(context.getMonitor(), container, AgentArgs.getString(args, "database"), target[0], json);
         QueryTools.addTransactionState(context.getMonitor(), container, AgentArgs.getString(args, "database"), json);
         return json;
     }
@@ -647,7 +652,8 @@ public class TransferTools extends AgentTool
         @NotNull List<String> targetColumns,
         @NotNull List<? extends List<?>> rows,
         @NotNull Set<Integer> paddedColumns,
-        boolean csv
+        boolean csv,
+        @NotNull WrittenNumbers numbers
     ) throws SQLException, AIToolArgumentException {
         for (int r = 0; r < rows.size(); r++) {
             List<?> row = rows.get(r);
@@ -655,6 +661,7 @@ public class TransferTools extends AgentTool
                 String column = targetColumns.get(i);
                 AgentValues.checkText(row.get(i), column, columns.type(column), r + 1, paddedColumns.contains(i));
                 AgentValues.checkWholeNumber(row.get(i), columns.type(column));
+                numbers.add(column, columns.type(column), row.get(i));
             }
         }
         StringBuilder sql = new StringBuilder("INSERT INTO ").append(table.quoted(dataSource)).append(" (");
@@ -900,10 +907,13 @@ public class TransferTools extends AgentTool
         // Only where the server commits the CREATE TABLE at once: the table it created, or may have created without answering
         String[] createdTable = new String[1];
         boolean[] createUnanswered = new boolean[1];
+        WrittenNumbers numbers = new WrittenNumbers(targetFamily);
+        AgentNames.QName[] targetName = new AgentNames.QName[1];
         int inserted;
         try {
             inserted = AgentSql.run(context.getMonitor(), target, AgentArgs.getString(args, "database"), AgentSql.Mode.ATOMIC, (connection, runner) -> {
                 AgentNames.QName name = AgentNames.resolve(connection, targetFamily, targetTable);
+                targetName[0] = name;
                 String quoted = name.quoted(targetDs);
                 if (createTarget) {
                     runner.refuseInSharedSession(List.of("CREATE"));
@@ -943,7 +953,7 @@ public class TransferTools extends AgentTool
                         rows.forEach(row -> row.set(column, AgentValues.getNumberOfBits(row.get(column))));
                     }
                 }
-                return rows.isEmpty() ? 0 : insertBatch(connection, runner, targetDs, name, columns, targetColumns, rows, paddedColumns, false);
+                return rows.isEmpty() ? 0 : insertBatch(connection, runner, targetDs, name, columns, targetColumns, rows, paddedColumns, false, numbers);
             });
         } catch (DBException e) {
             throw createdTable[0] == null ? e : describeCreatedTable(e, createdTable[0], createUnanswered[0], targetFamily);
@@ -956,6 +966,10 @@ public class TransferTools extends AgentTool
         json.addProperty("truncated", truncated[0]);
         if (!changes.isEmpty()) {
             json.addProperty("note", "The new table does not hold every value as it was: " + String.join("; ", changes) + ". Tell the user.");
+        }
+        if (!createTarget) {
+            // The columns of a table made here have no counter
+            numbers.addNote(context.getMonitor(), target, AgentArgs.getString(args, "database"), targetName[0], json);
         }
         QueryTools.addTransactionState(context.getMonitor(), target, AgentArgs.getString(args, "database"), json);
         return json;

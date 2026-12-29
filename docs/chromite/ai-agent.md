@@ -1792,6 +1792,15 @@ aborted it at the error"라고 적어, 커밋할 수 있는 트랜잭션을 롤�
 - `importCsv`도 같다. SQLite끼리의 `copyTable`은 읽은 값을 그대로 넣는다. 키로 준 WKT는 바꾸지 않는다: 읽는 도구가 보이는 `0x…`로 준다.
 - 확인하지 못한 것: 다른 DB의 기하를 `copyTable`로 SQLite의 기하 열에 옮기기, Z와 M이 있는 WKT.
 
+### 넣은 번호와 카운터 (2026-12-29, 작업 1298)
+
+- PostgreSQL의 시퀀스와 Oracle의 identity는 문장이 준 번호를 따라가지 않는다. `insertRows`, `importCsv`, `copyTable`로 번호를 넣은 뒤 번호 없이 넣는 행은 중복 키로 실패할 수 있는데, 도구의 답에는 그 말이 없었다.
+- 답의 `note`가 카운터가 뒤처진 열마다 다음 번호, 넣은 번호, 고치는 문장을 알린다(`WrittenNumbers`). 카운터는 옮기지 않는다. 모델에는 사용자에게 알리고 문장을 실행하기 전에 물으라고 한다.
+- 카운터를 읽는 코드와 고치는 문장은 데이터 전송과 같다(`DBSAttributeCounter`, [swing-data-transfer.md](swing-data-transfer.md) "번호를 매기는 카운터"). Oracle에서는 서버가 미리 받아 둔 번호 안의 값을 알아채지 못한다는 한계도 같다.
+- 행이 들어간 뒤에 따로 읽는다(`AgentSql.Mode.METADATA`). 트랜잭션을 남기지 않고, 에이전트의 열린 트랜잭션 안에서는 세이브포인트로 되돌린다. 읽지 못하면 로그에만 남기고 도구는 성공으로 답한다.
+- 카운터가 따라가는 서버(MySQL, MariaDB, SQL Server, SQLite)와 `copyTable`이 만든 새 테이블은 읽지 않는다. 고치는 문장은 Oracle에서 DDL이라 실행하면 열린 트랜잭션이 커밋된다.
+- 넣은 번호는 준 값으로 센다. 트리거가 번호를 바꾼 행은 준 번호로 판단한다. `updateRows`로 바꾼 번호는 알리지 않는다.
+
 ### 감사 기록
 
 모든 도구 호출(거부·막힘 포함)을 작업 공간 `.metadata/chromite-ai/audit.jsonl`에 JSON 한 줄씩 덧붙인다.
@@ -5160,6 +5169,7 @@ SQL Server와 PostgreSQL의 문장은 스키마까지만 말한다. 26.5.1까지
   영향받을 수 있는 기능: SQL Server에 쓰는 `insertRows`, `updateRows`, `importCsv`, `copyTable`, 그리드와 데이터 전송의 같은 확인.
 - 2026-12-29 작업 1294, 1306(`chromite/task-1294-array-columns`): 행을 쓰는 도구가 PostgreSQL과 H2의 배열 열에 JSON 배열을 원소마다 넣음(위 "배열 열에 넣는 값"). `AgentValues`, `AgentJson`, `TransferTools`. 회귀 테스트는 실행하지 않았다.
 - 2026-12-29 작업 1295(`chromite/task-1295-geopackage-wkt`): 행을 쓰는 도구가 GeoPackage의 기하 열에 WKT를 GeoPackage 값으로, `0x…`을 바이트로 넣음(위 "SQLite의 기하 열에 넣는 값"). `AgentValues`, `ext.sqlite`의 `SQLiteGeometryValueHandler`. 회귀 테스트는 실행하지 않았다.
+- 2026-12-29 작업 1298(`chromite/task-1298-counter-note`): `insertRows`, `importCsv`, `copyTable`의 답이 넣은 번호보다 뒤처진 PostgreSQL과 Oracle의 카운터를 알림(위 "넣은 번호와 카운터"). 새 클래스 `WrittenNumbers`, `DataTools`, `TransferTools`. 회귀 테스트는 실행하지 않았다.
 - 2026-12-29 작업 1299(`chromite/task-1299-fraction-everywhere`): `insertRows`, `updateRows`, `importCsv`, `copyTable`이 `DECIMAL(10,0)` 열에 넣는 소수를 거절함(위 "서버가 바꿔 저장한 값"). `AgentValues`, `DataTools`, `TransferTools`. 회귀 테스트는 실행하지 않았다.
 - 2026-12-29 작업 904(`chromite/task-904-agent-copy-types`): `copyTable`의 `createTarget`이 소수를 정수로 반올림하던 것(위 "copyTable이 만드는 수와 시각의 열"). `model.ai.tools`의 `CopyTypes`, `TransferTools`, `ext.oracle`, `ext.sqlite`.
   회귀 테스트는 실행하지 않았다. 영향받을 수 있는 기능: `copyTable`의 `createTarget`(채팅과 MCP).
