@@ -161,6 +161,8 @@ import java.util.regex.Pattern;
  * - 2026-12-29 암묵적 커밋 앞의 질문이 호출이 쓰는 세션의 트랜잭션만 끝냄 (작업 1175, docs/chromite/ai-agent.md "암묵적 커밋 앞의 질문")
  * - 2026-12-29 {@link #transactionRisk}: 프로시저, 동적 SQL, PL/SQL 블록이 묻지 않고 열린 트랜잭션을 커밋했다 (작업 1208,
  *   docs/chromite/ai-agent.md "열린 트랜잭션을 커밋할 수 있는 호출")
+ * - 2026-12-29 확인 요청이 데이터베이스를 보임 (작업 1231,
+ *   docs/chromite/ai-agent.md "질문의 데이터베이스")
  */
 public class QueryTools extends AgentTool
     implements AIToolAccessClassifier, AIToolPreviewProvider, AIToolTransactionGuard, AIToolRowChange.Provider {
@@ -841,7 +843,8 @@ public class QueryTools extends AgentTool
         Object sql = arguments.containsKey("script") ? arguments.get("script") : arguments.get("sql");
         DBPDataSource dataSource = dataSourceOrNull(context);
         return sql == null ? null
-            : AgentSqlClassifier.askedBecause(dataSource, statements(context, arguments, dataSource), catalog(context, arguments)) + sql;
+            : AgentSqlClassifier.askedBecause(dataSource, statements(context, arguments, dataSource), catalog(context, arguments))
+                + AgentNames.describeDatabase(context, arguments) + sql;
     }
 
     @Nullable

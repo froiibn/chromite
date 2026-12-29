@@ -34,6 +34,7 @@ import java.sql.Statement;
 import java.util.ArrayList;
 import java.util.List;
 import java.util.Locale;
+import java.util.Map;
 import java.util.regex.Pattern;
 
 /**
@@ -48,6 +49,8 @@ import java.util.regex.Pattern;
  * - 2026-12-29 MySQL·MariaDB의 현재 DB를 서버에 물음. MySQL 드라이버가 기억하던 DB의 테이블을 쓰고 지웠다. DB를 정할 수 없는 이름은 거절함
  *   (작업 1216, docs/chromite/ai-agent.md "호출의 DB와 드라이버")
  * - 2026-12-29 {@link #describeTable}, {@link #describeTarget}: 확인 요청이 문장이 쓸 이름을 DB와 함께 보임 (작업 1216, 같은 문서 같은 절)
+ * - 2026-12-29 {@link #describeDatabase}: SQL Server와 PostgreSQL의 확인 요청이 문장이 실행될 DB를 보임 (작업 1231,
+ *   docs/chromite/ai-agent.md "질문의 데이터베이스")
  */
 public final class AgentNames {
 
@@ -202,6 +205,23 @@ public final class AgentNames {
             context.setJudgedSource(target);
         }
         return target;
+    }
+
+    /**
+     * The line of the question that names the database a statement runs in, or an empty text. For the servers where a name
+     * without one hides it: the statement says at most the schema. MySQL, MariaDB and Oracle have no level above it.
+     */
+    @NotNull
+    static String describeDatabase(@NotNull AIToolCallContext context, @NotNull Map<String, Object> arguments) throws DBException {
+        DBPDataSourceContainer container = context.getConnection();
+        if (container == null || DbFamily.of(container) != DbFamily.SQLSERVER && DbFamily.of(container) != DbFamily.POSTGRESQL) {
+            return "";
+        }
+        String database = AgentArgs.getString(arguments, "database");
+        // No connection is opened for the question
+        String name = container.getDataSource() == null ? database
+            : AgentSql.getCallDatabase(context.getMonitor(), container, database);
+        return name == null ? "" : "-- database: " + AgentArgs.toLine(name) + "\n";
     }
 
     @Nullable
