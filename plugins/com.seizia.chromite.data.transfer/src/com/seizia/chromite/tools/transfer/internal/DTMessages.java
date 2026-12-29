@@ -57,6 +57,8 @@ import org.eclipse.osgi.util.NLS;
  * - 2026-12-29 세션이 어느 DB에도 있지 않을 때 거절 문구에 넣는 글(sql_script_task_no_database) 추가
  *   (작업 1219, docs/chromite/swing-database-tasks.md "스크립트가 도는 세션과 DB")
  * - 2026-12-29 작업에도 연결에도 DB나 스키마가 없을 때의 거절 문구(sql_script_task_choose_database, sql_script_task_choose_schema) 추가 (작업 1237, 같은 절)
+ * - 2026-12-29 저장된 쿼리를 다른 DB에서 읽지 않은 까닭(database_transfer_producer_other_place, _choose_database, _choose_schema) 추가
+ *   (작업 1241, docs/chromite/swing-data-transfer.md "저장된 쿼리가 읽는 DB")
  * - 2026-12-29 결과 표가 읽지 않은 값의 수(stream_transfer_consumer_unread_cells) 추가
  *   (작업 1190, docs/chromite/swing-data-transfer.md "읽지 않은 값")
  * - 2026-12-29 글자 열에 넣지 못하는 이진 값의 오류(database_transfer_consumer_bytes_not_text) 추가 (작업 1013)
@@ -207,6 +209,9 @@ public class DTMessages extends NLS {
     public static String database_transfer_consumer_bytes_not_text;
     public static String database_transfer_consumer_first_row_type;
     public static String database_transfer_producer_user_work_undone;
+    public static String database_transfer_producer_other_place;
+    public static String database_transfer_producer_choose_database;
+    public static String database_transfer_producer_choose_schema;
 
     public static String data_exporter_xlsx_cells_cut_title;
     public static String data_exporter_xlsx_cells_cut;

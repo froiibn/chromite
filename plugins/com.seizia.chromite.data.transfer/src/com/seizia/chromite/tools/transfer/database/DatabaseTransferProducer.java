@@ -39,14 +39,15 @@ import com.seizia.chromite.model.sql.SQLQuery;
 import com.seizia.chromite.model.sql.SQLQueryContainer;
 import com.seizia.chromite.model.sql.SQLScriptContext;
 import com.seizia.chromite.model.sql.SQLScriptElement;
-import com.seizia.chromite.model.sql.data.SQLQueryDataContainer;
 import com.seizia.chromite.model.sql.exec.SQLQueryRecovery;
 import com.seizia.chromite.model.struct.DBSDataContainer;
 import com.seizia.chromite.model.struct.DBSEntity;
 import com.seizia.chromite.model.task.DBTTask;
+import com.seizia.chromite.model.task.DBTTaskContext;
 import com.seizia.chromite.model.task.DBTaskUtils;
 import com.seizia.chromite.runtime.DBInterruptedException;
 import com.seizia.chromite.runtime.DBWorkbench;
+import com.seizia.chromite.tools.sql.SessionPlace;
 import com.seizia.chromite.tools.transfer.IDataTransferConsumer;
 import com.seizia.chromite.tools.transfer.IDataTransferNodePrimary;
 import com.seizia.chromite.tools.transfer.IDataTransferProcessor;
@@ -115,6 +116,9 @@ import java.util.Map;
  *   docs/chromite/swing-data-transfer.md "읽기 좋은 Excel 파일")
  * - 2026-12-28 대량 로드는 읽기가 끝까지 된 뒤에 끝냄({@link DeliveryCounter#readRows}). 중간에 실패한 읽기의 행도 보냈다 (작업 1096,
  *   docs/chromite/swing-data-transfer.md "대량 로드의 오류")
+ * - 2026-12-29 저장된 쿼리를 저장된 DB에서만 읽음({@link SavedTransferQuery}). 새 연결 없이 읽으면 저장된 DB를 보지 않았고, DB가 저장되지 않았으면 새 연결도
+ *   주 세션이 옮겨 간 DB에서 시작했다. 작업의 실행 문맥은 새 세션에만 적용함: 사용자의 세션을 옮겼다 (작업 1241,
+ *   docs/chromite/swing-data-transfer.md "저장된 쿼리가 읽는 DB")
  */
 @DBSerializable("databaseTransferProducer")
 public class DatabaseTransferProducer implements IDataTransferProducer<DatabaseProducerSettings>, IDataTransferNodePrimary {
@@ -230,6 +234,24 @@ public class DatabaseTransferProducer implements IDataTransferProducer<DatabaseP
         this.defaultSchema = defaultSchema;
     }
 
+    /**
+     * Refuses a read in the connection's main session when it is not where the saved query reads, before the target is
+     * created or changed.
+     */
+    public void checkTransfer(@NotNull DBRProgressMonitor monitor, @NotNull DatabaseProducerSettings settings) throws DBException {
+        if (dataContainer instanceof SavedTransferQuery query && !isReadInNewConnection(settings)) {
+            query.checkMainSession(monitor);
+        }
+    }
+
+    /**
+     * Whether the read opens a connection of its own (embedded drivers have only one). Rows fetched before need none.
+     */
+    private boolean isReadInNewConnection(@NotNull DatabaseProducerSettings settings) {
+        return settings.isOpenNewConnections() && settings.getFetchedRowsPolicy() == null
+            && !dataContainer.getDataSource().getContainer().getDriver().isEmbedded();
+    }
+
     @Override
     public void transferData(
         @NotNull DBRProgressMonitor monitor1,
@@ -269,8 +291,7 @@ public class DatabaseTransferProducer implements IDataTransferProducer<DatabaseP
                 }
             }
 
-            boolean newConnection = settings.isOpenNewConnections() && !getDatabaseObject().getDataSource().getContainer().getDriver()
-                .isEmbedded();
+            boolean newConnection = isReadInNewConnection(settings);
             boolean forceDataReadTransactions
                 = Boolean.TRUE.equals(dataSource.getDataSourceFeature(DBPDataSource.FEATURE_LOB_REQUIRE_TRANSACTIONS));
             boolean selectiveExportFromUI = useFetchedRows != null;
@@ -286,19 +307,25 @@ public class DatabaseTransferProducer implements IDataTransferProducer<DatabaseP
             if (context == null) {
                 throw new DBCException("Can't retrieve execution context from data container " + dataContainer);
             }
-            if (!selectiveExportFromUI && newConnection) {
+            if (dataContainer instanceof SavedTransferQuery query) {
+                if (newConnection) {
+                    context = query.openSession(monitor, "Data transfer producer");
+                } else {
+                    query.checkMainSession(monitor);
+                }
+            } else if (newConnection) {
                 context = DBUtils.getObjectOwnerInstance(getDatabaseObject())
                     .openIsolatedContext(monitor, "Data transfer producer", context);
                 DBExecUtils.setExecutionContextDefaults(monitor, dataSource, context, defaultCatalog, null, defaultSchema);
-            }
-            if (task != null) {
-                DBTaskUtils.initFromContext(monitor, task, context);
+                if (task != null) {
+                    DBTaskUtils.initFromContext(monitor, task, context);
+                }
             }
 
             try (DBCSession session = context.openSession(monitor, DBCExecutionPurpose.UTIL, contextTask)) {
                 Boolean oldAutoCommit = null;
                 // Whether the read's transaction is the producer's own: then a rollback ends nothing the user had
-                boolean ownTransaction = !selectiveExportFromUI && newConnection;
+                boolean ownTransaction = newConnection;
                 // Before every question below: a statement the user starts while it is asked must count as run meanwhile
                 DBCTransactionManager contextTransactions = DBUtils.getTransactionManager(context);
                 long otherWork = contextTransactions == null ? 0 : contextTransactions.getOtherWork(session);
@@ -457,7 +484,7 @@ public class DatabaseTransferProducer implements IDataTransferProducer<DatabaseP
                         }
                         releaseReadSavepoint(savepoint);
                     }
-                    if (!selectiveExportFromUI && newConnection) {
+                    if (newConnection) {
                         context.close();
                     }
                 }
@@ -778,11 +805,16 @@ public class DatabaseTransferProducer implements IDataTransferProducer<DatabaseP
                                 scriptContext.setVariables(DBTaskUtils.getVariables(objectContext));
                                 producer.defaultCatalog = CommonUtils.toString(state.get("defaultCatalog"), null);
                                 producer.defaultSchema = CommonUtils.toString(state.get("defaultSchema"), null);
-                                producer.dataContainer = new SQLQueryDataContainer(
+                                DBTTaskContext taskContext = DBTaskUtils.loadTaskContext(objectContext.getProperties());
+                                producer.dataContainer = new SavedTransferQuery(
                                     taskContextProvider,
                                     query,
                                     scriptContext,
-                                    log);
+                                    new SessionPlace(
+                                        taskContext != null && taskContext.getDefaultCatalog() != null
+                                            ? taskContext.getDefaultCatalog() : producer.defaultCatalog,
+                                        taskContext != null && taskContext.getDefaultSchema() != null
+                                            ? taskContext.getDefaultSchema() : producer.defaultSchema));
                                 break;
                             }
                             default:

@@ -41,6 +41,7 @@ import com.seizia.chromite.model.struct.*;
 import com.seizia.chromite.model.task.DBTTask;
 import com.seizia.chromite.model.task.DBTTaskInfoCollector;
 import com.seizia.chromite.tools.transfer.database.DatabaseTransferConsumer;
+import com.seizia.chromite.tools.transfer.database.SavedTransferQuery;
 import com.seizia.chromite.tools.transfer.internal.DTMessages;
 import com.seizia.chromite.tools.transfer.registry.DataTransferProcessorDescriptor;
 import com.seizia.chromite.tools.transfer.serialize.DTObjectSerializer;
@@ -66,6 +67,7 @@ import java.util.*;
  * - 2026-12-29 Chromite: {@link #describeLosses}에 결과 표가 읽지 않은 값을 더함 (작업 1190, docs/chromite/swing-data-transfer.md "읽지 않은 값")
  * - 2026-12-29 Chromite: 그 글({@link #describeUnreadCells})을 표 메뉴의 CSV·Excel 내보내기도 씀 (작업 1197, docs/chromite/swing-data-transfer.md "읽지 않은 값")
  * - 2026-12-29 Chromite: {@link #getAttributes}는 첫 행의 값이 다른 형식이어도 테이블 열에 이음 (작업 1004, docs/chromite/sqlite-untyped-columns.md "쿼리 결과의 새 열")
+ * - 2026-12-29 Chromite: {@link #getAttributes}는 저장된 쿼리의 열을 저장된 DB에서 읽음 (작업 1241, docs/chromite/swing-data-transfer.md "저장된 쿼리가 읽는 DB")
  */
 public class DTUtils {
 
@@ -268,41 +270,51 @@ public class DTUtils {
             }
         } else {
             // Seems to be a dynamic query. Execute it to get metadata
-            final DBCExecutionContext context = container instanceof DBPContextProvider
+            final DBCExecutionContext mainContext = container instanceof DBPContextProvider
                 ? ((DBPContextProvider) container).getExecutionContext()
                 : DBUtils.getDefaultContext(container, false);
-            if (context == null) {
+            if (mainContext == null) {
                 throw new DBCException("No execution context");
             }
+            // A table of the same name in another database has other columns
+            final DBCExecutionContext queryContext = container instanceof SavedTransferQuery query && !query.isMainSessionInPlace(monitor)
+                ? query.openSession(monitor, "Read query meta data") : null;
+            final DBCExecutionContext context = queryContext != null ? queryContext : mainContext;
             // Runs the query: after a lost connection only a query that only reads is run again
             boolean mayRepeat = SQLQueryRecovery.canReadAgain(container);
-            DBExecUtils.tryExecuteRecover(monitor, context.getDataSource(), monitor1 -> {
-                final MetadataReceiver receiver = new MetadataReceiver(container);
-                try (DBCSession session = context.openSession(monitor1, DBCExecutionPurpose.META, "Read query meta data");
-                     SessionStatementGuard guard = SessionStatementGuard.begin(session)) {
-                    AbstractExecutionSource executionSource = new AbstractExecutionSource(
-                        container,
-                        session.getExecutionContext(),
-                        controller
-                    );
-                    container.readData(executionSource, session, receiver, null, 0, 1, DBSDataContainer.FLAG_NONE, 1);
-                    guard.succeeded();
-                } catch (DBException e) {
-                    if (!mayRepeat) {
-                        DBExecUtils.preventRecovery();
+            try {
+                DBExecUtils.tryExecuteRecover(monitor, context.getDataSource(), monitor1 -> {
+                    final MetadataReceiver receiver = new MetadataReceiver(container);
+                    try (DBCSession session = context.openSession(monitor1, DBCExecutionPurpose.META, "Read query meta data");
+                         SessionStatementGuard guard = SessionStatementGuard.begin(session)) {
+                        AbstractExecutionSource executionSource = new AbstractExecutionSource(
+                            container,
+                            session.getExecutionContext(),
+                            controller
+                        );
+                        container.readData(executionSource, session, receiver, null, 0, 1, DBSDataContainer.FLAG_NONE, 1);
+                        guard.succeeded();
+                    } catch (DBException e) {
+                        if (!mayRepeat) {
+                            DBExecUtils.preventRecovery();
+                        }
+                        throw e;
                     }
-                    throw e;
-                }
-                if (receiver.attributes == null) {
-                    throw new InvocationTargetException(new DBCException("Query does not contain any attributes"));
-                }
-                for (DBDAttributeBinding attr : receiver.attributes) {
-                    if (DBUtils.isHiddenObject(attr)) {
-                        continue;
+                    if (receiver.attributes == null) {
+                        throw new InvocationTargetException(new DBCException("Query does not contain any attributes"));
                     }
-                    attributes.add((T) attr);
+                    for (DBDAttributeBinding attr : receiver.attributes) {
+                        if (DBUtils.isHiddenObject(attr)) {
+                            continue;
+                        }
+                        attributes.add((T) attr);
+                    }
+                });
+            } finally {
+                if (queryContext != null) {
+                    queryContext.close();
                 }
-            });
+            }
         }
 
         return attributes;
