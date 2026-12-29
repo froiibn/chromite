@@ -26,6 +26,7 @@ import com.seizia.chromite.ext.mssql.SQLServerUtils;
 import com.seizia.chromite.model.*;
 import com.seizia.chromite.model.exec.DBCConnectException;
 import com.seizia.chromite.model.exec.DBCException;
+import com.seizia.chromite.model.exec.DBCSession;
 import com.seizia.chromite.model.exec.DBExecUtils;
 import com.seizia.chromite.model.exec.jdbc.JDBCPreparedStatement;
 import com.seizia.chromite.model.exec.jdbc.JDBCResultSet;
@@ -91,6 +92,8 @@ import java.util.Set;
  *   (작업 1212, docs/chromite/mssql-schema-ddl.md "시스템 버전 관리 테이블")
  * - 2026-12-29 Chromite: ENCRYPTED({@link #getEncryption})와 FILESTREAM. 말없이 빠져서 새 테이블의 열이 암호화되지 않았고, ALTER COLUMN은 암호화를
  *   풀려 했다 (작업 1212, docs/chromite/mssql-schema-ddl.md "암호화한 열")
+ * - 2026-12-29 Chromite: varchar, char, text 열의 코드 페이지에 없는 글자를 거절함({@link #getSessionGuard}). 서버가 {@code 가}를 {@code ?}로,
+ *   {@code é}를 {@code e}로 말없이 저장했다 (작업 1242, docs/chromite/swing-data-transfer.md "SQL Server varchar 열의 글자")
  */
 public class SQLServerTableColumn extends JDBCTableColumn<SQLServerTableBase> implements
     DBSTableColumn, DBSTypedObjectEx, DBPNamedObject2, DBPOrderedObject, DBPHiddenObject,
@@ -112,6 +115,12 @@ public class SQLServerTableColumn extends JDBCTableColumn<SQLServerTableBase> im
         SQLServerConstants.TYPE_DATETIME2,
         SQLServerConstants.TYPE_TIME,
         SQLServerConstants.TYPE_DATETIMEOFFSET);
+
+    // Their characters are those of the collation's code page
+    private static final Set<String> CODE_PAGE_TYPES = Set.of(
+        SQLServerConstants.TYPE_CHAR,
+        SQLServerConstants.TYPE_VARCHAR,
+        SQLServerConstants.TYPE_TEXT);
 
     private long objectId;
     private int userTypeId;
@@ -446,6 +455,17 @@ public class SQLServerTableColumn extends JDBCTableColumn<SQLServerTableBase> im
         ) {
             throw DBValueFormatting.getOtherCalendarError(value, this);
         }
+    }
+
+    @NotNull
+    @Override
+    public DBSAttributeValueGuard getSessionGuard(@NotNull DBCSession session, @NotNull NullUse nullUse) {
+        SQLServerDataType type = dataType == null ? null : dataType.getSystemDataType();
+        if (type == null || CommonUtils.isEmpty(collationName) || !CODE_PAGE_TYPES.contains(type.getName())) {
+            return this;
+        }
+        return value -> getDataSource().getCodePage(collationName)
+            .checkValue(session.getProgressMonitor(), this, value);
     }
 
     public boolean isTimestamp() {
