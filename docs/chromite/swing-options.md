@@ -24,10 +24,10 @@ SWT 제품은 설정 페이지 62개(Window > Preferences, 연결별 속성 페�
 | 상태 | 키 수 | 뜻 |
 |---|---|---|
 | 추가함 | 110 | Swing 화면을 만듦(2026-11-07 23키, 2026-11-08 Errors and Timeouts 5·Metadata 5·Client Identification 4·전역 라이브러리 1(Driver Manager), 오후 47키 중 46키. 2026-12-15 중첩 값 펼치기를 지움, SSL/TLS 디버그와 선호 IP 주소 2키, 알림 3키, 확인 질문 1키(접두어), 서식기 세부 설정 5키(들여쓰기 2키는 Swing 키), `@ai` 확인 규칙 4키, 문장 시간 제한과 커밋·롤백 뒤 알림 2키, 코드 편집 4키(따옴표·괄호 닫기, 접기), 대체 출력 폴더 1키를 더함. 2026-12-19 결과 표 표시 6키. 2026-12-20 모든 동의어 읽기를 지움. 2026-12-25 드라이버 파일 원본을 지움) |
-| 이미 있음 | 7 | 전에 만든 Swing 화면이 같은 키를 씀 |
+| 이미 있음 | 6 | 전에 만든 Swing 화면이 같은 키를 씀 |
 | 연결별 공급자 속성 | 7 | 연결 대화상자 Provider Properties 탭에서 이미 바꿀 수 있음 |
 | 규칙상 두지 않음 | 5 | 스크립트 커밋 방식 2키, 오류 때 롤백, 취소가 안 될 때 세션 단위 취소: 트랜잭션 안전 규칙에 어긋남. Altibase 실행 계획 방식: 계획 보기가 문장을 실행함 |
-| 다음 작업 | 4 | Swing이 읽지만 화면이 없는 키: 스마트 커밋 2키와 절전 때 닫기(아래 "다음 작업" 15), 참조 값 고르기가 읽는 `dictionary.max.rows`. 그 밖에는 정할 일만 남음(아래 "다음 작업": Altibase 실행 계획 방식 확인 절차, `postgresql.dd.*` 전역 기본값) |
+| 다음 작업 | 5 | Swing이 읽지만 화면이 없는 키: 스마트 커밋 2키와 절전 때 닫기(아래 "다음 작업" 15), 참조 값 고르기가 읽는 `dictionary.max.rows`, 메타데이터용 별도 연결. 그 밖에는 정할 일만 남음(아래 "다음 작업": Altibase 실행 계획 방식 확인 절차, `postgresql.dd.*` 전역 기본값) |
 | 효과 없음 | 186 | Swing에서 읽는 곳이 없거나 경로가 돌지 않거나 결과가 화면에 나오지 않음. 화면을 만들지 않음 |
 
 키가 아닌 설정(연결 유형, 연결별 격리 수준, 템플릿, AI, 데이터 형식 프로필의 `dataformat.*` 키 등)은 아래 페이지별 표에 적었다.
@@ -331,7 +331,7 @@ SWT는 설정 페이지 중 일부(`TargetPrefPage`를 쓰는 페이지)를 연�
 | 비용이 큰 개체 속성 읽기(행 수, 크기) | `database.props.expensive` | `DataSourcePropertyFilter`(개체 목록 `ObjectListTable`, 속성) |
 | 쿼리 창과 결과 표에서 테이블 정보를 읽지 않음 | `database.meta.disableAdditionalRead` | `DataSourceDescriptor.isExtraMetadataReadEnabled`(`DBExecUtils.bindAttributes`, `JDBCTable`, 자동완성), `SqlCompletionAnalysis` |
 
-- SWT 같은 페이지의 "메타데이터용 별도 연결"(`database.meta.separate.connection`)은 연결 대화상자에 이미 있어 두지 않았다.
+- SWT 같은 페이지의 "메타데이터용 별도 연결"(`database.meta.separate.connection`)은 두지 않았다. 바꾸는 화면이 없고, 저장된 값은 읽는다.
 
 ### Options > Client Identification (`ClientIdentificationOptionsPage`)
 
@@ -1240,7 +1240,7 @@ design-spec "적용 현황 — 글자 선명도와 대비".
 | PostgreSQL | **추가함**(2026-12-15, Options > PostgreSQL): 새 연결이 처음 갖는 공급자 속성 7키. `$$` 처리 2키는 사용자 결정 5로 두지 않음. `show-database-statistics`는 효과 없음(통계 수집을 부르는 곳 없음) |
 | H2 | **추가함**(2026-12-15, Options > H2): 허용 클래스, 다시 시작한 뒤 적용 |
 | Errors and Timeouts | **추가함**(2026-11-08, 연결별 값 있음) 5키. 오류 때 롤백·세션 단위 취소 2키는 규칙상 두지 않음 |
-| Metadata | **추가함**(2026-11-08, 연결별 값 있음) 5키. 별도 연결은 이미 있음 |
+| Metadata | **추가함**(2026-11-08, 연결별 값 있음) 5키. 별도 연결은 화면 없음 |
 | Client Identification | **추가함**(2026-11-08, 연결별 값 있음) 4키 |
 | General, Connections | **추가함**(2026-11-08 오후, Options > Connections): 시간대, 드라이버 매개 변수 거부, Windows 인증서 저장소. 셸 명령 인증 허용은 효과 없음 |
 | Drivers, Maven | **추가함**(2026-11-08 오후, Options > Drivers): 드라이버 폴더·버전 갱신, 프록시(사용자·비밀번호는 보안 저장소), Maven 저장소 목록. 파일 원본은 2026-12-25 지움(작업 716) |
@@ -1486,6 +1486,7 @@ Windows 인증서 저장소(다시 시작 뒤 적용, 키 저장만 확인), 끝
 - 2026-12-27 메시지 대화상자(`SwingPlatformUI.createMessageComponent`)가 열려 있을 때 테마가 바뀌면(시스템 테마를 따를 때) 글의 마지막 줄이 잘리던 문제: 테두리를 null로 두면 룩앤필이 여백이 있는 기본 테두리를 넣는다. 빈 테두리를 둠(작업 831,
   `chromite/task-831-message-dialog`). 회귀 테스트는 실행하지 않았다.
 - 2026-12-28 Data Transfer의 최대 형식 길이: 기본값 32767은 제한 없음(작업 1088, [swing-data-transfer.md](swing-data-transfer.md) "최대 형식 길이"). 회귀 테스트는 실행하지 않았다.
+- 2026-12-29 문서만: 메타데이터용 별도 연결은 바꾸는 화면이 없음(작업 1309). 전에는 연결 대화상자에 있다고 적혀 있었다.
 
 ## 부록: 키별 상태
 
@@ -1543,7 +1544,7 @@ Windows 인증서 저장소(다시 시작 뒤 적용, 키 저장만 확인), 끝
 | Metadata | `database.meta.casesensitive` | **추가함**: Options > Metadata(2026-11-08) |
 | Metadata | `database.meta.disableAdditionalRead` | **추가함**: Options > Metadata(2026-11-08) |
 | Metadata | `database.meta.extra.ddl.info` | **추가함**: Options > Metadata(2026-11-08) |
-| Metadata | `database.meta.separate.connection` | 이미 있음: 연결 대화상자(내부에서 읽기만, 메타데이터 별도 연결) |
+| Metadata | `database.meta.separate.connection` | 화면 없음: 저장된 값을 읽기만 함(`JDBCRemoteInstance`). 연결 대화상자는 연결 테스트에만 `NEVER`를 씀 |
 | Metadata | `database.meta.server.side.filters` | **추가함**: Options > Metadata(2026-11-08) |
 | Metadata | `database.props.expensive` | **추가함**: Options > Metadata(2026-11-08) |
 | Drivers | `driver.selector.showCommercialDrivers` | 효과 없음(읽는 곳 없음) |
