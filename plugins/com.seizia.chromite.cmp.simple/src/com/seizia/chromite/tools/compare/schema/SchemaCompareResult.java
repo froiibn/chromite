@@ -35,6 +35,7 @@ import java.util.Set;
  * 변경 이력:
  * - 2026-11-08 최초 작성 (docs/chromite/schema-compare.md)
  * - 2026-12-28 연결의 설정 때문에 비교하지 않은 것({@link LeftOut}) (작업 1073, docs/chromite/schema-compare.md "읽지 못한 것과 없는 것")
+ * - 2026-12-29 새 인덱스의 이름({@link SchemaIndexNames}) (작업 1059, docs/chromite/schema-compare.md "다른 종류의 DB의 인덱스 이름")
  */
 public final class SchemaCompareResult {
 
@@ -57,6 +58,8 @@ public final class SchemaCompareResult {
     private final Map<DBSEntity, DBSEntity> tablePairs;
     private final Set<DBSEntity> filteredTables;
     private final SchemaNameMapper nameMapper;
+    @Nullable
+    private final SchemaIndexNames indexNames;
     private final int identical;
     private final int notCompared;
     private final LeftOut leftOut;
@@ -69,6 +72,7 @@ public final class SchemaCompareResult {
         @NotNull Map<DBSEntity, DBSEntity> tablePairs,
         @NotNull Set<DBSEntity> filteredTables,
         @NotNull SchemaNameMapper nameMapper,
+        @Nullable SchemaIndexNames indexNames,
         int identical,
         int notCompared,
         @NotNull LeftOut leftOut
@@ -80,6 +84,7 @@ public final class SchemaCompareResult {
         this.tablePairs = tablePairs;
         this.filteredTables = filteredTables;
         this.nameMapper = nameMapper;
+        this.indexNames = indexNames;
         this.identical = identical;
         this.notCompared = notCompared;
         this.leftOut = leftOut;
@@ -132,6 +137,14 @@ public final class SchemaCompareResult {
     @NotNull
     public SchemaNameMapper getNameMapper() {
         return nameMapper;
+    }
+
+    /**
+     * The names of new indexes, null where the source's names can stay.
+     */
+    @Nullable
+    SchemaIndexNames getIndexNames() {
+        return indexNames;
     }
 
     /**
