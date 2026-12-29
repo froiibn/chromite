@@ -61,6 +61,8 @@ public class ConnectionTransferMessages extends NLS {
     public static String transfer_export_progress;
     public static String transfer_export_done;
     public static String transfer_export_damaged;
+    public static String transfer_profiles_missing;
+    public static String transfer_profiles_unread;
     public static String transfer_export_failed;
 
     public static String transfer_import_title;
@@ -154,7 +156,7 @@ public class ConnectionTransferMessages extends NLS {
     public static String transfer_import_done;
     public static String transfer_import_done_skipped_connected;
     public static String transfer_import_done_missing_drivers;
-    public static String transfer_import_done_kept_profiles;
+    public static String transfer_import_done_renamed_profiles;
     public static String transfer_import_driver_unrecognized;
     public static String transfer_import_drivers_unrecognized_note;
     public static String transfer_import_done_unrecognized;

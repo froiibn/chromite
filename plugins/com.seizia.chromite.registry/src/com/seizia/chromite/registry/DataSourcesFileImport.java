@@ -234,7 +234,7 @@ public final class DataSourcesFileImport {
      * Removes every member with the name of a secret, also in nested objects. The network handlers keep their user names.
      * A yes/no value is a setting ("encrypt password"), except that no password is saved any more.
      */
-    private static void removeSecrets(@NotNull JsonObject object) {
+    static void removeSecrets(@NotNull JsonObject object) {
         for (String name : new ArrayList<>(object.keySet())) {
             JsonElement value = object.get(name);
             if (isSecretName(name) && (!isYesNo(value) || UNUSED_WITHOUT_SECRETS.contains(name))) {
@@ -263,8 +263,11 @@ public final class DataSourcesFileImport {
     }
 
     private static boolean isYesNo(@NotNull JsonElement value) {
-        return value.isJsonPrimitive()
-            && (value.getAsString().equalsIgnoreCase("true") || value.getAsString().equalsIgnoreCase("false")); //$NON-NLS-1$ //$NON-NLS-2$
+        return value.isJsonPrimitive() && isYesNo(value.getAsString());
+    }
+
+    static boolean isYesNo(@NotNull String value) {
+        return value.equalsIgnoreCase("true") || value.equalsIgnoreCase("false"); //$NON-NLS-1$ //$NON-NLS-2$
     }
 
     static boolean isSecretName(@NotNull String name) {

@@ -20,6 +20,7 @@ import com.google.gson.JsonElement;
 import com.google.gson.JsonObject;
 import com.google.gson.JsonParseException;
 import com.google.gson.JsonParser;
+import com.google.gson.stream.JsonWriter;
 import org.eclipse.osgi.util.NLS;
 import org.jkiss.code.NotNull;
 import org.jkiss.code.Nullable;
@@ -51,9 +52,11 @@ import com.seizia.chromite.model.runtime.VoidProgressMonitor;
 import com.seizia.chromite.model.secret.DBSSecretController;
 import com.seizia.chromite.registry.driver.DriverDescriptor;
 import com.seizia.chromite.registry.internal.RegistryMessages;
+import com.seizia.chromite.runtime.DBWorkbench;
 import org.jkiss.utils.CommonUtils;
 
 import java.io.IOException;
+import java.io.StringWriter;
 import java.nio.charset.StandardCharsets;
 import java.nio.file.Files;
 import java.nio.file.Path;
@@ -109,6 +112,8 @@ import java.util.regex.Pattern;
  *   손상된 연결의 ID는 가져온 연결에 주지 않음 (작업 1203, docs/chromite/connection-files.md)
  * - 2026-12-29 가져올 연결의 계정({@link ImportFile#setAccount}), 파일의 사용자 이름과 인증 방식, 연결이 쓰는 이 PC의 파일
  *   ({@link ImportEntry#getFiles}) (작업 1163, docs/chromite/connection-transfer.md "계정", "이 PC의 파일")
+ * - 2026-12-29 연결이 쓰는 전역 네트워크 프로필도 내보냄. 같은 이름의 프로필이 있으면 설정을 비교하고({@link NetworkProfileImport}), 없는 프로필을
+ *   결과에 적음. 비밀번호를 뺀 파일에 처리기 속성에 있는 비밀도 넣지 않음 (작업 1266, docs/chromite/connection-transfer.md "네트워크 프로필")
  * - 2026-12-29 기존 연결에서 바뀌는 것({@link ImportEntry#getChanges}). 고르지 않은 연결도 같은 이름의 기존 연결을 찾는다 (작업 1164, docs/chromite/connection-transfer.md "기존 연결과 비교")
  */
 public final class ConnectionTransfer {
@@ -124,10 +129,10 @@ public final class ConnectionTransfer {
     static final String CFG_CONNECTIONS = "connections"; //$NON-NLS-1$
     static final String CFG_CONFIGURATION = "configuration"; //$NON-NLS-1$
     static final String CFG_CREDENTIALS = "credentials"; //$NON-NLS-1$
-    private static final String CFG_NETWORK_PROFILES = "network-profiles"; //$NON-NLS-1$
+    static final String CFG_NETWORK_PROFILES = "network-profiles"; //$NON-NLS-1$
     static final String CFG_CONNECTION_TYPES = "connection-types"; //$NON-NLS-1$
-    private static final String CFG_CONFIG_PROFILE = "config-profile"; //$NON-NLS-1$
-    private static final String CFG_CONFIG_PROFILE_SOURCE = "config-profile-source"; //$NON-NLS-1$
+    static final String CFG_CONFIG_PROFILE = "config-profile"; //$NON-NLS-1$
+    static final String CFG_CONFIG_PROFILE_SOURCE = "config-profile-source"; //$NON-NLS-1$
     /**
      * Sections that are not part of the chosen connections: project-wide auth profiles and saved filters, and custom driver
      * definitions (drivers travel by ID only; their library paths are local).
@@ -541,6 +546,11 @@ public final class ConnectionTransfer {
         @Nullable
         private final JsonObject existingConfiguration;
         /**
+         * The name here of each network profile of the file.
+         */
+        @NotNull
+        private final Map<String, String> profileNames;
+        /**
          * Every account that was set, also one that another one has replaced: their passwords are cleared together.
          */
         @NotNull
@@ -572,7 +582,8 @@ public final class ConnectionTransfer {
             @NotNull List<ImportEntry> entries,
             @NotNull Map<String, DriverDescriptor> pendingDrivers,
             @NotNull DataSourceRegistry<?> target,
-            @Nullable JsonObject existingConfiguration
+            @Nullable JsonObject existingConfiguration,
+            @NotNull Map<String, String> profileNames
         ) {
             this.secrets = secrets;
             this.configuration = configuration;
@@ -580,6 +591,7 @@ public final class ConnectionTransfer {
             this.pendingDrivers = pendingDrivers;
             this.target = target;
             this.existingConfiguration = existingConfiguration;
+            this.profileNames = profileNames;
         }
 
         /**
@@ -642,7 +654,9 @@ public final class ConnectionTransfer {
         private final List<String> skippedConnected = new ArrayList<>();
         private final List<String> missingDrivers = new ArrayList<>();
         private final List<String> unrecognizedDrivers = new ArrayList<>();
-        private final List<String> keptProfiles = new ArrayList<>();
+        private final List<String> renamedProfiles = new ArrayList<>();
+        private final List<String> missingProfiles = new ArrayList<>();
+        private final List<String> unreadProfiles = new ArrayList<>();
         private final List<String> importedIds = new ArrayList<>();
         private final List<String> replacedIds = new ArrayList<>();
 
@@ -690,11 +704,27 @@ public final class ConnectionTransfer {
         }
 
         /**
-         * Names of network profiles that already existed here; the existing ones were kept.
+         * New names of network profiles that were added beside an existing one with the same name and other settings.
          */
         @NotNull
-        public List<String> getKeptProfiles() {
-            return keptProfiles;
+        public List<String> getRenamedProfiles() {
+            return renamedProfiles;
+        }
+
+        /**
+         * Names of network profiles that imported connections use and that are neither in the file nor here.
+         */
+        @NotNull
+        public List<String> getMissingProfiles() {
+            return missingProfiles;
+        }
+
+        /**
+         * Like {@link #getMissingProfiles()}, but the global profiles here could not be read, so they may be there.
+         */
+        @NotNull
+        public List<String> getUnreadProfiles() {
+            return unreadProfiles;
         }
 
         /**
@@ -780,6 +810,34 @@ public final class ConnectionTransfer {
         }
     }
 
+    /**
+     * Names of the network profiles that the connections use and an export leaves out, because they are not there or could
+     * not be read.
+     */
+    @NotNull
+    public static List<String> getMissingProfiles(
+        @NotNull DataSourceRegistry<?> registry,
+        @NotNull Collection<? extends DBPDataSourceContainer> connections
+    ) {
+        return getProfileNames(getExportable(registry, connections)).stream()
+            .filter(name -> registry.getNetworkProfiles().getProfile(null, name) == null).toList();
+    }
+
+    /**
+     * The network profiles of the connections, without those of external sources.
+     */
+    @NotNull
+    private static Set<String> getProfileNames(@NotNull List<DataSourceDescriptor> descriptors) {
+        Set<String> names = new LinkedHashSet<>();
+        for (DataSourceDescriptor descriptor : descriptors) {
+            DBPConnectionConfiguration connectionInfo = descriptor.getConnectionConfiguration();
+            if (CommonUtils.isEmpty(connectionInfo.getConfigProfileSource()) && !CommonUtils.isEmpty(connectionInfo.getConfigProfileName())) {
+                names.add(connectionInfo.getConfigProfileName());
+            }
+        }
+        return names;
+    }
+
     @NotNull
     private static List<DataSourceDescriptor> getExportable(
         @NotNull DataSourceRegistry<?> registry,
@@ -856,15 +914,10 @@ public final class ConnectionTransfer {
         for (DBPDataSourceFolder folder : folders) {
             addFolderPaths(folder, folderPaths);
         }
-        Set<String> profileNames = new HashSet<>();
         Set<String> customTypes = new HashSet<>();
         for (DataSourceDescriptor descriptor : descriptors) {
             addFolderPaths(descriptor.getFolder(), folderPaths);
-            DBPConnectionConfiguration connectionInfo = descriptor.getConnectionConfiguration();
-            if (CommonUtils.isEmpty(connectionInfo.getConfigProfileSource()) && !CommonUtils.isEmpty(connectionInfo.getConfigProfileName())) {
-                profileNames.add(connectionInfo.getConfigProfileName());
-            }
-            DBPConnectionType connectionType = connectionInfo.getOwnConnectionType();
+            DBPConnectionType connectionType = descriptor.getConnectionConfiguration().getOwnConnectionType();
             if (connectionType != null && !connectionType.isPredefined()) {
                 customTypes.add(connectionType.getId());
             }
@@ -873,6 +926,8 @@ public final class ConnectionTransfer {
         retainKeys(getObject(configuration, CFG_CONNECTION_TYPES), customTypes::contains);
 
         // Network profiles referenced by the connections (profiles from external sources are not in the file)
+        Set<String> profileNames = getProfileNames(descriptors);
+        addGlobalProfiles(registry, configuration, profileNames);
         JsonObject profilesJson = getObject(configuration, CFG_NETWORK_PROFILES);
         if (profilesJson != null) {
             for (String key : new ArrayList<>(profilesJson.keySet())) {
@@ -884,7 +939,12 @@ public final class ConnectionTransfer {
                 }
                 DBWNetworkProfile profile = registry.getNetworkProfiles().getProfile(null, name != null ? name : key);
                 if (secrets && profile != null) {
-                    if (registry.getProject().isUseSecretStorage()) {
+                    if (profile.isGlobal()) {
+                        if (!DBWorkbench.isMultiuserOrDistributed()) {
+                            // A login that could not be read before is an error here: the file would lack it
+                            profile.resolveSecrets(DBSSecretController.getGlobalSecretController());
+                        }
+                    } else if (registry.getProject().isUseSecretStorage()) {
                         profile.resolveSecrets(DBSSecretController.getProjectSecretController(registry.getProject()));
                     }
                     putHandlerCredentials(getObject(profileJson, RegistryConstants.TAG_HANDLERS), profile.getConfigurations());
@@ -917,6 +977,39 @@ public final class ConnectionTransfer {
                 stripCredentials(cfgJson);
                 stripHandlerSecrets(getObject(cfgJson, RegistryConstants.TAG_HANDLERS));
             }
+        }
+    }
+
+    /**
+     * Adds the global network profiles to those of the project, whose configuration has only its own.
+     */
+    private static void addGlobalProfiles(
+        @NotNull DataSourceRegistry<?> registry,
+        @NotNull JsonObject configuration,
+        @NotNull Set<String> names
+    ) throws DBException {
+        List<DBWNetworkProfile> profiles = names.stream().map(name -> registry.getNetworkProfiles().getProfile(null, name))
+            .filter(profile -> profile != null && profile.isGlobal()).toList();
+        if (profiles.isEmpty()) {
+            return;
+        }
+        StringWriter writer = new StringWriter();
+        try (JsonWriter jsonWriter = new JsonWriter(writer)) {
+            jsonWriter.beginObject();
+            DataSourceParser.saveNetworkProfiles(
+                new DataSourceParser.ContextParameters(null, new DataSourceConfigurationManagerBuffer(), new LinkedHashMap<>()),
+                jsonWriter, profiles);
+            jsonWriter.endObject();
+        } catch (IOException e) {
+            throw new DBException("Network profiles were not serialized", e);
+        }
+        JsonObject globalJson = Objects.requireNonNull(
+            getObject(JsonParser.parseString(writer.toString()).getAsJsonObject(), CFG_NETWORK_PROFILES));
+        JsonObject profilesJson = getObject(configuration, CFG_NETWORK_PROFILES);
+        if (profilesJson == null) {
+            configuration.add(CFG_NETWORK_PROFILES, globalJson);
+        } else {
+            globalJson.entrySet().forEach(profile -> profilesJson.add(profile.getKey(), profile.getValue()));
         }
     }
 
@@ -966,6 +1059,11 @@ public final class ConnectionTransfer {
             if (handlerJson != null) {
                 handlerJson.remove(RegistryConstants.ATTR_SAVE_PASSWORD);
                 stripCredentials(handlerJson);
+                JsonObject propertiesJson = getObject(handlerJson, RegistryConstants.TAG_PROPERTIES);
+                if (propertiesJson != null) {
+                    // Older settings have secrets there, and they still work
+                    DataSourcesFileImport.removeSecrets(propertiesJson);
+                }
             }
         }
     }
@@ -1090,10 +1188,28 @@ public final class ConnectionTransfer {
                 handlersJson.containsKey(DBWUtils.SSH_TUNNEL));
             entries.add(entry);
         }
-        ImportFile importFile = new ImportFile(
-            secrets, configuration, entries, pendingDrivers, target, createExistingConfiguration(target, secrets));
+        ImportFile importFile = new ImportFile(secrets, configuration, entries, pendingDrivers, target,
+            createExistingConfiguration(target, secrets), getProfileNames(target, configuration, secrets));
         updateConflicts(target, importFile);
         return importFile;
+    }
+
+    /**
+     * The names that the network profiles of the file will get, for the comparison with the existing connections.
+     */
+    @NotNull
+    private static Map<String, String> getProfileNames(
+        @NotNull DataSourceRegistry<?> registry,
+        @NotNull JsonObject configuration,
+        boolean secrets
+    ) {
+        try {
+            return new NetworkProfileImport(registry, configuration, secrets).getNames();
+        } catch (RuntimeException e) {
+            // A damaged one: only the import of a connection that uses it is refused
+            log.debug("The network profiles of the file can't be read", e); //$NON-NLS-1$
+            return Map.of();
+        }
     }
 
     /**
@@ -1197,13 +1313,12 @@ public final class ConnectionTransfer {
     }
 
     /**
-     * Writes the placement into a configuration that has only the connections to import: their folders and names, the folders
-     * they and the chosen empty folders need, and the network profiles they use.
+     * Writes the placement into a configuration that has only the connections to import: their folders and names, and the folders
+     * they and the chosen empty folders need.
      */
     private static void applyPlacement(@NotNull ImportFile importFile, @NotNull JsonObject configuration) {
         JsonObject connectionsJson = Objects.requireNonNull(getObject(configuration, CFG_CONNECTIONS));
         Set<String> folderPaths = new LinkedHashSet<>();
-        Set<String> profileNames = new HashSet<>();
         for (ImportEntry entry : importFile.entries) {
             JsonObject connectionJson = getObject(connectionsJson, entry.id);
             if (connectionJson == null) {
@@ -1216,11 +1331,6 @@ public final class ConnectionTransfer {
                 connectionJson.addProperty(RegistryConstants.ATTR_FOLDER, entry.folderPath);
                 addWithParents(entry.folderPath, folderPaths);
             }
-            JsonObject cfgJson = getObject(connectionJson, CFG_CONFIGURATION);
-            String profileName = cfgJson == null ? null : getString(cfgJson, CFG_CONFIG_PROFILE);
-            if (profileName != null && CommonUtils.isEmpty(getString(cfgJson, CFG_CONFIG_PROFILE_SOURCE))) {
-                profileNames.add(profileName);
-            }
         }
         importFile.emptyFolders.forEach(folderPath -> addWithParents(folderPath, folderPaths));
 
@@ -1232,7 +1342,6 @@ public final class ConnectionTransfer {
             placedJson.add(folderPath, folderJson == null ? new JsonObject() : folderJson);
         }
         configuration.add(CFG_FOLDERS, placedJson);
-        retainKeys(getObject(configuration, CFG_NETWORK_PROFILES), profileNames::contains);
     }
 
     @Nullable
@@ -1319,6 +1428,16 @@ public final class ConnectionTransfer {
         if (importFile.placement != null) {
             applyPlacement(importFile, configuration);
         }
+        NetworkProfileImport profiles;
+        try {
+            profiles = new NetworkProfileImport(registry, configuration, importFile.secrets);
+        } catch (RuntimeException e) {
+            throw invalidContent(e);
+        }
+        profiles.apply(configuration);
+        result.renamedProfiles.addAll(profiles.getRenamed());
+        result.missingProfiles.addAll(profiles.getMissing());
+        result.unreadProfiles.addAll(profiles.getUnread());
         Set<String> usedTypes = new HashSet<>();
         for (String id : connectionsJson.keySet()) {
             JsonObject cfgJson = getObject(Objects.requireNonNull(getObject(connectionsJson, id)), CFG_CONFIGURATION);
@@ -1362,13 +1481,8 @@ public final class ConnectionTransfer {
 
         try (DataSourceRegistry<?>.CombinedSave ignored = registry.saveTogether()) {
             // Network profiles first, so the connections that use them are saved together with them
-            for (DBWNetworkProfile profile : scratch.getNetworkProfiles().getProfiles()) {
-                if (registry.getNetworkProfiles().getProfile(null, profile.getProfileName()) != null) {
-                    result.keptProfiles.add(profile.getProfileName());
-                } else {
-                    registry.getNetworkProfiles().addOrUpdateProfile(profile);
-                }
-            }
+            scratch.getNetworkProfiles().getProfiles().forEach(registry.getNetworkProfiles()::addOrUpdateProfile);
+            profiles.fillLogins();
             // Folders of the file (chosen at export, possibly empty)
             JsonObject foldersJson = getObject(configuration, CFG_FOLDERS);
             if (foldersJson != null) {
@@ -1626,7 +1740,8 @@ public final class ConnectionTransfer {
                 String existingPassword = importFile.secrets || !entry.existing.isSavePassword() ? null
                     : CommonUtils.nullIfEmpty(existingInfo.getUserPassword());
                 entry.changes = ConnectionComparison.compare(importFile.existingConfiguration, entry.existing.getId(),
-                    importFile.configuration, entry.id, entry.targetName, entry.account, existingPassword);
+                    importFile.configuration, entry.id, entry.targetName, importFile.profileNames, entry.account,
+                    existingPassword);
                 boolean handlerPassword = existingInfo.getHandlers().stream()
                     .anyMatch(handler -> handler.isSavePassword() && !CommonUtils.isEmpty(handler.getPassword()));
                 entry.passwordRemoved = existingPassword != null && (entry.account == null || entry.account.hasNoPassword())

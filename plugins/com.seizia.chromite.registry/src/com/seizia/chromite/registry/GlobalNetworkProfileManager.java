@@ -61,6 +61,7 @@ import java.util.stream.Collectors;
  * - 2026-12-29 파일을 읽지 못했으면 저장하지 않음. 손상된 파일이 프로필을 쓰는 모든 곳에서 예외를 내던 것도 고침
  *   (작업 1245, docs/chromite/settings-files.md)
  * - 2026-12-29 {@link #getReadError}: 읽지 못한 프로필을 쓰는 연결이 열리지 않게 함 (작업 1245, docs/chromite/swing-conn-advanced.md)
+ * - 2026-12-29 {@link #isLoginRead}: 가져오기가 읽지 못한 로그인을 없는 것으로 보지 않게 함 (작업 1266, docs/chromite/connection-transfer.md)
  */
 public final class GlobalNetworkProfileManager extends DBWNetworkProfileManager implements DBWNetworkProfileUsageProvider {
     public static final String CONFIG_FILE_NAME = "network-profiles.json";
@@ -136,6 +137,13 @@ public final class GlobalNetworkProfileManager extends DBWNetworkProfileManager 
     public Throwable getReadError() {
         getProfiles();
         return readError;
+    }
+
+    /**
+     * False if the saved login of the profile could not be read: the profile looks as if it had none.
+     */
+    boolean isLoginRead(@NotNull DBWNetworkProfile profile) {
+        return !unreadSecrets.contains(profile.getProfileId());
     }
 
     /**

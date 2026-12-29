@@ -48,6 +48,7 @@ import java.util.Set;
  *
  * 변경 이력:
  * - 2026-12-29 최초 작성 (작업 1164, docs/chromite/connection-transfer.md "기존 연결과 비교")
+ * - 2026-12-29 네트워크 프로필은 가져온 뒤의 이름으로 비교함 (작업 1266, docs/chromite/connection-transfer.md "네트워크 프로필")
  */
 public final class ConnectionComparison {
 
@@ -83,6 +84,7 @@ public final class ConnectionComparison {
      * @param existingConfiguration a configuration with the existing connection, as an export makes it
      * @param configuration         the configuration of the file
      * @param name                  the name that the connection of the file gets
+     * @param profileNames          the names here of the network profiles of the file
      * @param account               replaces the one of the file, as in the import
      * @param existingPassword      the saved password of the existing connection, for a file without passwords
      */
@@ -93,6 +95,7 @@ public final class ConnectionComparison {
         @NotNull JsonObject configuration,
         @NotNull String id,
         @NotNull String name,
+        @NotNull Map<String, String> profileNames,
         @Nullable ConnectionTransfer.Account account,
         @Nullable String existingPassword
     ) {
@@ -101,6 +104,10 @@ public final class ConnectionComparison {
         Map<List<String>, String> oldValues = getValues(existingJson);
         Map<List<String>, String> newValues = getValues(connectionJson);
         newValues.put(List.of(NAME), name);
+        if (!newValues.containsKey(List.of(ConnectionTransfer.CFG_CONFIG_PROFILE_SOURCE))) {
+            newValues.computeIfPresent(
+                List.of(ConnectionTransfer.CFG_CONFIG_PROFILE), (path, profile) -> profileNames.getOrDefault(profile, profile));
+        }
         if (account != null) {
             boolean savePassword = !account.hasNoPassword();
             if (existingPassword != null) {

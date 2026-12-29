@@ -101,6 +101,7 @@ import java.util.Map;
  * - 2026-12-29 Chromite 파일을 고른 그룹 안으로 가져오고, 가져온 연결의 ID를 돌려줌 (작업 1159)
  * - 2026-12-29 들어갈 그룹은 미리 보기의 처음 값이 되고 거기서 바꿈. 다른 도구에서 가져오기도 가져온 연결의 ID를 돌려줌 (작업 1162)
  * - 2026-12-29 읽을 수 없어 내보내지 못한 연결을 결과에 적음 (작업 1203, docs/chromite/connection-files.md)
+ * - 2026-12-29 새 이름으로 더하거나 없는 네트워크 프로필을 결과에 적음 (작업 1266, docs/chromite/connection-transfer.md "네트워크 프로필")
  */
 final class ConnectionTransferCommands {
 
@@ -134,6 +135,7 @@ final class ConnectionTransferCommands {
                 monitor -> ConnectionTransfer.exportConnections(monitor, registry, connections, folders, passphrase, file));
             StringBuilder message = new StringBuilder(NLS.bind(ConnectionTransferMessages.transfer_export_done, count, file));
             appendDamaged(message, registry);
+            appendMissingProfiles(message, registry, connections);
             JOptionPane.showMessageDialog(getWindow(parent), message.toString(),
                 ConnectionTransferMessages.transfer_export_title, JOptionPane.INFORMATION_MESSAGE);
         } catch (DBException e) {
@@ -151,6 +153,21 @@ final class ConnectionTransferCommands {
     static void appendDamaged(@NotNull StringBuilder message, @NotNull DBPDataSourceRegistry registry) {
         if (registry instanceof DataSourceRegistry<?> files) {
             appendList(message, ConnectionTransferMessages.transfer_export_damaged, files.getDamagedConnectionNames());
+        }
+    }
+
+    /**
+     * The connections of the file do not open where these network profiles are not there.
+     */
+    static void appendMissingProfiles(
+        @NotNull StringBuilder message,
+        @NotNull DBPDataSourceRegistry registry,
+        @NotNull List<DBPDataSourceContainer> connections
+    ) {
+        if (registry instanceof DataSourceRegistry<?> files) {
+            appendList(message, files.getNetworkProfiles().getReadError() == null
+                ? ConnectionTransferMessages.transfer_profiles_missing : ConnectionTransferMessages.transfer_profiles_unread,
+                ConnectionTransfer.getMissingProfiles(files, connections));
         }
     }
 
@@ -275,9 +292,12 @@ final class ConnectionTransferCommands {
         appendList(message, ConnectionTransferMessages.transfer_import_done_skipped_connected, result.getSkippedConnected());
         appendList(message, ConnectionTransferMessages.transfer_import_done_missing_drivers, result.getMissingDrivers());
         appendList(message, ConnectionTransferMessages.transfer_import_done_unrecognized, result.getUnrecognizedDrivers());
-        appendList(message, ConnectionTransferMessages.transfer_import_done_kept_profiles, result.getKeptProfiles());
+        appendList(message, ConnectionTransferMessages.transfer_import_done_renamed_profiles, result.getRenamedProfiles());
+        appendList(message, ConnectionTransferMessages.transfer_profiles_missing, result.getMissingProfiles());
+        appendList(message, ConnectionTransferMessages.transfer_profiles_unread, result.getUnreadProfiles());
         JOptionPane.showMessageDialog(getWindow(parent), message.toString(), ConnectionTransferMessages.transfer_import_title,
             result.getSkippedConnected().isEmpty() && result.getMissingDrivers().isEmpty() && result.getUnrecognizedDrivers().isEmpty()
+                && result.getMissingProfiles().isEmpty() && result.getUnreadProfiles().isEmpty()
                 ? JOptionPane.INFORMATION_MESSAGE : JOptionPane.WARNING_MESSAGE);
         // Saving the imported connections keeps a failure (the secure storage could not keep the passwords) as the last error
         Throwable saveError = registry.getLastError();
