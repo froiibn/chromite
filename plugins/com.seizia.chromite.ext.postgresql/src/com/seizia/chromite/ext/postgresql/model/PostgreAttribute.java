@@ -82,11 +82,17 @@ import java.util.function.Function;
  *   (작업 1187, docs/chromite/postgresql-unlisted-types.md)
  * - 2026-12-29 NOT NULL 도메인의 열은 NULL 허용을 모른다고 알림({@link #isNullabilityKnown}): 데이터 전송이 NULL을 보내면 도메인이 거절한다. 열의
  *   NOT NULL은 그대로다 (작업 1191, docs/chromite/swing-data-transfer.md "기본값이 있는 열의 NULL")
+ * - 2026-12-29 생성 열의 식과 종류를 스키마 비교가 읽고 새 열에 정함 (작업 853,
+ *   docs/chromite/schema-compare.md "같은 제품의 생성 열")
  */
 public abstract class PostgreAttribute<OWNER extends DBSEntity & PostgreObject> extends JDBCTableColumn<OWNER>
     implements PostgreObject, DBSTypedObjectEx, DBPNamedObject2, DBPHiddenObject, DBPInheritedObject, DBSTypedObjectExt4<PostgreDataType>, DBSTypedObjectEx2, DBSDescriptionEditable,
     DBSAttributeGenerated
 {
+
+    // pg_attribute.attgenerated
+    private static final String GENERATED_STORED = "s";
+    private static final String GENERATED_VIRTUAL = "v";
     private static final Log log = Log.getLog(PostgreAttribute.class);
 
     private PostgreDataType dataType;
@@ -404,6 +410,24 @@ public abstract class PostgreAttribute<OWNER extends DBSEntity & PostgreObject> 
 
     @Nullable
     @Override
+    public String getGenerationExpression(@NotNull DBRProgressMonitor monitor) {
+        return getGeneratedValue();
+    }
+
+    @Override
+    public boolean isGenerationStored(@NotNull DBRProgressMonitor monitor) {
+        return isGeneratedColumn && !GENERATED_VIRTUAL.equals(generatedColumnType);
+    }
+
+    @Override
+    public void setGeneration(@NotNull String expression, boolean stored) {
+        this.isGeneratedColumn = true;
+        this.generatedColumnType = stored ? GENERATED_STORED : GENERATED_VIRTUAL;
+        this.defaultValue = expression;
+    }
+
+    @Nullable
+    @Override
     @Property(viewable = true, editableExpr = "!object.table.view", updatableExpr = "!object.table.view", order = 70)
     public String getDefaultValue()
     {
@@ -430,7 +454,7 @@ public abstract class PostgreAttribute<OWNER extends DBSEntity & PostgreObject> 
 
     @NotNull
     public String getGeneratedColumnTypeName() {
-        return CommonUtils.equalObjects(generatedColumnType, "v") ? "VIRTUAL" : "STORED";
+        return GENERATED_VIRTUAL.equals(generatedColumnType) ? "VIRTUAL" : "STORED";
     }
 
     public boolean supportsAlterStorageStrategy() {

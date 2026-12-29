@@ -39,7 +39,6 @@ import com.seizia.chromite.model.edit.DBEPersistAction;
 import com.seizia.chromite.model.edit.DBERegistry;
 import com.seizia.chromite.model.edit.DBEStructEditor;
 import com.seizia.chromite.model.exec.DBCExecutionContext;
-import com.seizia.chromite.model.exec.DBExecUtils;
 import com.seizia.chromite.model.impl.edit.AbstractCommandContext;
 import com.seizia.chromite.model.impl.edit.AbstractObjectManager;
 import com.seizia.chromite.model.impl.edit.SQLDatabasePersistAction;
@@ -52,6 +51,7 @@ import com.seizia.chromite.model.sql.SQLConstants;
 import com.seizia.chromite.model.sql.SQLDialect;
 import com.seizia.chromite.model.sql.SQLUtils;
 import com.seizia.chromite.model.struct.DBSAttributeCollation;
+import com.seizia.chromite.model.struct.DBSAttributeGenerated;
 import com.seizia.chromite.model.struct.DBSCollationProvider;
 import com.seizia.chromite.model.struct.DBSDataType;
 import com.seizia.chromite.model.struct.DBSEntity;
@@ -332,6 +332,8 @@ import java.util.regex.Pattern;
  *   docs/chromite/model-fixes.md "따옴표로 싸인 것처럼 보이는 이름")
  * - 2026-12-29 BIGINT가 된 식별 열의 원본 형식이 더 큰 값을 담을 수 있으면 주석을 씀 (작업 1058, docs/chromite/schema-compare.md
  *   "소수 형식의 식별 열")
+ * - 2026-12-29 같은 제품의 새 생성 열에 식과 종류를 옮기고({@link DBSAttributeGenerated#setGeneration}) 다른 열을 바꾼 뒤에 더함. 있는 열은 식이 달라도 바꾸지
+ *   않고 주석만 씀({@link #keepGeneratedColumns}) (작업 853, docs/chromite/schema-compare.md "같은 제품의 생성 열")
  */
 public final class SchemaScriptGenerator {
 
@@ -437,7 +439,6 @@ public final class SchemaScriptGenerator {
     private static final String CLAUSE_ON_UPDATE = " ON UPDATE "; //$NON-NLS-1$
     static final String CLAUSE_INVISIBLE = "INVISIBLE"; //$NON-NLS-1$
     private static final String CLAUSE_DEFAULT = "DEFAULT"; //$NON-NLS-1$
-    private static final String CLAUSE_GENERATED = "GENERATED ALWAYS AS"; //$NON-NLS-1$
     private static final String CLAUSE_CHECK = "CHECK"; //$NON-NLS-1$
     /**
      * What the SQL Server driver calls the things that can keep a column from changing and that the script may drop before it.
@@ -574,6 +575,7 @@ public final class SchemaScriptGenerator {
     private final List<DBEPersistAction> sequences = new ArrayList<>();
     private final List<DBEPersistAction> createTables = new ArrayList<>();
     private final List<DBEPersistAction> columns = new ArrayList<>();
+    private final List<DBEPersistAction> generatedColumns = new ArrayList<>();
     private final List<DBEPersistAction> addKeys = new ArrayList<>();
     /**
      * Auto-generation set on a column after the keys: MySQL takes AUTO_INCREMENT only on a key column (1075).
@@ -639,6 +641,8 @@ public final class SchemaScriptGenerator {
      * column changes, with their definitions.
      */
     private final Map<DBSObject, DBEPersistAction> keptColumns = new IdentityHashMap<>();
+    // Those of them that stay for their expression (keepGeneratedColumns)
+    private final Set<DBSObject> keptGeneratedColumns = Collections.newSetFromMap(new IdentityHashMap<>());
     private final Map<DBSObject, Map<DBSTableIndex, String>> remadeIndexes = new IdentityHashMap<>();
     // Objects whose options the script left out for the target's server version, each with its comment already
     private final Set<DBSObject> optionsLeftOut = Collections.newSetFromMap(new IdentityHashMap<>());
@@ -756,6 +760,7 @@ public final class SchemaScriptGenerator {
     public static List<DBEPersistAction> generate(@NotNull DBRProgressMonitor monitor, @NotNull SchemaCompareResult result) throws DBException {
         SchemaScriptGenerator generator = new SchemaScriptGenerator(monitor, result);
         try {
+            generator.keepGeneratedColumns();
             generator.keepStoredValues();
             generator.planColumnChanges();
             generator.addDependentForeignKeys();
@@ -779,7 +784,7 @@ public final class SchemaScriptGenerator {
     private List<DBEPersistAction> collect() {
         List<DBEPersistAction> actions = new ArrayList<>();
         for (List<DBEPersistAction> phase : List.of(dropForeignKeys, dropCode, dropDependentIndexes, dropIndexes, dropKeys, dropColumns,
-            dropTables, dropSequences, sequences, createTables, columns, addClusteredIndexes, addKeys, autoGeneration, addIndexes,
+            dropTables, dropSequences, sequences, createTables, columns, generatedColumns, addClusteredIndexes, addKeys, autoGeneration, addIndexes,
             addDependentIndexes, addForeignKeys, systemVersioning, createCode, descriptions)) {
             actions.addAll(phase);
         }
@@ -1987,10 +1992,23 @@ public final class SchemaScriptGenerator {
         }
         noteChecks(sourceColumn.getParentObject(), sourceColumn, targetTable.getName() + "." + column.getName(), notes); //$NON-NLS-1$
         limitNewAttributes(context, column, targetTable, notes);
-        render(context, options, columns);
-        columns.addAll(notes);
+        // After the other columns are added and changed: the expression may read them
+        boolean generated = isGeneratedCopy(sourceColumn);
+        List<DBEPersistAction> phase = generated ? generatedColumns : columns;
+        if (generated && !isSQLite() && ((DBSAttributeGenerated) sourceColumn).isGenerationStored(monitor)) {
+            phase.add(comment(NLS.bind(SchemaCompareMessages.script_stored_column_added, targetTable.getName() + "." + column.getName()))); //$NON-NLS-1$
+        }
+        render(context, options, phase);
+        phase.addAll(notes);
         describeNew(targetTable, column, sourceColumn);
         setAutoGenerationLater(targetTable, pending);
+    }
+
+    /**
+     * Whether a new column gets the expression of this one: in the same database type only.
+     */
+    private boolean isGeneratedCopy(@NotNull DBSEntityAttribute sourceColumn) throws DBException {
+        return result.isSameDialect() && sourceColumn instanceof DBSAttributeGenerated generated && generated.getGenerationExpression(monitor) != null;
     }
 
     /**
@@ -2035,10 +2053,14 @@ public final class SchemaScriptGenerator {
         if (defaultValue != null) {
             setProperty(new PropertySourceEditable(context, column, column), column, PROP_DEFAULT_VALUE, defaultValue);
         }
-        if (result.isSameDialect() && DBExecUtils.isGeneratedAlways(sourceColumn)) {
-            for (String id : SchemaComparer.GENERATED_COLUMN_PROPERTIES) {
-                setProperty(new PropertySourceEditable(context, column, column), column, id,
-                    SchemaComparer.readProperty(monitor, sourceColumn, List.of(id)));
+        if (column instanceof DBSAttributeGenerated generated && isGeneratedCopy(sourceColumn)) {
+            DBSAttributeGenerated source = (DBSAttributeGenerated) sourceColumn;
+            generated.setGeneration(names.remap(CommonUtils.notEmpty(source.getGenerationExpression(monitor))), source.isGenerationStored(monitor));
+            if (isMariaDB(targetDataSource) && isRequired(sourceColumn) && column instanceof DBSTypedObjectExt2 typed2) {
+                // MariaDB takes no NOT NULL for a generated column, MySQL does
+                typed2.setRequired(false);
+                notes.add(comment(NLS.bind(SchemaCompareMessages.script_cannot_change_column,
+                    table.getName() + "." + sourceColumn.getName(), CLAUSE_NOT_NULL))); //$NON-NLS-1$
             }
         }
         String onUpdate = SchemaComparer.readOnUpdate(monitor, sourceColumn);
@@ -2574,10 +2596,11 @@ public final class SchemaScriptGenerator {
         if (keptNote != null) {
             notes.add(keptNote);
         }
+        boolean generated = keptGeneratedColumns.contains(targetColumn);
         boolean jsonLeft = item.getDifferences().stream().anyMatch(difference -> difference.property() == SchemaCompareItem.Property.TYPE)
             && SchemaComparer.isMariaDBJson(monitor, targetColumn);
         for (SchemaCompareItem.Difference difference : item.getDifferences()) {
-            if (keptNote != null && isColumnAltered(difference)) {
+            if (keptNote != null && (isColumnAltered(difference) || generated && isPartOfGeneration(difference))) {
                 continue;
             }
             switch (difference.property()) {
@@ -2622,8 +2645,6 @@ public final class SchemaScriptGenerator {
                 case VISIBILITY -> setInvisible(properties, targetColumn, CLAUSE_INVISIBLE.equals(difference.sourceValue()));
                 case AUTO_GENERATED -> autoGenerated = true;
                 case ATTRIBUTES -> changeAttributes(item, properties, sourceColumn, targetColumn, notes);
-                case EXPRESSION -> notes.add(comment(NLS.bind(SchemaCompareMessages.script_cannot_change_column,
-                    getNoteName(targetColumn), CLAUSE_GENERATED)));
                 case DESCRIPTION -> {
                     // In the same command: MySQL writes the comment in the column's MODIFY COLUMN
                     if (!setDescription(properties, targetColumn, difference.sourceValue())) {
@@ -2825,6 +2846,49 @@ public final class SchemaScriptGenerator {
     }
 
     /**
+     * Leaves a column as it is whose expression differs, or which is generated on one side only. Some servers can change it (or a
+     * part of it), but a script that computes the stored values again must not do so without a word, and dropping the column to add
+     * it again loses its values. So does a computed column of SQL Server with the same expression and another type: the server
+     * takes no ALTER COLUMN for it (4928), its type is that of the expression. Before {@link #planColumnChanges}: no index is
+     * dropped for a column that stays.
+     */
+    private void keepGeneratedColumns() throws DBException {
+        if (!result.isSameDialect()) {
+            return;
+        }
+        for (SchemaCompareItem item : result.getItems()) {
+            if (!item.isSelected() || item.getKind() != SchemaCompareItem.Kind.TABLE || item.getStatus() != SchemaCompareItem.Status.DIFFERENT) {
+                continue;
+            }
+            for (SchemaCompareItem child : item.getChildren()) {
+                if (!child.isSelected() || child.getKind() != SchemaCompareItem.Kind.COLUMN
+                    || child.getStatus() != SchemaCompareItem.Status.DIFFERENT || !(child.getTarget() instanceof DBSEntityAttribute targetColumn)) {
+                    continue;
+                }
+                List<SchemaCompareItem.Difference> differences = child.getDifferences();
+                String name = targetColumn.getParentObject().getName() + "." + targetColumn.getName(); //$NON-NLS-1$
+                String note = null;
+                SchemaCompareItem.Difference expression = differences.stream()
+                    .filter(d -> d.property() == SchemaCompareItem.Property.EXPRESSION).findFirst().orElse(null);
+                if (expression != null) {
+                    note = NLS.bind(SchemaCompareMessages.script_generated_column_kept, new Object[] {name,
+                        CommonUtils.notNull(expression.sourceValue(), SchemaCompareMessages.script_ordinary_column),
+                        CommonUtils.notNull(expression.targetValue(), SchemaCompareMessages.script_ordinary_column)});
+                } else if (isBetweenSQLServers() && SchemaComparer.getComputedExpression(monitor, targetColumn) != null
+                    && differences.stream().anyMatch(d -> isColumnAltered(d) || isPartOfGeneration(d))) {
+                    note = NLS.bind(SchemaCompareMessages.script_computed_column_follows, name);
+                }
+                if (note != null) {
+                    keptColumns.put(targetColumn, comment(note));
+                    keptGeneratedColumns.add(targetColumn);
+                }
+            }
+        }
+        // The keys and indexes the script makes meet the type the column keeps
+        getColumnsOfChangedType().removeAll(keptColumns.keySet());
+    }
+
+    /**
      * Between database types, leaves a column as it is that becomes text and whose stored values the server would change without
      * an error: the values would be neither the old ones nor the source's. Where the server keeps the values or refuses the
      * change, the script has the statement. Before {@link #planColumnChanges}: no index is dropped for a column that stays.
@@ -2924,6 +2988,16 @@ public final class SchemaScriptGenerator {
      */
     private static boolean isColumnAltered(@NotNull SchemaCompareItem.Difference difference) {
         return difference.property() == SchemaCompareItem.Property.TYPE || difference.property() == SchemaCompareItem.Property.NULLABLE;
+    }
+
+    /**
+     * Whether a column that is generated on one side only, or in another way, can't take this without the rest of its definition.
+     */
+    private static boolean isPartOfGeneration(@NotNull SchemaCompareItem.Difference difference) {
+        return switch (difference.property()) {
+            case EXPRESSION, DEFAULT, COLLATION, ON_UPDATE, AUTO_GENERATED, ATTRIBUTES -> true;
+            default -> false;
+        };
     }
 
     /**
@@ -3634,7 +3708,8 @@ public final class SchemaScriptGenerator {
         @NotNull List<DBEPersistAction> notes
     ) throws DBException {
         String value = sourceColumn.getDefaultValue();
-        if (CommonUtils.isEmptyTrimmed(value)) {
+        if (CommonUtils.isEmptyTrimmed(value) || isGeneratedCopy(sourceColumn)) {
+            // Oracle has the expression of a virtual column as its default
             return null;
         }
         if (result.isSameDialect()) {

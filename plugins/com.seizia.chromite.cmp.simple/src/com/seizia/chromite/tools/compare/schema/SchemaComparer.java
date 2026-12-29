@@ -44,6 +44,7 @@ import com.seizia.chromite.model.runtime.DBRProgressMonitor;
 import com.seizia.chromite.model.sql.SQLDialect;
 import com.seizia.chromite.model.sql.SQLUtils;
 import com.seizia.chromite.model.struct.DBSAttributeCollation;
+import com.seizia.chromite.model.struct.DBSAttributeGenerated;
 import com.seizia.chromite.model.struct.DBSDataType;
 import com.seizia.chromite.model.struct.DBSEntity;
 import com.seizia.chromite.model.struct.DBSEntityAssociation;
@@ -289,6 +290,8 @@ import java.util.stream.Stream;
  *   형식의 AUTO_INCREMENT를 거절한다 (작업 914, docs/chromite/schema-compare.md "소수 형식의 식별 열")
  * - 2026-12-29 SQL Server 인덱스, 키, 테이블의 옵션을 비교함({@link #compareOptions}). 압축이나 IGNORE_DUP_KEY가 달라도 같다고 나왔다
  *   (작업 1064, docs/chromite/mssql-schema-ddl.md "인덱스와 키의 옵션")
+ * - 2026-12-29 생성 열의 식과 종류를 모든 드라이버에서 {@link DBSAttributeGenerated}로 읽어 같은 제품끼리 비교함. 전에는 SQLite만 비교했다 (작업 853,
+ *   docs/chromite/schema-compare.md "같은 제품의 생성 열")
  */
 public final class SchemaComparer {
 
@@ -336,11 +339,6 @@ public final class SchemaComparer {
      */
     static final List<String> AUTO_GENERATION_OPTION_PROPERTIES = List.of("seedValue", "incrementValue"); //$NON-NLS-1$ //$NON-NLS-2$
     /**
-     * Column properties of MySQL and MariaDB that together define a generated column: its kind ({@code STORED GENERATED})
-     * and its expression. Copied to a new column in the same database type.
-     */
-    static final List<String> GENERATED_COLUMN_PROPERTIES = List.of("extraInfo", "genExpression"); //$NON-NLS-1$ //$NON-NLS-2$
-    /**
      * The column property of the MySQL driver with the attributes that have no property of their own, and the ON UPDATE clause
      * in it. MySQL writes {@code CURRENT_TIMESTAMP}, MariaDB {@code current_timestamp()}, both the digits of the column's type.
      */
@@ -360,11 +358,9 @@ public final class SchemaComparer {
     static final Pattern INVISIBLE = Pattern.compile("\\s*,?\\s*\\bINVISIBLE\\b", Pattern.CASE_INSENSITIVE); //$NON-NLS-1$
     static final Pattern ON_UPDATE = Pattern.compile("\\bon update current_timestamp(?:\\((\\d*)\\))?", Pattern.CASE_INSENSITIVE); //$NON-NLS-1$
     /**
-     * Column properties of the drivers that have the expression of a generated column (SQLite, PostgreSQL, MySQL and MariaDB,
-     * SQL Server, Oracle). Between database types it is only named, as it is in the source's SQL.
+     * The expression of a computed column of Firebird, whose driver has no {@link DBSAttributeGenerated}.
      */
-    private static final List<String> COMPUTED_EXPRESSION_PROPERTIES = List.of(
-        "generationExpression", "generatedValue", "genExpression", "computedDefinition", "virtualExpression"); //$NON-NLS-1$ //$NON-NLS-2$ //$NON-NLS-3$ //$NON-NLS-4$ //$NON-NLS-5$
+    private static final String PROP_COMPUTED_DEFINITION = "computedDefinition"; //$NON-NLS-1$
     /**
      * Index properties of the drivers: the condition of a partial index (PostgreSQL, SQL Server, SQLite), and the columns and
      * expressions of an index whose columns the model does not have all, with a list that says which are expressions (SQLite).
@@ -425,8 +421,6 @@ public final class SchemaComparer {
     private static final List<String> CHECK_CONDITION_PROPERTIES = List.of(PROP_CHECK_CLAUSE, "source", "searchCondition"); //$NON-NLS-1$ //$NON-NLS-2$
     private static final String PROP_CHECK_CONDITIONS = "checkConditions"; //$NON-NLS-1$
     private static final String PROP_DECLARED_TYPE = "declaredType"; //$NON-NLS-1$
-    private static final String PROP_GENERATION_EXPRESSION = "generationExpression"; //$NON-NLS-1$
-    private static final String PROP_GENERATION_STORED = "generationStored"; //$NON-NLS-1$
     /**
      * Sequence property of the drivers that names the column whose definition makes the sequence (Oracle, PostgreSQL).
      */
@@ -465,13 +459,11 @@ public final class SchemaComparer {
      */
     private record Generation(@NotNull String expression, boolean stored) {
 
-        boolean isSame(@NotNull Generation other) {
-            return stored == other.stored && normalizeExpression(expression).equals(normalizeExpression(other.expression));
-        }
-
         @NotNull
-        String getText() {
-            return "(" + expression + ")" + (stored ? " STORED" : ""); //$NON-NLS-1$ //$NON-NLS-2$ //$NON-NLS-3$ //$NON-NLS-4$
+        String getText(@NotNull DBSObject column) {
+            boolean wrapped = expression.startsWith("(") && isWrapped(expression); //$NON-NLS-1$
+            boolean sqlServer = SchemaScriptGenerator.DIALECT_SQLSERVER.equals(column.getDataSource().getSQLDialect().getDialectId());
+            return (wrapped ? expression : "(" + expression + ")") + (!stored ? "" : sqlServer ? " PERSISTED" : " STORED"); //$NON-NLS-1$ //$NON-NLS-2$ //$NON-NLS-3$ //$NON-NLS-4$ //$NON-NLS-5$
         }
     }
 
@@ -1503,10 +1495,15 @@ public final class SchemaComparer {
             boolean sourceRequired = sourceColumn.isRequired() || !sameDialect && isPrimaryKeyColumn(monitor, sourceColumn);
             boolean targetRequired = targetColumn.isRequired()
                 || !sameDialect && isPrimaryKeyColumn(monitor, targetColumn) && !isNullInKey(monitor, targetColumn);
-            if (sourceRequired != targetRequired) {
+            // MariaDB takes no NOT NULL for a generated column, MySQL does
+            boolean comparableNull = !isBetweenMySQLAndMariaDB() || !DBExecUtils.isGeneratedAlways(sourceColumn) || !DBExecUtils.isGeneratedAlways(targetColumn);
+            if (sourceRequired != targetRequired && comparableNull) {
                 child.addDifference(SchemaCompareItem.Property.NULLABLE, nullability(sourceRequired), nullability(targetRequired));
             }
-            String sourceDefault = sourceColumn.getDefaultValue();
+            Generation sourceExpression = sameDialect ? readGeneration(sourceColumn) : null;
+            Generation targetExpression = sameDialect ? readGeneration(targetColumn) : null;
+            // Oracle has the expression as the default
+            String sourceDefault = sourceExpression != null ? null : sourceColumn.getDefaultValue();
             // Between database types, a sequence default and IDENTITY mean the same (auto-generated values), and an
             // expression of the source (now()) can't be written for the target: only literal defaults are compared
             String sourceComputed = sameDialect ? null : readComputedExpression(sourceColumn);
@@ -1514,7 +1511,7 @@ public final class SchemaComparer {
             boolean compareDefault = sameDialect || !sourceColumn.isAutoGenerated() && !targetColumn.isAutoGenerated()
                 && sourceComputed == null && targetComputed == null
                 && (normalizeDefault(sourceDefault).isEmpty() || toLiteral(sourceDefault) != null);
-            String targetDefault = targetColumn.getDefaultValue();
+            String targetDefault = targetExpression != null ? null : targetColumn.getDefaultValue();
             String sourceText = sourceDefault == null ? null : nameMapper.unqualify(nameMapper.remap(sourceDefault));
             String targetText = targetDefault == null ? null : nameMapper.unqualify(targetDefault);
             if (sameDialect && SchemaScriptGenerator.DIALECT_MYSQL.equals(targetColumn.getDataSource().getSQLDialect().getDialectId())) {
@@ -1538,15 +1535,13 @@ public final class SchemaComparer {
             if (!Objects.equals(sourceAttributes, targetAttributes)) {
                 child.addDifference(SchemaCompareItem.Property.ATTRIBUTES, sourceAttributes, targetAttributes);
             }
-            Generation sourceExpression = sameDialect ? readGeneration(sourceColumn) : null;
-            Generation targetExpression = sameDialect ? readGeneration(targetColumn) : null;
             // A computed column is no identity, though some drivers count it as auto-generated
             String sourceGeneration = sourceComputed == null ? getAutoGenerationText(sourceColumn) : String.valueOf(false);
             String targetGeneration = targetComputed == null ? getAutoGenerationText(targetColumn) : String.valueOf(false);
             if (sourceExpression != null || targetExpression != null) {
-                if (sourceExpression == null || targetExpression == null || !sourceExpression.isSame(targetExpression)) {
-                    child.addDifference(SchemaCompareItem.Property.EXPRESSION, sourceExpression == null ? null : sourceExpression.getText(),
-                        targetExpression == null ? null : targetExpression.getText());
+                if (sourceExpression == null || targetExpression == null || !isSameGeneration(sourceExpression, targetExpression)) {
+                    child.addDifference(SchemaCompareItem.Property.EXPRESSION, sourceExpression == null ? null : sourceExpression.getText(sourceColumn),
+                        targetExpression == null ? null : targetExpression.getText(targetColumn));
                 }
             } else if (!sourceGeneration.equals(targetGeneration)) {
                 child.addDifference(SchemaCompareItem.Property.AUTO_GENERATED, sourceGeneration, targetGeneration);
@@ -1800,9 +1795,23 @@ public final class SchemaComparer {
      */
     @Nullable
     private Generation readGeneration(@NotNull DBSEntityAttribute column) throws DBException {
-        Object expression = readHiddenProperty(column, PROP_GENERATION_EXPRESSION);
-        return expression == null ? null
-            : new Generation(expression.toString(), Boolean.TRUE.equals(readHiddenProperty(column, PROP_GENERATION_STORED)));
+        String expression = column instanceof DBSAttributeGenerated generated ? generated.getGenerationExpression(monitor) : null;
+        return expression == null ? null : new Generation(expression, ((DBSAttributeGenerated) column).isGenerationStored(monitor));
+    }
+
+    private boolean isBetweenMySQLAndMariaDB() {
+        return sameDialect && SchemaScriptGenerator.isMariaDB(source.getDataSource()) != SchemaScriptGenerator.isMariaDB(target.getDataSource());
+    }
+
+    /**
+     * MySQL and MariaDB write the same expression in different ways, as they do with a CHECK ({@link #compareCheckConstraints}):
+     * between them only the kind is compared.
+     */
+    private boolean isSameGeneration(@NotNull Generation sourceGeneration, @NotNull Generation targetGeneration) {
+        return sourceGeneration.stored == targetGeneration.stored
+            && (isBetweenMySQLAndMariaDB()
+            || normalizeExpression(nameMapper.unqualify(nameMapper.remap(sourceGeneration.expression)))
+            .equals(normalizeExpression(nameMapper.unqualify(targetGeneration.expression))));
     }
 
     /**
@@ -1858,16 +1867,13 @@ public final class SchemaComparer {
     }
 
     /**
-     * The expression of a generated column ({@link #COMPUTED_EXPRESSION_PROPERTIES}), or null for another column.
+     * The expression of a generated column, or null for another column. Between database types it is only named, as it is in the
+     * source's SQL.
      */
     @Nullable
     private String readComputedExpression(@NotNull DBSEntityAttribute column) throws DBException {
-        for (String id : COMPUTED_EXPRESSION_PROPERTIES) {
-            if (readHiddenProperty(column, id) instanceof String text && !CommonUtils.isEmptyTrimmed(text)) {
-                return text;
-            }
-        }
-        return null;
+        return column instanceof DBSAttributeGenerated || readHiddenProperty(column, PROP_COMPUTED_DEFINITION) != null
+            ? getComputedExpression(monitor, column) : null;
     }
 
     /**
@@ -1875,13 +1881,9 @@ public final class SchemaComparer {
      */
     @Nullable
     static String getComputedExpression(@NotNull DBRProgressMonitor monitor, @NotNull DBSEntityAttribute column) throws DBException {
-        for (String id : COMPUTED_EXPRESSION_PROPERTIES) {
-            ObjectPropertyDescriptor property = findHiddenProperty(null, column, id);
-            if (property != null && readHiddenValue(monitor, column, property) instanceof String text && !CommonUtils.isEmptyTrimmed(text)) {
-                return text;
-            }
-        }
-        return null;
+        Object expression = column instanceof DBSAttributeGenerated generated ? generated.getGenerationExpression(monitor)
+            : readHiddenProperty(monitor, column, PROP_COMPUTED_DEFINITION);
+        return expression instanceof String text && !CommonUtils.isEmptyTrimmed(text) ? text : null;
     }
 
     /**

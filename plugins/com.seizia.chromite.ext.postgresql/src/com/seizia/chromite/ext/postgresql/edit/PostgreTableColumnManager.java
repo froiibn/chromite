@@ -61,6 +61,7 @@ import java.util.Map;
  *   아니다 (작업 1230, docs/chromite/swing-data-transfer.md "새 테이블의 NOT NULL")
  * - 2026-12-29 Chromite: 이름을 바꿀 때 옛 이름을 서버의 이름으로 쌈. 따옴표로 싸인 것처럼 보이는 이름은 다른 객체를 가리켰다 (작업 869 PR 2,
  *   docs/chromite/model-fixes.md "따옴표로 싸인 것처럼 보이는 이름")
+ * - 2026-12-29 생성 열의 형식을 바꾸는 문장에 USING을 쓰지 않음: 서버가 거절한다 (작업 853, docs/chromite/schema-compare.md "같은 제품의 생성 열")
  */
 public class PostgreTableColumnManager extends SQLTableColumnManager<PostgreTableColumn, PostgreTableBase>
         implements DBEObjectRenamer<PostgreTableColumn>, DBPScriptObjectExt2 {
@@ -282,8 +283,8 @@ public class PostgreTableColumnManager extends SQLTableColumnManager<PostgreTabl
             " ALTER COLUMN " + DBUtils.getQuotedIdentifier(column) + " ";
         final String fullTypeName = column.getFullTypeName();
         String typeClause = fullTypeName + getCollateClause(monitor, column, command.hasProperty("collation"));
-        // PostgreSQL doesn't support USING clause when altering column type of a foreign table
-        if (!(table instanceof PostgreTableForeign)
+        // PostgreSQL takes no USING clause for a column of a foreign table, nor for a generated one, which it computes again
+        if (!(table instanceof PostgreTableForeign) && !column.isGeneratedAlways()
             && column.getDataSource().getServerType().supportsAlterTableColumnWithUSING()) {
             typeClause += " USING ";
             typeClause += getTypeCast(

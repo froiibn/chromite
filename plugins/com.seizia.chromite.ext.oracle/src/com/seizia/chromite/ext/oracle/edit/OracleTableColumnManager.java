@@ -62,6 +62,8 @@ import java.util.Set;
  *   전에는 저장된 INTERVAL 열만 자릿수를 썼다 (작업 1143, docs/chromite/swing-data-transfer.md "Oracle의 자릿수가 이름 안에 있는 형식")
  * - 2026-12-29 LOB과 스키마에 속한 형식의 열을 MODIFY할 때 바뀌지 않은 형식은 적지 않음. Oracle이 NOT NULL이나 기본값만 바꾸는 문장도
  *   거절했다 (작업 1152, docs/chromite/schema-compare.md "Oracle의 스키마에 속한 형식")
+ * - 2026-12-29 가상 열을 {@code GENERATED ALWAYS AS (…) VIRTUAL}로 씀. 전에는 식을 기본값으로 써서 거절되거나(ORA-00904, ORA-54025) 상수 식은 기본값이 되었다
+ *   (작업 853, docs/chromite/schema-compare.md "같은 제품의 생성 열")
  */
 public class OracleTableColumnManager extends SQLTableColumnManager<OracleTableColumn, OracleTableBase>
     implements DBEObjectRenamer<OracleTableColumn> {
@@ -92,6 +94,19 @@ public class OracleTableColumnManager extends SQLTableColumnManager<OracleTableC
         }
     };
 
+    // In place of DEFAULT: Oracle refuses one that reads a column (ORA-00904), and takes a constant one without a word
+    protected final ColumnModifier<OracleTableColumn> OracleVirtualModifier = (monitor, column, sql, command) -> {
+        if (column.isPersisted() && command instanceof DBECommandComposite<?, ?> change && change.getObject() == column
+            && !change.hasProperty("defaultValue")) { //$NON-NLS-1$
+            // MODIFY takes no NOT NULL together with the expression (ORA-54048), and doesn't need it
+            return;
+        }
+        String expression = column.getVirtualExpression();
+        if (!CommonUtils.isEmptyTrimmed(expression)) {
+            sql.append(" GENERATED ALWAYS AS (").append(expression.trim()).append(") VIRTUAL"); //$NON-NLS-1$ //$NON-NLS-2$
+        }
+    };
+
     // Oracle keeps every identity column NOT NULL and rejects NULL in its definition (ORA-30670, ORA-30665 for ON NULL).
     // A new identity column (CREATE TABLE and ADD both use this declaration) says NOT NULL whatever its flag; a saved one
     // already is NOT NULL, so MODIFY leaves the clause out (repeating NOT NULL is ORA-01442). Other columns as before.
@@ -111,6 +126,9 @@ public class OracleTableColumnManager extends SQLTableColumnManager<OracleTableC
 
     @NotNull
     protected ColumnModifier[] getSupportedModifiers(OracleTableColumn column, Map<String, Object> options) {
+        if (column.getVirtualExpression() != null) {
+            return new ColumnModifier[] {OracleDataTypeModifier, OracleVirtualModifier, OracleNullNotNullModifier};
+        }
         return new ColumnModifier[] {OracleDataTypeModifier, OracleIdentityModifier, DefaultModifier, OracleNullNotNullModifier};
     }
 
@@ -182,7 +200,12 @@ public class OracleTableColumnManager extends SQLTableColumnManager<OracleTableC
         column.setRequired(source.isRequired());
         // An identity column has no default: its generation is the identity
         column.setIdentity(source.getIdentity());
-        column.setDefaultValue(source.getDefaultValue());
+        String virtualExpression = source.getVirtualExpression();
+        if (virtualExpression != null) {
+            column.setGeneration(virtualExpression, false);
+        } else {
+            column.setDefaultValue(source.getDefaultValue());
+        }
     }
 
     @Override
