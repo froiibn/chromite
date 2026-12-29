@@ -44,7 +44,6 @@ import org.eclipse.core.runtime.jobs.IJobChangeEvent;
 import org.eclipse.core.runtime.jobs.JobChangeAdapter;
 import org.eclipse.osgi.util.NLS;
 import org.fife.ui.rsyntaxtextarea.RSyntaxDocument;
-import org.fife.ui.rsyntaxtextarea.RSyntaxTextArea;
 import org.fife.ui.rsyntaxtextarea.RSyntaxTextAreaEditorKit;
 import org.fife.ui.rsyntaxtextarea.RSyntaxUtilities;
 import org.fife.ui.rsyntaxtextarea.SyntaxConstants;
@@ -4775,8 +4774,10 @@ final class SqlEditorPanel extends JPanel {
      *   docs/chromite/swing-grid-column-filters.md "열 이름을 편집기로 끌기")
      * - 2026-12-27 초점을 받은 적이 없는 편집 영역은 캐럿을 보이지 않음: 대화의 코드 블록 첫 글자 앞에서 캐럿이 깜박였다
      *   (작업 791, docs/chromite/ai-agent.md "초점 없는 편집 영역의 캐럿")
+     * - 2026-12-29 접힌 줄을 기억하는 {@link FoldingTextArea}에서 만듦: 줄바꿈을 켠 긴 글에서 키 하나에 몇 초씩 걸렸다
+     *   (작업 1276, docs/chromite/swing-sql-editor-ergonomics.md "긴 글의 접기")
      */
-    static final class SqlTextArea extends RSyntaxTextArea {
+    static final class SqlTextArea extends FoldingTextArea {
         static {
             // Before the first text area: its fold manager looks up the parser of the syntax style when the style is set
             SqlFoldParser.install();
