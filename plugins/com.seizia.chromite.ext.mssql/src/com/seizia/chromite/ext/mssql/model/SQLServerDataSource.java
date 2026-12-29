@@ -74,8 +74,10 @@ import java.util.Collection;
 import java.util.HashSet;
 import java.util.List;
 import java.util.Locale;
+import java.util.Map;
 import java.util.Properties;
 import java.util.Set;
+import java.util.concurrent.ConcurrentHashMap;
 import java.util.regex.Pattern;
 
 /**
@@ -128,6 +130,8 @@ import java.util.regex.Pattern;
  *   (작업 1038, docs/chromite/sqlserver-server-kind.md)
  * - 2026-12-29 다른 연결이 만든 데이터베이스의 테이블도 결과에서 편집되게 함: 없는 이름이면 목록을 다시 읽음 (작업 1183,
  *   docs/chromite/swing-grid-editing.md "다른 연결이 만든 테이블의 결과")
+ * - 2026-12-29 정렬 규칙마다 담을 수 있는 글자를 기억함({@link #getCodePage}) (작업 1242, docs/chromite/swing-data-transfer.md "SQL Server
+ *   varchar 열의 글자")
  */
 public class SQLServerDataSource
     extends JDBCDataSource
@@ -148,6 +152,7 @@ public class SQLServerDataSource
     private final SystemDataTypeCache dataTypeCache = new SystemDataTypeCache();
     private final DatabaseCache databaseCache = new DatabaseCache();
     private final ServerLoginCache serverLoginCache = new ServerLoginCache();
+    private final Map<String, SQLServerCodePage> codePages = new ConcurrentHashMap<>();
     @Nullable
     private volatile SQLServerAgent agent;
 
@@ -350,6 +355,11 @@ public class SQLServerDataSource
      */
     public boolean isAzureDatabaseServer() {
         return engineEdition == EDITION_AZURE_DATABASE || engineEdition == EDITION_FABRIC_DATABASE;
+    }
+
+    @NotNull
+    SQLServerCodePage getCodePage(@NotNull String collation) {
+        return codePages.computeIfAbsent(collation, name -> new SQLServerCodePage(this, name));
     }
 
     public boolean isSynapseDatabase() {

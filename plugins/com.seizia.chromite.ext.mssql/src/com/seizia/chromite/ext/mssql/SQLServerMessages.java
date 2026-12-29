@@ -27,6 +27,8 @@ import org.eclipse.osgi.util.NLS;
  * - 2026-12-15 Chromite: {@code dependencies_*}: "종속성" 폴더의 두 묶음 이름과 설명 (앱 변경 400 P16, {@code SQLServerDependencyGroup})
  * - 2026-12-25 Chromite: {@code source_encrypted}, {@code source_no_permission}, {@code source_not_sql}: 그 까닭을 카탈로그로 알 때의 주석.
  *   {@code source_unavailable}은 알 수 없을 때만 쓴다 (결함 707, 같은 문서)
+ * - 2026-12-29 Chromite: {@code column_character_not_held}: 열의 코드 페이지에 없는 글자의 거절 (작업 1242,
+ *   docs/chromite/swing-data-transfer.md "SQL Server varchar 열의 글자")
  */
 public class SQLServerMessages extends NLS {
     static final String BUNDLE_NAME = "com.seizia.chromite.ext.mssql.SQLServerMessages"; //$NON-NLS-1$
@@ -76,6 +78,8 @@ public class SQLServerMessages extends NLS {
     public static String dependencies_dependency_description;
     public static String dependencies_dependent_name;
     public static String dependencies_dependent_description;
+
+    public static String column_character_not_held;
 
     static {
         // initialize resource bundle
