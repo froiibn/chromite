@@ -67,6 +67,8 @@ import java.util.Map;
  *   docs/chromite/sqlite-untyped-columns.md)
  * - 2026-12-28 본뜬 열의 저장된 글로 열을 더함 (작업 960, docs/chromite/schema-compare.md "SQLite의 저장된 정의")
  * - 2026-12-29 테이블의 열이 아닌 쿼리 결과의 열도 형식 없이 씀 (작업 1004, docs/chromite/sqlite-untyped-columns.md "쿼리 결과의 새 열")
+ * - 2026-12-29 Chromite: 이름을 바꿀 때 옛 이름을 서버의 이름으로 쌈. 따옴표로 싸인 것처럼 보이는 이름은 다른 객체를 가리켰다 (작업 869 PR 2,
+ *   docs/chromite/model-fixes.md "따옴표로 싸인 것처럼 보이는 이름")
  */
 public class SQLiteTableColumnManager extends GenericTableColumnManager implements DBEObjectRenamer<GenericTableColumn> {
 
@@ -189,7 +191,7 @@ public class SQLiteTableColumnManager extends GenericTableColumnManager implemen
                 "Rename column",
                 "ALTER TABLE " + column.getTable().getFullyQualifiedName(DBPEvaluationContext.DDL) + " RENAME "
                     + "COLUMN " +
-                    DBUtils.getQuotedIdentifier(column.getDataSource(), command.getOldName()) +
+                    column.getDataSource().getSQLDialect().getQuotedObjectName(command.getOldName()) +
                     " TO " + DBUtils.getQuotedIdentifier(column.getDataSource(), command.getNewName())));
     }
 
