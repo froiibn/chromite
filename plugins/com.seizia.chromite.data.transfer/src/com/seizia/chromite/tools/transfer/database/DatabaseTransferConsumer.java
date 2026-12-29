@@ -96,6 +96,7 @@ import java.util.Collections;
 import java.util.HashMap;
 import java.util.IdentityHashMap;
 import java.util.LinkedHashMap;
+import java.util.LinkedHashSet;
 import java.util.List;
 import java.util.Locale;
 import java.util.Map;
@@ -220,6 +221,8 @@ import java.util.regex.Pattern;
  *   docs/chromite/swing-data-transfer.md "정수 열로 옮기는 소수")
  * - 2026-12-29 넣은 번호를 대상의 카운터가 따라가지 않았으면 결과와 로그에 고치는 문장을 적음({@link #describeCountersBehind}). 다음에 넣는 행이
  *   키 중복으로 실패했다 (작업 1275, docs/chromite/swing-data-transfer.md "번호를 매기는 카운터")
+ * - 2026-12-29 저장한 작업이 모르는 원본 열은 결과에 있어도 건너뛰고 이름을 알림({@link #describeColumnsNotMapped}) (작업 1256,
+ *   docs/chromite/swing-data-transfer.md "저장한 작업이 모르는 열")
  */
 @DBSerializable(DatabaseTransferConsumer.NODE_ID)
 public class DatabaseTransferConsumer implements IDataTransferConsumer<DatabaseConsumerSettings, IDataTransferProcessor>,
@@ -473,6 +476,12 @@ public class DatabaseTransferConsumer implements IDataTransferConsumer<DatabaseC
             } else {
                 columnMapping.targetAttr = containerMapping.getAttributeMapping(columnMapping.sourceAttr);
                 if (columnMapping.targetAttr == null) {
+                    String name = CommonUtils.notNull(rsAttributes[i].getLabel(), rsAttributes[i].getName());
+                    if (containerMapping.skipUnknownColumn(name)) {
+                        log.warn(NLS.bind(DTMessages.database_transfer_consumer_columns_not_mapped,
+                            containerMapping.describeSourceColumn(name)));
+                        continue;
+                    }
                     throw new DBCException("Can't find target attribute [" + columnMapping.sourceAttr.getName() + "]");
                 }
             }
@@ -2553,6 +2562,22 @@ public class DatabaseTransferConsumer implements IDataTransferConsumer<DatabaseC
                 : DTMessages.database_transfer_consumer_left_out, total.getRowsLeftOut()));
         }
         return texts.isEmpty() ? null : String.join(", ", texts);
+    }
+
+    /**
+     * The source columns that a saved task left out because its mapping doesn't have them, with the names of their tables.
+     *
+     * @return null when there are none
+     */
+    @Nullable
+    public static String describeColumnsNotMapped(@NotNull List<DataTransferPipe> pipes) {
+        Set<String> columns = new LinkedHashSet<>();
+        for (DataTransferPipe pipe : pipes) {
+            if (pipe.getConsumer() instanceof DatabaseTransferConsumer consumer && consumer.containerMapping != null) {
+                columns.addAll(consumer.containerMapping.getColumnsNotMapped());
+            }
+        }
+        return columns.isEmpty() ? null : NLS.bind(DTMessages.database_transfer_consumer_columns_not_mapped, String.join(", ", columns));
     }
 
     /**

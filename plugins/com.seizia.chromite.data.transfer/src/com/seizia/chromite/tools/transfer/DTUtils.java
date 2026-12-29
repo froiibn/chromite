@@ -71,6 +71,7 @@ import java.util.*;
  * - 2026-12-29 Chromite: 서버의 이름은 따옴표로 싸인 것처럼 보여도 다시 쌈. 다른 객체를 가리켰다 (작업 869 PR 2,
  *   docs/chromite/model-fixes.md "따옴표로 싸인 것처럼 보이는 이름")
  * - 2026-12-29 Chromite: {@link #describeLosses}에 넣은 번호에 뒤처진 카운터를 더함 (작업 1275, docs/chromite/swing-data-transfer.md "번호를 매기는 카운터")
+ * - 2026-12-29 Chromite: {@link #describeLosses}에 저장한 작업이 옮기지 않은 원본 열을 더함 (작업 1256, docs/chromite/swing-data-transfer.md "저장한 작업이 모르는 열")
  */
 public class DTUtils {
 
@@ -500,7 +501,8 @@ public class DTUtils {
     }
 
     /**
-     * What a transfer that succeeded did not carry over, for its result: rows left out ({@link DatabaseTransferConsumer#describeRowsLeftOut})
+     * What a transfer that succeeded did not carry over, for its result: source columns that a saved task doesn't know
+     * ({@link DatabaseTransferConsumer#describeColumnsNotMapped}), rows left out ({@link DatabaseTransferConsumer#describeRowsLeftOut}),
      * cells written as NULL because of an error, and cells whose values the result grid had not read. Also what the target
      * didn't follow: counters behind the numbers written ({@link DatabaseTransferConsumer#describeCountersBehind}).
      *
@@ -520,6 +522,7 @@ public class DTUtils {
         StringJoiner losses = new StringJoiner(", ");
         losses.setEmptyValue("");
         for (String loss : new String[]{
+            DatabaseTransferConsumer.describeColumnsNotMapped(pipes),
             DatabaseTransferConsumer.describeRowsLeftOut(pipes),
             describeErrorCells(errorCells),
             describeUnreadCells(unreadCells)

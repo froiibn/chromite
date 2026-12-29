@@ -315,7 +315,7 @@ public class DatabaseMappingAttribute implements DatabaseMappingObject {
     }
 
     @NotNull
-    private String getSourceAttributeName(@NotNull DBSAttributeBase source) {
+    String getSourceAttributeName(@NotNull DBSAttributeBase source) {
         String name = null;
         if (source instanceof DBDAttributeBinding) {
             name = ((DBDAttributeBinding) source).getLabel();
