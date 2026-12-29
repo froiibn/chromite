@@ -4031,7 +4031,7 @@ SQL Server 세션의 문맥(`SQLServerExecutionContext`)은 현재 데이터베�
 ## MySQL·MariaDB 데이터베이스의 문자 집합이 비는 문제 (2026-12-29, 작업 1179)
 
 - 증상: 데이터베이스의 테이블을 한꺼번에 읽은 뒤(테이블 복사의 원본, 스키마 비교 등) 그 데이터베이스의 문자 집합과 정렬 규칙이 빈 칸으로 보였다. 앱이 만드는 새 테이블의 문장에서도
-  `DEFAULT CHARSET=… COLLATE=…`이 빠졌다. 다시 연결하면 돌아왔다. 26.5.0까지의 앱에 있다.
+  `DEFAULT CHARSET=… COLLATE=…`이 빠졌다. 다시 연결하면 돌아왔다. 26.5.1까지의 앱에 있다.
 - 새 테이블이 잘못 만들어지지는 않았다. 절이 없으면 서버가 데이터베이스의 기본값을 쓰고, 빠진 절도 그 값이다.
 - 원인: `MySQLCatalog.cacheTablesAdditionalInfo`는 `SHOW TABLE STATUS`로 테이블들의 정보를 읽는데, 끝나면 데이터베이스의 정보(`additionalInfo`)를 읽은 것으로 표시했다.
   데이터베이스의 정보는 그 문장에 없어서 비어 있었고, 표시 때문에 다시 읽지 않았다.
@@ -4041,7 +4041,7 @@ SQL Server 세션의 문맥(`SQLServerExecutionContext`)은 현재 데이터베�
 ## MySQL 8의 GEOMETRYCOLLECTION (2026-12-29, 작업 1179)
 
 - 증상: MySQL 8은 `GEOMETRYCOLLECTION` 열의 형식을 `geomcollection`이라고 알려 준다. 앱은 이 이름을 공간 형식으로 알지 못했다. 다른 DB의 새 테이블로 옮기면 좌표계 번호(SRID) 없는 글이 되고,
-  MariaDB로 옮기는 `CREATE TABLE`은 거절되었다(MariaDB에는 그 이름이 없다). 스키마 비교는 MySQL과 MariaDB의 같은 열을 다르다고 했다. 26.5.0까지의 앱에 있다.
+  MariaDB로 옮기는 `CREATE TABLE`은 거절되었다(MariaDB에는 그 이름이 없다). 스키마 비교는 MySQL과 MariaDB의 같은 열을 다르다고 했다. 26.5.1까지의 앱에 있다.
 - 고침: 열을 읽을 때 `geometrycollection`으로 바꾼다(`MySQLUtils.getCommonTypeName`). MySQL의 모든 버전과 MariaDB가 이 이름을 받는다. 형식을 아는 곳마다 새 이름을 더하는 대신 읽는 곳
   하나를 고쳤다. 열의 속성에는 이 이름이 보이고, 테이블의 DDL은 서버가 준 글 그대로다.
 - 확인: MySQL 8.4의 열을 MariaDB 11.8과 새 MySQL 테이블로 옮기고, 그리드에서 읽었다.
@@ -4049,13 +4049,13 @@ SQL Server 세션의 문맥(`SQLServerExecutionContext`)은 현재 데이터베�
 ## MySQL·MariaDB 데이터베이스를 새로 고칠 때의 문자 집합 (2026-12-29, 작업 1201)
 
 - 증상: 데이터베이스의 문자 집합을 앱 밖이나 쿼리 창에서 바꾸고(`ALTER DATABASE … CHARACTER SET`) 새로 고쳐도 앱은 전의 것을 알고 있었다. 앱이 만드는 새 테이블의 문장에 전의 문자 집합이
-  적혀서, 테이블이 데이터베이스의 새 기본값이 아닌 문자 집합을 가졌다. 다시 연결하면 맞았다. 26.5.0까지의 앱에 있다.
+  적혀서, 테이블이 데이터베이스의 새 기본값이 아닌 문자 집합을 가졌다. 다시 연결하면 맞았다. 26.5.1까지의 앱에 있다.
 - 고침: `MySQLCatalog.refreshObject`가 문자 집합과 정렬 규칙을 다시 읽는다. 전에 읽은 적이 있을 때만 읽으므로 문장은 많아야 하나 는다. 테이블 하나를 새로 고칠 때는 읽지 않는다.
 - 읽지 못하면 전에 읽은 값을 그대로 쓰고 로그에 남긴다. "읽지 않음"으로만 표시했다면 다음에 읽을 때 실패해 값을 잃는다.
 - 확인: MySQL 8.4와 MariaDB 11.8에서 바꾼 뒤의 새 테이블 문장. MySQL에서는 메타데이터 연결을 닫고 새로 고쳐 전의 값이 남는 것도 봤다.
 ## StarRocks 열의 NOT NULL (2026-12-29, 작업 1195)
 
-- 증상: 26.5.0까지 StarRocks의 모든 열이 거꾸로 보였다. NULL을 허용하는 열은 `NOT NULL`로, `NOT NULL`인 열은 NULL 허용으로 읽었다.
+- 증상: 26.5.1까지 StarRocks의 모든 열이 거꾸로 보였다. NULL을 허용하는 열은 `NOT NULL`로, `NOT NULL`인 열은 NULL 허용으로 읽었다.
 - 원인: `StarRocksTableColumn`이 `information_schema.columns`의 `IS_NULLABLE`이 `YES`인지를 생성자의 `notNull` 자리에 넘겼다. StarRocks 문서에서 `YES`는 NULL을 허용한다는 뜻이다
   ([columns](https://docs.starrocks.io/docs/sql-reference/information_schema/columns/)).
 - 고침: `NO`일 때만 `NOT NULL`이다. 같은 꼴의 Doris와 GreptimeDB는 처음부터 그랬다. 뒤에서 이 값을 다시 뒤집는 곳은 없다. 읽는 곳은 모두 `isRequired()`를 그대로 쓴다.
@@ -4065,7 +4065,7 @@ SQL Server 세션의 문맥(`SQLServerExecutionContext`)은 현재 데이터베�
 
 ## Oracle이 받지 않던 NULL (2026-12-29, 작업 1202)
 
-- 증상(26.5.0까지): 결과 표에서 네 형식의 칸을 NULL로 바꾸거나 NULL인 칸이 든 행을 복제하면 저장이 실패했다. 저장은 모두 되돌려졌고 바꾼 것은 표에 남았다. 다른 형식은 저장됐다.
+- 증상(26.5.1까지): 결과 표에서 네 형식의 칸을 NULL로 바꾸거나 NULL인 칸이 든 행을 복제하면 저장이 실패했다. 저장은 모두 되돌려졌고 바꾼 것은 표에 남았다. 다른 형식은 저장됐다.
 
   | 열의 형식 | 앱이 보낸 번호 | 오류 |
   |---|---|---|

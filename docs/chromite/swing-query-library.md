@@ -599,7 +599,7 @@ Parameters는 실행할 때와 같은 입력 폼("입력 폼")이고, 매개변�
       "실행하지 않았습니다. '연결' 연결은 수동 커밋인데…"로 기록한다. T-SQL은 한 배치 안의 COMMIT도 센다. DDL이 스스로 커밋하는 서버(MySQL, MariaDB, Oracle:
       드라이버의 `dataDefinitionCausesTransactionCommit`)에서 DDL은 자기와 앞의 변경을 저장하는 것으로 본다. MariaDB의 복합문 안에 있는 문장은 돌지 않을 수 있으므로, 안의 변경은 거절의
       근거가 아니고 안에 커밋이 있으면 앞의 변경도 틀림없이 잃는 것이 아니다. 끝난 뒤 서버의 답으로 정한다.
-    - 변경 뒤에 `COMMIT`은 없어도 **커밋할 수 있는 문장**이 있으면 거절하지 않고 보낸다(26.5.0까지는 거절해서, 저장될 쿼리가 실행되지 않았다): `START TRANSACTION`·`BEGIN`·`LOCK TABLES`
+    - 변경 뒤에 `COMMIT`은 없어도 **커밋할 수 있는 문장**이 있으면 거절하지 않고 보낸다(26.5.1까지는 거절해서, 저장될 쿼리가 실행되지 않았다): `START TRANSACTION`·`BEGIN`·`LOCK TABLES`
       (MySQL, MariaDB. [idle-transactions.md](idle-transactions.md) "커밋하는 다른 문장"), `SET autocommit`, `FLUSH`, 프로시저 호출, 동적 SQL, Oracle의 PL/SQL 블록, PostgreSQL의 `DO`.
       커밋했는지는 끝에서 서버가 답한다. PostgreSQL은 수동 커밋의 `DO`·`CALL` 안에서 `COMMIT`을 거절하므로(2D000) 그 오류가 기록된다.
     - 끝난 뒤(자동 커밋 연결도): 서버가 트랜잭션에 변경이 있거나 중단됐다고 답하면(함수를 부르는 SELECT, 프로시저, 스스로 연 `BEGIN`) "변경한 내용이 저장되지 않았습니다…"라는

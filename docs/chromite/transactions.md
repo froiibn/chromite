@@ -2111,7 +2111,7 @@ H2의 SQL 스크립트 작업 `INSERT 1; SET AUTOCOMMIT FALSE; INSERT 2`는 전�
 
 #### 문제와 원인
 
-26.5.0까지 MySQL에서는 입력한 `SET autocommit`이 창에 보이지 않았다. MySQL Connector/J의 `getAutoCommit()`은 `setAutoCommit()`으로 마지막에 준 값(`ServerSession.isAutoCommit()`)을 그대로
+26.5.1까지 MySQL에서는 입력한 `SET autocommit`이 창에 보이지 않았다. MySQL Connector/J의 `getAutoCommit()`은 `setAutoCommit()`으로 마지막에 준 값(`ServerSession.isAutoCommit()`)을 그대로
 돌려준다. 입력한 문장은 이 값을 바꾸지 않으므로 앞과 뒤가 같다. MariaDB의 드라이버는 서버의 상태 비트를 읽어 입력한 `SET`은 보였지만, 글에 `SET … AUTOCOMMIT`이 없는 `CALL`과 블록은 어느 쪽에서도 보지 않았다.
 
 - **켜기가 위험했다.** 수동 커밋 창에서 `SET autocommit = 1` 뒤에도 "Manual commit"인데 `INSERT`마다 바로 커밋됐다. Roll Back이 되돌릴 것이 없고, 닫을 때 묻지 않았다.
@@ -3069,7 +3069,7 @@ FROM의 테이블 값 함수는 문장의 글로 알아보므로 이 읽기와 �
 
 #### 문제
 
-26.5.0까지 PostgreSQL 쿼리 창에서 `BEGIN` 뒤의 `SET TRANSACTION ISOLATION LEVEL …`이 "must be called before any query"(25001)로 거절되고 트랜잭션이 중단되었다. psql에서는 된다.
+26.5.1까지 PostgreSQL 쿼리 창에서 `BEGIN` 뒤의 `SET TRANSACTION ISOLATION LEVEL …`이 "must be called before any query"(25001)로 거절되고 트랜잭션이 중단되었다. psql에서는 된다.
 수동 커밋에서는 첫 `SET TRANSACTION`은 되고 두 번째가 같은 오류로 끝났다. Chromite Agent의 `runSql`과 `runScript`도 같았다.
 `BEGIN ISOLATION LEVEL REPEATABLE READ` 뒤에 다른 세션이 커밋한 행은 창의 첫 질의에 보이지 않았다. psql에서는 보인다.
 
