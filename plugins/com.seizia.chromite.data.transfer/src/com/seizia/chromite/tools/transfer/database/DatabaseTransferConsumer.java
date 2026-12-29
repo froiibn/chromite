@@ -31,6 +31,7 @@ import com.seizia.chromite.model.data.DBDContentStorage;
 import com.seizia.chromite.model.data.DBDContentValueHandler;
 import com.seizia.chromite.model.data.DBDInsertReplaceMethod;
 import com.seizia.chromite.model.data.DBDInstantValueHandler;
+import com.seizia.chromite.model.data.DBDNumberTextHandler;
 import com.seizia.chromite.model.data.DBDValueHandler;
 import com.seizia.chromite.model.edit.DBEPersistAction;
 import com.seizia.chromite.model.exec.*;
@@ -96,6 +97,7 @@ import java.util.Locale;
 import java.util.Map;
 import java.util.Set;
 import java.util.TreeSet;
+import java.util.function.Function;
 import java.util.regex.Pattern;
 
 /**
@@ -204,6 +206,8 @@ import java.util.regex.Pattern;
  * - 2026-12-29 다시 만들 대상을 지우기 전에 원본 테이블의 열을 확인함({@link #checkSourceColumns}) (작업 1249, 같은 문서)
  * - 2026-12-29 정밀도 없는 수의 새 열에 앱이 고른 형식이 담지 못하는 수를 거절함({@link DBStructUtils#isNumberHeld}). 약 16자리로 줄거나 0이 되었다
  *   (작업 914, docs/chromite/swing-data-transfer.md "정밀도 없는 수")
+ * - 2026-12-29 글로 읽은 수(PostgreSQL money)를 수 열에 수로 넣음({@link DBDNumberTextHandler}). 다른 DB는 {@code $12.34}를 거절했다 (작업 909,
+ *   docs/chromite/swing-data-transfer.md "PostgreSQL의 money")
  */
 @DBSerializable(DatabaseTransferConsumer.NODE_ID)
 public class DatabaseTransferConsumer implements IDataTransferConsumer<DatabaseConsumerSettings, IDataTransferProcessor>,
@@ -294,6 +298,9 @@ public class DatabaseTransferConsumer implements IDataTransferConsumer<DatabaseC
         public ZoneId textZone;
 
         private final boolean sourceBits;
+        // Of a source whose numbers are texts, null as long as no value was read
+        @Nullable
+        private Function<String, BigDecimal> numberReader;
 
         private ColumnMapping(DBDAttributeBinding sourceAttr) {
             this.sourceAttr = sourceAttr;
@@ -640,6 +647,17 @@ public class DatabaseTransferConsumer implements IDataTransferConsumer<DatabaseC
                             content.release();
                         }
                     }
+                }
+                if (column.sourceValueHandler instanceof DBDNumberTextHandler handler && attrValue instanceof String text
+                    && targetType.getDataKind() == DBPDataKind.NUMERIC && !(column.targetValueHandler instanceof DBDNumberTextHandler)
+                ) {
+                    if (column.numberReader == null) {
+                        Function<String, BigDecimal> reader = handler.getNumberReader(session);
+                        column.numberReader = reader == null ? unread -> null : reader;
+                    }
+                    BigDecimal number = column.numberReader.apply(text);
+                    // Else the column refuses the text
+                    attrValue = number == null ? text : number;
                 }
                 attrValue = checkDateText(column, targetType, attrValue);
                 if (column.textZone != null) {
