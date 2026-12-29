@@ -55,10 +55,12 @@ import java.util.Map;
  * - 2026-12-20 호출의 시작과 끝을 {@link AgentModelLookup}에 알림: 모델에 없는 이름을 찾을 때의 새로 고침은 호출 하나에 연결마다 한 번
  *   (결함 575, docs/chromite/ai-agent.md "모델에서 이름 찾기")
  * - 2026-12-26 {@link #getWrites}: 채팅의 도구 고르기에 있던 것을 권한 정책 표와 getAgentToolPolicy도 씀 (작업 762, docs/chromite/ai-agent.md "설정과 판정 순서")
- * - 2026-12-28 {@link #isTransactionAtRisk}: 공유 세션에서 실패하면 사용자의 트랜잭션이 취소될 수 있는 호출은 허용 규칙이어도 물음 (작업 1010,
+ * - 2026-12-28 {@link #findTransactionRisk}: 공유 세션에서 실패하면 사용자의 트랜잭션이 취소될 수 있는 호출은 허용 규칙이어도 물음 (작업 1010,
  *   docs/chromite/ai-agent.md "공유 세션에서 실패한 문장")
  * - 2026-12-29 읽기 중에 에이전트의 열린 트랜잭션이 없어졌으면 어느 도구의 답이든 말하고, 다음 쓰기를 묻기 전에 거절함 (작업 1116,
  *   docs/chromite/ai-agent.md "열린 트랜잭션 안의 읽기")
+ * - 2026-12-29 {@link #findTransactionRisk}가 부른 코드의 커밋도 봄 (작업 1208,
+ *   docs/chromite/ai-agent.md "열린 트랜잭션을 커밋할 수 있는 호출")
  */
 public abstract class AgentTool implements AIFunction, AIToolTransactionRisk {
 
@@ -115,16 +117,17 @@ public abstract class AgentTool implements AIFunction, AIToolTransactionRisk {
         @NotNull Map<String, Object> args
     ) throws DBException;
 
+    @Nullable
     @Override
-    public boolean isTransactionAtRisk(@NotNull AIToolCallContext context, @NotNull Map<String, Object> arguments) throws DBException {
+    public Risk findTransactionRisk(@NotNull AIToolCallContext context, @NotNull Map<String, Object> arguments) throws DBException {
         DBPDataSourceContainer connection = context.getConnection();
         if (connection == null) {
-            return false;
+            return null;
         }
         String database = AgentArgs.getString(arguments, "database");
         // Here because the executor asks this of every write before its question
         AgentSql.refuseAfterLostTransaction(context.getMonitor(), connection, database, null);
-        return SharedSessionRules.isTransactionAtRisk(context.getMonitor(), connection, database, getSentTexts(context, arguments));
+        return QueryTools.transactionRisk(context.getMonitor(), connection, database, null, getSentTexts(context, arguments));
     }
 
     /**

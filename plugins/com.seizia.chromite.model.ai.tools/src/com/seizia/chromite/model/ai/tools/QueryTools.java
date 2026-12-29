@@ -38,8 +38,11 @@ import com.seizia.chromite.model.ai.agent.AIToolExecutor;
 import com.seizia.chromite.model.ai.agent.AIToolPreviewProvider;
 import com.seizia.chromite.model.ai.agent.AIToolRowChange;
 import com.seizia.chromite.model.ai.agent.AIToolTransactionGuard;
+import com.seizia.chromite.model.ai.agent.AIToolTransactionRisk;
+import com.seizia.chromite.model.exec.DBCExecutionContext;
 import com.seizia.chromite.model.exec.DBExecUtils;
 import com.seizia.chromite.model.impl.sql.BasicSQLDialect;
+import com.seizia.chromite.model.qm.QMUtils;
 import com.seizia.chromite.model.runtime.DBRProgressMonitor;
 import com.seizia.chromite.model.sql.SQLControlCommand;
 import com.seizia.chromite.model.sql.SQLQuery;
@@ -156,6 +159,8 @@ import java.util.regex.Pattern;
  * - 2026-12-29 {@code transactionOpen}은 그 호출이 쓴 세션의 트랜잭션이고, 다른 세션에 열린 것은 따로 말함. 전에는 바로 커밋된 쓰기도
  *   커밋되지 않았다고 답했다 (작업 1158, docs/chromite/ai-agent.md "호출이 쓰는 세션")
  * - 2026-12-29 암묵적 커밋 앞의 질문이 호출이 쓰는 세션의 트랜잭션만 끝냄 (작업 1175, docs/chromite/ai-agent.md "암묵적 커밋 앞의 질문")
+ * - 2026-12-29 {@link #transactionRisk}: 프로시저, 동적 SQL, PL/SQL 블록이 묻지 않고 열린 트랜잭션을 커밋했다 (작업 1208,
+ *   docs/chromite/ai-agent.md "열린 트랜잭션을 커밋할 수 있는 호출")
  */
 public class QueryTools extends AgentTool
     implements AIToolAccessClassifier, AIToolPreviewProvider, AIToolTransactionGuard, AIToolRowChange.Provider {
@@ -946,6 +951,42 @@ public class QueryTools extends AgentTool
             }
         }
         return result;
+    }
+
+    /**
+     * How the call can end the transaction that is open in the session it runs in, where its text does not show that. The
+     * agent's own session was asked by its last call; the shared one is asked now, and only for a call that can end one.
+     *
+     * @param database the call's database argument
+     * @param schema   the schema a saved query names, or null
+     * @param texts    what the call sends, as {@link SharedSessionRules#find} takes it
+     */
+    @Nullable
+    static AIToolTransactionRisk.Risk transactionRisk(
+        @NotNull DBRProgressMonitor monitor,
+        @NotNull DBPDataSourceContainer container,
+        @Nullable String database,
+        @Nullable String schema,
+        @NotNull List<String> texts
+    ) throws DBException {
+        DBPDataSource dataSource = container.getDataSource();
+        boolean shared = AgentSql.isSharedSession(container);
+        if (dataSource == null || !shared && !AgentSql.hasPendingTransaction(container)) {
+            return null;
+        }
+        DbFamily family = DbFamily.of(container);
+        boolean commits = texts.stream().anyMatch(text -> AgentSqlClassifier.runsUnseenCode(dataSource, family, text));
+        if (!shared) {
+            return commits && !AgentSql.getCallTransactionDatabases(monitor, container, database, schema).isEmpty()
+                ? AIToolTransactionRisk.Risk.COMMIT : null;
+        }
+        DBCExecutionContext context = AgentSql.findSharedContext(monitor, container, dataSource, database);
+        boolean lost = context != null && SharedSessionRules.isTransactionLostByError(context, family, texts);
+        if (context == null || !commits && !lost || !QMUtils.refreshTransactionState(context).isOpen()) {
+            return null;
+        }
+        return !lost ? AIToolTransactionRisk.Risk.COMMIT
+            : commits ? AIToolTransactionRisk.Risk.COMMIT_OR_LOSS : AIToolTransactionRisk.Risk.LOSS;
     }
 
     @NotNull

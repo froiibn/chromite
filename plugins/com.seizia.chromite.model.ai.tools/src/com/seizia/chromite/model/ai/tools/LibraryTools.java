@@ -106,7 +106,7 @@ import java.util.regex.Pattern;
  * - 2026-12-28 날짜 매개변수가 {@code 12026-01-01}도 받음 (작업 1042, docs/chromite/bc-dates.md "9999년 뒤의 연도")
  * - 2026-12-28 "단일 연결" 연결에서 {@code runLibraryQuery}가 사용자의 열린 트랜잭션을 끝낼 호출을 묻기 전에 거절함({@link SharedSessionRules}) (작업 1010,
  *   docs/chromite/ai-agent.md "공유 세션의 트랜잭션을 끝내는 글")
- * - 2026-12-28 {@link #isTransactionAtRisk} (작업 1010, docs/chromite/ai-agent.md "공유 세션에서 실패한 문장")
+ * - 2026-12-28 {@link #findTransactionRisk} (작업 1010, docs/chromite/ai-agent.md "공유 세션에서 실패한 문장")
  * - 2026-12-28 {@code runLibraryQuery}도 여러 문장이 든 쿼리를 SQLite와 H2에서 거절함 (작업 1109, docs/chromite/ai-agent.md
  *   "한 글에 든 여러 문장")
  * - 2026-12-28 runLibraryQuery의 확인 요청이 조회를 묻는 까닭을 첫 줄에 적음
@@ -118,6 +118,8 @@ import java.util.regex.Pattern;
  *   (로드맵 8, docs/chromite/swing-query-library.md "상대 날짜")
  * - 2026-12-29 암묵적 커밋 앞의 질문이 호출이 쓰는 세션의 트랜잭션만 끝냄 (작업 1175, docs/chromite/ai-agent.md "암묵적 커밋 앞의 질문")
  * - 2026-12-29 읽지 못한 파일을 목록과 점검에 까닭과 함께 보임 (작업 1079, docs/chromite/script-file-charset.md)
+ * - 2026-12-29 라이브러리 쿼리가 부른 코드의 커밋도 물음 (작업 1208,
+ *   docs/chromite/ai-agent.md "열린 트랜잭션을 커밋할 수 있는 호출")
  */
 public class LibraryTools extends AgentTool
     implements AIToolAccessClassifier, AIToolOtherConnections, AIToolPreviewProvider, AIToolTransactionGuard {
@@ -639,13 +641,14 @@ public class LibraryTools extends AgentTool
         return AIToolAccess.READ;
     }
 
+    @Nullable
     @Override
-    public boolean isTransactionAtRisk(@NotNull AIToolCallContext context, @NotNull Map<String, Object> arguments) throws DBException {
+    public Risk findTransactionRisk(@NotNull AIToolCallContext context, @NotNull Map<String, Object> arguments) throws DBException {
         LibraryReader.Item item = judgedItem(context, arguments);
         DBPDataSourceContainer target = target(context, item);
         Bound bound = bind(target, item, AgentArgs.getJson(arguments, "parameters"));
         AgentSql.refuseAfterLostTransaction(context.getMonitor(), target, item.database(), item.schema());
-        return SharedSessionRules.isTransactionAtRisk(context.getMonitor(), target, item.database(), List.of(bound.sql()));
+        return QueryTools.transactionRisk(context.getMonitor(), target, item.database(), item.schema(), List.of(bound.sql()));
     }
 
     // runMonitoringChecks skips the queries of a limited connection one by one (run)

@@ -314,6 +314,8 @@ import java.util.function.Predicate;
  *   그 연결의 다른 DB 세션에 열린 것까지 끝냈다 (작업 1175, docs/chromite/ai-agent.md "암묵적 커밋 앞의 질문")
  * - 2026-12-29 오래 걸리는 호출({@link #watchLock})과 실패한 호출({@link #describeTransaction})이, 에이전트의 다른 세션에 열린 트랜잭션이 잠금을 쥐고
  *   있을 수 있다고 말함. MySQL은 그 잠금을 기본으로 1년 기다린다. 실패한 호출의 "열린 트랜잭션 없음"은 그 호출의 세션만 말함 (작업 1175)
+ * - 2026-12-29 성공한 호출이 에이전트의 열린 트랜잭션을 끝냈으면 결과가 말함 (작업 1208,
+ *   docs/chromite/ai-agent.md "열린 트랜잭션을 커밋할 수 있는 호출")
  */
 public final class AgentSql {
 
@@ -1059,6 +1061,10 @@ public final class AgentSql {
                 throw e instanceof DBException dbe ? dbe : new DBException(AIToolExecutor.getMessage(e), e);
             }
             if (mode == Mode.NATIVE && result instanceof JsonObject json) {
+                if (pendingBefore && !agentContext.pending) {
+                    json.addProperty(TRANSACTION_NOTE, "The agent's transaction that was open before this call ended during it: its " +
+                        "changes are committed, unless what ran rolled them back. Tell the user.");
+                }
                 noteMoved(monitor, agentContext, family, autoCommit, json);
             }
             return result;

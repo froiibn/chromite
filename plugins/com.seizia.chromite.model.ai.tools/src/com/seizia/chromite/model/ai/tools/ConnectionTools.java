@@ -446,15 +446,16 @@ public class ConnectionTools extends AgentTool implements AIToolTransactionGuard
     // ------------------------------------------------------------------ transaction safety
 
     // Commit and rollback of the agent's own sessions: nothing runs in the shared one. Called when none has a transaction open
+    @Nullable
     @Override
-    public boolean isTransactionAtRisk(@NotNull AIToolCallContext context, @NotNull Map<String, Object> arguments) throws DBException {
+    public Risk findTransactionRisk(@NotNull AIToolCallContext context, @NotNull Map<String, Object> arguments) throws DBException {
         if (context.getTool().getId().equals("commitTransaction") && context.getConnection() != null) {
             String lost = AgentSql.describeLostTransactions(context.getConnection(), true);
             if (lost != null) {
                 throw new AIToolArgumentException("This call committed nothing: " + lost + " Check the data and tell the user.");
             }
         }
-        return false;
+        return null;
     }
 
     @NotNull
