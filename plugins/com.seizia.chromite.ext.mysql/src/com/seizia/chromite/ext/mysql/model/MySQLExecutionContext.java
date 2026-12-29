@@ -55,6 +55,8 @@ import java.sql.SQLException;
  *   로그만 남기고 쓸 수 있는 세션을 두지 않고 닫음 (작업 789, docs/chromite/model-fixes.md "MySQL 읽기 전용 세션의 DB 바꾸기")
  * - 2026-12-27 789의 규칙을 {@link #setCurrentDatabaseName}으로 옮겨, 다시 열거나 새로 여는 세션이 받는 DB와 연결 설정의 DB에도 씀 (작업 792,
  *   docs/chromite/swing-sql-editor-session-ui.md "읽기 전용 연결의 다시 연결 뒤의 DB")
+ * - 2026-12-29 Chromite: 서버의 이름은 따옴표로 싸인 것처럼 보여도 다시 쌈. 다른 객체를 가리켰다 (작업 869 PR 2,
+ *   docs/chromite/model-fixes.md "따옴표로 싸인 것처럼 보이는 이름")
  */
 public class MySQLExecutionContext extends JDBCExecutionContext implements DBCExecutionContextDefaults<MySQLCatalog, DBSSchema> {
     private static final Log log = Log.getLog(MySQLExecutionContext.class);
@@ -185,7 +187,8 @@ public class MySQLExecutionContext extends JDBCExecutionContext implements DBCEx
             if (useBootstrapSettings) {
                 DBPConnectionBootstrap bootstrap = getBootstrapSettings();
                 if (!CommonUtils.isEmpty(bootstrap.getDefaultCatalogName())) {
-                    setCurrentDatabaseName(monitor, bootstrap.getDefaultCatalogName());
+                    // What the user typed in the connection settings, maybe in quotes
+                    setCurrentDatabaseName(monitor, DBUtils.getUnQuotedIdentifier(getDataSource(), bootstrap.getDefaultCatalogName()));
                 }
             }
 
@@ -260,7 +263,7 @@ public class MySQLExecutionContext extends JDBCExecutionContext implements DBCEx
 
     private void useDatabase(@NotNull DBRProgressMonitor monitor, @NotNull String databaseName) throws DBCException {
         try (JDBCSession session = openSession(monitor, DBCExecutionPurpose.UTIL, "Set active catalog")) {
-            try (JDBCPreparedStatement dbStat = session.prepareStatement("use " + DBUtils.getQuotedIdentifier(getDataSource(), databaseName))) {
+            try (JDBCPreparedStatement dbStat = session.prepareStatement("use " + getDataSource().getSQLDialect().getQuotedObjectName(databaseName))) {
                 dbStat.execute();
             } catch (SQLException e) {
                 throw new DBCException(e, session.getExecutionContext());

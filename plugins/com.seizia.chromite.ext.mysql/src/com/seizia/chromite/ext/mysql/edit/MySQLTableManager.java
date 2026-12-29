@@ -47,6 +47,8 @@ import java.util.Map;
  *
  * 변경 이력:
  * - 2026-12-27 Chromite: 새 테이블의 생성 열도 세션의 NO_BACKSLASH_ESCAPES를 확인함 (작업 845, docs/chromite/mysql-generated-columns.md)
+ * - 2026-12-29 Chromite: 이름을 바꿀 때 옛 이름을 서버의 이름으로 쌈. 따옴표로 싸인 것처럼 보이는 이름은 다른 객체를 가리켰다 (작업 869 PR 2,
+ *   docs/chromite/model-fixes.md "따옴표로 싸인 것처럼 보이는 이름")
  */
 public class MySQLTableManager extends SQLTableManager<MySQLTableBase, MySQLCatalog> implements DBEObjectRenamer<MySQLTableBase> {
 
@@ -192,7 +194,7 @@ public class MySQLTableManager extends SQLTableManager<MySQLTableBase, MySQLCata
             new SQLDatabasePersistAction(
                 "Rename table",
                 (alterTable ? "ALTER" : "RENAME") + " TABLE " + //$NON-NLS-3$
-                    DBUtils.getQuotedIdentifier(command.getObject().getContainer()) + "." + DBUtils.getQuotedIdentifier(dataSource, command.getOldName()) +
+                    DBUtils.getQuotedIdentifier(command.getObject().getContainer()) + "." + dataSource.getSQLDialect().getQuotedObjectName(command.getOldName()) +
                     (alterTable ? " RENAME" : "") + " TO " + DBUtils.getQuotedIdentifier(command.getObject().getContainer()) //$NON-NLS-2$
                     + "." + DBUtils.getQuotedIdentifier(dataSource, command.getNewName()))
         );
