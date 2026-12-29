@@ -99,8 +99,7 @@ Equinox는 사본에 쓰게 한다(`ChromiteSecureStorage.change`. 바꾸기는 
 
 Equinox는 읽기만 해도 파일을 쓸 때가 있다. 마스터 비밀번호의 확인 값(`/org.eclipse.equinox.secure.storage/verification`)이 없으면 새 마스터
 비밀번호를 만들어 옛것 위에 바로 쓰고, 그 뒤로는 어떤 비밀번호도 읽지 못한다. 그래서 저장소를 열 때 저장된 값이 있는데 확인 값이 없으면 읽기와
-쓰기를 모두 실패로 낸다(`ChromiteSecureStorage.openRoot`). 파일은 그대로 남는다. 시작할 때는 로그에만 남고, 저장할 때 할 일을 안내한다.
-저장된 사용자 이름과 비밀번호가 없는 채로 시작하지만, 연결 창이나 묻는 창에 입력하면 연결된다.
+쓰기를 모두 실패로 낸다(`ChromiteSecureStorage.openRoot`). 파일은 그대로 남는다.
 
 ### 범위(scope)
 
@@ -116,9 +115,12 @@ OS 저장소는 OS 사용자 단위, 프로젝트 ID와 작업 공간 ID는 작�
 - 연결 저장: 직렬화기가 예외를 레지스트리의 마지막 오류로 올린다(예전에는 `saveSecureCredentialsFile`이 로그만 남겼다). 연결 편집은
   `persistConfiguration`이 "Save error" 대화상자를 보이고, 새 연결(`ConnectionDialog`)과 가져오기(`ConnectionTransferCommands`)는 저장 뒤 마지막
   오류를 확인해 알린다. 연결 설정 파일(`data-sources.json`)은 저장되고 비밀번호만 저장되지 않는다.
+- 저장소를 읽지 못하면(어떤 까닭이든) 시작할 때 창을 연 뒤 한 번 알린다(`ProjectCredentialsStorage.showUnreadStorage`): 읽지 못한 파일, 할 일. 프로젝트가
+  여럿이어도 한 번이고, 저장 파일이 없으면(로그인을 저장한 적이 없음) 알리지 않는다. 사용자 이름과 비밀번호 없이 시작하지만, 연결 창이나 묻는 창에
+  입력하면 연결된다. 이때는 연결 파일이 없어도 비밀번호를 어떻게 할지 묻지 않는다([connection-files.md](connection-files.md)): 저장되어 있는지 알 수 없다.
 - 읽기 실패(저장소는 있지만 복호화 실패: 다른 PC·계정에서 가져온 파일, 손상): 그 프로젝트 파일을 "읽지 못함"으로 표시하고 이번 세션의
   저장을 거부한다. 비밀번호가 없는 메모리 상태로 저장하면 저장소의 비밀번호를 지우기 때문이다. 메시지가 저장 파일 경로와 해결 방법(다시
-  시작, 다른 PC·계정의 파일이면 Chromite를 닫고 지움)을 알린다. 예전 파일이 남아 있으면 그것으로 읽기만 한다. 앱은 정상 시작한다(#103에서
+  시작, 그래도 안 되면 Chromite를 닫고 파일을 다른 곳으로 옮김)을 알린다. 예전 파일이 남아 있으면 그것으로 읽기만 한다. 앱은 정상 시작한다(#103에서
   `Win32Exception`을 `DBSecurityException`으로 바꾼 것을 이어 씀).
 - 작업 공간 비밀: 전역 네트워크 프로필 저장(`GlobalNetworkProfileManager.saveSettings`), 프록시(`GlobalProxyAuthenticator`), Maven(`MavenRegistry`)은
   예외를 로그로만 남긴다(upstream 그대로). 전역 네트워크 프로필은 읽을 때 비밀도 읽고, 비밀을 읽지 못한 프로필은 이번 세션에 그 비밀을 저장하지
@@ -240,3 +242,4 @@ PC를 옮길 때는 #108 내보내기가 있으므로 남길 이유가 없다.
   실행했고 새 테스트는 없다(작업 1220).
 - 2026-12-29 승인의 지문 키를 전역 컨트롤러에 둠(작업 1176·1185, [shell-command-approval.md](shell-command-approval.md)).
 - 2026-12-29 저장 파일을 쓰다가 끊겨도 온전하게 함("저장 파일 쓰기", 작업 1207, [settings-files.md](settings-files.md)).
+- 2026-12-29 저장된 로그인을 읽지 못했다고 시작할 때 한 번 알림(작업 1235). 회귀 테스트는 실행하지 않았다.

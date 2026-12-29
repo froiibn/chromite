@@ -104,6 +104,7 @@ public class RegistryMessages extends NLS {
     public static String connections_missing_profiles;
     public static String connections_missing_keep;
     public static String connections_missing_remove;
+    public static String connections_logins_unread;
     public static String connections_import_damaged;
 
     static {

@@ -17,6 +17,7 @@
 package com.seizia.chromite.registry;
 
 import com.google.gson.reflect.TypeToken;
+import org.eclipse.osgi.util.NLS;
 import org.jkiss.code.NotNull;
 import org.jkiss.code.Nullable;
 import org.jkiss.dbeaver.DBException;
@@ -24,7 +25,9 @@ import com.seizia.chromite.Log;
 import com.seizia.chromite.model.app.DBPDataSourceRegistry;
 import com.seizia.chromite.model.impl.app.BaseProjectImpl;
 import com.seizia.chromite.model.security.ChromiteSecureStorage;
+import com.seizia.chromite.registry.internal.RegistryMessages;
 import com.seizia.chromite.runtime.DBSecurityException;
+import com.seizia.chromite.runtime.DBWorkbench;
 
 import java.io.IOException;
 import java.lang.reflect.Type;
@@ -59,6 +62,8 @@ import java.util.stream.Stream;
  * 변경 이력:
  * - 2026-11-07 최초 작성
  * - 2026-12-29 읽지 못한 저장소를 지우지 말고 옮기라고 안내함 (작업 1207)
+ * - 2026-12-29 저장된 로그인을 읽지 못했다고 시작할 때 한 번 알림({@link #showUnreadStorage}): 서버의 "비밀번호가 틀림" 오류만 보였다
+ *   (작업 1235, docs/chromite/credential-storage.md)
  */
 public final class ProjectCredentialsStorage {
 
@@ -74,6 +79,7 @@ public final class ProjectCredentialsStorage {
 
     // Credential files whose stored value could not be read in this session (folder + file name)
     private static final Set<String> unreadable = ConcurrentHashMap.newKeySet();
+    private static volatile boolean storageUnread;
 
     private ProjectCredentialsStorage() {
     }
@@ -106,6 +112,10 @@ public final class ProjectCredentialsStorage {
                     + " because the secure storage failed; they are not saved until it works", e);
                 return legacy;
             }
+            if (Files.exists(ChromiteSecureStorage.getStorageFile())) {
+                // Without the file no login was ever saved
+                storageUnread = true;
+            }
             throw new DBException("Saved passwords of " + metadataFolder + " can't be read: " + e.getMessage(), e);
         }
         if (!Files.exists(legacyFile)) {
@@ -126,6 +136,18 @@ public final class ProjectCredentialsStorage {
             log.error("Saved passwords of " + metadataFolder + " were not moved to the secure storage; the old file is kept", e);
         }
         return merged;
+    }
+
+    /**
+     * Tells at the start that the saved logins can't be read, for whatever reason. One message for all projects: they share
+     * the storage. Otherwise the user sees only that the servers refuse the login.
+     */
+    public static void showUnreadStorage() {
+        if (storageUnread) {
+            storageUnread = false;
+            DBWorkbench.getPlatformUI().showWarningMessageBox(RegistryMessages.connections_title,
+                NLS.bind(RegistryMessages.connections_logins_unread, ChromiteSecureStorage.getStorageFile()));
+        }
     }
 
     /**
