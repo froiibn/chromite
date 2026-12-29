@@ -124,12 +124,19 @@ import java.util.Locale;
  *   (작업 1209, docs/chromite/swing-data-transfer.md "잘린 글")
  * - 2026-12-29 아주 긴 줄을 조각으로 보임: 공백 없는 20만 자 값에서 앱이 40초 넘게 멈췄다 ({@link LongLineTokenMaker}, 작업 1232,
  *   docs/chromite/swing-sql-editor-ergonomics.md "아주 긴 줄")
+ * - 2026-12-29 줄바꿈을 켠 긴 JSON·XML에서 접기를 끔({@link #MAX_WRAPPED_FOLD_LINES}): 800KB JSON 칸을 누르면 앱이 몇 분 멈췄다
+ *   (작업 1271, docs/chromite/swing-value-editors.md "긴 JSON과 XML")
  */
 final class ResultSetValuePanel extends JPanel {
 
     private static final Log log = Log.getLog(ResultSetValuePanel.class);
 
     static final int MAX_HEX_BYTES = 256 * 1024;
+    /**
+     * Wrapped text of more lines is shown without folds: RSyntaxTextArea looks for every line in the folds each time it lays
+     * the text out. A key takes 0.1 s in JSON of 2,000 lines, 2 s in one of 10,000. Without wrapping, 40,000 lines take 0.1 s.
+     */
+    private static final int MAX_WRAPPED_FOLD_LINES = 2_000;
     private static final String CARD_TEXT = "text"; //$NON-NLS-1$
     private static final String CARD_IMAGE = "image"; //$NON-NLS-1$
     private static final String CARD_MESSAGE = "message"; //$NON-NLS-1$
@@ -249,7 +256,7 @@ final class ResultSetValuePanel extends JPanel {
         modeCombo.addActionListener(e -> rerender());
         wrapCheck.setSelected(true);
         wrapCheck.setFocusable(false);
-        wrapCheck.addActionListener(e -> textArea.setLineWrap(wrapCheck.isSelected() && (rendered == null || rendered.wrappable())));
+        wrapCheck.addActionListener(e -> updateWrap());
         zoomButton.setAction(ResultSetViewerPanel.createAction("100%", null, imageView::zoomActual)); //$NON-NLS-1$
         zoomButton.setToolTipText(UiKeys.format(EditorMessages.editor_value_zoom_actual, UiKeys.command(KeyEvent.VK_0)));
         zoomButton.putClientProperty(FlatClientProperties.BUTTON_TYPE, FlatClientProperties.BUTTON_TYPE_TOOLBAR_BUTTON);
@@ -445,9 +452,7 @@ final class ResultSetValuePanel extends JPanel {
                 settingText = true;
                 try {
                     textArea.setSyntaxEditingStyle(result.syntax());
-                    // A hex dump keeps its columns
-                    textArea.setLineWrap(wrapCheck.isSelected() && result.wrappable());
-                    textArea.setText(result.text());
+                    setText(result.text());
                     textArea.setCaretPosition(0);
                     textArea.discardAllEdits();
                     textArea.setEditable(result.editable());
@@ -762,10 +767,38 @@ final class ResultSetValuePanel extends JPanel {
     //////////////////////////////////////////////////////////
     // Editing
 
+    private boolean isWrapped() {
+        // A hex dump keeps its columns
+        return wrapCheck.isSelected() && (rendered == null || rendered.wrappable());
+    }
+
+    /**
+     * Folding goes off before and on after the changes that it would make slow.
+     */
+    private void setText(@NotNull String text) {
+        if (isWrapped() && text.lines().count() > MAX_WRAPPED_FOLD_LINES) {
+            textArea.setCodeFoldingEnabled(false);
+        }
+        textArea.setText(text);
+        updateWrap();
+    }
+
+    private void updateWrap() {
+        boolean wrapped = isWrapped();
+        boolean folding = !wrapped || textArea.getLineCount() <= MAX_WRAPPED_FOLD_LINES;
+        if (!folding) {
+            textArea.setCodeFoldingEnabled(false);
+        }
+        textArea.setLineWrap(wrapped);
+        textArea.setCodeFoldingEnabled(folding);
+    }
+
     private void textChanged() {
         if (settingText || rendered == null || !rendered.editable()) {
             return;
         }
+        // Pasted lines can be too many for folds. The text area reads the change first
+        SwingUtilities.invokeLater(this::updateWrap);
         if (isStructured(rendered)) {
             validateTimer.restart();
         }
@@ -840,7 +873,7 @@ final class ResultSetValuePanel extends JPanel {
             String formatted = SyntaxConstants.SYNTAX_STYLE_JSON.equals(rendered.syntax()) ? formatJson(text) : formatXml(text);
             if (!formatted.equals(text)) {
                 int caret = Math.min(textArea.getCaretPosition(), formatted.length());
-                textArea.setText(formatted);
+                setText(formatted);
                 textArea.setCaretPosition(caret);
             }
             validateText();
