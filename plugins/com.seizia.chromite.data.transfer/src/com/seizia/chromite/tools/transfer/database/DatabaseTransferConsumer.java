@@ -78,6 +78,7 @@ import java.io.Reader;
 import java.io.StringReader;
 import java.math.BigDecimal;
 import java.math.BigInteger;
+import java.math.RoundingMode;
 import java.nio.charset.CharacterCodingException;
 import java.nio.charset.StandardCharsets;
 import java.sql.SQLException;
@@ -201,6 +202,8 @@ import java.util.regex.Pattern;
  * - 2026-12-29 매핑한 원본 열이 결과에 없으면 쓰기 전에 멈춤({@link #checkMappedColumns}). 그 열의 값이 말없이 빠졌다 (작업 1229,
  *   docs/chromite/swing-data-transfer.md "결과에 없는 원본 열")
  * - 2026-12-29 다시 만들 대상을 지우기 전에 원본 테이블의 열을 확인함({@link #checkSourceColumns}) (작업 1249, 같은 문서)
+ * - 2026-12-29 정밀도 없는 수의 새 열에 앱이 고른 형식이 담지 못하는 수를 거절함({@link DBStructUtils#isNumberHeld}). 약 16자리로 줄거나 0이 되었다
+ *   (작업 914, docs/chromite/swing-data-transfer.md "정밀도 없는 수")
  */
 @DBSerializable(DatabaseTransferConsumer.NODE_ID)
 public class DatabaseTransferConsumer implements IDataTransferConsumer<DatabaseConsumerSettings, IDataTransferProcessor>,
@@ -653,6 +656,17 @@ public class DatabaseTransferConsumer implements IDataTransferConsumer<DatabaseC
                 if (targetAttr.isFirstRowType()) {
                     attrValue = refuseInexactValue(column, targetType, attrValue);
                 }
+                if (targetAttr.isChosenDecimalType()) {
+                    if (!DBStructUtils.isNumberHeld(targetType, attrValue)) {
+                        attrValue = refuseNumber(
+                            column,
+                            targetType,
+                            CommonUtils.truncateString(String.valueOf(attrValue), MAX_REFUSED_TEXT_LENGTH),
+                            DTMessages.database_transfer_consumer_number_not_held);
+                    } else if (DBStructUtils.isDecimalWithPrecision(targetType)) {
+                        attrValue = roundNumber(targetType, attrValue);
+                    }
+                }
                 if (attrValue instanceof RefusedValue) {
                     // For the batch, which can skip the row
                     rowValues[column.targetIndex] = attrValue;
@@ -965,7 +979,27 @@ public class DatabaseTransferConsumer implements IDataTransferConsumer<DatabaseC
         } else {
             return value;
         }
-        DBCException error = new DBCException(NLS.bind(DTMessages.database_transfer_consumer_first_row_type, new Object[]{
+        return refuseNumber(column, targetType, text, DTMessages.database_transfer_consumer_first_row_type);
+    }
+
+    /**
+     * SQL Server makes 0.100000000000000006 of the double 0.1, and refuses a literal of more than 38 digits.
+     */
+    @Nullable
+    private static Object roundNumber(@NotNull DBSTypedObject targetType, @Nullable Object value) {
+        Object number = value instanceof Double ? new BigDecimal(value.toString()) : value;
+        int scale = CommonUtils.toInt(targetType.getScale());
+        return number instanceof BigDecimal decimal && decimal.scale() > scale ? decimal.setScale(scale, RoundingMode.HALF_UP) : number;
+    }
+
+    @NotNull
+    private RefusedValue refuseNumber(
+        @NotNull ColumnMapping column,
+        @NotNull DBSTypedObject targetType,
+        @NotNull String text,
+        @NotNull String message
+    ) throws DBCException {
+        DBCException error = new DBCException(NLS.bind(message, new Object[]{
             String.valueOf(rowsExported + 1), column.targetAttr.getTargetName(), targetType.getFullTypeName(), text}));
         if (bulkLoadManager != null) {
             // A bulk load binds nothing

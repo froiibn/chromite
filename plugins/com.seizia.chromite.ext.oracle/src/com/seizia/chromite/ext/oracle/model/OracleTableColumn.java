@@ -35,6 +35,7 @@ import com.seizia.chromite.model.struct.rdb.DBSTableColumn;
 import com.seizia.chromite.runtime.DBWorkbench;
 import org.jkiss.utils.CommonUtils;
 
+import java.math.BigDecimal;
 import java.sql.ResultSet;
 import java.sql.Types;
 import java.util.ArrayList;
@@ -94,15 +95,21 @@ import java.util.regex.Pattern;
  *   docs/chromite/unread-table-parts.md "설명을 읽지 못하면").
  * - 2026-12-29 Chromite: {@link #isInvisible} tells the columns hidden by the user from Oracle's own (task 1246,
  *   docs/chromite/swing-data-transfer.md "INVISIBLE 열").
+ * - 2026-12-29 Chromite: tells how many digits NUMBER keeps of a number ({@link #getKeptScale}), as the server drops the others
+ *   without a message (task 914, docs/chromite/swing-data-transfer.md "정밀도 없는 수").
  */
 public class OracleTableColumn extends JDBCTableColumn<OracleTableBase> implements
     DBSTableColumn, DBSTypedObjectEx, DBSTypedObjectExt3, DBPHiddenObject, DBPNamedObject2, DBSTypedObjectExt4<OracleDataType>, DBPObjectWithLazyDescription, DBSDescriptionEditable,
-    DBSAttributeGenerated, DBSAttributeValueGuard, JDBCColumnKeyType
+    DBSAttributeGenerated, DBSAttributeValueGuard, DBSLimitedDecimal, JDBCColumnKeyType
 {
 
     // Length qualifier of VARCHAR2(n CHAR) and CHAR(n CHAR)
     public static final String CHAR_LENGTH_SEMANTICS = "CHAR";
     private static final String BYTE_LENGTH_SEMANTICS = "BYTE";
+    // NUMBER goes from 1E-130 to below 1E126
+    private static final int NUMBER_MAX_WHOLE_DIGITS = 126;
+    private static final int NUMBER_MIN_WHOLE_DIGITS = -129;
+    private static final int NUMBER_MAX_DIGITS = 40;
     // "(100 CHAR)" or "(100 BYTE)" of a full type name
     private static final Pattern LENGTH_SEMANTICS_PATTERN = Pattern.compile(
         "\\(\\s*(\\d+)\\s+(" + CHAR_LENGTH_SEMANTICS + "|" + BYTE_LENGTH_SEMANTICS + ")\\s*\\)", Pattern.CASE_INSENSITIVE);
@@ -479,6 +486,20 @@ public class OracleTableColumn extends JDBCTableColumn<OracleTableBase> implemen
     @Override
     public boolean isGeneratedAlways() {
         return virtual || identity == OracleTableColumnIdentity.GENERATED_ALWAYS;
+    }
+
+    /**
+     * NUMBER has 20 pairs of digits, which start at an even distance from the decimal point: 39 digits if the first pair has one
+     * digit only, 40 otherwise.
+     */
+    @Nullable
+    @Override
+    public Integer getKeptScale(@NotNull BigDecimal number) {
+        int wholeDigits = number.precision() - number.scale();
+        if (wholeDigits > NUMBER_MAX_WHOLE_DIGITS || wholeDigits < NUMBER_MIN_WHOLE_DIGITS) {
+            return null;
+        }
+        return (wholeDigits % 2 == 0 ? NUMBER_MAX_DIGITS : NUMBER_MAX_DIGITS - 1) - wholeDigits;
     }
 
     @Override

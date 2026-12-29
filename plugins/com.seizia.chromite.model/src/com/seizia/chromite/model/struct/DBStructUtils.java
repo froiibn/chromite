@@ -48,6 +48,8 @@ import com.seizia.chromite.utils.GeneralUtils;
 import org.jkiss.utils.ArrayUtils;
 import org.jkiss.utils.CommonUtils;
 
+import java.math.BigDecimal;
+import java.math.BigInteger;
 import java.sql.Types;
 import java.util.*;
 import java.util.function.Function;
@@ -131,6 +133,7 @@ import java.util.stream.Stream;
  * - 2026-12-29 Chromite: a decimal without precision becomes the decimal type the dialect names for it instead of DOUBLE
  *   ({@link SQLDataTypeConverter#getUnlimitedDecimalType}): MySQL, MariaDB and SQL Server kept about 16 digits (task 914,
  *   docs/chromite/swing-data-transfer.md "정밀도 없는 수").
+ * - 2026-12-29 Chromite: {@link #isNumberHeld} tells whether a column keeps enough of a number (task 914, the same section).
  */
 public final class DBStructUtils {
 
@@ -139,6 +142,9 @@ public final class DBStructUtils {
     // PostgreSQL's money doesn't tell its decimals (0 to 4 in the locales); all its digits together are 19 at most
     private static final String MONEY_MODIFIERS_ANY_SCALE = "(23,4)";
     private static final String TYPE_NAME_OID = "oid";
+    private static final int MIN_KEPT_DIGITS = 15;
+    // As the drivers of PostgreSQL and H2 write them
+    private static final Set<String> NOT_FINITE_NUMBERS = Set.of("nan", "infinity", "-infinity");
     private static final String MYSQL_DIALECT_ID = "mysql"; //$NON-NLS-1$
 
     // Value range ranks of integer and floating point types. A larger rank holds every value of a smaller one
@@ -1059,11 +1065,62 @@ public final class DBStructUtils {
     }
 
     /**
+     * Whether a decimal type fixes the number of decimals: NUMBER(10,2), DECIMAL(65,30).
+     */
+    public static boolean isDecimalWithPrecision(@NotNull DBSTypedObject type) {
+        return (type.getTypeID() == Types.NUMERIC || type.getTypeID() == Types.DECIMAL) && !isDecimalWithoutPrecision(type);
+    }
+
+    /**
      * Whether the type is DECFLOAT. Its precision, DECFLOAT(20) too, limits the digits of a value but not where the decimal point
      * is, and the scale 0 that drivers give says nothing.
      */
     public static boolean isDecimalFloat(@NotNull DBSTypedObject type) {
         return TYPE_NAME_DECFLOAT.equalsIgnoreCase(SQLUtils.stripColumnTypeModifiers(type.getTypeName()));
+    }
+
+    /**
+     * Whether a column keeps enough of a number for a copy that did not ask for the column's type: all digits before the decimal
+     * point, and 15 significant digits if not every digit. A double keeps as many.
+     *
+     * @param value also a text, as some drivers give NaN and Infinity
+     */
+    public static boolean isNumberHeld(@NotNull DBSTypedObject column, @Nullable Object value) {
+        boolean fixed = isDecimalWithPrecision(column);
+        if (!fixed && !(column instanceof DBSLimitedDecimal)) {
+            return true;
+        }
+        BigDecimal number;
+        if (value instanceof Double || value instanceof Float) {
+            double floating = ((Number) value).doubleValue();
+            if (!Double.isFinite(floating)) {
+                return false;
+            }
+            number = new BigDecimal(value.toString());
+        } else if (value instanceof BigDecimal decimal) {
+            number = decimal;
+        } else if (value instanceof BigInteger integer) {
+            number = new BigDecimal(integer);
+        } else if (value instanceof Long || value instanceof Integer) {
+            number = BigDecimal.valueOf(((Number) value).longValue());
+        } else {
+            return !(value instanceof String text && NOT_FINITE_NUMBERS.contains(text.toLowerCase(Locale.ENGLISH)));
+        }
+        if (number.signum() == 0) {
+            return true;
+        }
+        number = number.stripTrailingZeros();
+        int wholeDigits = number.precision() - number.scale();
+        Integer keptScale;
+        if (fixed) {
+            keptScale = CommonUtils.toInt(column.getScale());
+            if (wholeDigits > CommonUtils.toInt(column.getPrecision()) - keptScale) {
+                return false;
+            }
+        } else {
+            keptScale = ((DBSLimitedDecimal) column).getKeptScale(number);
+        }
+        return keptScale != null && (number.scale() <= keptScale || keptScale >= 0 && wholeDigits + keptScale >= MIN_KEPT_DIGITS);
     }
 
     /**
