@@ -27,6 +27,7 @@ import com.seizia.chromite.model.data.DBDAttributeBinding;
 import com.seizia.chromite.model.data.DBDAttributeBindingCustom;
 import com.seizia.chromite.model.data.DBDBitStringValueHandler;
 import com.seizia.chromite.model.data.DBDContent;
+import com.seizia.chromite.model.data.DBDContentStorage;
 import com.seizia.chromite.model.data.DBDContentValueHandler;
 import com.seizia.chromite.model.data.DBDInsertReplaceMethod;
 import com.seizia.chromite.model.data.DBDInstantValueHandler;
@@ -68,8 +69,16 @@ import com.seizia.chromite.utils.ContentUtils;
 import org.eclipse.osgi.util.NLS;
 import org.jkiss.utils.CommonUtils;
 
+import java.io.BufferedReader;
+import java.io.ByteArrayInputStream;
+import java.io.IOException;
+import java.io.InputStream;
+import java.io.InputStreamReader;
+import java.io.Reader;
+import java.io.StringReader;
 import java.math.BigDecimal;
 import java.math.BigInteger;
+import java.nio.charset.CharacterCodingException;
 import java.nio.charset.StandardCharsets;
 import java.sql.SQLException;
 import java.sql.Types;
@@ -182,6 +191,8 @@ import java.util.regex.Pattern;
  * - 2026-12-28 트랜잭션이 없는 테이블(MyISAM)은 트랜잭션 없이 넣음({@link #canRollBackRows}). 묶음의 첫 실행이 실패하면 앞의 행이 두 번 들어갔다 (같은 작업)
  * - 2026-12-29 행의 NULL을 값으로 넣음({@link DBSDataManipulator#OPTION_WRITE_NULLS}). 한 행씩 넣으면 대상 열의 기본값이 저장되었다 (작업 1191,
  *   docs/chromite/swing-data-transfer.md "기본값이 있는 열의 NULL")
+ * - 2026-12-29 UTF-8 글이 아닌 이진 값이 글자 열로 가면 거절함({@link #refuseDamagedText}). 알 수 없는 바이트가 말없이 U+FFFD로 저장되었다
+ *   (작업 1013, docs/chromite/swing-data-transfer.md "글자 열에 넣는 이진 값")
  */
 @DBSerializable(DatabaseTransferConsumer.NODE_ID)
 public class DatabaseTransferConsumer implements IDataTransferConsumer<DatabaseConsumerSettings, IDataTransferProcessor>,
@@ -193,6 +204,7 @@ public class DatabaseTransferConsumer implements IDataTransferConsumer<DatabaseC
     private static final Pattern BIT_STRING = Pattern.compile("[01]+");
     // Also with words between, as CREATE COLUMN TABLE of SAP HANA
     private static final Pattern CREATE_TABLE_PATTERN = Pattern.compile("\\s*CREATE\\s+(\\w+\\s+){0,3}TABLE\\s", Pattern.CASE_INSENSITIVE);
+    private static final char REPLACEMENT_CHARACTER = '\uFFFD';
     // Binary types of SQL Server whose bytes have a form of their own. It stores other bytes in a hierarchyid and can't read them
     private static final Set<String> FORMED_BINARY_TYPES = Set.of("hierarchyid", "geography", "geometry");
     // Well above the longest number a column can be declared for (PostgreSQL's numeric: 1000 digits). Drivers and servers
@@ -577,11 +589,27 @@ public class DatabaseTransferConsumer implements IDataTransferConsumer<DatabaseC
                     rowValues[column.targetIndex] = attrValue;
                     continue;
                 }
-                rowValues[column.targetIndex] = column.targetValueHandler.getValueFromObject(
-                    targetSession,
-                    targetType,
-                    attrValue,
-                    false, false);
+                Object targetValue;
+                try {
+                    targetValue = column.targetValueHandler.getValueFromObject(
+                        targetSession,
+                        targetType,
+                        attrValue,
+                        false, false);
+                    if (attrValue instanceof DBDContent content && targetValue == attrValue) {
+                        targetValue = getBytesText(column, targetType, content);
+                    }
+                    if (isDamagedText(attrValue, targetValue)) {
+                        targetValue = refuseDamagedText(column, targetType);
+                    }
+                } catch (DBCException e) {
+                    if (!isBinaryValue(attrValue) || !CommonUtils.hasCause(e, CharacterCodingException.class)) {
+                        throw e;
+                    }
+                    // A large value is read from a file, which reports such bytes
+                    targetValue = refuseDamagedText(column, targetType);
+                }
+                rowValues[column.targetIndex] = targetValue;
                 if (attrValue instanceof DBDContent content && !(rowValues[column.targetIndex] instanceof DBDContent)
                     && !(column.sourceAttr instanceof DBDAttributeBindingCustom)) {
                     // The target took the text itself. A long one is in a temporary file
@@ -730,14 +758,124 @@ public class DatabaseTransferConsumer implements IDataTransferConsumer<DatabaseC
         ) {
             // The value handler moves the data of another data source into content of the target type, but keeps that of its own
             DBDContent bytes = (DBDContent) column.targetValueHandler.getValueFromObject(targetSession, targetType, null, false, false);
-            try {
-                bytes.updateContents(targetSession.getProgressMonitor(), content.getContents(targetSession.getProgressMonitor()));
-            } catch (DBException e) {
-                throw new DBCException("Error reading the text for a binary column", e);
-            }
+            moveContents(content, bytes);
             return bytes;
         }
         return value;
+    }
+
+    private void moveContents(@NotNull DBDContent source, @NotNull DBDContent target) throws DBCException {
+        try {
+            target.updateContents(targetSession.getProgressMonitor(), source.getContents(targetSession.getProgressMonitor()));
+        } catch (DBException e) {
+            throw new DBCException("Error reading a value for a column of another type", e);
+        }
+    }
+
+    /**
+     * The other way round: bytes of the target's own data source as the text that a text column gets from another data source.
+     * Sent as bytes, the server makes a text of them by rules of its own (Oracle, a BLOB into a CLOB column).
+     *
+     * @return the value itself if the column takes no text
+     */
+    @NotNull
+    private DBDContent getBytesText(
+        @NotNull ColumnMapping column,
+        @NotNull DBSTypedObject targetType,
+        @NotNull DBDContent value
+    ) throws DBCException {
+        if (isBinaryValue(value) && column.targetValueHandler instanceof DBDContentValueHandler
+            && column.targetValueHandler.getValueFromObject(targetSession, targetType, null, false, false) instanceof DBDContent text
+            && ContentUtils.isTextContent(text)
+        ) {
+            moveContents(value, text);
+            return text;
+        }
+        return value;
+    }
+
+    private static boolean isBinaryValue(@Nullable Object value) {
+        return value instanceof byte[]
+            || value instanceof DBDContent content && !content.isNull() && !ContentUtils.isTextContent(content);
+    }
+
+    /**
+     * Whether a binary value became a text that doesn't have its bytes. The value handlers read the bytes as text and put U+FFFD in
+     * place of those that are none, without an error. A text that has this character is compared: it can be in the bytes too.
+     */
+    private boolean isDamagedText(@Nullable Object source, @Nullable Object target) throws DBCException {
+        if (!isBinaryValue(source) || !(target instanceof String || target instanceof DBDContent content
+            && !content.isNull() && ContentUtils.isTextContent(content))
+        ) {
+            return false;
+        }
+        try {
+            try (Reader text = openText(target)) {
+                int character;
+                do {
+                    character = text.read();
+                } while (character >= 0 && character != REPLACEMENT_CHARACTER);
+                if (character < 0) {
+                    return false;
+                }
+            }
+            try (Reader text = openText(target);
+                 Reader bytes = new BufferedReader(new InputStreamReader(openBytes(source), StandardCharsets.UTF_8.newDecoder()))
+            ) {
+                int character;
+                do {
+                    character = text.read();
+                    if (character != bytes.read()) {
+                        return true;
+                    }
+                } while (character >= 0);
+                return false;
+            }
+        } catch (CharacterCodingException e) {
+            return true;
+        } catch (IOException e) {
+            throw new DBCException("Error reading the binary value for a text column", e);
+        }
+    }
+
+    @NotNull
+    private Reader openText(@NotNull Object value) throws DBCException, IOException {
+        return new BufferedReader(value instanceof DBDContent content
+            ? getStorage(content).getContentReader()
+            : new StringReader((String) value));
+    }
+
+    @NotNull
+    private InputStream openBytes(@NotNull Object value) throws DBCException, IOException {
+        return value instanceof DBDContent content
+            ? getStorage(content).getContentStream()
+            : new ByteArrayInputStream((byte[]) value);
+    }
+
+    @NotNull
+    private DBDContentStorage getStorage(@NotNull DBDContent content) throws DBCException {
+        DBDContentStorage storage = content.getContents(targetSession.getProgressMonitor());
+        if (storage == null) {
+            throw new DBCException("Can't read the contents of a binary value");
+        }
+        return storage;
+    }
+
+    /**
+     * A binary value that is no text: a text in another encoding too, because nothing tells which one it is.
+     */
+    @NotNull
+    private RefusedValue refuseDamagedText(
+        @NotNull ColumnMapping column,
+        @NotNull DBSTypedObject targetType
+    ) throws DBCException {
+        DBCException error = new DBCException(NLS.bind(DTMessages.database_transfer_consumer_bytes_not_text, new Object[]{
+            String.valueOf(rowsExported + 1), column.targetAttr.getTargetName(), targetType.getFullTypeName()}));
+        if (bulkLoadManager != null) {
+            // A bulk load binds nothing
+            throw error;
+        }
+        return new RefusedValue("[" + column.sourceAttr.getTypeName() + "]", error);
     }
 
     /**

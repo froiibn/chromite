@@ -58,6 +58,7 @@ import org.eclipse.osgi.util.NLS;
  *   (작업 1219, docs/chromite/swing-database-tasks.md "스크립트가 도는 세션과 DB")
  * - 2026-12-29 결과 표가 읽지 않은 값의 수(stream_transfer_consumer_unread_cells) 추가
  *   (작업 1190, docs/chromite/swing-data-transfer.md "읽지 않은 값")
+ * - 2026-12-29 글자 열에 넣지 못하는 이진 값의 오류(database_transfer_consumer_bytes_not_text) 추가 (작업 1013)
  */
 public class DTMessages extends NLS {
     static final String BUNDLE_NAME = "com.seizia.chromite.tools.transfer.internal.DTMessages"; //$NON-NLS-1$
@@ -199,6 +200,7 @@ public class DTMessages extends NLS {
     public static String database_transfer_consumer_truncate_kept;
     public static String database_transfer_consumer_binary_text_refused;
     public static String database_transfer_consumer_binary_text_unmarked;
+    public static String database_transfer_consumer_bytes_not_text;
     public static String database_transfer_producer_user_work_undone;
 
     public static String data_exporter_xlsx_cells_cut_title;
