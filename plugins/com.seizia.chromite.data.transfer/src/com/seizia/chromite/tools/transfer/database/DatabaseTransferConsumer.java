@@ -95,6 +95,7 @@ import java.util.Collection;
 import java.util.Collections;
 import java.util.HashMap;
 import java.util.IdentityHashMap;
+import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Locale;
 import java.util.Map;
@@ -217,6 +218,8 @@ import java.util.regex.Pattern;
  *   ({@link #checkTargetColumns}) (작업 979, docs/chromite/generic-keys.md "이름이 따옴표째인 열")
  * - 2026-12-29 정수 열로 가는 소수를 거절함({@link #refuseFraction}). 2.7이 알림 없이 2, Oracle에서는 3이 되었다 (작업 1251,
  *   docs/chromite/swing-data-transfer.md "정수 열로 옮기는 소수")
+ * - 2026-12-29 넣은 번호를 대상의 카운터가 따라가지 않았으면 결과와 로그에 고치는 문장을 적음({@link #describeCountersBehind}). 다음에 넣는 행이
+ *   키 중복으로 실패했다 (작업 1275, docs/chromite/swing-data-transfer.md "번호를 매기는 카운터")
  */
 @DBSerializable(DatabaseTransferConsumer.NODE_ID)
 public class DatabaseTransferConsumer implements IDataTransferConsumer<DatabaseConsumerSettings, IDataTransferProcessor>,
@@ -250,6 +253,10 @@ public class DatabaseTransferConsumer implements IDataTransferConsumer<DatabaseC
     private boolean useDirectTarget;
     private boolean targetTableCreated;
     private DBSDataBulkLoader.BulkLoadManager bulkLoadManager;
+    // Null when no column has a counter that the numbers written don't move
+    private TransferredNumbers numbers;
+    // By column, read after the last commit
+    private Map<String, String> countersBehind = Map.of();
     @Nullable
     private BinaryTextFormat binaryTextFormat;
     private long rowsExported = 0;
@@ -506,6 +513,9 @@ public class DatabaseTransferConsumer implements IDataTransferConsumer<DatabaseC
             targetAttributes.add(targetAttr);
         }
         DBSAttributeBase[] attributes = targetAttributes.toArray(new DBSAttributeBase[0]);
+        if (!isPreview && numbers == null) {
+            numbers = TransferredNumbers.of(targetAttributes);
+        }
 
         Map<String, Object> options = new HashMap<>();
         options.put(DBSDataManipulator.OPTION_USE_MULTI_INSERT, settings.isUseMultiRowInsert());
@@ -772,6 +782,13 @@ public class DatabaseTransferConsumer implements IDataTransferConsumer<DatabaseC
             bulkLoadManager.addRow(targetSession, rowValues);
         } else {
             executeBatch.add(rowValues);
+        }
+        if (numbers != null) {
+            numbers.hold(rowValues);
+            if (bulkLoadManager != null) {
+                // It writes all rows or none
+                numbers.executed(true);
+            }
         }
 
         rowsExported++;
@@ -1318,6 +1335,7 @@ public class DatabaseTransferConsumer implements IDataTransferConsumer<DatabaseC
                     DBCSavepoint[] savepoint = {null};
                     // None after a skip of the last rows: nothing is sent then, and MySQL begins no transaction
                     boolean sending = executeBatch.getRowCount() > 0;
+                    long rowsLeftOut = statistics.getRowsLeftOut();
                     try {
                         if (manualCommit && !truncateUncommitted && !executedUncommitted) {
                             // The load transaction holds nothing but this execution's rows: a recovery that rolls it back
@@ -1339,6 +1357,12 @@ public class DatabaseTransferConsumer implements IDataTransferConsumer<DatabaseC
                         }
                         if (manualCommit && sending) {
                             executedUncommitted = true;
+                        }
+                        if (numbers != null) {
+                            numbers.executed(!statistics.isRowsLeftOutPartial() && statistics.getRowsLeftOut() == rowsLeftOut);
+                            if (!manualCommit) {
+                                numbers.committed();
+                            }
                         }
                     } catch (Throwable e) {
                         if (!manualCommit) {
@@ -1444,6 +1468,9 @@ public class DatabaseTransferConsumer implements IDataTransferConsumer<DatabaseC
                     stopWhenOutcomeUnknown(e, rowsCommitted + 1, rowsSkippedCommitted);
                     throw e;
                 }
+                if (numbers != null) {
+                    numbers.committed();
+                }
                 resetUncommitted();
             }
         }
@@ -1494,6 +1521,9 @@ public class DatabaseTransferConsumer implements IDataTransferConsumer<DatabaseC
 
     private void skipFailedRows() {
         rowsSkipped += executeBatch.getFailedRowCount();
+        if (numbers != null) {
+            numbers.skipped(executeBatch.getAppliedRowCount(), executeBatch.getFailedRowCount());
+        }
         executeBatch.skipFailedRows();
     }
 
@@ -1762,6 +1792,9 @@ public class DatabaseTransferConsumer implements IDataTransferConsumer<DatabaseC
                     stopWhenOutcomeUnknown(e, rowsCommitted + 1, rowsSkippedCommitted);
                     throw stopLoad(e.getMessage(), e);
                 }
+                if (numbers != null) {
+                    numbers.committed();
+                }
                 resetUncommitted();
             } else if (executeBatch != null) {
                 executeBatch.close();
@@ -1922,6 +1955,39 @@ public class DatabaseTransferConsumer implements IDataTransferConsumer<DatabaseC
         return targetObject == null ? settings.getContainer() : targetObject;
     }
 
+    /**
+     * Reads the counters that the numbers of the committed rows didn't move. In a connection shared with the user, the read
+     * joins no transaction of theirs: it runs when the load's own has ended, and ends the one it begins itself before a
+     * statement of another session can get into it.
+     */
+    private void readCounters(@NotNull DBCTransactionManager txnManager) {
+        if (numbers == null || numbers.isEmpty()) {
+            return;
+        }
+        try {
+            boolean manualCommit = !txnManager.isAutoCommit();
+            if (manualCommit) {
+                holdInsert(txnManager);
+                if (hasOpenTransaction(targetContext)) {
+                    log.debug("The counters are not read: another statement began a transaction");
+                    return;
+                }
+            }
+            try {
+                countersBehind = numbers.describeCountersBehind(targetSession);
+            } finally {
+                if (manualCommit) {
+                    txnManager.rollback(targetSession, null);
+                }
+            }
+        } catch (Exception e) {
+            log.warn("Can't read the counters of " + getTargetName() + ": " + e.getMessage());
+        } finally {
+            numbers = null;
+            endInsertHold();
+        }
+    }
+
     private void closeExporter() {
         if (!isPreview && targetSession != null && oldAutoCommit != null) {
             try {
@@ -1953,6 +2019,7 @@ public class DatabaseTransferConsumer implements IDataTransferConsumer<DatabaseC
                                 NLS.bind(message, new Object[]{getTargetName(), connection, uncommitted}));
                         }
                     }
+                    readCounters(txnManager);
                     txnManager.restoreAutoCommit(targetSession.getProgressMonitor(), oldAutoCommit);
                 }
             } catch (Exception e) {
@@ -2207,6 +2274,10 @@ public class DatabaseTransferConsumer implements IDataTransferConsumer<DatabaseC
         if (!last && statistics.getRowsLeftOut() > 0) {
             log.info("Rows not inserted into " + getTargetName() + " by the INSERT variant: "
                 + (statistics.isRowsLeftOutPartial() ? "at least " : "") + statistics.getRowsLeftOut());
+        }
+        if (!last) {
+            // Also after an error: the rows committed before it stay
+            countersBehind.values().forEach(log::info);
         }
         if (last && error == null) {
             try {
@@ -2482,6 +2553,21 @@ public class DatabaseTransferConsumer implements IDataTransferConsumer<DatabaseC
                 : DTMessages.database_transfer_consumer_left_out, total.getRowsLeftOut()));
         }
         return texts.isEmpty() ? null : String.join(", ", texts);
+    }
+
+    /**
+     * The columns whose counter gives numbers that are written already, each with the statement that moves the counter.
+     */
+    @NotNull
+    public static Collection<String> describeCountersBehind(@NotNull List<DataTransferPipe> pipes) {
+        Map<String, String> lines = new LinkedHashMap<>();
+        for (DataTransferPipe pipe : pipes) {
+            if (pipe.getConsumer() instanceof DatabaseTransferConsumer consumer) {
+                // The last of several loads into a table read its counter last
+                lines.putAll(consumer.countersBehind);
+            }
+        }
+        return lines.values();
     }
 
     /**

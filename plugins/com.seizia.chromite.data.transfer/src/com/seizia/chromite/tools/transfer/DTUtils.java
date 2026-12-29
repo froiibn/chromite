@@ -70,6 +70,7 @@ import java.util.*;
  * - 2026-12-29 Chromite: {@link #getAttributes}는 저장된 쿼리의 열을 저장된 DB에서 읽음 (작업 1241, docs/chromite/swing-data-transfer.md "저장된 쿼리가 읽는 DB")
  * - 2026-12-29 Chromite: 서버의 이름은 따옴표로 싸인 것처럼 보여도 다시 쌈. 다른 객체를 가리켰다 (작업 869 PR 2,
  *   docs/chromite/model-fixes.md "따옴표로 싸인 것처럼 보이는 이름")
+ * - 2026-12-29 Chromite: {@link #describeLosses}에 넣은 번호에 뒤처진 카운터를 더함 (작업 1275, docs/chromite/swing-data-transfer.md "번호를 매기는 카운터")
  */
 public class DTUtils {
 
@@ -500,7 +501,8 @@ public class DTUtils {
 
     /**
      * What a transfer that succeeded did not carry over, for its result: rows left out ({@link DatabaseTransferConsumer#describeRowsLeftOut})
-     * cells written as NULL because of an error, and cells whose values the result grid had not read.
+     * cells written as NULL because of an error, and cells whose values the result grid had not read. Also what the target
+     * didn't follow: counters behind the numbers written ({@link DatabaseTransferConsumer#describeCountersBehind}).
      *
      * @return null when there is nothing to say
      */
@@ -526,7 +528,11 @@ public class DTUtils {
                 losses.add(loss);
             }
         }
-        return losses.length() == 0 ? null : losses.toString();
+        List<String> lines = new ArrayList<>(DatabaseTransferConsumer.describeCountersBehind(pipes));
+        if (losses.length() > 0) {
+            lines.addFirst(losses.toString());
+        }
+        return lines.isEmpty() ? null : String.join(" \n", lines); //$NON-NLS-1$
     }
 
     /**
