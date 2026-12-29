@@ -76,6 +76,9 @@ import java.util.stream.Stream;
  *   ({@code prepareBlockCallCompletions}, {@code isProceduralStatementStart}). 문법은 그 문장을 알 수 없는 토큰으로 두어 이름의
  *   원천이 없으므로, 문법을 바꾸지 않고 구문 트리에서 커서 앞 토큰으로 문장이 시작될 자리인지 본다. 이름이 대입받는 변수일 수도 있어
  *   "프로시저도 제안" 설정을 따른다 (앱 변경 387, docs/chromite/swing-sql-completion.md "PL/SQL 블록 안의 이름만 쓴 호출")
+ * - 2026-12-29 Chromite: {@code @}로 시작하는 낱말에는 문법이 읽지 못한 자리에서도 변수를 제안({@code prepareTypedVariableCompletions}).
+ *   {@code @}만 쓴 자리는 문법에 없는 글이라 열을 기대하는 자리로 보이지 않거나({@code UPDATE … SET a = @}) 구문 트리에 들지도 않는다
+ *   ({@code VALUES (@}). 그래서 낱말을 글에서 읽는다 (작업 1170, docs/chromite/swing-sql-completion.md "본문 안의 문장")
  */
 public abstract class SQLQueryCompletionContext {
 
@@ -258,7 +261,8 @@ public abstract class SQLQueryCompletionContext {
         @NotNull STMTreeNode[] nameNodes,
         boolean hasPeriod,
         @Nullable STMTreeNode currentTerm,
-        boolean blockCallStart
+        boolean blockCallStart,
+        @NotNull SQLQueryModel model
     ) {
         return new SQLQueryCompletionContext(scriptItem.offset, requestOffset) {
             private final Set<DBSObjectContainer> exposedContexts = SQLQueryCompletionContext.obtainExposedContexts(dbcExecutionContext);
@@ -360,7 +364,46 @@ public abstract class SQLQueryCompletionContext {
 
                 completionSets.removeIf(c -> c == null || c.getItems().isEmpty());
 
+                this.prepareTypedVariableCompletions(request, completionSets);
+
                 return completionSets;
+            }
+
+            /**
+             * The variables for a word that starts as one, wherever it stands: the grammar does not know the prefix alone, so
+             * such a word is no name of the syntax tree, or not even in it. Proposals that match the word are left as they are.
+             */
+            private void prepareTypedVariableCompletions(
+                @NotNull SQLCompletionRequest request,
+                @NotNull List<SQLQueryCompletionSet> completionSets
+            ) {
+                int wordStart = findVariableWordStart(request);
+                if (wordStart < this.getOffset() || completionSets.stream().anyMatch(s -> s.getReplacementPosition() == wordStart)) {
+                    return;
+                }
+                if (nameNodes.length > 0 && syntaxInspectionResult.expectingTableReference()
+                    && !syntaxInspectionResult.expectingColumnReference()
+                    && findLastTermBefore(model.getSyntaxNode(), wordStart - this.getOffset()) instanceof STMTreeTermNode
+                ) {
+                    // Only a table variable can stand here, and none matches. Behind text the grammar did not read, what it
+                    // expects is not for this place.
+                    return;
+                }
+                SQLQueryWordEntry word;
+                try {
+                    word = new SQLQueryWordEntry(
+                        wordStart - this.getOffset(), request.getDocument().get(wordStart, this.getRequestOffset() - wordStart));
+                } catch (BadLocationException e) {
+                    log.debug(e);
+                    return;
+                }
+                List<SQLQueryCompletionItem> variables = this.prepareVariableCompletions(
+                    this.deepestContext.getLocalVariables(), model.getScriptVariables().getVariables(), word);
+                if (!variables.isEmpty()) {
+                    // What was found without the word is for a place where nothing is typed yet
+                    completionSets.clear();
+                    this.makeFilteredCompletionSet(word, variables, completionSets);
+                }
             }
 
             private void prepareInspectedFreeCompletions(
@@ -1026,7 +1069,8 @@ public abstract class SQLQueryCompletionContext {
                     public void visitScriptVariableRef(SQLQuerySymbolOrigin.ScriptVariableRef origin) {
                         SQLQueryDataContextInfo contextInfo = SQLQueryDataContextInfo.makeFor(origin.getRowsSourceContext());
                         setContextInfo(contextInfo);
-                        makeFilteredCompletionSet(filterOrNull, prepareVariableCompletions(contextInfo, filterOrNull), results);
+                        makeFilteredCompletionSet(filterOrNull, prepareVariableCompletions(
+                            contextInfo.getLocalVariables(), contextInfo.getVariablesList(), filterOrNull), results);
                     }
                 });
             }
@@ -1195,7 +1239,8 @@ public abstract class SQLQueryCompletionContext {
                         filterOrNull
                     );
                     LinkedList<SQLQueryCompletionItem> variableItems = this.prepareVariableCompletions(
-                        context,
+                        context.getLocalVariables(),
+                        context.getVariablesList(),
                         filterOrNull
                     );
                     resultItems = Stream.of(
@@ -1236,11 +1281,11 @@ public abstract class SQLQueryCompletionContext {
 
             @NotNull
             private LinkedList<SQLQueryCompletionItem> prepareVariableCompletions(
-                @NotNull SQLQueryDataContextInfo context,
+                @NotNull List<SQLQueryLocalVariableInfo> localVariables,
+                @NotNull Collection<SQLQueryVariableInfo> scriptVariables,
                 @Nullable SQLQueryWordEntry filterOrNull
             ) {
                 LinkedList<SQLQueryCompletionItem> variableItems = new LinkedList<>();
-                List<SQLQueryLocalVariableInfo> localVariables = context.getLocalVariables();
                 for (SQLQueryLocalVariableInfo binding : localVariables) {
                     SQLQueryWordEntry filterWord = makeFilterInfo(filterOrNull, binding.declaration().getRawName());
                     int score = filterWord.matches(filterOrNull, this.searchInsideWords);
@@ -1251,7 +1296,7 @@ public abstract class SQLQueryCompletionContext {
                 Set<String> locallyShadowedNames = localVariables.stream()
                     .map(binding -> binding.declaration().getName())
                     .collect(Collectors.toSet());
-                for (SQLQueryVariableInfo variable : context.getVariablesList()) {
+                for (SQLQueryVariableInfo variable : scriptVariables) {
                     if (!locallyShadowedNames.contains(variable.canonicalName())) {
                         SQLQueryWordEntry filterWord = makeFilterInfo(filterOrNull, variable.rawName());
                         int score = filterWord.matches(filterOrNull, this.searchInsideWords);
@@ -1777,6 +1822,33 @@ public abstract class SQLQueryCompletionContext {
         results.add(new SQLQueryCompletionSet(replacementPosition, replacementLength, items));
     }
 
+    /**
+     * Where the word before the caret starts when it starts as a variable does ({@code @name}, also {@code @} alone), or -1.
+     * Read from the text: the syntax tree may end before the word.
+     */
+    private static int findVariableWordStart(@NotNull SQLCompletionRequest request) {
+        if (!IDocument.DEFAULT_CONTENT_TYPE.equals(request.getContentType())) {
+            return -1;
+        }
+        IDocument document = request.getDocument();
+        // The prefix is a part of the word only in a dialect that says so (T-SQL)
+        int start = request.getWordDetector().getStartOffset();
+        try {
+            while (start > 0 && LSMInspections.isVariableNamePrefix(document.getChar(start - 1))) {
+                start--;
+            }
+            if (start >= request.getDocumentOffset() || !LSMInspections.isVariableNamePrefix(document.getChar(start))) {
+                return -1;
+            }
+            // The host of an account: user@host, 'user'@host
+            char before = start > 0 ? document.getChar(start - 1) : ' ';
+            return Character.isJavaIdentifierPart(before) || before == '\'' || before == '"' || before == '`' ? -1 : start;
+        } catch (BadLocationException e) {
+            log.debug(e);
+            return -1;
+        }
+    }
+
     @NotNull
     private static Set<DBSObjectContainer> obtainExposedContexts(@Nullable DBCExecutionContext dbcExecutionContext) {
         Set<DBSObjectContainer> exposedContexts = new LinkedHashSet<>();
@@ -1878,7 +1950,8 @@ public abstract class SQLQueryCompletionContext {
                     nameNodes.toArray(STMTreeNode[]::new),
                     nameInspectionResult.hasPeriod(),
                     nameInspectionResult.currentTerm(),
-                    blockCallStart
+                    blockCallStart,
+                    model
                 );
             }
         } else {
