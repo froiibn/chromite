@@ -30,6 +30,7 @@ import org.jkiss.code.NotNull;
 import org.jkiss.code.Nullable;
 import org.jkiss.dbeaver.DBException;
 import com.seizia.chromite.Log;
+import com.seizia.chromite.LoggedError;
 import com.seizia.chromite.model.DBPDataSourceContainer;
 import com.seizia.chromite.model.ai.AIFunction;
 import com.seizia.chromite.model.ai.AIFunctionContext;
@@ -149,6 +150,8 @@ import java.util.function.Consumer;
  *   docs/chromite/ai-agent.md "둘째 연결의 규칙")
  * - 2026-12-29 질문에 호출이 데이터베이스를 바꾸는지를 넘김 (작업 1265,
  *   docs/chromite/ai-agent.md "질문의 제목")
+ * - 2026-12-29 디버그 로그에 적는 도구의 오류에 드라이버가 넣은 문장이 없음 (작업 1317,
+ *   docs/chromite/support-tools.md "오류에 실린 문장")
  */
 public final class AIToolExecutor {
 
@@ -856,7 +859,7 @@ public final class AIToolExecutor {
     private static String getStackTrace(@NotNull Throwable error) {
         StringWriter text = new StringWriter();
         PrintWriter writer = new PrintWriter(text);
-        error.printStackTrace(writer);
+        LoggedError.of(error).printStackTrace(writer);
         for (Throwable e = error; e != null; e = e.getCause() == e ? null : e.getCause()) {
             if (e instanceof SQLException sqlError) {
                 for (SQLException next = sqlError.getNextException(); next != null; next = next.getNextException()) {

@@ -38,6 +38,10 @@ import java.util.Map;
 
 /**
  * Log
+ *
+ * 변경 이력:
+ * - 2026-12-29 오류를 {@link LoggedError}로 써서 드라이버가 오류의 원인에 넣은 문장이 남지 않게 함
+ *   (작업 1317, docs/chromite/support-tools.md "오류에 실린 문장")
  */
 public class Log {
 
@@ -294,7 +298,7 @@ public class Log {
                 debugWriter.println(message);
             }
             if (t != null) {
-                t.printStackTrace(debugWriter);
+                LoggedError.of(t).printStackTrace(debugWriter);
             }
             if (message == null && t == null) {
                 debugWriter.println();
