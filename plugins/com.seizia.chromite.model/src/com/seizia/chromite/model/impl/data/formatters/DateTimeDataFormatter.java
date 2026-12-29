@@ -27,6 +27,7 @@ import com.seizia.chromite.model.struct.DBSTypedObject;
 import org.jkiss.utils.CommonUtils;
 import org.jkiss.utils.time.ExtendedDateFormat;
 
+import java.sql.Time;
 import java.sql.Timestamp;
 import java.text.DateFormat;
 import java.text.FieldPosition;
@@ -84,6 +85,8 @@ import java.util.regex.Pattern;
  *   {@link #isAfterYear9999} tells them for the servers that have none (task 1042, docs/chromite/bc-dates.md).
  * - 2026-12-29 Chromite: tells whether the user has set the pattern ({@link #isDefaultPattern}) (task 1184,
  *   docs/chromite/exact-times.md "CSV와 XML").
+ * - 2026-12-30 Chromite: {@link #toText} writes all digits of a time of day. A copy into a column of texts cut them (task 1326,
+ *   docs/chromite/exact-times.md "글자 열로 복사").
  */
 public class DateTimeDataFormatter implements DBDDataFormatter {
 
@@ -272,11 +275,14 @@ public class DateTimeDataFormatter implements DBDDataFormatter {
     }
 
     /**
-     * The text of a value for a column of texts. A wall time that java.util.Date does not have gets the form of a Timestamp, as
-     * the other times of its column have it.
+     * The text of a value for a column of texts. A java.sql.Time has no fraction in its own text. A wall time that java.util.Date
+     * does not have gets the form of a Timestamp, as the other times of its column have it.
      */
     @NotNull
     public static String toText(@NotNull Object value) {
+        if (value instanceof Time time) {
+            return DateTimeFormatter.ISO_LOCAL_TIME.format(DBDExactTime.toLocalTime(time));
+        }
         if (!(value instanceof LocalDateTime dateTime) || isInJavaCalendar(dateTime)) {
             return value.toString();
         }
