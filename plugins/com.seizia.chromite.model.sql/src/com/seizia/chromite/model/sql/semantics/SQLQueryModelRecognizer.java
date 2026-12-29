@@ -1155,7 +1155,7 @@ public class SQLQueryModelRecognizer {
     }
 
     @Nullable
-    private SQLQueryValueExpression collectColumnReferenceExpression(@NotNull STMTreeNode head, boolean rowRefAllowed) {
+    public SQLQueryValueExpression collectColumnReferenceExpression(@NotNull STMTreeNode head, boolean rowRefAllowed) {
         STMTreeNode nameNode = head.findFirstChildOfName(STMKnownRuleNames.qualifiedName);
         if (nameNode == null) {
             return null;
