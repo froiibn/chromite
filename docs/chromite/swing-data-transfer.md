@@ -2681,6 +2681,11 @@ strict 모드의 서버에는 전과 똑같이 보낸다.
 | `ς`, `σ` | 받음 | 거절 | 거절 | 받음 | 받음 |
 
 - 방언의 규칙: 따옴표 없는 이름의 대소문자를 바꾸는 서버(Oracle, PostgreSQL)는 따옴표 안의 이름을 그대로 두므로 `a`와 `A`가 다르다. 그대로 두는 서버는 대소문자를 가리지 않는다고 본다. SQLite는 영문자만, ClickHouse는 아무것도 같게 보지 않는다.
+- 따옴표 안의 이름도 대소문자를 가리지 않는 제품(작업 1320). **제조사 문서와 공개된 드라이버 소스로만 정했고 서버에서 실행하지 않았다.**
+  - Redshift: 영문자를 소문자로 바꾼다. 드라이버는 따옴표 안의 이름을 그대로 둔다고 답하므로 방언이 따로 답한다. `enable_case_sensitive_identifier`(기본 꺼짐)를 켠 서버는 `a`와 `A`를 다 가질 수 있지만 앱은 거절한다.
+  - Vertica, BigQuery, Athena: 이름의 대소문자를 가리지 않는다. 드라이버의 소스가 공개되지 않아 무엇이라고 답하는지 모르므로 방언이 답한다.
+  - DuckDB, Hive, CUBRID, Spanner(GoogleSQL): 드라이버의 답으로 이미 한 이름이 된다. 고치지 않았다.
+  - 다루지 않음: Snowflake는 `QUOTED_IDENTIFIERS_IGNORE_CASE`(기본 꺼짐)를 켤 때만 가리지 않는다. Databricks의 문서는 Unity Catalog 테이블의 열 이름을 가리지 않는다고 하지만 드라이버가 무엇이라고 답하는지 모른다. Doris와 Teradata는 열 이름의 규칙을 말하는 제조사 문서를 찾지 못했다.
 - 남은 것
   - MySQL은 `ı`와 `I`, `ς`와 `σ`를 함께 받지만 앱은 거절한다. 잃는 것은 없고 한 열의 이름을 바꾸면 된다.
   - 포함된(contained) SQL Server 데이터베이스는 열 이름을 데이터베이스의 collation이 아닌 것으로 비교한다. 확인하지 못했다.
@@ -3312,6 +3317,7 @@ MariaDB `items`·`tags`, SQL Server `dbo.customers`에 지울 행 2개). 한국�
 
 ## 변경 이력
 
+- 2026-12-29 작업 1320(`chromite/task-1320-case-of-quoted-columns`): Redshift, Vertica, BigQuery, Athena에서 대소문자만 다른 두 열을 한 이름으로 봄("대상이 같은 이름으로 보는 두 열"). 네 방언의 `isSameColumnName`. 서버와 회귀 테스트는 실행하지 않았다.
 - 2026-12-29 작업 1282(`chromite/task-1282-same-name-columns`): 대상이 한 이름으로 보는 두 열을 대상을 지우기 전에 거절하고, Oracle과 H2에는 둘 다 옮김("대상이 같은 이름으로 보는 두 열"). `SQLDialect`, `DBStructUtils`, 새 인터페이스 `DBSColumnNameComparator`, SQL Server·SQLite·ClickHouse, `DatabaseTransferConsumer`, `DatabaseMappingContainer`. 회귀 테스트는 실행하지 않았다.
 - 2026-12-29 작업 1251(`chromite/task-1251-refuse-fraction`): 정수 열로 가는 소수를 거절함("정수 열로 옮기는 소수"). `DatabaseTransferConsumer`, `DBStructUtils`, `WholeNumberColumns`. 회귀 테스트는 실행하지 않았다.
   영향받을 수 있는 기능: 정수 열로 가는 데이터 전송과 CSV 가져오기, 저장한 전송 작업과 예약 실행, PostgreSQL 대량 적재.

@@ -37,6 +37,13 @@ import org.jkiss.utils.CommonUtils;
 
 import java.util.Arrays;
 
+/**
+ * Vertica SQL dialect
+ * <p>
+ * 변경 이력:
+ * - 2026-12-29 {@link #isSameColumnName}: 따옴표 안의 이름도 대소문자를 가리지 않음 (작업 1320,
+ *   docs/chromite/swing-data-transfer.md "대상이 같은 이름으로 보는 두 열")
+ */
 public class VerticaSQLDialect extends GenericSQLDialect implements TPRuleProvider {
 
     private static final String[][] VERTICA_BEGIN_END_BLOCK = new String[][]{
@@ -163,5 +170,13 @@ public class VerticaSQLDialect extends GenericSQLDialect implements TPRuleProvid
     @Override
     public MultiValueInsertMode getDefaultMultiValueInsertMode() {
         return MultiValueInsertMode.GROUP_ROWS;
+    }
+
+    /**
+     * Vertica ignores the case of quoted names too.
+     */
+    @Override
+    public boolean isSameColumnName(@NotNull String first, @NotNull String second) {
+        return first.equalsIgnoreCase(second);
     }
 }

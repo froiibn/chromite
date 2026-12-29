@@ -27,6 +27,10 @@ import com.seizia.chromite.model.struct.DBSTypedObject;
 
 /**
  * Athena SQL dialect
+ * <p>
+ * 변경 이력:
+ * - 2026-12-29 {@link #isSameColumnName}: 새 열의 이름을 소문자로 바꾸므로 대소문자만 다른 이름은 한 열 (작업 1320,
+ *   docs/chromite/swing-data-transfer.md "대상이 같은 이름으로 보는 두 열")
  */
 public class AthenaSQLDialect extends GenericSQLDialect {
     private static final String[] ATHENA_NONKEYWORDS = {
@@ -76,5 +80,13 @@ public class AthenaSQLDialect extends GenericSQLDialect {
         for (String word : ATHENA_KEYWORDS) {
             addSQLKeyword(word);
         }
+    }
+
+    /**
+     * Athena turns the names of new columns into lower case.
+     */
+    @Override
+    public boolean isSameColumnName(@NotNull String first, @NotNull String second) {
+        return first.equalsIgnoreCase(second);
     }
 }
