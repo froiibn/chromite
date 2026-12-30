@@ -60,6 +60,8 @@ import java.util.Map;
  *   docs/chromite/model-fixes.md "따옴표로 싸인 것처럼 보이는 이름").
  * - 2026-12-29 Chromite: 이름을 바꿀 때 옛 이름을 서버의 이름으로 쌈. 따옴표로 싸인 것처럼 보이는 이름은 다른 객체를 가리켰다 (작업 869 PR 2,
  *   docs/chromite/model-fixes.md "따옴표로 싸인 것처럼 보이는 이름")
+ * - 2026-12-30 Chromite: 연산자 클래스의 이름을 필요하면 따옴표로 쌈 (작업 1334,
+ *   docs/chromite/quoted-names.md)
  */
 public class PostgreIndexManager extends SQLIndexManager<PostgreIndex, PostgreTableBase> implements DBEObjectRenamer<PostgreIndex> {
 
@@ -103,7 +105,7 @@ public class PostgreIndexManager extends SQLIndexManager<PostgreIndex, PostgreTa
         try {
             final PostgreOperatorClass operatorClass = ((PostgreIndexColumn) indexColumn).getOperatorClass(monitor);
             if (operatorClass != null) {
-                decl.append(" ").append(operatorClass.getName());
+                decl.append(" ").append(DBUtils.getQuotedIdentifier(operatorClass));
             }
         } catch (DBException e) {
             log.warn(e);

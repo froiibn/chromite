@@ -98,6 +98,8 @@ import java.util.regex.Pattern;
  * - 2026-12-21 Chromite: a routine whose specific name holds no OID is read by name only where the name has one routine;
  *   one routine's definition was shown for every routine of an overloaded name (defect 664,
  *   docs/chromite/model-fixes.md "다른 서버의 일반 모델 루틴 읽기").
+ * - 2026-12-30 Chromite: the query of a sequence before PostgreSQL 10 quotes the schema and the name where they need it (task 1334,
+ *   docs/chromite/quoted-names.md)
  */
 public class PostgreMetaModel extends GenericMetaModel implements DBCQueryTransformProvider
 {
@@ -343,7 +345,8 @@ public class PostgreMetaModel extends GenericMetaModel implements DBCQueryTransf
         if (CommonUtils.isEmpty(name)) {
             return null;
         }
-        String sequenceSql = "SELECT last_value,min_value,max_value,increment_by from " + container.getName() + "." + name;
+        String sequenceSql = "SELECT last_value,min_value,max_value,increment_by from " +
+            DBUtils.getQuotedIdentifier(container) + "." + container.getDataSource().getSQLDialect().getQuotedObjectName(name);
         if (databaseVersion.getMajor() >= 10) {
             sequenceSql = "SELECT last_value, min_value, max_value, increment_by from pg_catalog.pg_sequences where schemaname=? and sequencename=?";
         }

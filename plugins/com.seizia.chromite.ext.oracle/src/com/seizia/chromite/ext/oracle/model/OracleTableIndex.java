@@ -51,6 +51,8 @@ import java.util.Map;
  * 변경 이력:
  * - 2026-12-25 지워진 인덱스는 "권한이 없음" 대신 "… not found" 오류, 새로 읽기 옵션이면 다시 읽음. 한 번 읽은 인덱스는 다른 세션이 지운 뒤에도
  *   DDL 탭이 옛 글이었다 (결함 708, docs/chromite/swing-routines.md "DDL 권한과 취소")
+ * - 2026-12-30 Chromite: 앱이 만드는 정의의 테이블스페이스 이름을 필요하면 따옴표로 쌈 (작업 1334,
+ *   docs/chromite/quoted-names.md)
  */
 public class OracleTableIndex extends JDBCTableIndex<OracleSchema, OracleTableBase>
     implements DBSObjectLazy, DBPScriptObject, DBPNamedObject2 {
@@ -224,9 +226,9 @@ public class OracleTableIndex extends JDBCTableIndex<OracleSchema, OracleTableBa
         }
         ddl.append(")");
         if (tablespace instanceof OracleTablespace ts) {
-            ddl.append("\nTABLESPACE ").append(ts.getName());
+            ddl.append("\nTABLESPACE ").append(DBUtils.getQuotedIdentifier(ts));
         } else if (tablespace instanceof String ts && !ts.isEmpty()) {
-            ddl.append("\nTABLESPACE ").append(ts);
+            ddl.append("\nTABLESPACE ").append(getDataSource().getSQLDialect().getQuotedObjectName(ts));
         }
         return ddl.toString();
     }

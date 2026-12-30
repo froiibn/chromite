@@ -1,0 +1,40 @@
+# 만드는 문장의 이름과 따옴표
+
+## 목적
+
+앱이 만드는 문장(개체의 DDL, 저장할 때 실행하는 문장, INSERT 변형)에는 서버에서 읽은 이름이 들어간다. 이름에는 빈칸, 대문자, 따옴표, `;`가 들어갈 수
+있으므로, 필요한 이름은 따옴표로 싼다. 26.5.1까지는 PostgreSQL과 Oracle의 일부 절이 이름을 그대로 써서, 그런 이름이 든 문장이 실패하거나 이름의
+일부가 문장으로 읽힐 수 있었다.
+
+## 구조
+
+이름을 싸는 규칙은 방언에 있다. 개체는 `DBUtils.getQuotedIdentifier(개체)`로, 서버가 준 이름만 있으면 `SQLDialect.getQuotedObjectName(이름)`으로
+싼다([model-fixes.md](model-fixes.md) "따옴표로 싸인 것처럼 보이는 이름"). 아래 자리가 이것을 쓴다.
+
+| 번들 | 자리 | 이름 |
+|---|---|---|
+| `ext.postgresql` | `PostgreDataType.getConstraintsDefinition` | 도메인의 제약조건. 서버의 `quote_ident`로 싼다 |
+| `ext.postgresql` | `PostgreExtension.getObjectDefinitionText`, `PostgreExtensionManager` | 확장, 확장의 스키마 |
+| `ext.postgresql` | `PostgreServerExtensionBase.getTableModifiers`, `PostgreTableManager`, `PostgreMViewManager` | 테이블스페이스 |
+| `ext.postgresql` | `PostgreIndexManager` | 연산자 클래스 |
+| `ext.postgresql` | `PostgreTableColumnManager` | 정렬 규칙 |
+| `ext.postgresql` | `PostgreProcedure.generateFunctionDeclaration` | 언어, `SET` 절의 설정 매개변수 |
+| `ext.postgresql` | `PostgreMetaModel.createSequenceImpl`(일반 드라이버, PostgreSQL 10 전) | 시퀀스와 스키마 |
+| `ext.oracle` | `OracleInsertReplaceMethodIgnore` | 힌트 `IGNORE_ROW_ON_DUPKEY_INDEX`의 테이블과 키 |
+| `ext.oracle` | `OracleTableManager`, `OracleTableIndex.buildIndexDDL` | 테이블스페이스 |
+| `ext.oracle` | `OracleUtils.addSchemaChangeActions` | `ALTER SESSION SET CURRENT_SCHEMA`의 스키마 |
+
+## 설계 결정
+
+- **보통 이름의 글은 바뀌지 않는다.** 방언은 필요한 이름만 싼다. 전부터 늘 따옴표를 쓰던 절(확장 DDL의 `SCHEMA`, 열의 `COLLATE`)은
+  `PostgreUtils.getAlwaysQuotedName`으로 계속 싸고, 이름 안의 따옴표를 두 번 쓴다.
+- **확장의 버전은 문자열로 쓴다.** 따옴표 없는 버전 번호는 서버가 문법 오류로 거절하므로, 확장의 DDL은 보통 이름에서도 실행되지 않았다.
+- **Oracle의 힌트는 따옴표로 싼 이름을 받는다.** 중복 키를 넣어 잰 결과다. 싸지 않은 이름이 맞지 않으면 서버는 힌트를 오류 없이 버리고, INSERT는
+  중복 키에서 ORA-00001로 실패한다. 이름에 `*/`가 있으면 힌트를 쓰지 않는다([script-comments.md](script-comments.md)).
+- **설정 매개변수의 점은 이름의 일부다.** 확장의 매개변수는 스키마와 이름으로 나뉘지 않으므로, 싸야 하면 전체를 한 이름으로 싼다. PostgreSQL 14부터는
+  서버가 그런 이름을 받지 않는다.
+
+## 변경 이력
+
+- 2026-12-30 작업 1334(`chromite/task-1334-quote-names`): 처음 작성. 회귀 테스트는 실행하지 않았다. 영향받을 수 있는 기능: PostgreSQL의 도메인·확장·
+  테이블·구체화된 뷰·인덱스·함수 DDL과 저장, Oracle의 INSERT 변형, 테이블·인덱스 만들기와 테이블스페이스 옮기기, 루틴·트리거 저장.

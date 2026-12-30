@@ -36,6 +36,13 @@ import com.seizia.chromite.model.struct.cache.DBSObjectCache;
 import java.util.List;
 import java.util.Map;
 
+/**
+ * PostgreExtensionManager
+ *
+ * 변경 이력:
+ * - 2026-12-30 Chromite: the schema is quoted where its name needs it (task 1334,
+ *   docs/chromite/quoted-names.md)
+ */
 public class PostgreExtensionManager extends SQLObjectEditor<PostgreExtension, PostgreDatabase>{
 
     @Override
@@ -69,7 +76,8 @@ public class PostgreExtensionManager extends SQLObjectEditor<PostgreExtension, P
         actions.add(
             new SQLDatabasePersistAction(
                 "Create extension",
-                "CREATE EXTENSION " + DBUtils.getQuotedIdentifier(extension) + " SCHEMA " + extension.getSchema()) //$NON-NLS-2$
+                "CREATE EXTENSION " + DBUtils.getQuotedIdentifier(extension) + " SCHEMA " +
+                    extension.getDataSource().getSQLDialect().getQuotedObjectName(extension.getSchema())) //$NON-NLS-2$
         );
     }
 

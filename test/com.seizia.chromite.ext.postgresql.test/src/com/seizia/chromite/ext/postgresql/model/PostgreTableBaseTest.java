@@ -294,10 +294,9 @@ public class PostgreTableBaseTest extends ChromiteUnitTest {
         PostgreExtension postgreExtension = new PostgreExtension(testDatabase);
         postgreExtension.setName("extName");
         String expectedDDL = "-- Extension: extName" + lineBreak + lineBreak +
-                                "-- DROP EXTENSION extName;" + lineBreak + lineBreak +
-                                "CREATE EXTENSION extName" + lineBreak + "\t" +
-                                "SCHEMA \"public\"" + lineBreak + "\t" +
-                                "VERSION null";
+                                "-- DROP EXTENSION \"extName\";" + lineBreak + lineBreak +
+                                "CREATE EXTENSION \"extName\"" + lineBreak + "\t" +
+                                "SCHEMA \"public\"";
         String actualDDL = postgreExtension.getObjectDefinitionText(monitor, Collections.emptyMap());
         Assertions.assertEquals(expectedDDL, actualDDL);
     }

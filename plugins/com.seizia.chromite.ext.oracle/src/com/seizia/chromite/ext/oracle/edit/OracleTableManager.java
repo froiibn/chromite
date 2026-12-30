@@ -45,6 +45,8 @@ import java.util.Map;
  * 변경 이력:
  * - 2026-12-29 Chromite: 새 테이블의 주석을 열의 주석처럼 테이블에서 읽어 씀. 속성을 거치지 않고 넣은 주석(데이터 전송)이 말없이 빠졌다
  *   (작업 1258, docs/chromite/swing-data-transfer.md "새 테이블의 주석")
+ * - 2026-12-30 Chromite: 테이블스페이스의 이름을 필요하면 따옴표로 쌈 (작업 1334,
+ *   docs/chromite/quoted-names.md)
  */
 public class OracleTableManager extends SQLTableManager<OracleTable, OracleSchema> implements DBEObjectRenamer<OracleTable> {
 
@@ -139,9 +141,9 @@ public class OracleTableManager extends SQLTableManager<OracleTable, OracleSchem
             Object tablespace = table.getTablespace();
             if (tablespace instanceof OracleTablespace) {
                 if (table.isPersisted()) {
-                    ddl.append(delimiter).append("MOVE TABLESPACE ").append(((OracleTablespace) tablespace).getName()); //$NON-NLS-1$
+                    ddl.append(delimiter).append("MOVE TABLESPACE ").append(DBUtils.getQuotedIdentifier((OracleTablespace) tablespace)); //$NON-NLS-1$
                 } else {
-                    ddl.append(delimiter).append("TABLESPACE ").append(((OracleTablespace) tablespace).getName()); //$NON-NLS-1$
+                    ddl.append(delimiter).append("TABLESPACE ").append(DBUtils.getQuotedIdentifier((OracleTablespace) tablespace)); //$NON-NLS-1$
                 }
             }
         }

@@ -123,6 +123,8 @@ import java.util.regex.Pattern;
  * - 2026-12-25 {@link #getDDL}: 목록을 읽은 뒤 지워진 개체는 "… not found" 오류, 대신 만들 열이 없으면 서버의 오류. 지워진 테이블의 DDL이
  *   앞서 읽은 열이나 빈 괄호로 만든 {@code CREATE TABLE}이었고, 지워진 뷰·구체화된 뷰·인덱스는 "권한이 없음"이라고 했다
  *   (결함 708, docs/chromite/swing-routines.md "DDL 권한과 취소")
+ * - 2026-12-30 Chromite: {@link #addSchemaChangeActions(DBCExecutionContext, List, OracleSourceObject, Map)}: 스키마의 이름을 필요하면 따옴표로 쌈 (작업 1334,
+ *   docs/chromite/quoted-names.md)
  */
 public class OracleUtils {
 
@@ -732,13 +734,13 @@ public class OracleUtils {
         }
         actions.add(0, new SQLDatabasePersistAction(
             "Set target schema",
-            "ALTER SESSION SET CURRENT_SCHEMA=" + schema.getName(),
+            "ALTER SESSION SET CURRENT_SCHEMA=" + DBUtils.getQuotedIdentifier(schema),
             DBEPersistAction.ActionType.INITIALIZER));
         OracleSchema defaultSchema = ((OracleExecutionContext)executionContext).getDefaultSchema();
         if (schema != defaultSchema && defaultSchema != null && !CommonUtils.getOption(options, DBPScriptObject.OPTION_SKIP_DEFAULTS_RESTORE)) {
             actions.add(new SQLDatabasePersistAction(
                 "Set current schema",
-                "ALTER SESSION SET CURRENT_SCHEMA=" + defaultSchema.getName(),
+                "ALTER SESSION SET CURRENT_SCHEMA=" + DBUtils.getQuotedIdentifier(defaultSchema),
                 DBEPersistAction.ActionType.FINALIZER));
         }
     }
