@@ -42,6 +42,15 @@ import java.util.function.Function;
 import java.util.function.Supplier;
 
 
+/**
+ * Turns the items of the completion context into proposals
+ * <p>
+ * 설계: 이름 뒤의 빈칸은 여기서 정한다. 항목은 어느 자리에 들어가는지 모르기 때문이다.
+ * <p>
+ * 변경 이력:
+ * - 2026-12-30 Chromite: 첫 글자를 친 열 이름 뒤에도 빈 자리에서처럼 빈칸을 넣음
+ *   (작업 1339, docs/chromite/swing-sql-completion.md "열 이름의 첫 글자를 친 뒤")
+ */
 public class SQLQueryCompletionAnalyzer implements DBRRunnableParametrized<DBRProgressMonitor> {
 
     private static final Log log = Log.getLog(SQLCompletionAnalyzer.class);
@@ -195,7 +204,8 @@ public class SQLQueryCompletionAnalyzer implements DBRRunnableParametrized<DBRPr
         boolean whitespaceNeeded = item.getKind() == SQLQueryCompletionItemKind.RESERVED || (
             !text.endsWith(" ") && this.proposalContext.isInsertSpaceAfterProposal() && (
                 (inspectionResult.expectingTableReference() && item.getKind().isTableName) ||
-                    ((inspectionResult.expectingColumnReference() || inspectionResult.expectingColumnName()) && item.getKind().isColumnName) ||
+                    ((inspectionResult.expectingColumnReference() || inspectionResult.expectingColumnName()
+                        || completionContext.isColumnNameTyped()) && item.getKind().isColumnName) ||
                     item.getKind() == SQLQueryCompletionItemKind.SCRIPT_VARIABLE ||
                     item.getKind() == SQLQueryCompletionItemKind.LOCAL_VARIABLE
             )

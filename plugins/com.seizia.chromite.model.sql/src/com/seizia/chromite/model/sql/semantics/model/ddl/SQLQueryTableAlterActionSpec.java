@@ -27,6 +27,14 @@ import com.seizia.chromite.model.sql.semantics.model.SQLQueryNodeModel;
 import com.seizia.chromite.model.sql.semantics.model.SQLQueryNodeModelVisitor;
 import com.seizia.chromite.model.stm.STMTreeNode;
 
+/**
+ * Describes one action of ALTER TABLE
+ * <p>
+ * 설계: 열의 이름은 둘로 나뉜다. 있는 열을 가리키는 이름에는 테이블의 열이라는 출처를 두고, {@code ADD COLUMN}의 새 이름에는 두지 않는다.
+ * <p>
+ * 변경 이력:
+ * - 2026-12-30 Chromite: 새 열의 이름에서 출처를 뺌 (작업 1339, docs/chromite/swing-sql-completion.md "열 이름의 첫 글자를 친 뒤")
+ */
 public class SQLQueryTableAlterActionSpec extends SQLQueryNodeModel {
     @NotNull
     private final SQLQueryTableAlterActionKind actionKind;
@@ -81,17 +89,17 @@ public class SQLQueryTableAlterActionSpec extends SQLQueryNodeModel {
         SQLQuerySymbolOrigin columnRefOrigin = tableContext == null ? null : new SQLQuerySymbolOrigin.ColumnNameFromRowsData(tableContext);
 
         if (this.columnSpec != null) {
+            // The name of a new column: it gets no origin, so that completion does not propose the columns that are there already
             SQLQuerySymbolEntry columnRef = columnSpec.getColumnName();
             if (columnRef != null) {
                 SQLQuerySymbol columnName = columnRef.getSymbol();
                 if (columnRef.isNotClassified()) {
                     if (tableContext != null) {
                         SQLQueryResultColumn rc = tableContext.resolveColumn(statistics.getMonitor(), columnName.getName());
-                        SQLQuerySemanticUtils.propagateColumnDefinition(columnRef, rc, statistics, columnRefOrigin);
+                        SQLQuerySemanticUtils.propagateColumnDefinition(columnRef, rc, statistics, null);
                     } else {
                         columnName.setDefinition(columnRef);
                         columnName.setSymbolClass(SQLQuerySymbolClass.COLUMN);
-                        columnRef.setOrigin(columnRefOrigin);
                     }
                 }
 
