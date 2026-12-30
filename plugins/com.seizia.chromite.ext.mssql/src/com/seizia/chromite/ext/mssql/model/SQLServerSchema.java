@@ -122,6 +122,8 @@ import java.util.concurrent.atomic.AtomicInteger;
  *   docs/chromite/mssql-schema-ddl.md "메모리 최적화 테이블")
  * - 2026-12-30 Chromite: 주석으로 쓰는 DROP 문은 이름의 줄마다 주석 기호를 붙임 (작업 1324,
  *   docs/chromite/script-comments.md)
+ * - 2026-12-30 Chromite: 로그인이 볼 수 없는 테이블을 참조하는 외래 키를 목록에서 빼지 않음({@link ForeignKeyCache}): 스키마 비교에 그 키가 없는 것으로
+ *   나왔다 (작업 1369, docs/chromite/schema-compare.md "다른 스키마의 테이블을 가리키는 외래 키")
 */
 public class SQLServerSchema implements DBSSchema, DBPSaveableObject, DBPQualifiedObject, DBPRefreshableObject, DBPSystemObject, SQLServerObject, DBSProcedureContainer, DBSObjectWithScript, DBPObjectStatisticsCollector {
 
@@ -1293,9 +1295,11 @@ public class SQLServerSchema implements DBSSchema, DBPSaveableObject, DBPQualifi
                 .append("\nLEFT OUTER JOIN ").append(SQLServerUtils.getExtendedPropsTableName(owner.getDatabase()))
                 .append(" ep ON ep.class=").append(SQLServerObjectClass.OBJECT_OR_COLUMN.getClassId())
                 .append(" AND ep.major_id=fk.object_id AND ep.minor_id=0 AND ep.name='").append(SQLServerConstants.PROP_MS_DESCRIPTION).append("',")
-                .append(SQLServerUtils.getSystemTableName(owner.getDatabase(), "foreign_key_columns")).append(" fkc, ")
-                .append(SQLServerUtils.getSystemTableName(owner.getDatabase(), "tables")).append(" tr")
-                .append("\nWHERE t.object_id = fk.parent_object_id AND fk.object_id=fkc.constraint_object_id AND tr.object_id=fk.referenced_object_id");
+                .append(SQLServerUtils.getSystemTableName(owner.getDatabase(), "foreign_key_columns")).append(" fkc")
+                // The server leaves out a referenced table that the login may not see, but not the foreign key
+                .append("\nLEFT OUTER JOIN ").append(SQLServerUtils.getSystemTableName(owner.getDatabase(), "tables"))
+                .append(" tr ON tr.object_id=fkc.referenced_object_id")
+                .append("\nWHERE t.object_id = fk.parent_object_id AND fk.object_id=fkc.constraint_object_id");
             if (forTable != null) {
                 sql.append(" AND t.object_id=?");
             } else {
@@ -1319,7 +1323,8 @@ public class SQLServerSchema implements DBSSchema, DBPSaveableObject, DBPQualifi
         JDBCResultSet dbResult)
             throws SQLException, DBException
         {
-            // What is not found was created after its list was read and can't be read now: the foreign key is kept without its referenced key
+            // What is not found was created after its list was read and can't be read now, or the login may not see it: the foreign key
+            // is kept without its referenced key
             DBSEntityConstraint refConstraint = findReferencedKey(session.getProgressMonitor(), owner, dbResult);
 
             String fkName = JDBCUtils.safeGetString(dbResult, "name");
