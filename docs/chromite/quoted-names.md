@@ -23,6 +23,9 @@
 | `ext.oracle` | `OracleInsertReplaceMethodIgnore` | 힌트 `IGNORE_ROW_ON_DUPKEY_INDEX`의 테이블과 인덱스 |
 | `ext.oracle` | `OracleTableManager`, `OracleTableIndex.buildIndexDDL` | 테이블스페이스 |
 | `ext.oracle` | `OracleUtils.addSchemaChangeActions` | `ALTER SESSION SET CURRENT_SCHEMA`의 스키마 |
+| `ext.exasol` | `ExasolUtils.generateDDLforSchema`, `ExasolPrimaryKeyManager`, `ExasolForeignKeyManager`, `ExasolFunctionManager`, `ExasolScriptManager` | 스키마, 스키마의 소유자, 켜고 끄는 제약조건, `OPEN SCHEMA`의 스키마 |
+| `ext.hana` | `HANAUserPasswordManager.quoteUserName`(암호 바꾸기, 만료된 암호 바꾸기) | 사용자 |
+| `ext.firebird` | `FireBirdUtils.getTriggerSourceWithHeader`, `getViewSourceWithHeader` | 트리거, 뷰 |
 
 ## 설계 결정
 
@@ -33,6 +36,11 @@
   찾지 못하거나, `pg_catalog`에 있는 같은 이름의 것을 말없이 쓴다. 필터가 가린 스키마처럼 목록에 없는 스키마도 서버에서 읽어 붙인다.
 - **Oracle의 힌트는 따옴표로 싼 이름을 받는다.** 중복 키를 넣어 잰 결과다. 싸지 않은 이름이 맞지 않으면 서버는 힌트를 오류 없이 버리고, INSERT는
   중복 키에서 ORA-00001로 실패한다. 이름에 `*/`가 있으면 넣지 않는다([script-comments.md](script-comments.md)).
+- **HANA의 사용자 이름은 연결에 친 글이다.** 따옴표 없이 친 이름은 서버가 대소문자를 가리지 않으므로, 대소문자만 다르면 싸지 않는다. 특수 문자가 있거나
+  방언의 예약어(`SYSTEM`)라서 싸야 하면 서버가 읽는 대로 대문자로 싼다. 따옴표로 친 이름은 풀어서 다시 싼다.
+- **SQL*Plus의 로그온 명령(`OracleScriptExecuteHandler.getLogonScript`)은 이름을 바꾸지 않고 거절한다.** `CONNECT`는 SQL이 아니어서 방언의 규칙이 맞지 않는다.
+  따옴표 없는 이름에 빈칸, `/`, `@`, 따옴표가 있거나, 암호에 큰따옴표나 줄바꿈이 있거나, 주소에 줄바꿈이 있으면 명령이 그 자리에서 끊기므로 도구를 실행하지 않고
+  이유를 알린다. 프록시 사용자(`이름[이름]`)와 따옴표로 친 이름은 그대로 쓴다.
 - **설정 매개변수의 점은 이름의 일부다.** 확장의 매개변수는 스키마와 이름으로 나뉘지 않으므로, 싸야 하면 전체를 한 이름으로 싼다. PostgreSQL 14부터는
   서버가 그런 이름을 받지 않는다.
 
@@ -44,3 +52,5 @@
   실행하지 않았다.
 - 2026-12-30 작업 1343(`chromite/task-1343-domain-ddl`): PostgreSQL의 새 인덱스의 연산자 클래스와 도메인의 정렬 규칙을 스키마와 함께 씀. 목록에 없는 스키마의
   정렬 규칙을 쓰는 열도 같다. 회귀 테스트는 실행하지 않았다. 영향받을 수 있는 기능: 인덱스 만들기, 도메인 DDL, 테이블 만들기와 열 형식 바꾸기.
+- 2026-12-30 작업 1344(`chromite/task-1344-quote-names`): Exasol, SAP HANA, Firebird의 이름과 Oracle SQL*Plus 로그온. 서버 없이 코드로만 확인했다. 회귀 테스트는 실행하지
+  않았다. 영향받을 수 있는 기능: Exasol의 스키마 DDL·제약조건·함수·스크립트 저장, HANA의 암호 바꾸기, Firebird의 뷰·트리거 DDL, 네이티브 클라이언트로 스크립트 실행(Oracle)의 미리 보기와 실행.

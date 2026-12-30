@@ -59,8 +59,15 @@ import java.util.regex.Pattern;
  *   인수만 가림)도 이 인수를 가리지 못했다. 이제 {@code sqlplus /nolog}로 시작하고 로그온 명령({@link #getLogonScript})을 표준 입력으로
  *   스크립트 앞에 보낸다. 로그온이 실패하면 스크립트를 실행하지 않고 실패로 끝나도록 {@code WHENEVER SQLERROR EXIT FAILURE}로 감싸고,
  *   스키마를 골랐으면 그 스키마를 현재 스키마로 정한다 (docs/chromite/swing-database-tasks.md "네이티브 클라이언트로 스크립트 실행")
+ * - 2026-12-30 Chromite: 로그온 명령에 쓸 수 없는 사용자 이름, 암호, 주소는 이유를 알리고 실행하지 않음 (작업 1344, docs/chromite/quoted-names.md)
  */
 public class OracleScriptExecuteHandler extends AbstractNativeToolHandler<OracleScriptExecuteSettings, DBSObject, OracleDataSource> {
+
+    // One name without quotes ends at the characters that separate the parts of the CONNECT command
+    private static final String LOGON_NAME = "(?:\"[^\"\r\n]+\"|[^\\s\"/@\\[\\]]+)";
+    // A proxy user has the user it stands for in brackets
+    private static final Pattern LOGON_USER = Pattern.compile(LOGON_NAME + "(?:\\[" + LOGON_NAME + "\\])?");
+    private static final Pattern LINE_BREAK = Pattern.compile("[\r\n]");
 
     @Override
     public Collection<OracleDataSource> getRunInfo(OracleScriptExecuteSettings settings) {
@@ -109,6 +116,8 @@ public class OracleScriptExecuteHandler extends AbstractNativeToolHandler<Oracle
      * as the current schema.
      *
      * @param maskPassword replace the password with asterisks (to show the commands)
+     * @throws IOException also if a part of the logon can't be written in the command: it would end there, and SQL*Plus would
+     *     read the rest as something else
      */
     public String getLogonScript(OracleScriptExecuteSettings settings, boolean maskPassword) throws IOException {
         DBPConnectionConfiguration conInfo = settings.getDataSourceContainer().getActualConnectionConfiguration();
@@ -166,10 +175,20 @@ public class OracleScriptExecuteHandler extends AbstractNativeToolHandler<Oracle
         if (role != null) {
             url += (" AS " + role);
         }
-        String password = maskPassword ? "******" : conInfo.getUserPassword(); //$NON-NLS-1$
+        String userName = CommonUtils.notEmpty(conInfo.getUserName());
+        String password = CommonUtils.notEmpty(conInfo.getUserPassword());
+        if (!LOGON_USER.matcher(userName).matches()) {
+            // Without the name: it may have the password in it, typed as for SQL*Plus
+            throw new IOException("SQL*Plus can't log on with the user name of the connection. A name with special characters needs " +
+                "double quotes, and the role is a setting of its own.");
+        }
+        String logon = "CONNECT " + userName + "/\"" + (maskPassword ? "******" : password) + "\"@" + url; //$NON-NLS-1$ //$NON-NLS-2$ //$NON-NLS-3$
+        if (password.indexOf('"') >= 0 || LINE_BREAK.matcher(password).find() || LINE_BREAK.matcher(logon).find()) {
+            throw new IOException("SQL*Plus can't log on if the password has a double quote, or the password or the address a line break");
+        }
         StringBuilder script = new StringBuilder();
         script.append("WHENEVER SQLERROR EXIT FAILURE\n"); //$NON-NLS-1$
-        script.append("CONNECT ").append(conInfo.getUserName()).append("/\"").append(CommonUtils.notEmpty(password)).append("\"@").append(url).append('\n'); //$NON-NLS-1$ //$NON-NLS-2$ //$NON-NLS-3$
+        script.append(logon).append('\n');
         script.append("WHENEVER SQLERROR CONTINUE NONE\n"); //$NON-NLS-1$
         if (!settings.getDatabaseObjects().isEmpty() && settings.getDatabaseObjects().get(0) instanceof OracleSchema schema) {
             script.append("ALTER SESSION SET CURRENT_SCHEMA = ").append(DBUtils.getQuotedIdentifier(schema)).append(";\n"); //$NON-NLS-1$ //$NON-NLS-2$

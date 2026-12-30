@@ -18,6 +18,7 @@
 package com.seizia.chromite.ext.firebird.model;
 
 import com.seizia.chromite.ext.firebird.FireBirdUtils;
+import com.seizia.chromite.ext.generic.model.GenericDataSource;
 import com.seizia.chromite.ext.generic.model.GenericStructContainer;
 import com.seizia.chromite.model.runtime.DBRProgressMonitor;
 import com.seizia.chromite.junit.ChromiteUnitTest;
@@ -73,7 +74,10 @@ public class FireBirdTriggerTypeTest extends ChromiteUnitTest {
 
     @Test
     public void showsSourceOfTriggerWithUnknownType() throws Exception {
+        GenericDataSource dataSource = Mockito.mock(GenericDataSource.class);
+        Mockito.when(dataSource.getSQLDialect()).thenReturn(new FireBirdSQLDialect());
         GenericStructContainer container = Mockito.mock(GenericStructContainer.class);
+        Mockito.when(container.getDataSource()).thenReturn(dataSource);
         FireBirdDatabaseTrigger trigger = new FireBirdDatabaseTrigger(container, "T_UNKNOWN", null, null, 0, false);
 
         Assertions.assertNull(trigger.getTriggerType());
