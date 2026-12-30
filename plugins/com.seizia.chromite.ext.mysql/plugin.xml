@@ -326,6 +326,7 @@
             <type name="UUID"/>
             <type name="INET4"/>
             <type name="INET6"/>
+            <type name="VECTOR"/>
             <!-- Spatial -->
             <type name="GEOMETRY"/>
             <type name="POINT"/>

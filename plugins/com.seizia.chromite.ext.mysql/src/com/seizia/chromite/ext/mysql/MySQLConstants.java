@@ -32,6 +32,7 @@ import com.seizia.chromite.model.struct.rdb.DBSIndexType;
  * - 2026-12-27 {@link #ER_MUST_CHANGE_PASSWORD}: MariaDB만의 코드가 아니어서 이름을 바꿈 (작업 824, docs/chromite/mysql-server-kind.md)
  * - 2026-12-27 고유 키 위반 {@link #ER_DUP_ENTRY}, {@link #ER_DUP_ENTRY_WITH_KEY_NAME} (작업 915,
  *   docs/chromite/swing-data-transfer.md "고유 키를 어기는 행만 건너뛰기")
+ * - 2026-12-30 {@link #TYPE_VECTOR} (작업 1333, docs/chromite/swing-data-transfer.md "MariaDB의 VECTOR 열")
  */
 public class MySQLConstants {
     public static final int DEFAULT_PORT = 3306;
@@ -250,6 +251,7 @@ public class MySQLConstants {
     public static final String TYPE_UUID = "uuid";
     public static final String TYPE_INET4 = "inet4";
     public static final String TYPE_INET6 = "inet6";
+    public static final String TYPE_VECTOR = "vector";
 
     public static final String BIN_FOLDER = "bin";
     public static final String ENV_VAR_MYSQL_PWD = "MYSQL_PWD";

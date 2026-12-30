@@ -2733,7 +2733,7 @@ strict 모드의 서버에는 전과 똑같이 보낸다.
   - Z가 있는 값의 SRID가 4326이면 저장은 되지만 Oracle의 검사(`VALIDATE_GEOMETRY_WITH_CONTEXT`)가 ORA-13029를 준다. 번호를 말없이 바꾸지 않는다.
   - PostGIS가 있는 서버가 없어 PostgreSQL의 기하는 확인하지 못했다.
 
-## MySQL과 MariaDB의 기하 열 (2026-12-30, 작업 1330, 1335)
+## MySQL과 MariaDB의 기하 열 (2026-12-30, 작업 1330, 1335, 1333)
 
 - 증상(작업 1330 전): 다른 DB에서 온 다음 값을 기하 열이 거절했다. SRID가 앞에 없는 WKB, 큰 값(`BLOB`, `CLOB`)의 모든 내용, SQLite 기하 열의 올바른 WKT.
 - 고친 곳: `MySQLGeometryValueHandler.readForeignValue`. 데이터 전송과 CSV 가져오기가 같은 처리기를 쓴다. 그리드의 기하 칸은 전부터 읽기 전용이다.
@@ -2750,7 +2750,18 @@ strict 모드의 서버에는 전과 똑같이 보낸다.
 - **Z와 M:** 두 서버에는 Z와 M이 없다. 값에 Z나 M이 있으면 어디서 왔든 거절한다(작업 1335, `checkFlat`). 작업 1330까지는 글자 열, CSV, 다른 DB의 기하 열에서 온 `POINT Z (5 6 7)`이 말없이 `POINT (5 6)`으로 저장되었다.
   - 데이터 전송은 그 행을 건너뛸지 묻는다("행을 읽을 때 거절하는 값"). 그런 행이 있는 저장된 작업은 전에는 말없이 끝났지만 이제 묻고, 답할 사람이 없으면 오류로 멈춘다. 2차원만 옮기려면 원본 쿼리에서 Z와 M을 뺀다(예: `ST_Force2D(g)`).
   - 서버에서 읽은 값은 거절하지 않는다(`fetchColumnValue`).
+- **SQL Server의 `geometry`와 `geography`:** 드라이버가 서버의 이진 형식을 그대로 준다. 바이트 전체의 구조로 알아보고(`isWholeSQLServerForm`) 옮길 방법과 함께 거절한다(작업 1333).
+  - 전에는 "Unknown WKB type 12"라는 오류였다. 빈 기하(`POINT EMPTY` 등)는 빈 MULTIPOINT로 읽혔고, MariaDB에는 읽을 수 없는 값(`MULTIPOINT)`)으로 말없이 저장되었다.
+  - 옮기는 방법: 원본 쿼리에서 `g.STAsBinary()`나 `g.ToString()`으로 읽는다. 둘 다 SRID를 주지 않는다. SRID도 옮기려면 `CONCAT('SRID=', g.STSrid, ';', g.ToString())`으로 읽는다. `STAsBinary()`는 SQL Server가 Z와 M을 빼고 준다.
+  - 드라이버의 `Geometry` 클래스로 읽지 않는 까닭: 서버의 글(`AsTextZM()`)과 34개 값을 견주니 말없이 다른 기하를 주는 값이 있었다(mssql-jdbc 13.4.0). `1E+20`은 2147483647이 되고, 묶음 안의 묶음은 도형이 다른 묶음으로 옮겨 갔다.
 - 남은 것: 16진수 글(`0101…`, `0x0101…`)과 빈 글은 전송과 CSV가 똑같이 거절한다. DuckDB, Exasol, H2GIS, Mimer의 기하 처리기도 큰 값과 글만 가진 기하를 거절한다(코드에서 확인, 서버가 없어 고치지 않았다).
+
+## MariaDB의 VECTOR 열 (2026-12-30, 작업 1333)
+
+- 증상(작업 1333 전): `VECTOR` 열로 옮기면 "binding not supported"로 실패했다. 같은 서버의 `VECTOR` 열에서 온 값도 그랬고, 값을 문장에 쓰는 방식만 되었다.
+- 원인: 이 형식의 대상 열에 값 처리기가 없었다. `plugin.xml`의 형식 목록과 `MySQLValueHandlerProvider`에 넣어 `JDBCContentValueHandler`를 준다. 드라이버가 숫자들의 바이트(하나에 4바이트)를 주고, 서버도 그것만 받는다.
+- 글(`[1,2.5,-3]`)과 길이가 다른 바이트는 서버가 거절한다("Incorrect vector value"). 글자 수가 바이트 길이와 같은 글도 숫자로 읽지 않는다. 글을 넣으려면 `VEC_FromText`를 쓴다.
+- MySQL 9의 `VECTOR`는 서버가 없어 확인하지 못했다.
 
 ## 행을 읽을 때 거절하는 값 (2026-12-30, 작업 1264)
 
@@ -3423,6 +3434,8 @@ MariaDB `items`·`tags`, SQL Server `dbo.customers`에 지울 행 2개). 한국�
 
 ## 변경 이력
 
+- 2026-12-30 작업 1333(`chromite/task-1333-spatial-and-vector`): MySQL과 MariaDB의 기하 열이 SQL Server의 기하를 옮길 방법과 함께 거절하고("MySQL과 MariaDB의 기하 열"), MariaDB의 `VECTOR` 열로 옮길 수 있음("MariaDB의 VECTOR 열"). `MySQLGeometryValueHandler`, `MySQLValueHandlerProvider`, `plugin.xml`. 회귀 테스트는 실행하지 않았다.
+  영향받을 수 있는 기능: MySQL과 MariaDB의 기하 열과 `VECTOR` 열로 하는 데이터 전송과 가져오기, `VECTOR` 값의 표시와 저장.
 - 2026-12-30 작업 1335(`chromite/task-1335-mysql-geometry-z`): MySQL과 MariaDB의 기하 열이 Z나 M이 있는 값을 어디서 왔든 거절함("MySQL과 MariaDB의 기하 열"). 전에는 Z와 M이 말없이 빠졌다. `MySQLGeometryValueHandler`. 회귀 테스트는 실행하지 않았다.
   영향받을 수 있는 기능: MySQL과 MariaDB의 기하 열로 하는 데이터 전송, 저장된 작업, 가져오기, 기하 값 읽기.
 - 2026-12-30 작업 1330(`chromite/task-1330-mysql-geometry-bytes`): MySQL과 MariaDB의 기하 열이 SRID가 앞에 없는 WKB, 큰 값, SQLite의 WKT를 받음("MySQL과 MariaDB의 기하 열"). `MySQLGeometryValueHandler`. 회귀 테스트는 실행하지 않았다.
