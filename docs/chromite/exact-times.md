@@ -111,11 +111,42 @@ Excel에 날짜로 넣을 수 없는 시각은 글로 쓴다. 26.5.1까지 그 �
 | H2 `TIME(9)`, SQL Server `time(7)`, `sql_variant` 안의 `time` | `01:02:03` | `01:02:03.123456789`, `….1234567` |
 | 소수 초가 없는 값 | `01:02:00` | 같음 |
 | 이진 열로 갈 때 | `01:02:03`의 바이트 | 모든 자리의 바이트 |
-| PostgreSQL, MySQL, MariaDB의 시각, 모든 데이터베이스의 날짜와 시각, `timetz`, 배열 | 모든 자리 | 같음 |
+| PostgreSQL, MySQL, MariaDB의 시각, 모든 데이터베이스의 날짜와 시각, `timetz`, 배열 | 모든 자리 | 같음. `timestamptz`와 `WITH LOCAL TIME ZONE`에는 오프셋이 붙는다(아래 작업 1327) |
 
 - 짧은 글자 열(`VARCHAR(8)`)은 소수 초가 있는 시각을 너무 길다고 거절한다. 전에는 잘린 글이 들어갔다.
 - 고친 곳은 글자 열에 넣을 값의 글을 만드는 함수 하나다(`DateTimeDataFormatter.toText`). `java.sql.Time`을 주는 다른 드라이버의 값도 밀리초까지 남는다.
 - 글의 모양은 원본마다 다르다. PostgreSQL의 `time`은 `01:02:00`이 `01:02`, 0.5초가 `.500`이고, MySQL과 MariaDB는 `01:02:00.000000`이다. 값은 같으므로 그대로 두었다.
+
+## 글자 열로 복사하는 순간 (작업 1327)
+
+26.6.0까지 PostgreSQL의 `timestamptz`를 글자 열로 옮기면 이 PC의 시각만 남고 어느 시간대의 시각인지 없었다. 다른 시간대의 PC에서 옮긴 값과 섞이면 순간을 알 수 없다. 2026-12-30 사용자 결정: 앱의 시간대의 시각에 오프셋을 붙인다.
+
+| 원본의 값(앱의 시간대가 서울일 때) | 26.6.0까지 | 지금 |
+|---|---|---|
+| PostgreSQL `timestamptz`, 그 도메인 `2026-12-29 19:32:03.123456Z` | `2026-12-30 04:32:03.123456` | `2026-12-30 04:32:03.123456+09:00` |
+| 소수 초가 없을 때 | `2026-12-30 04:32:03.0` | `2026-12-30 04:32:03+09:00` |
+| 기원전, 9999년 뒤 | `0044-03-15 10:02:03.000 BC`, `12026-01-01 09:00:00.0` | `0044-03-15 10:02:03+09:00 BC`, `12026-01-01 09:00:00+09:00` |
+| `infinity` | `infinity` | 같음 |
+| Oracle `TIMESTAMP WITH LOCAL TIME ZONE` | `2026-12-30 04:32:03.123456` | `2026-12-30 04:32:03.123456+09:00` |
+| 같은 값을 Agent의 `copyTable`로 | PostgreSQL은 오프셋 없음, Oracle은 `… Asia/Seoul`(세션의 시간대) | 데이터 전송과 같음 |
+
+- **그대로인 것:** MySQL과 MariaDB의 `TIMESTAMP`(순간을 담지만 서버가 세션 시간대의 시각으로 보인다. 사용자 결정), 시간대가 없는 시각, 값이 제 오프셋을 갖는 형식(`datetimeoffset`, Oracle과 H2의 `WITH TIME ZONE`), 배열(전부터 오프셋이 있었다),
+  시각 열로 옮기는 복사, 파일로 내보내기.
+- **구조:** 드라이버가 `java.sql.Timestamp`로 주는 순간은 값만 보고 순간인지 알 수 없다. 원본 열의 처리기가 안다. `DBDInstantValueHandler.getInstantText`가 그 글을 답하고(`DateTimeCustomValueHandler`의 `isInstant`인 열),
+  `DatabaseTransferConsumer.getDriverObjectText`가 글을 받는 대상 열에만 쓴다. 저장한 작업과 Agent의 `copyTable`(`CopiedObjects`)도 이 길이다. 순간을 `Timestamp`로 주는 다른 드라이버의 `TIMESTAMP WITH TIME ZONE`에도 붙는다.
+- **글의 모양:** PostgreSQL이 쓰는 모양이다. PostgreSQL에 다시 넣으면 기원전과 9999년 뒤까지 같은 순간이다. 오프셋은 분까지, 지방 평균시처럼 초가 있으면 초까지 쓴다(Oracle의 1890년 값 `1890-01-01 08:27:52+08:27:52`).
+- **짧은 열:** 소수 초 여섯 자리면 32자다. `VARCHAR(26)`처럼 전의 글만 들어가던 열은 이제 행을 거절한다. 글을 자르지 않는다. `copyTable`은 아무 행도 쓰지 않고, SQLite는 선언한 길이를 보지 않아 저장한다.
+- **저장한 복사 작업:** 다음 실행부터 새 글을 쓴다. 전에 옮긴 행은 고치지 않으므로 한 열에 두 모양이 섞일 수 있다.
+- **이진 열:** 글을 바이트로 넣는 열에는 전처럼 오프셋이 없는 글의 바이트가 들어간다.
+- **옮긴 글을 다시 시각 열로 복사할 때:**
+
+| 대상 열 | 전의 글 | 오프셋이 있는 글 |
+|---|---|---|
+| PostgreSQL `timestamptz`, SQL Server `datetimeoffset`, H2와 Oracle `WITH TIME ZONE` | 앱의 시간대로 읽음 | 글의 순간 |
+| Oracle `WITH LOCAL TIME ZONE` | 앱의 시간대로 읽음 | 글의 순간. 세션의 형식에 오프셋이 없어 서버는 거절하므로 앱이 읽는다(`OracleTimestampValueHandler.readInstantText`) |
+| PostgreSQL `timestamp`, SQL Server `datetime2`, H2 `TIMESTAMP` | 적힌 시각 | 적힌 시각. 오프셋은 버려진다 |
+| MySQL `DATETIME`, `TIMESTAMP` | 적힌 시각 | 서버가 세션 시간대의 시각으로 바꾼다 |
+| MariaDB `DATETIME`, Oracle `TIMESTAMP` | 적힌 시각 | 서버가 거절한다 |
 
 ## PostgreSQL의 24:00:00 (작업 1018)
 
@@ -163,6 +194,8 @@ PostgreSQL에서 다른 데이터베이스로 복사할 때도 `23:59:59`가 되
 
 ## 변경 이력
 
+- 2026-12-30 작업 1327(`chromite/task-1327-instant-text`): PostgreSQL `timestamptz`와 Oracle `TIMESTAMP WITH LOCAL TIME ZONE`을 글자 열에 오프셋과 함께 씀. "글자 열로 복사하는 순간" 절.
+  회귀 테스트는 실행하지 않았다. 영향받을 수 있는 기능: 글자 열로 옮기는 데이터 전송과 저장한 복사 작업, Agent의 `copyTable`, 오프셋이 있는 글을 Oracle `WITH LOCAL TIME ZONE` 열에 넣기.
 - 2026-12-30 작업 1326(`chromite/task-1326-time-fractions`): 글자 열에 넣는 시각에 모든 자리를 씀. "글자 열로 복사" 절.
   회귀 테스트는 실행하지 않았다. 영향받을 수 있는 기능: SQL Server와 H2의 `time`, `java.sql.Time`을 주는 드라이버의 시각을 글자 열과 이진 열로 옮기는 데이터 전송.
 - 2026-12-29 작업 1285(`chromite/task-1285-excel-fractions`): Excel에 글로 쓰는 시각에 소수 초를 채움. "Excel" 절.

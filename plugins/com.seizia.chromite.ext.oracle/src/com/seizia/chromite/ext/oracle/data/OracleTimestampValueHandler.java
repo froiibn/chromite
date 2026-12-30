@@ -47,11 +47,13 @@ import java.sql.Timestamp;
 import java.sql.Types;
 import java.text.Format;
 import java.text.SimpleDateFormat;
+import java.time.DateTimeException;
 import java.time.Instant;
 import java.time.LocalDate;
 import java.time.LocalDateTime;
 import java.time.LocalTime;
 import java.time.OffsetDateTime;
+import java.time.ZoneId;
 import java.time.ZoneOffset;
 import java.time.ZonedDateTime;
 import java.time.format.DateTimeFormatter;
@@ -81,6 +83,8 @@ import java.util.TimeZone;
  *   "순간을 담는 열")
  * - 2026-12-29 시간대가 있는 두 형식의 NULL을 TIMESTAMP로 보냄({@link OracleTimestampConverter#bindNull}, 작업 1202, docs/chromite/model-fixes.md
  *   "Oracle이 받지 않던 NULL")
+ * - 2026-12-30 글자 열에 넣을 WITH LOCAL TIME ZONE의 글에 앱의 시간대의 오프셋을 씀({@link #getInstantText}). 그 글을 다시 WITH LOCAL TIME ZONE
+ *   열에 넣을 때는 앱이 읽음({@link #readInstantText}) (작업 1327, docs/chromite/exact-times.md "글자 열로 복사하는 순간")
  */
 public class OracleTimestampValueHandler extends JDBCDateTimeValueHandler {
 
@@ -158,6 +162,31 @@ public class OracleTimestampValueHandler extends JDBCDateTimeValueHandler {
         return DBStructUtils.isTimestampWithTimeZone(type);
     }
 
+    /**
+     * A TIMESTAMP WITH LOCAL TIME ZONE keeps no zone, so that of a value is the session's. A Timestamp has the wall time of
+     * java.time ({@link OracleTimestampConverter}), which has other offsets before 1900 than java.util.Date.
+     */
+    @Nullable
+    @Override
+    public String getInstantText(@NotNull DBSTypedObject type, @NotNull Object value) {
+        if (!isInstant(type)) {
+            return null;
+        }
+        ZoneId zone = ZoneId.systemDefault();
+        try {
+            ZonedDateTime instant = switch (value) {
+                case ZonedDateTime dateTime -> dateTime.withZoneSameInstant(zone);
+                case OffsetDateTime dateTime -> dateTime.atZoneSameInstant(zone);
+                case Timestamp timestamp -> DateTimeDataFormatter.toLocalDateTime(timestamp).atZone(zone);
+                default -> null;
+            };
+            return instant == null ? null : DateTimeDataFormatter.toInstantText(instant.toOffsetDateTime());
+        } catch (DateTimeException e) {
+            // A leap day that only the Julian calendar has
+            return super.getInstantText(type, value);
+        }
+    }
+
     @NotNull
     @Override
     public String getValueDisplayString(@NotNull DBSTypedObject column, Object value, @NotNull DBDDisplayFormat format) {
@@ -232,7 +261,13 @@ public class OracleTimestampValueHandler extends JDBCDateTimeValueHandler {
                         dbStat.setString(index + 1, (String) value);
                     }
                 } else {
-                    dbStat.setString(index + 1, (String) value);
+                    OffsetDateTime instant = typeID == OracleConstants.DATA_TYPE_TIMESTAMP_WITH_LOCAL_TIMEZONE
+                        ? readInstantText((String) value) : null;
+                    if (instant != null) {
+                        bindValueObject(session, statement, type, index, instant);
+                    } else {
+                        dbStat.setString(index + 1, (String) value);
+                    }
                 }
             } else if (type.getTypeID() == OracleConstants.DATA_TYPE_TIMESTAMP_WITH_LOCAL_TIMEZONE
                 && (value instanceof ZonedDateTime || value instanceof OffsetDateTime)) {
@@ -262,6 +297,19 @@ public class OracleTimestampValueHandler extends JDBCDateTimeValueHandler {
             parameter,
             DateTimeDataFormatter.toTimestamp(dateTime.atOffset(ZoneOffset.UTC)),
             Calendar.getInstance(TimeZone.getTimeZone(ZoneOffset.UTC)));
+    }
+
+    /**
+     * A text of {@link #getInstantText}. The session's format for WITH LOCAL TIME ZONE is that of TIMESTAMP, which has no offset, so
+     * the server refuses the text.
+     */
+    @Nullable
+    private static OffsetDateTime readInstantText(@NotNull String text) {
+        try {
+            return OffsetDateTime.parse(DateTimeDataFormatter.toIsoText(text).replace(' ', 'T'));
+        } catch (DateTimeParseException e) {
+            return null;
+        }
     }
 
     @NotNull

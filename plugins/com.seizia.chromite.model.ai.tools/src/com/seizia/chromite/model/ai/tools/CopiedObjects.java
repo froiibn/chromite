@@ -25,6 +25,7 @@ import com.seizia.chromite.model.DBUtils;
 import com.seizia.chromite.model.ai.agent.AIToolExecutor;
 import com.seizia.chromite.model.data.DBDContent;
 import com.seizia.chromite.model.data.DBDDisplayFormat;
+import com.seizia.chromite.model.data.DBDInstantValueHandler;
 import com.seizia.chromite.model.data.DBDValueBinder;
 import com.seizia.chromite.model.data.DBDValueHandler;
 import com.seizia.chromite.model.exec.DBCException;
@@ -46,6 +47,7 @@ import java.sql.ResultSetMetaData;
 import java.sql.SQLException;
 import java.sql.Statement;
 import java.sql.Time;
+import java.sql.Timestamp;
 import java.sql.Types;
 import java.time.DateTimeException;
 import java.time.LocalTime;
@@ -65,6 +67,8 @@ import java.util.Map;
  * 변경 이력:
  * - 2026-12-30 최초 작성 (작업 1329, docs/chromite/ai-agent.md "copyTable의 기하와 객체")
  * - 2026-12-30 {@code sql_variant} 열에 넣는 값과 시간대가 있는 시각 (작업 1353, 같은 문서 "copyTable이 말없이 바꾸던 값")
+ * - 2026-12-30 글자 열에 넣는 순간에 오프셋을 씀({@link #addInstant}). 데이터 전송과 같은 글이다 (작업 1327, docs/chromite/exact-times.md
+ *   "글자 열로 복사하는 순간")
  */
 final class CopiedObjects {
 
@@ -76,6 +80,8 @@ final class CopiedObjects {
     private final Map<Integer, SourceColumn> sourceColumns = new HashMap<>();
     // The values of each sql_variant column with the types that they have there, in the order of the rows
     private final Map<Integer, List<Object>> variantValues = new HashMap<>();
+    // By column and row. The rows keep their own texts, which the columns that are no texts take
+    private final Map<Integer, Map<Integer, Object>> instants = new HashMap<>();
 
     /**
      * @param typeId  the type of the driver: the model has numbers of its own for the types of SQL Server
@@ -178,6 +184,25 @@ final class CopiedObjects {
     }
 
     /**
+     * Keeps an instant for a text column of the target. Its text as the tools read it has no offset, or the region of an Oracle
+     * session.
+     *
+     * @param value the value as the tools read it
+     */
+    void addInstant(@NotNull JDBCSession session, @NotNull ResultSet rs, int column, int row, @Nullable Object value) throws SQLException, DBCException {
+        SourceColumn source = sourceColumns.get(column);
+        boolean localZone = value != null && rs.getMetaData().getColumnType(column + 1) == AgentJson.ORACLE_TIMESTAMPLTZ;
+        if (!(source.handler() instanceof DBDInstantValueHandler instantHandler) || !(value instanceof Timestamp) && !localZone) {
+            return;
+        }
+        Object instant = source.handler().getValueFromObject(
+            session, source.attribute(), localZone ? rs.getObject(column + 1) : value, false, false);
+        if (instant != null && instantHandler.getInstantText(source.attribute(), instant) != null) {
+            instants.computeIfAbsent(column, c -> new HashMap<>()).put(row, instant);
+        }
+    }
+
+    /**
      * Replaces the read values by what the target columns take.
      *
      * @param modelTable whether the columns are looked up in the model, which knows more of a geometry column than the driver.
@@ -211,7 +236,8 @@ final class CopiedObjects {
                     }
                 }
             }
-            if (!named && !variant && rows.stream().noneMatch(row -> row.get(column) instanceof SourceValue)) {
+            Map<Integer, Object> columnInstants = variant ? Map.of() : instants.getOrDefault(i, Map.of());
+            if (!named && !variant && columnInstants.isEmpty() && rows.stream().noneMatch(row -> row.get(column) instanceof SourceValue)) {
                 continue;
             }
             if (attributes == null) {
@@ -219,6 +245,13 @@ final class CopiedObjects {
             }
             DBSAttributeBase attribute = attributes.get(targetColumns.get(i));
             DBDValueHandler handler = DBUtils.findValueHandler(dataSource, attribute);
+            SourceColumn source = sourceColumns.get(i);
+            columnInstants.forEach((row, instant) -> {
+                Object given = DatabaseTransferConsumer.getDriverObjectText(source.attribute(), source.handler(), attribute, handler, instant);
+                if (given instanceof String) {
+                    rows.get(row).set(column, given);
+                }
+            });
             for (int r = 0; r < rows.size(); r++) {
                 Object value = rows.get(r).get(i);
                 if (variant) {
@@ -228,7 +261,7 @@ final class CopiedObjects {
                 if (named || variant || value instanceof SourceValue) {
                     String place = getPlace(r, targetColumns.get(i));
                     try {
-                        rows.get(r).set(i, getTargetValue(runner.getSession(), sourceColumns.get(i), attribute, handler, type, value, place));
+                        rows.get(r).set(i, getTargetValue(runner.getSession(), source, attribute, handler, type, value, place));
                     } catch (DBException e) {
                         throw new DBException(place + ": " + AIToolExecutor.getMessage(e), e);
                     }

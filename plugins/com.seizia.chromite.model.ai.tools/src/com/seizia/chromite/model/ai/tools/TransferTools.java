@@ -184,6 +184,8 @@ import java.util.StringJoiner;
  *   {@code oracle.sql.STRUCT@…}로 저장되고 SDO_GEOMETRY 열에는 들어가지 않았다 (작업 1329, docs/chromite/ai-agent.md "copyTable의 기하와 객체")
  * - 2026-12-30 copyTable이 {@code sql_variant} 열에 넣는 값의 형식을 지키고, 시간대가 있는 시각을 시간대 없는 열에 앱의 시간대로 넣음. SQLite가 다른 수로 저장할
  *   수는 importCsv도 거절함 (작업 1353, docs/chromite/ai-agent.md "copyTable이 말없이 바꾸던 값")
+ * - 2026-12-30 copyTable이 PostgreSQL {@code timestamptz}와 Oracle {@code TIMESTAMP WITH LOCAL TIME ZONE}을 글자 열에 오프셋과 함께 씀 (작업 1327,
+ *   docs/chromite/exact-times.md "글자 열로 복사하는 순간")
  */
 public class TransferTools extends AgentTool
     implements AIToolAccessClassifier, AIToolOtherConnections, AIToolPreviewProvider, AIToolTransactionGuard,
@@ -948,6 +950,7 @@ public class TransferTools extends AgentTool
                                 row.add(object);
                                 continue;
                             }
+                            objects.addInstant(runner.getSession(), rs, i - 1, rows.size(), value);
                             boolean plain = value == null || value instanceof Number || value instanceof Boolean || value instanceof byte[];
                             // SQLite keeps the text of a time as it was written
                             boolean time = value instanceof Timestamp ||

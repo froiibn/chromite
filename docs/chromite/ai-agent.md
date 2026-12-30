@@ -5190,6 +5190,8 @@ SQL Server와 PostgreSQL의 문장은 스키마까지만 말한다. 26.5.1까지
 - 고침(`CopiedObjects`): 도구가 글로 나타낼 수 없는 값만 데이터 전송처럼 옮긴다. 원본 열의 처리기가 읽고(`getValueFromObject`), 대상 열의 처리기가 받아 묶는다(`bindValueObject`). 글자 열에 넣을 글은 데이터 전송의
   `DatabaseTransferConsumer.getDriverObjectText`가 정한다. 형식마다의 규칙은 도구에 없다. MySQL의 기하를 WKT로 바꾸던 `AgentValues.getSpatialText`는 지웠다.
   - 처리기는 묶기만 한다. 문장은 전처럼 도구가 드라이버로 실행하므로 취소, 서버 메시지, MySQL의 경고 확인(`MySQLWriteCheck`)이 그대로다.
+  - 드라이버가 오프셋 없이 주는 순간(PostgreSQL `timestamptz`, Oracle `TIMESTAMP WITH LOCAL TIME ZONE`)도 글자 열에는 데이터 전송의 글로 넣는다: `2026-12-30 04:32:03.123456+09:00`
+    (작업 1327, [exact-times.md](exact-times.md) "글자 열로 복사하는 순간"). 다른 열에는 전처럼 도구가 읽은 글을 넣는다.
   - 대상 열은 모델에서 찾는다. SQLite의 기하 열이 WKT를 담는지 GeoPackage 값을 담는지는 모델의 열만 안다. 호출이 방금 만든 테이블은 드라이버가 말하는 열을 쓴다.
   - Oracle의 객체와 VARRAY 열은 원본 값이 무엇이든 처리기로 간다. 드라이버가 NULL도 형식의 이름과 함께만 받는다.
   - 같은 DB의 기하 열끼리는 읽은 바이트를, 이진 열에는 전처럼 원본의 바이트를 넣는다.
@@ -5205,8 +5207,7 @@ SQL Server와 PostgreSQL의 문장은 스키마까지만 말한다. 26.5.1까지
 | MySQL·MariaDB `BIT(8)`을 PostgreSQL의 `bit(8)` 열에 | 서버가 거절 | 저장 |
 | SQL Server `hierarchyid`, `rowversion`, `geometry`, `geography`를 글자 열에 | `0x5b40` | 거절. SQLite에는 바이트 |
 | 0시, 소수 초를 글자 열에 | `2024-01-01 00:00:00`, `10:20:30.5` | `2024-01-01 00:00:00.0`, `10:20:30.500000` |
-| 시간대가 있는 시각을 글자 열에(Oracle, SQL Server) | 드라이버의 글 `2024-02-29 10:20:30.5 +5:30` | `2024-02-29T10:20:30.500+05:30` |
-| Oracle `TIMESTAMP WITH LOCAL TIME ZONE`을 글자 열에 | 시간대까지 `2024-02-29 13:50:30.5 Asia/Seoul` | `2024-02-29 13:50:30.5` |
+| 값이 제 오프셋을 갖는 시각을 글자 열에(Oracle `TIMESTAMP WITH TIME ZONE`, SQL Server `datetimeoffset`) | 드라이버의 글 `2024-02-29 10:20:30.5 +5:30` | `2024-02-29T10:20:30.500+05:30` |
 | 시각을 Oracle의 `DATE`, `TIMESTAMP` 열에 | 거절 | 1970-01-01의 시각. MySQL·MariaDB의 `TIME`은 거절 |
 | SQL Server `time(7)`을 PostgreSQL의 `time` 열에 | 일곱째 자리를 반올림 `10:20:30.123457` | 버림 `10:20:30.123456` |
 | `infinity` 날짜, `24:00:00`, `100:20:30`, `-01:02:03`을 SQLite의 날짜, 시각 열에 | 거절 | 글 그대로 저장 |
@@ -5257,6 +5258,8 @@ SQL Server와 PostgreSQL의 문장은 스키마까지만 말한다. 26.5.1까지
 - 2026-12-30 작업 1353(`chromite/task-1353-agent-copy-values`): `copyTable`이 말없이 바꾸던 세 값을 고침(위 "copyTable이 말없이 바꾸던 값"). SQLite의 큰 수는 `insertRows`, `updateRows`, `importCsv`도 거절한다.
   `model.ai.tools`의 `CopiedObjects`, `AgentValues`, `CopyTypes`, `TransferTools`, `DataTools`. 새 회귀 테스트는 쓰지 않았고 기존 테스트는 전체를 실행했다(`mvn -B verify`). 영향받을 수 있는 기능: SQLite 숫자 열에 쓰는 도구,
   `sql_variant` 열과 시간대 없는 열로 가는 `copyTable`.
+- 2026-12-30 작업 1327(`chromite/task-1327-instant-text`): `copyTable`이 PostgreSQL `timestamptz`와 Oracle `TIMESTAMP WITH LOCAL TIME ZONE`을 글자 열에 오프셋과 함께 씀(위 "copyTable의 기하와 객체").
+  `model.ai.tools`의 `CopiedObjects`, `TransferTools`. 회귀 테스트는 실행하지 않았다. 영향받을 수 있는 기능: `copyTable`.
 - 2026-12-30 작업 1329(`chromite/task-1329-agent-copy-table`): `copyTable`이 기하와 드라이버의 객체를 값 처리기로 옮김(위 "copyTable의 기하와 객체"). `model.ai.tools`의 `CopiedObjects`(새로 만듦), `TransferTools`,
   `AgentValues`, `data.transfer`의 `DatabaseTransferConsumer`. 있던 자동 테스트는 모두 통과했고 새로 쓰지 않았다. 영향받을 수 있는 기능: `copyTable`, `importCsv`.
 - 2026-12-29 작업 1080(`chromite/task-904-agent-copy-types`): 도구가 모르는 인수를 거절함(위 "모르는 인수"). `model.ai`의 `AIToolExecutor`. 회귀 테스트는 실행하지 않았다.

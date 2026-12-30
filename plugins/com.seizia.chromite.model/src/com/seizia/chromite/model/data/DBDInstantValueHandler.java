@@ -35,6 +35,8 @@ import java.time.ZoneId;
  *   "순간을 담는 열")
  * - 2026-12-29 Chromite: 화면 형식이 기본인지 답함({@link #isDefaultFormat}). 내보내기가 사용자가 정한 자리를 바꾸지 않는다 (작업 1184,
  *   docs/chromite/exact-times.md "CSV와 XML")
+ * - 2026-12-30 Chromite: 글자 열에 넣을 순간의 글({@link #getInstantText}). 시간대 없이 이 PC의 시각만 저장되었다 (작업 1327,
+ *   docs/chromite/exact-times.md "글자 열로 복사하는 순간")
  */
 public interface DBDInstantValueHandler {
 
@@ -58,4 +60,16 @@ public interface DBDInstantValueHandler {
      * Whether the values of a column are shown in the default pattern, not in one that the user has set in the options or for an export.
      */
     boolean isDefaultFormat(@NotNull DBSTypedObject type);
+
+    /**
+     * The text of an instant for a column of texts: the time of the app's zone and its offset. The text of the value itself tells
+     * only a wall time.
+     *
+     * @param value a value of a column of this handler
+     * @return null if the column holds no instants or the text of the value has its offset
+     */
+    @Nullable
+    default String getInstantText(@NotNull DBSTypedObject type, @NotNull Object value) {
+        return null;
+    }
 }
