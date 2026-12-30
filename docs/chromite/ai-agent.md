@@ -4470,7 +4470,7 @@ origin/command 빌드(전)와 이 변경의 빌드(후)를 각각 빈 작업 공
 - **PostgreSQL의 무한대**(작업 957)는 `infinity`와 `-infinity`로 보이고 같은 글을 받는다. 전에는 `8994-08-17` 같은 날짜로 보였다. 다른 DB의 열은 거절한다. 9999년 뒤의 `date`도 연도를 자르지 않는다(`5874897-12-31`).
 - **`DATE` 열**(작업 957)은 날짜 뒤에 0시인 시각까지만 받는다(`2024-02-29 00:00:00.0`). 다른 시각과 뒤에 붙은 글(`2024-02-29abc`)은 거절한다. 전에는 앞 10자만 읽고 나머지를 버렸다. `copyTable`이 시각이 있는 값을 `DATE` 열에 넣을 때도 같다.
 - MySQL·MariaDB와 SQL Server는 기원전 날짜를 거절한다(작업 957). 드라이버가 서기 날짜로 넣었다.
-- 시간대가 없는 열(`timestamp`, MySQL `DATETIME`, Oracle `DATE`)에 주는 오프셋은 버리고 벽시계 시각을 넣는다.
+- 시간대가 없는 열(`timestamp`, MySQL `DATETIME`, Oracle `DATE`)에 주는 오프셋은 버리고 벽시계 시각을 넣는다. `copyTable`은 원본 열의 순간을 앱의 시간대의 시각으로 넣는다(작업 1353).
 - 앱의 시간대에 없는 시각(서머타임이 건너뛴 02:30)과 1582년 10월 5~14일(작업 983)은 옮기지 않고 읽고 넣는다. 오프셋 없이 `timestamptz`나 Oracle의 시간대가 있는 열에 주면
   거절한다([missing-times.md](missing-times.md) "Agent 도구").
 - 남은 것:
@@ -5210,10 +5210,7 @@ SQL Server와 PostgreSQL의 문장은 스키마까지만 말한다. 26.5.1까지
 | 시각을 Oracle의 `DATE`, `TIMESTAMP` 열에 | 거절 | 1970-01-01의 시각. MySQL·MariaDB의 `TIME`은 거절 |
 | SQL Server `time(7)`을 PostgreSQL의 `time` 열에 | 일곱째 자리를 반올림 `10:20:30.123457` | 버림 `10:20:30.123456` |
 | `infinity` 날짜, `24:00:00`, `100:20:30`, `-01:02:03`을 SQLite의 날짜, 시각 열에 | 거절 | 글 그대로 저장 |
-| SQL Server `sql_variant` 안의 날짜를 `sql_variant` 열에 | `nvarchar`가 됨 | `date` |
-| Oracle `TIMESTAMP WITH TIME ZONE`, SQL Server `datetimeoffset`, H2 `TIMESTAMP WITH TIME ZONE`을 MySQL·MariaDB의 `DATETIME`에 | 적힌 시각 `10:20:30.5` | 세션 시간대의 시각 `13:50:30.5` |
 | Oracle의 두 시간대 형식을 SQL Server `datetimeoffset`에 | 서버가 거절(`+5:30`, 지역 이름) | 저장 |
-| 30자리 수를 SQLite의 `NUMERIC` 열에 | 가까운 실수가 저장됨 | 거절 |
 | 단정밀도의 `1.1`(SQL Server·PostgreSQL `real`, Oracle `BINARY_FLOAT`)을 더 정밀한 열에, SQLite면 글자 열에도 | `1.1` | `1.1000000238418579` |
 | H2 `DECFLOAT`의 `1E+100`을 글자 열에 | `1E+100` | 0을 모두 적음 |
 | `NaN`을 `numeric`이나 SQLite의 숫자 열에 | 거절 | PostgreSQL에는 `NaN`, SQLite에는 NULL(전송이 만든 `NUMERIC` 열이면 거절) |
@@ -5231,7 +5228,35 @@ SQL Server와 PostgreSQL의 문장은 스키마까지만 말한다. 26.5.1까지
   - `createTarget`은 다른 종류의 DB에 기하 열을 만들지 않는다. 기하로 옮기려면 테이블을 먼저 만든다.
   - 확인하지 못한 것: PostGIS(시험 서버에 확장이 없다), Oracle의 `XMLTYPE`과 `JSON`(시험한 테이블스페이스에 만들 수 없었다).
 
+## copyTable이 말없이 바꾸던 값 (작업 1353)
+
+오류도 알림도 없이 다른 값이 저장되던 셋이다. 26.6.0까지 그랬다.
+
+| 값 | 26.6.0까지 | 지금 |
+|---|---|---|
+| 30자리 수, 2^64 근처의 정수를 이미 있는 SQLite의 `NUMERIC`, `DECIMAL`, 형식 없는 열에 | 가까운 실수 `1.2345678901234568e+29` | 거절: `Row 2, column V: SQLite has no exact number for 123456789012345678901234567890 …` |
+| 날짜, 시각, 참거짓을 SQL Server의 `sql_variant` 열에 | `nvarchar` 글 | `date`, `datetime2`, `datetimeoffset`, `time`, `bit` |
+| 단정밀도(`real`)를 `sql_variant` 열에 | `float` `1.100000023841858` | `real` `1.1` |
+| 시간대가 있는 시각(Oracle, H2, SQL Server `datetimeoffset`과 `sql_variant`에 든 그 값)을 시간대가 없는 열에 | 적힌 시각. `10:20:30 +05:30`과 `10:20:30 +09:00`이 같은 값 | 앱의 시간대의 시각 `13:50:30`, `10:20:30` |
+
+- **SQLite의 수**(`AgentValues.checkSQLiteNumber`): 숫자 열에는 64비트 정수와 실수만 있다. 새 테이블을 만들 때(`CopyTypes.fitNumbers`)만 보던 데이터 전송의 규칙(`DBStructUtils.isNumberHeld`)을 이미 있는 열에도 쓴다.
+  소수점 앞의 모든 자리가 남아야 하고, 소수는 유효 숫자 15자리가 남으면 받는다. `REAL` 열은 가까운 수를 담는 형식이라 전처럼 받는다. 글자 열은 모든 자리를 지킨다.
+  - `insertRows`, `updateRows`, `importCsv`도 원인이 같아 함께 거절한다. 형식 없는 열에 글로 준 수는 글로 저장되므로 받는다.
+- **`sql_variant` 열**(`CopiedObjects`): 서버는 보낸 형식을 값과 함께 저장한다. 그래서 글로 바꾸지 않고 데이터 전송의 처리기(`SQLServerSQLVariantValueHandler`)로 묶는다. 원본이 `date`, `datetime2` 같은 다른 열이어도 같다.
+  드라이버가 구별하지 못하는 형식은 전송처럼 가까운 형식이 된다(`money`는 `decimal`, `datetime`은 `datetime2`, `tinyint`는 `smallint`, `uniqueidentifier`는 글).
+- **시간대가 없는 열**(`AgentValues.toAppTime`): 대상은 `DATE`, `timestamp`, `datetime2`, Oracle `DATE`와 `TIMESTAMP`, MySQL·MariaDB `DATETIME`이다. 오프셋은 담을 곳이 없으므로 모든 행을 한 시간대로 맞춰 순간의 앞뒤와 간격을 지킨다.
+  앱의 시간대로 하는 까닭은 데이터 전송이 그렇게 쓰고, PostgreSQL `timestamptz`를 읽은 글도 그 시간대이기 때문이다. 서버 세션의 시간대는 쓰지 않는다.
+  - `DATE` 열은 앱의 시간대에서 0시가 아닌 시각을 전처럼 거절한다.
+  - 순간을 담는 MySQL·MariaDB `TIMESTAMP`와 오프셋을 글로 지키는 SQLite는 전과 같다.
+  - `insertRows`, `updateRows`, `importCsv`에 준 글은 전처럼 적힌 시각이 들어간다("시간대가 있는 시각"). 모델이 그 글로 시각을 고르는 것이라 도구가 바꾸지 않는다.
+- **데이터 전송이 틀려서 따르지 않은 것**: 전송은 SQLite의 `NUMERIC` 열에 30자리 수를 가까운 실수로 저장한다. 정밀도 없는 수(Oracle `NUMBER`)의 새 열에서만 거절하고, 이미 있는 열과 `DECIMAL(65,30)`에서 만든 새 열에는 저장한다. 서버 세션의 시간대가 앱과 다르면 MySQL·MariaDB `TIMESTAMP`에 앱의 시간대의 시각을 넣어
+  다른 순간이 된다: 세션이 UTC이고 앱이 서울이면 9시간 늦다(MariaDB 드라이버로 확인). `copyTable`은 앞의 것을 거절하고, 뒤의 것은 맞는 순간을 넣는다.
+- 남은 것: 앱의 시간대에 서머타임이 있으면, 끝나는 날 두 번 있는 시각의 두 순간은 시간대 없는 열에서 같은 값이 된다. 데이터 전송도 같다. 다른 DB의 `uuid`와 하루를 넘는 MySQL `TIME`은 `sql_variant` 열에서 전처럼 글이다.
+
 ## 변경 이력
+- 2026-12-30 작업 1353(`chromite/task-1353-agent-copy-values`): `copyTable`이 말없이 바꾸던 세 값을 고침(위 "copyTable이 말없이 바꾸던 값"). SQLite의 큰 수는 `insertRows`, `updateRows`, `importCsv`도 거절한다.
+  `model.ai.tools`의 `CopiedObjects`, `AgentValues`, `CopyTypes`, `TransferTools`, `DataTools`. 새 회귀 테스트는 쓰지 않았고 기존 테스트는 전체를 실행했다(`mvn -B verify`). 영향받을 수 있는 기능: SQLite 숫자 열에 쓰는 도구,
+  `sql_variant` 열과 시간대 없는 열로 가는 `copyTable`.
 - 2026-12-30 작업 1329(`chromite/task-1329-agent-copy-table`): `copyTable`이 기하와 드라이버의 객체를 값 처리기로 옮김(위 "copyTable의 기하와 객체"). `model.ai.tools`의 `CopiedObjects`(새로 만듦), `TransferTools`,
   `AgentValues`, `data.transfer`의 `DatabaseTransferConsumer`. 있던 자동 테스트는 모두 통과했고 새로 쓰지 않았다. 영향받을 수 있는 기능: `copyTable`, `importCsv`.
 - 2026-12-29 작업 1080(`chromite/task-904-agent-copy-types`): 도구가 모르는 인수를 거절함(위 "모르는 인수"). `model.ai`의 `AIToolExecutor`. 회귀 테스트는 실행하지 않았다.

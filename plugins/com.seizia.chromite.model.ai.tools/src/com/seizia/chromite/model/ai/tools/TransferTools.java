@@ -182,6 +182,8 @@ import java.util.StringJoiner;
  * - 2026-12-29 importCsv와 copyTable이 한 열로 가는 두 열을 거절함: SQLite는 값 하나를 말없이 버렸다 (작업 1282)
  * - 2026-12-30 copyTable이 기하와 드라이버의 객체를 원본 열과 대상 열의 값 처리기로 옮김({@link CopiedObjects}). Oracle의 기하가 글자 열에
  *   {@code oracle.sql.STRUCT@…}로 저장되고 SDO_GEOMETRY 열에는 들어가지 않았다 (작업 1329, docs/chromite/ai-agent.md "copyTable의 기하와 객체")
+ * - 2026-12-30 copyTable이 {@code sql_variant} 열에 넣는 값의 형식을 지키고, 시간대가 있는 시각을 시간대 없는 열에 앱의 시간대로 넣음. SQLite가 다른 수로 저장할
+ *   수는 importCsv도 거절함 (작업 1353, docs/chromite/ai-agent.md "copyTable이 말없이 바꾸던 값")
  */
 public class TransferTools extends AgentTool
     implements AIToolAccessClassifier, AIToolOtherConnections, AIToolPreviewProvider, AIToolTransactionGuard,
@@ -664,6 +666,7 @@ public class TransferTools extends AgentTool
                 String column = targetColumns.get(i);
                 AgentValues.checkText(row.get(i), column, columns.type(column), r + 1, paddedColumns.contains(i));
                 AgentValues.checkWholeNumber(row.get(i), columns.type(column));
+                AgentValues.checkSQLiteNumber(dataSource, row.get(i), column, columns.type(column), r + 1);
                 numbers.add(column, columns.type(column), row.get(i));
             }
         }
@@ -940,7 +943,7 @@ public class TransferTools extends AgentTool
                         List<Object> row = new ArrayList<>(columnNames.size());
                         for (int i = 1; i <= columnNames.size(); i++) {
                             Object value = AgentJson.readObject(rs, i, meta.getColumnType(i));
-                            Object object = objects.getSourceValue(runner.getSession(), i - 1, value);
+                            Object object = objects.getSourceValue(runner.getSession(), rs, i - 1, value);
                             if (object != null) {
                                 row.add(object);
                                 continue;

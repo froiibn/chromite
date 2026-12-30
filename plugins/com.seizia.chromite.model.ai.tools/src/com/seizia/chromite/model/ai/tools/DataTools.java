@@ -120,6 +120,7 @@ import java.util.TreeMap;
  * - 2026-12-29 insertRows·updateRows가 DECIMAL(10,0) 열에 넣는 소수를 거절함({@link AgentValues#checkWholeNumber}) (작업 1299)
  * - 2026-12-29 insertRows의 답이 넣은 번호보다 뒤처진 카운터를 알림({@link WrittenNumbers}) (작업 1298)
  * - 2026-12-29 insertRows와 updateRows가 한 열을 뜻하는 두 이름을 거절함 (작업 1282)
+ * - 2026-12-30 insertRows와 updateRows가 SQLite에서 다른 수로 저장될 수를 거절함({@link AgentValues#checkSQLiteNumber}) (작업 1353)
  */
 public class DataTools extends AgentTool implements AIToolOtherConnections, AIToolPreviewProvider {
 
@@ -535,7 +536,7 @@ public class DataTools extends AgentTool implements AIToolOtherConnections, AITo
             int rowNumber = 0;
             for (JsonElement r : rows) {
                 rowNumber++;
-                checkValues(r.getAsJsonObject(), columns, rowNumber);
+                checkValues(dataSource, r.getAsJsonObject(), columns, rowNumber);
                 for (Map.Entry<String, JsonElement> e : r.getAsJsonObject().entrySet()) {
                     String column = columns.column(e.getKey());
                     numbers.add(column, columns.type(column), e.getValue());
@@ -557,13 +558,18 @@ public class DataTools extends AgentTool implements AIToolOtherConnections, AITo
         return json;
     }
 
-    private static void checkValues(@NotNull JsonObject row, @NotNull AgentValues.TableColumns columns, int rowNumber)
-        throws AIToolArgumentException {
+    private static void checkValues(
+        @NotNull DBPDataSource dataSource,
+        @NotNull JsonObject row,
+        @NotNull AgentValues.TableColumns columns,
+        int rowNumber
+    ) throws AIToolArgumentException {
         columns.columns(row.keySet());
         for (Map.Entry<String, JsonElement> e : row.entrySet()) {
             String column = columns.column(e.getKey());
             AgentValues.checkText(e.getValue(), column, columns.type(column), rowNumber, false);
             AgentValues.checkWholeNumber(e.getValue(), columns.type(column));
+            AgentValues.checkSQLiteNumber(dataSource, e.getValue(), column, columns.type(column), rowNumber);
         }
     }
 
@@ -663,7 +669,7 @@ public class DataTools extends AgentTool implements AIToolOtherConnections, AITo
             int keyNumber = 0;
             StoredRowKey storedRowKey = new StoredRowKey();
             if (!delete) {
-                checkValues(valuesArg.getAsJsonObject(), columns, 1);
+                checkValues(dataSource, valuesArg.getAsJsonObject(), columns, 1);
             }
             for (JsonElement k : keys) {
                 // All keys before the first row is changed
