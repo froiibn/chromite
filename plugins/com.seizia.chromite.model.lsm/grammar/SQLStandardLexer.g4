@@ -601,3 +601,5 @@ LooseControlWord: '\uFDD0';
 MERGE: [\uFDD1];
 MATCHED: [\uFDD2];
 MERGE_TAIL: [\uFDD3]; // the word that starts what follows the branches
+INSERT_CONFLICT: [\uFDD4]; // the ON of ON CONFLICT
+INSERT_DUPLICATE: [\uFDD5]; // the ON of ON DUPLICATE KEY

@@ -30,6 +30,7 @@ import com.seizia.chromite.model.lsm.sql.impl.syntax.SQLStandardParser;
  *   ({@code SQLObjectOperationRecognizer}, 앱 변경 181, docs/chromite/swing-query-commands.md)
  * - 2026-12-29 {@link #deleteJoin}, {@link #deleteSources}, {@link #deleteTable}: DELETE의 조인, USING과 두 번째 FROM, FROM 없이 쓴 테이블 (작업 1278, docs/chromite/swing-sql-completion.md)
  * - 2026-12-29 {@link #insertTable}: INTO 없는 INSERT의 테이블 (작업 1250, docs/chromite/swing-sql-completion.md)
+ * - 2026-12-30 {@link #insertConflict}와 그 부분: INSERT의 ON CONFLICT와 ON DUPLICATE KEY (작업 1348, docs/chromite/swing-sql-completion.md)
  * - 2026-12-30 {@link #insertQuery}, {@link #insertWithQuery}: INSERT의 열 목록 없는 쿼리와 WITH가 앞에 온 쿼리 (작업 1348, docs/chromite/swing-sql-completion.md)
  * - 2026-12-30 {@link #mergeStatement}와 그 부분 (작업 1277, docs/chromite/swing-sql-completion.md "MERGE 문장")
  */
@@ -375,6 +376,11 @@ public class STMKnownRuleNames {
     public static final String insertColumnList = SQLStandardParser.ruleNames[SQLStandardParser.RULE_insertColumnList];
     public static final String insertQuery = SQLStandardParser.ruleNames[SQLStandardParser.RULE_insertQuery];
     public static final String insertWithQuery = SQLStandardParser.ruleNames[SQLStandardParser.RULE_insertWithQuery];
+    public static final String insertConflict = SQLStandardParser.ruleNames[SQLStandardParser.RULE_insertConflict];
+    public static final String insertDuplicateUpdate = SQLStandardParser.ruleNames[SQLStandardParser.RULE_insertDuplicateUpdate];
+    public static final String insertConflictTarget = SQLStandardParser.ruleNames[SQLStandardParser.RULE_insertConflictTarget];
+    public static final String insertConflictKey = SQLStandardParser.ruleNames[SQLStandardParser.RULE_insertConflictKey];
+    public static final String insertConflictUpdate = SQLStandardParser.ruleNames[SQLStandardParser.RULE_insertConflictUpdate];
     public static final String updateStatement = SQLStandardParser.ruleNames[SQLStandardParser.RULE_updateStatement];
     public static final String setClauseList = SQLStandardParser.ruleNames[SQLStandardParser.RULE_setClauseList];
     public static final String setClause = SQLStandardParser.ruleNames[SQLStandardParser.RULE_setClause];
@@ -452,6 +458,8 @@ public class STMKnownRuleNames {
 
     public static final String RECURSIVE_TERM = SQLStandardLexer.VOCABULARY.getSymbolicName(SQLStandardLexer.RECURSIVE);
     public static final String SET_TERM = SQLStandardLexer.VOCABULARY.getSymbolicName(SQLStandardLexer.SET);
+    public static final String DO_TERM = SQLStandardLexer.VOCABULARY.getSymbolicName(SQLStandardLexer.DO);
+    public static final String KEY_TERM = SQLStandardLexer.VOCABULARY.getSymbolicName(SQLStandardLexer.KEY);
     public static final String SELECT_TERM = SQLStandardLexer.VOCABULARY.getSymbolicName(SQLStandardLexer.SELECT);
     public static final String ON_TERM = SQLStandardLexer.VOCABULARY.getSymbolicName(SQLStandardLexer.ON);
     public static final String NOT_TERM = SQLStandardLexer.VOCABULARY.getSymbolicName(SQLStandardLexer.NOT);

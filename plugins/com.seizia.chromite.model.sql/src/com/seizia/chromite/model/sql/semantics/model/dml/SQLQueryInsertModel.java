@@ -39,6 +39,8 @@ import java.util.List;
  * Describes INSERT statement
  * <p>
  * 변경 이력:
+ * - 2026-12-30 Chromite: ON CONFLICT와 ON DUPLICATE KEY UPDATE를 읽음
+ *   (작업 1348, docs/chromite/swing-sql-completion.md "이미 있는 행을 만난 INSERT")
  * - 2026-12-30 Chromite: 열 목록 없이 쓴 쿼리와 WITH가 앞에 온 쿼리를 읽음
  *   (작업 1348, docs/chromite/swing-sql-completion.md "열 목록 없는 INSERT와 그 뒤의 WITH")
  * - 2026-12-30 Chromite: 넣을 행의 쿼리를 하위 노드로 등록함
@@ -52,6 +54,8 @@ public class SQLQueryInsertModel extends SQLQueryDMLStatementModel {
     private final SQLQueryRowsSourceModel valuesRows;
     @Nullable
     private final SQLQueryLexicalScope columnsScope;
+    @Nullable
+    private final SQLQueryInsertConflictModel conflict;
 
     @NotNull
     public static SQLQueryModelContent recognize(@NotNull SQLQueryModelRecognizer recognizer, @NotNull STMTreeNode node) {
@@ -87,7 +91,10 @@ public class SQLQueryInsertModel extends SQLQueryDMLStatementModel {
             insertColumnsScope = null;
         }
 
-        return new SQLQueryInsertModel(node, tableModel, columnNames, valuesRows, insertColumnsScope);
+        STMTreeNode conflictNode = node.findFirstChildOfName(STMKnownRuleNames.insertConflict);
+        SQLQueryInsertConflictModel conflict = conflictNode == null ? null : SQLQueryInsertConflictModel.recognize(recognizer, conflictNode);
+
+        return new SQLQueryInsertModel(node, tableModel, columnNames, valuesRows, insertColumnsScope, conflict);
     }
 
     /**
@@ -123,13 +130,18 @@ public class SQLQueryInsertModel extends SQLQueryDMLStatementModel {
         @Nullable SQLQueryRowsTableDataModel tableModel,
         @Nullable List<SQLQuerySymbolEntry> columnNames,
         @Nullable SQLQueryRowsSourceModel valuesRows,
-        @Nullable SQLQueryLexicalScope columnsScope) {
+        @Nullable SQLQueryLexicalScope columnsScope,
+        @Nullable SQLQueryInsertConflictModel conflict) {
         super(syntaxNode, tableModel);
         this.columnNames = columnNames;
         this.valuesRows = valuesRows;
         this.columnsScope = columnsScope;
+        this.conflict = conflict;
         if (valuesRows != null) {
             this.registerSubnode(valuesRows);
+        }
+        if (conflict != null) {
+            this.registerSubnode(conflict);
         }
         if (columnsScope != null) {
             this.registerLexicalScope(columnsScope);
@@ -146,10 +158,18 @@ public class SQLQueryInsertModel extends SQLQueryDMLStatementModel {
         return this.valuesRows;
     }
 
+    @Nullable
+    public SQLQueryInsertConflictModel getConflict() {
+        return this.conflict;
+    }
+
     @Override
     protected void resolveRowsReferencesImpl(@NotNull SQLQueryRowsSourceContext context, @NotNull SQLQueryRecognitionContext statistics) {
         if (this.valuesRows != null) {
             this.valuesRows.resolveRowSources(context, statistics);
+        }
+        if (this.conflict != null && this.getTableModel() != null) {
+            this.conflict.resolveRowSources(this.getTableModel(), context, statistics);
         }
     }
 
@@ -181,6 +201,9 @@ public class SQLQueryInsertModel extends SQLQueryDMLStatementModel {
                 } else {
                     return false;
                 }
+            }
+            if (this.conflict != null && !this.conflict.tryResolveValueRelations(columnsContext, statistics)) {
+                return false;
             }
         }
         return true;

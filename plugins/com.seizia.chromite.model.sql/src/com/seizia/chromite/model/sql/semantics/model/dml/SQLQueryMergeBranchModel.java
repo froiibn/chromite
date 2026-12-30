@@ -45,6 +45,7 @@ import java.util.stream.Stream;
  * 바꾸거나 넣을 열의 이름은 언제나 대상에서만 찾는다. 이 자리들이 한 가지 안에서 번갈아 나오므로 자리마다 범위({@link Part})를 하나씩 둔다.
  * <p>
  * 변경 이력:
+ * - 2026-12-30 자리를 모으는 코드를 INSERT의 ON CONFLICT와 함께 씀 (작업 1348, docs/chromite/swing-sql-completion.md "이미 있는 행을 만난 INSERT")
  * - 2026-12-30 새로 만듦 (작업 1277, docs/chromite/swing-sql-completion.md "MERGE 문장")
  */
 public class SQLQueryMergeBranchModel extends SQLQueryNodeModel {
@@ -55,13 +56,20 @@ public class SQLQueryMergeBranchModel extends SQLQueryNodeModel {
         BOTH
     }
 
-    private enum PartKind {
+    enum PartKind {
         SET_TARGET,
         INSERT_COLUMN,
         VALUE
     }
 
-    private record Part(@NotNull SQLQueryLexicalScope scope, @NotNull PartKind kind) {
+    record Part(@NotNull SQLQueryLexicalScope scope, @NotNull PartKind kind) {
+        void setOrigin(@NotNull SQLQueryRowsDataContext target, @NotNull SQLQueryRowsDataContext visible) {
+            this.scope.setSymbolsOrigin(switch (this.kind) {
+                case SET_TARGET -> new SQLQuerySymbolOrigin.SyntaxBasedFromRowsData(target);
+                case INSERT_COLUMN -> new SQLQuerySymbolOrigin.ColumnNameFromRowsData(target);
+                case VALUE -> new SQLQuerySymbolOrigin.RowsDataRef(visible);
+            });
+        }
     }
 
     @NotNull
@@ -158,7 +166,7 @@ public class SQLQueryMergeBranchModel extends SQLQueryNodeModel {
         return new SQLQueryMergeBranchModel(node, visibleRows, conditions, setClauses, insertColumns, insertValues, parts);
     }
 
-    private static void collectSetClauses(
+    static void collectSetClauses(
         @NotNull SQLQueryModelRecognizer recognizer,
         @NotNull STMTreeNode statementNode,
         @NotNull STMTreeNode setNode,
@@ -229,7 +237,7 @@ public class SQLQueryMergeBranchModel extends SQLQueryNodeModel {
     /**
      * The place between two words, or up to the end of the branch when the second is not written yet.
      */
-    private static void addPart(
+    static void addPart(
         @NotNull List<Part> parts,
         @NotNull PartKind kind,
         @NotNull STMTreeNode before,
@@ -327,11 +335,7 @@ public class SQLQueryMergeBranchModel extends SQLQueryNodeModel {
             }
         }
         for (Part part : this.parts) {
-            part.scope.setSymbolsOrigin(switch (part.kind) {
-                case SET_TARGET -> new SQLQuerySymbolOrigin.SyntaxBasedFromRowsData(target);
-                case INSERT_COLUMN -> new SQLQuerySymbolOrigin.ColumnNameFromRowsData(target);
-                case VALUE -> new SQLQuerySymbolOrigin.RowsDataRef(visible);
-            });
+            part.setOrigin(target, visible);
         }
         return true;
     }

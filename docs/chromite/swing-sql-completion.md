@@ -673,7 +673,7 @@ T-SQL에서 `BEGIN` 없이 `IF 조건`이나 `WHILE 조건` 바로 뒤에 쓴 �
 - **까닭.** 이 자리에는 열 이름만 온다. 의미 모델은 친 낱말이 어느 테이블의 열인지 알지만(`ColumnNameFromRowsData`), 완성은 문법에도 "여기서 열 이름이 시작할 수 있나"를 물었다. 이름 안에서는 새 이름이 시작할 수 없으므로 답은 언제나 아니오였다.
 - **고침.** 친 낱말의 출처가 그런 열 이름이면 문법에 묻지 않는다(`isColumnNameTyped`). 문법의 답은 고치지 않는다. `SELECT id AS i|`처럼 새 이름을 짓는 자리도 문법에서는 같은 열 이름이라, 거기에 있는 열을 내놓게 되기 때문이다. 이름 뒤에 넣는 빈칸도 빈 자리와 같다.
 - 같은 출처를 쓰는 `ALTER TABLE t DROP COLUMN i|`(`ALTER`, `RENAME`)과 `REFERENCES u (u|)`에서도 열이 나온다. `ALTER TABLE t ADD COLUMN i|`는 새 이름이라 나오지 않는다.
-- 남은 것: 이 두 자리는 글자를 치기 전에는 비어 있다. `CREATE INDEX i ON t (|)`, `CREATE TRIGGER … UPDATE OF |`에는 칠 때도 열이 나오지 않는다. `ON CONFLICT` 뒤는 문법이 읽지 않는다.
+- 남은 것: 이 두 자리는 글자를 치기 전에는 비어 있다. `CREATE INDEX i ON t (|)`, `CREATE TRIGGER … UPDATE OF |`에는 칠 때도 열이 나오지 않는다.
 
 ### INSERT, UPDATE, DELETE, MERGE 앞의 WITH
 
@@ -692,7 +692,6 @@ T-SQL에서 `BEGIN` 없이 `IF 조건`이나 `WHILE 조건` 바로 뒤에 쓴 �
 - **등록.** `SQLQueryInsertModel`은 넣을 행을, `SQLQueryUpdateModel`은 테이블, `SET`, `FROM`, `WHERE`, `ORDER BY`를, `SQLQueryDeleteModel`은 `WHERE`를 하위 노드로 등록한다. `SQLQueryRowsTableValueModel`은 `VALUES`의 값을 등록한다. `MERGE`의 모델은 전부터 모두 등록한다.
 - **보이는 이름.** 조건과 `SET`의 하위 쿼리에는 `SELECT`의 하위 쿼리처럼 안쪽 쿼리의 이름과 바깥 테이블의 이름이 함께 나온다. `INSERT`의 쿼리와 `UPDATE`의 `FROM` 안에 있는 쿼리에는 바꾸는 테이블이 보이지 않으므로 그 열이 나오지 않는다.
 - **SET의 값.** `UPDATE t SET nm = | FROM u`에 `u`의 열도 나온다. `FROM`이 있으면 값의 자리마다 따로 범위를 두고, 대상의 자리(`SET |`)에는 전처럼 바꾸는 테이블의 열만 나온다.
-- 남은 것: `SET (id, nm) = (|, 1) FROM u`에는 `t`의 이름만 나온다.
 
 ### 열 목록 없는 INSERT와 그 뒤의 WITH
 
@@ -705,6 +704,23 @@ T-SQL에서 `BEGIN` 없이 `IF 조건`이나 `WHILE 조건` 바로 뒤에 쓴 �
 ### 비어 있는 ORDER BY
 
 `SELECT id FROM t ORDER BY |`에는 26.6.0까지 테이블 이름이나 키워드만, 하위 쿼리에서는 바깥 이름만 나왔다. 문법이 `ORDER BY` 뒤에 항목이 하나는 있어야 읽었기 때문이다. `GROUP BY`처럼 항목 없이도 읽는다. `SELECT`, 하위 쿼리, `OVER (…)`, `UPDATE`, `GROUP_CONCAT(… ORDER BY |)`에 같은 규칙이 쓰인다. `ORDER BY` 바로 뒤에 올 수 없는 `WHERE`, `GROUP`, `HAVING`은 목록에서 빠진다.
+
+### 이미 있는 행을 만난 INSERT
+
+`INSERT … ON CONFLICT (id) DO UPDATE SET |`(PostgreSQL, SQLite)와 `INSERT … ON DUPLICATE KEY UPDATE |`(MySQL, MariaDB). 26.6.0까지 문법이 `ON`부터 읽지 않아 테이블이나 `SELECT`의 이름이 나오고, 거기 쓴 열은 찾지 못했다.
+
+- **토큰.** `INSERT … SELECT … FROM u JOIN v ON …` 뒤에서는 `ON`만 보고 조인과 구별할 수 없다. 그래서 `KeywordNameTokenSource`가 `INSERT` 문장 안에서 뒤에 `CONFLICT (`, `CONFLICT DO`, `CONFLICT ON`, `DUPLICATE KEY`가 오는 `ON`에 따로 둔 토큰(`INSERT_CONFLICT`, `INSERT_DUPLICATE`)을 준다. `CONFLICT`라는 테이블을 조인한 글, 트리거의 `AFTER INSERT ON conflict`, `CREATE TABLE`의 `ON CONFLICT`는 전처럼 읽는다.
+- **보이는 이름.** 괄호, `SET`, `WHERE`에는 넣을 테이블의 열만 나온다. `ON CONFLICT`에서는 넣으려던 행을 `excluded`로 가리킬 수 있다. 트리거의 `NEW`처럼 행을 가리키는 이름으로 두며, `excluded.|`에 열이 나온다.
+- **낱말.** 절을 시작하는 `ON CONFLICT`와 `ON DUPLICATE KEY`는 DB마다 다르므로 제안하지 않는다.
+- Outline에 `ON CONFLICT`나 `ON DUPLICATE KEY UPDATE` 노드와 그 안의 열이 나온다.
+- 남은 것: `INSERT INTO t AS x`, `VALUES (…) AS new`처럼 별칭을 쓴 글은 별칭부터 읽지 않는다. `ON DUPLICATE KEY UPDATE`에는 넣을 행을 고른 `SELECT`의 이름이 나오지 않는다. `INSERT … VALUES (…) RETURNING`은 읽지 않는다.
+
+### DROP COLUMN과 괄호로 묶은 SET의 값
+
+- `ALTER TABLE t DROP COLUMN |`과 `DROP COLUMN IF EXISTS |`에 `t`의 열이 나온다. 전에는 첫 글자를 친 뒤에만 나왔고, `IF EXISTS` 뒤에는 친 뒤에도 나오지 않았다.
+- 26.6.0까지 문법은 `DROP COLUMN` 뒤에 `CASCADE`나 `RESTRICT`가 꼭 있어야 했다. 그래서 그것이 없는 `ALTER TABLE t DROP COLUMN c`를 객체를 바꾸는 문장으로 알아보지 못해, 실행한 뒤 테이블의 열을 다시 읽지 않았다. 이제 다른 `ALTER TABLE`처럼 다시 읽는다. 읽기 전용 판단은 전부터 이 문장을 쓰기로 보았고 그대로다.
+- `SET (id, nm) = (|, 1) FROM u`, `SET (id, nm) = (1, |)`, `SET nm = (|)`처럼 괄호 안의 값이 비어 있어도 읽어, `FROM`의 테이블까지 보인다.
+- 남은 것: 트리거의 `NEW.|`과 `OLD.|`, `REFERENCES u (|)`, `CREATE INDEX i ON t (|)`, `MERGE INTO |` 앞에 `WITH`가 온 글.
 
 ### 이 문법을 읽는 곳
 
@@ -738,6 +754,7 @@ T-SQL에서 `BEGIN` 없이 `IF 조건`이나 `WHILE 조건` 바로 뒤에 쓴 �
 | `WITH`가 앞에 온 문장 | 143곳의 이름(로컬 SQLite 파일)과 158개 글(SQLite·SQL Server·PostgreSQL·Oracle 방언). 다른 자리 1,580곳은 `WITH … INSERT`가 든 1곳에 열이 나온 것 말고는 같음 | 없음(문법을 고치지 않음) | 읽기 전용·`DROP` 판단, 문장 나누기, 별칭 목록이 모두 같음. 다른 글 2,902개는 `WITH`가 앞에 온 글만 이름과 Outline이 달라짐 |
 | `INSERT`, `UPDATE`, `DELETE` 안의 쿼리 | 안쪽 쿼리의 빈 자리 753곳과 거기에 글자를 친 3,074곳(로컬 SQLite 파일, 절반쯤은 `WITH`가 앞에 옴). 빈 자리 240곳과 글자를 친 64곳에 안쪽 쿼리의 이름이 나옴. 그중 `UPDATE`의 `FROM` 안에 있는 쿼리와 닫히지 않은 괄호의 테이블 자리에서는 거기서 쓸 수 없는 `t`의 이름이 빠지고, 블록 안에서 `WITH`를 쓴 `SET` 값 2곳은 블록 밖과 같아져 테이블 이름 둘이 빠짐. 앞의 자리 1,773곳은 19곳 말고는 같음(17곳은 같은 까닭, 2곳은 `WITH … UPDATE t JOIN \|`에 `WITH`의 이름이 더 나옴) | 없음(문법을 고치지 않음) | 읽기 전용·`DROP` 판단, 문장 나누기, 별칭 목록, 이름, Outline이 모두 같음. 쿼리를 품은 글 683개(SQLite·SQL Server·PostgreSQL·Oracle 방언)와 다른 글 3,250개 |
 | 열 목록 없는 `INSERT`와 그 뒤의 `WITH`, 비어 있는 `ORDER BY` | 새로 고른 자리 154곳과 거기에 글자를 친 616곳(로컬 SQLite 파일). 빈 자리 130곳과 글자를 친 317곳에 그 쿼리의 이름이 나오거나 올 수 없는 낱말이 빠짐. 앞의 자리 5,844곳은 같은 모양의 글 말고는 같음(`VALUES (\|)`에 `WITH`가 하나 더 나옴) | DB마다 30~66개, 모두 이 두 모양의 글이고 오류는 늘지 않음. 나머지 약 3,000개는 같음 | 읽기 전용·`DROP` 판단, 문장 나누기, DDL 작업은 글 1,429개와 저장소·시험의 글 2,902개에서 같음. 읽는 이름과 별칭 목록이 늘고 Outline에 `INSERT`의 쿼리가 나옴. 2,000줄 본문을 읽는 시간은 같음 |
+| `ON CONFLICT`, `ON DUPLICATE KEY UPDATE`, `DROP COLUMN`, 괄호로 묶은 `SET`의 값 | 새로 고른 자리 209곳과 거기에 글자를 친 836곳(로컬 SQLite 파일). 빈 자리 166곳과 글자를 친 574곳의 목록이 바뀜. 이미 있는 행의 열이 나오고, 그 자리에 올 수 없는 테이블, `SELECT`의 이름, 낱말이 빠짐. 앞의 자리 약 6,600곳은 같은 모양의 글 9곳 말고는 같음 | DB마다 6개, 모두 이 모양의 글이고 오류는 늘지 않음. 나머지 약 3,000개는 같음 | 읽기 전용·`DROP` 판단과 문장 나누기는 글 1,444개와 저장소·시험의 글 2,902개에서 같음. `ALTER TABLE … DROP COLUMN`을 DDL 작업으로 알아봄. Outline에 충돌 절이 나옴. 2,000줄 본문을 읽는 시간은 같음 |
 
 회귀 테스트는 실행하지 않았다.
 
@@ -787,3 +804,4 @@ T-SQL에서 `BEGIN` 없이 `IF 조건`이나 `WHILE 조건` 바로 뒤에 쓴 �
 - 2026-12-30 `INSERT`, `UPDATE`, `DELETE`, `MERGE` 앞의 `WITH`에 있는 이름을 읽음(작업 1340, `chromite/task-1340-with-dml`, 위 "INSERT, UPDATE, DELETE, MERGE 앞의 WITH"). 영향받을 수 있는 기능: 자동 완성, 이름 이동, 마우스 올림, Outline. 회귀 테스트는 실행하지 않았다
 - 2026-12-30 `INSERT`, `UPDATE`, `DELETE` 안에 있는 쿼리의 빈 자리에 그 쿼리의 열과 테이블이 나옴(작업 1347, `chromite/task-1347-inner-queries`, 위 "INSERT, UPDATE, DELETE 안의 쿼리"). 영향받을 수 있는 기능: 자동 완성. 전체 테스트(`mvn verify`) 2,565개 실행, 실패 0, 건너뜀 25
 - 2026-12-30 열 목록 없는 `INSERT`의 쿼리와 `INSERT` 뒤의 `WITH`를 읽고, 비어 있는 `ORDER BY`에 열이 나옴(작업 1348, `chromite/task-1348-completion-rest`, 위 "열 목록 없는 INSERT와 그 뒤의 WITH", "비어 있는 ORDER BY"). 영향받을 수 있는 기능: 위 "이 문법을 읽는 곳"의 자동 완성, 이름 이동, 별칭 목록, Outline. 회귀 테스트는 실행하지 않았다
+- 2026-12-30 `INSERT`의 `ON CONFLICT`와 `ON DUPLICATE KEY UPDATE`, `ALTER TABLE … DROP COLUMN`, 괄호로 묶은 `SET`의 빈 값에 열이 나오고 이름을 찾음(작업 1348, `chromite/task-1348-completion-rest`, 위 "이미 있는 행을 만난 INSERT", "DROP COLUMN과 괄호로 묶은 SET의 값"). 영향받을 수 있는 기능: 위 "이 문법을 읽는 곳"의 자동 완성, 이름 이동, Outline과 `ALTER TABLE … DROP COLUMN`을 실행한 뒤의 메타데이터 새로고침. 전체 테스트(`mvn verify`) 2,565개 실행, 실패 0, 건너뜀 25
