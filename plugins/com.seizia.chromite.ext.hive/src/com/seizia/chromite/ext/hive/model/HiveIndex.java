@@ -25,14 +25,18 @@ import com.seizia.chromite.model.DBUtils;
 import com.seizia.chromite.model.meta.Property;
 import com.seizia.chromite.model.struct.rdb.DBSIndexType;
 
-
+/**
+ * 변경 이력:
+ * - 2026-12-30 Chromite: 새 인덱스가 저장된 것으로 보이던 것을 고침: 테이블 디자이너의 목록에 나오지 않았다
+ *   (작업 1358, docs/chromite/model-fixes.md "Hive 열 지우기")
+ */
 public class HiveIndex extends GenericTableIndex {
     private String indexType;
     private HiveTable indexTable;
     private String description;
 
     public HiveIndex(HiveTable table, String name, boolean persisted, String description, String indexType, HiveTable indexTable) {
-        super(table, true, "", 0, name, DBSIndexType.OTHER, true);
+        super(table, true, "", 0, name, DBSIndexType.OTHER, persisted);
         this.description = description;
         this.indexType = indexType;
         this.indexTable = indexTable;

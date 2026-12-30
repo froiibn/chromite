@@ -36,9 +36,12 @@ import com.seizia.chromite.model.sql.SQLUtils;
 
 import java.util.List;
 import java.util.Map;
+import java.util.StringJoiner;
 
 /**
- * HiveTableColumnManager
+ * 변경 이력:
+ * - 2026-12-30 Chromite: 열을 지울 때 남는 열의 설명을 이스케이프하고, 지우는 열을 이름으로 찾음: 목록을 그 사이에 다시 읽었으면 지울 열이 문장에 남았다
+ *   (작업 1358, docs/chromite/model-fixes.md "Hive 열 지우기")
  */
 public class HiveTableColumnManager extends GenericTableColumnManager {
 
@@ -77,32 +80,28 @@ public class HiveTableColumnManager extends GenericTableColumnManager {
         try {
             List<? extends GenericTableColumn> attributes = table.getAttributes(monitor);
             //It may not be the best option. Some of the column data may still be lost. It might be worth using a temporary table
-            StringBuilder ddl = new StringBuilder();
-            ddl.append("ALTER TABLE ").append(DBUtils.getObjectFullName(table, DBPEvaluationContext.DDL)).append(" REPLACE COLUMNS (");
+            StringJoiner columns = new StringJoiner(", ");
             if (attributes != null) {
-                for (int i = 0; i < attributes.size(); i++) {
-                    GenericTableColumn column = attributes.get(i);
-                    if (column != hiveTableColumn) {
-                        if (i != 0) {
-                            ddl.append(" ");
-                        }
+                for (GenericTableColumn column : attributes) {
+                    // By name: the columns may have been read again since this one was dropped. Hive ignores the case of names
+                    if (!column.getName().equalsIgnoreCase(hiveTableColumn.getName())) {
+                        StringBuilder ddl = new StringBuilder();
                         ddl.append(DBUtils.getQuotedIdentifier(column)).append(" ").append(column.getTypeName());
                         String typeModifiers = SQLUtils.getColumnTypeModifiers(table.getDataSource(), column, column.getTypeName(), column.getDataKind());
                         if (typeModifiers != null) {
                             ddl.append(typeModifiers);
                         }
                         String description = column.getDescription();
-                        if (column.getDescription() != null) {
-                            ddl.append(" COMMENT '").append(description).append("'");
+                        if (description != null) {
+                            ddl.append(" COMMENT ").append(SQLUtils.quoteString(table.getDataSource(), description));
                         }
-                        if (i != attributes.size() - 1) {
-                            ddl.append(",");
-                        }
+                        columns.add(ddl);
                     }
                 }
             }
-            ddl.append(")");
-            actions.add(new SQLDatabasePersistAction("Drop table column", ddl.toString()));
+            actions.add(new SQLDatabasePersistAction(
+                "Drop table column",
+                "ALTER TABLE " + DBUtils.getObjectFullName(table, DBPEvaluationContext.DDL) + " REPLACE COLUMNS (" + columns + ")"));
         } catch (DBException e) {
             log.debug("Columns not found in table: " + table.getName(), e);
         }

@@ -17,13 +17,24 @@
  */
 package com.seizia.chromite.ext.hive.model;
 
+import org.jkiss.code.NotNull;
+import org.jkiss.code.Nullable;
 import com.seizia.chromite.ext.generic.model.GenericSQLDialect;
+import com.seizia.chromite.model.DBPDataKind;
+import com.seizia.chromite.model.DBPDataSource;
 import com.seizia.chromite.model.exec.jdbc.JDBCDatabaseMetaData;
 import com.seizia.chromite.model.exec.jdbc.JDBCSession;
 import com.seizia.chromite.model.impl.jdbc.JDBCDataSource;
+import com.seizia.chromite.model.struct.DBSTypedObject;
+import org.jkiss.utils.CommonUtils;
 
 import java.util.Arrays;
 
+/**
+ * 변경 이력:
+ * - 2026-12-30 Chromite: 문자열의 작은따옴표와 역슬래시를 역슬래시로 이스케이프하고, DECIMAL에는 언제나 자릿수를 씀
+ *   (작업 1358, docs/chromite/model-fixes.md "Hive 열 지우기")
+ */
 public class HiveSQLDialect extends GenericSQLDialect {
 
     private static final String[][] DEFAULT_QUOTE_STRINGS = {{"`", "`"}};
@@ -125,6 +136,35 @@ public class HiveSQLDialect extends GenericSQLDialect {
     @Override
     public char getStringEscapeCharacter() {
         return '\\';
+    }
+
+    // Hive reads 'it''s' as two literals side by side, which is its
+    @NotNull
+    @Override
+    public String escapeString(@NotNull String string) {
+        return string.replace("\\", "\\\\").replace("'", "\\'");
+    }
+
+    @NotNull
+    @Override
+    public String unEscapeString(@Nullable String string) {
+        return CommonUtils.notEmpty(string).replaceAll("\\\\([\\\\'])", "$1");
+    }
+
+    @Nullable
+    @Override
+    public String getColumnTypeModifiers(
+        @NotNull DBPDataSource dataSource,
+        @NotNull DBSTypedObject column,
+        @NotNull String typeName,
+        @NotNull DBPDataKind dataKind
+    ) {
+        int precision = CommonUtils.toInt(column.getPrecision());
+        if (precision > 0 && "DECIMAL".equalsIgnoreCase(typeName)) {
+            // The driver gives the type the largest precision (38), so DECIMAL(38,0) would be written as DECIMAL, which is DECIMAL(10,0)
+            return "(" + precision + "," + CommonUtils.toInt(column.getScale()) + ")";
+        }
+        return super.getColumnTypeModifiers(dataSource, column, typeName, dataKind);
     }
 
     @Override
