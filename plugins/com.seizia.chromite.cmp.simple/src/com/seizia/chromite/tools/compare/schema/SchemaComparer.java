@@ -307,6 +307,8 @@ import java.util.stream.Stream;
  *   "H2가 지은 이름")
  * - 2026-12-30 CHECK를 읽지 않는 드라이버를 결과에 알림({@link #addProductsWithoutChecks}): 비교하지 않았는데 같다고 보였다 (작업 1291,
  *   docs/chromite/schema-compare.md "CHECK 제약 조건")
+ * - 2026-12-30 정의에서 문자열과 이름 안의 공백, 줄 주석의 끝을 무시하지 않음({@link DefinitionText}): 하는 일이 다른 정의가 같다고 나왔다 (작업 1345,
+ *   docs/chromite/schema-compare.md "정의의 공백")
  */
 public final class SchemaComparer {
 
@@ -1236,7 +1238,8 @@ public final class SchemaComparer {
         if (sourceText == null || targetText == null) {
             return null;
         }
-        return normalizeDefinition(nameMapper.unqualify(nameMapper.remap(sourceText))).equals(normalizeDefinition(nameMapper.unqualify(targetText)));
+        return DefinitionText.isSame(
+            targetObject.getDataSource(), nameMapper.unqualify(nameMapper.remap(sourceText)), nameMapper.unqualify(targetText));
     }
 
     /**
@@ -1401,15 +1404,6 @@ public final class SchemaComparer {
             return null;
         }
         return text.strip();
-    }
-
-    @NotNull
-    static String normalizeDefinition(@NotNull String text) {
-        String normalized = WHITESPACE.matcher(text).replaceAll(" ").strip();
-        while (normalized.endsWith(";")) { //$NON-NLS-1$
-            normalized = normalized.substring(0, normalized.length() - 1).strip();
-        }
-        return normalized;
     }
 
     //////////////////////////////////////////////////////////
