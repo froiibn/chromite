@@ -88,6 +88,8 @@ import java.util.Map;
  * - 2026-12-29 ALTER COLUMN이 DEFAULT 제약 조건을 둔 채 되면 지우지 않고, 지워야 하면 스크립트에서는 실패할 때 되돌리는 한 문장으로 씀
  *   ({@link #addWithDefaultKept}). ALTER COLUMN이 실패하면 기본값이 사라졌다 (작업 1074, docs/chromite/schema-compare.md
  *   "SQL Server 기본값 제약 조건")
+ * - 2026-12-30 서버가 보여 주지 않는 기본값은 주석으로 알리고, 그 식이 있어야 하는 ALTER COLUMN은 만들지 않음. 식을 볼 수 없는 계산 열은 보통 열이 되지 않게
+ *   식의 자리에 주석을 씀({@link #ComputedModifier}) (작업 1368, docs/chromite/schema-compare.md "SQL Server의 숨은 기본값과 식")
  */
 public class SQLServerTableColumnManager extends SQLTableColumnManager<SQLServerTableColumn, SQLServerTableBase> implements DBEStructEditor<SQLServerTableColumn>, DBEObjectRenamer<SQLServerTableColumn> {
 
@@ -250,6 +252,9 @@ public class SQLServerTableColumnManager extends SQLTableColumnManager<SQLServer
         final String definition = column.getComputedDefinition();
         if (CommonUtils.isNotEmpty(definition)) {
             sql.append(" AS ").append(definition);
+        } else {
+            // The server refuses the statement here. Without AS it would make an ordinary column
+            sql.append(" AS /* the expression could not be read */"); //$NON-NLS-1$
         }
         if (column.isComputedPersisted()) {
             sql.append(" PERSISTED");
@@ -285,7 +290,7 @@ public class SQLServerTableColumnManager extends SQLTableColumnManager<SQLServer
     @NotNull
     protected ColumnModifier[] getSupportedModifiers(SQLServerTableColumn column, Map<String, Object> options)
     {
-        if (CommonUtils.isNotEmpty(column.getComputedDefinition())) {
+        if (column.isComputed()) {
             // The server takes NOT NULL only with PERSISTED, else the expression alone decides (8183)
             return column.isComputedPersisted() ? new ColumnModifier[]{ComputedModifier, NotNullModifier} : new ColumnModifier[]{ComputedModifier};
         }
@@ -362,7 +367,7 @@ public class SQLServerTableColumnManager extends SQLTableColumnManager<SQLServer
 
     /**
      * Says what the declaration of a column doesn't have, unlike the column itself or the one it is made like: the encryption,
-     * FILESTREAM, the XML schema collection.
+     * FILESTREAM, the XML schema collection, a default that the server doesn't show.
      */
     static void addLeftOutComments(
         @NotNull DBRProgressMonitor monitor,
@@ -375,6 +380,9 @@ public class SQLServerTableColumnManager extends SQLTableColumnManager<SQLServer
         }
         if (column.isFilestreamLeftOut()) {
             actions.add(new SQLDatabasePersistActionComment(column.getDataSource(), NLS.bind(SQLServerMessages.column_filestream_left_out, name)));
+        }
+        if (column.isDefaultHidden()) {
+            actions.add(new SQLDatabasePersistActionComment(column.getDataSource(), NLS.bind(SQLServerMessages.column_default_unread, name)));
         }
         if (!SQLServerConstants.TYPE_XML.equalsIgnoreCase(column.getTypeName())) {
             return;
@@ -424,7 +432,7 @@ public class SQLServerTableColumnManager extends SQLTableColumnManager<SQLServer
         boolean rowGuidColChanged = command.hasProperty(ROW_GUID_COL);
         boolean maskChanged = command.hasProperty(MASKING_FUNCTION);
         totalProps -= (sparseChanged ? 1 : 0) + (rowGuidColChanged ? 1 : 0) + (maskChanged ? 1 : 0);
-        if ((totalProps > 0 || defaultChanged) && column.isPersisted() && CommonUtils.isNotEmpty(column.getComputedDefinition())) {
+        if ((totalProps > 0 || defaultChanged) && column.isPersisted() && column.isComputed()) {
             throw new DBException("SQL Server can't change the computed column " + column.getName()
                 + ". Drop it and add it again with the new definition.");
         }
@@ -436,6 +444,10 @@ public class SQLServerTableColumnManager extends SQLTableColumnManager<SQLServer
         // constraint stays: a failed ALTER COLUMN would leave the column without it
         boolean defaultInTheWay = alterAction != null && column.isPersisted() && column.getDefaultConstraintName() != null
             && column.isDefaultInTheWay(monitor);
+        if (defaultInTheWay && !defaultChanged && column.isDefaultHidden()) {
+            // It has to be dropped and made again
+            throw new DBException("Can't change the column " + column.getName() + ": its default could not be read.");
+        }
         if (alterAction != null && !defaultInTheWay) {
             actionList.add(alterAction);
         }

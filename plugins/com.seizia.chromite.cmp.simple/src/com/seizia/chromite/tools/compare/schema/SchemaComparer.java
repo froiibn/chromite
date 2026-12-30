@@ -311,6 +311,8 @@ import java.util.stream.Stream;
  *   docs/chromite/schema-compare.md "정의의 공백")
  * - 2026-12-30 형식의 따옴표 안에서는 공백과 대소문자를 봄({@link #normalizeType}): ENUM의 다른 값 목록이 같다고 나왔다 (작업 1349,
  *   docs/chromite/schema-compare.md "ENUM과 SET의 값")
+ * - 2026-12-30 SQL Server가 로그인에게 보여 주지 않는 기본값과 계산 열의 식을 없는 것으로 보지 않음({@link #getHiddenDefinition}): 대상의 기본값을 지우는
+ *   문장이 나왔다 (작업 1368, docs/chromite/schema-compare.md "SQL Server의 숨은 기본값과 식")
  */
 public final class SchemaComparer {
 
@@ -475,6 +477,9 @@ public final class SchemaComparer {
     private static final String PROP_SCHEMA_CHECKS = "schemaCheckConstraints"; //$NON-NLS-1$
     // Whether the login may not see all CHECK constraints of a SQL Server table
     private static final String PROP_CHECKS_HIDDEN = "checkConstraintsHidden"; //$NON-NLS-1$
+    // The clause of a SQL Server column whose definition the login may not see
+    private static final String PROP_HIDDEN_DEFINITION = "hiddenDefinition"; //$NON-NLS-1$
+    static final String CLAUSE_COMPUTED = "AS"; //$NON-NLS-1$
     // The states of a SQL Server CHECK: the first is one that is off, the second one whose table can have rows it never checked
     static final String CHECK_STATE_NOCHECK = "NOCHECK CONSTRAINT"; //$NON-NLS-1$
     static final String CHECK_STATE_WITH_NOCHECK = "WITH NOCHECK"; //$NON-NLS-1$
@@ -1446,7 +1451,8 @@ public final class SchemaComparer {
      * What a side could not read of the table is not missing there: neither a DROP nor a CREATE may come of it. Of the columns
      * those on one side only are held; of the keys and indexes all, since an index without its key looks like one of its own. When
      * columns are unread, the keys and indexes are only made, never dropped or made again. A CHECK constraint without its condition
-     * (SQL Server doesn't show it to every login) may be any of the other side's.
+     * (SQL Server doesn't show it to every login) may be any of the other side's. A default or expression it doesn't show was not
+     * compared ({@link #compareColumns}).
      */
     private void holdUnread(@NotNull SchemaCompareItem item, @NotNull DBSEntity sourceTable, @NotNull DBSEntity targetTable) throws DBException {
         List<DBSPartiallyRead.UnreadPart> sourceParts = readUnreadParts(monitor, sourceTable);
@@ -1454,7 +1460,9 @@ public final class SchemaComparer {
         List<String> sourceChecks = getUnreadChecks(sourceTable, targetTable);
         List<String> targetChecks = getUnreadChecks(targetTable, sourceTable);
         boolean checksUnread = !sourceChecks.isEmpty() || !targetChecks.isEmpty();
-        if (sourceParts.isEmpty() && targetParts.isEmpty() && !checksUnread) {
+        List<String> sourceNames = getHiddenDefinitions(monitor, sourceTable);
+        List<String> targetNames = getHiddenDefinitions(monitor, targetTable);
+        if (sourceParts.isEmpty() && targetParts.isEmpty() && !checksUnread && sourceNames.isEmpty() && targetNames.isEmpty()) {
             return;
         }
         Set<DBSPartiallyRead.Part> sourceUnread = getParts(sourceParts);
@@ -1478,12 +1486,38 @@ public final class SchemaComparer {
                 child.setUnread();
             }
         }
-        item.addDifference(SchemaCompareItem.Property.UNREAD, joinNames(getNames(sourceParts), sourceChecks), joinNames(getNames(targetParts), targetChecks));
+        sourceNames.addAll(sourceChecks);
+        targetNames.addAll(targetChecks);
+        item.addDifference(SchemaCompareItem.Property.UNREAD, joinNames(getNames(sourceParts), sourceNames), joinNames(getNames(targetParts), targetNames));
     }
 
     @Nullable
-    private static String joinNames(@Nullable String names, @NotNull List<String> checks) {
-        return checks.isEmpty() ? names : (names == null ? "" : names + ", ") + String.join(", ", checks); //$NON-NLS-1$ //$NON-NLS-2$ //$NON-NLS-3$
+    private static String joinNames(@Nullable String names, @NotNull List<String> others) {
+        return others.isEmpty() ? names : (names == null ? "" : names + ", ") + String.join(", ", others); //$NON-NLS-1$ //$NON-NLS-2$ //$NON-NLS-3$
+    }
+
+    /**
+     * The clause of a column that the server says it has without its definition: {@code DEFAULT} or {@link #CLAUSE_COMPUTED}
+     * (SQL Server, for a login without VIEW DEFINITION), or null.
+     */
+    @Nullable
+    static String getHiddenDefinition(@NotNull DBRProgressMonitor monitor, @NotNull DBSEntityAttribute column) throws DBException {
+        return readHiddenProperty(monitor, column, PROP_HIDDEN_DEFINITION) instanceof String clause ? clause : null;
+    }
+
+    /**
+     * {@link #getHiddenDefinition} of all columns of a table, each after the name of its column.
+     */
+    @NotNull
+    static List<String> getHiddenDefinitions(@NotNull DBRProgressMonitor monitor, @NotNull DBSEntity table) throws DBException {
+        List<String> definitions = new ArrayList<>();
+        for (DBSEntityAttribute column : getColumns(monitor, table)) {
+            String clause = getHiddenDefinition(monitor, column);
+            if (clause != null) {
+                definitions.add(column.getName() + " " + clause); //$NON-NLS-1$
+            }
+        }
+        return definitions;
     }
 
     @NotNull
@@ -1604,6 +1638,12 @@ public final class SchemaComparer {
                     SchemaCompareItem.Status.ONLY_IN_TARGET, null, targetColumn));
                 continue;
             }
+            String sourceHidden = getHiddenDefinition(monitor, sourceColumn);
+            String targetHidden = getHiddenDefinition(monitor, targetColumn);
+            if (CLAUSE_COMPUTED.equals(sourceHidden) || CLAUSE_COMPUTED.equals(targetHidden)) {
+                // Type and nullability follow the expression. The table says that it is unread (holdUnread)
+                continue;
+            }
             SchemaCompareItem child = new SchemaCompareItem(SchemaCompareItem.Kind.COLUMN, targetColumn.getName(),
                 SchemaCompareItem.Status.DIFFERENT, sourceColumn, targetColumn);
             String sourceType = getTargetType(sourceColumn);
@@ -1656,9 +1696,10 @@ public final class SchemaComparer {
             // expression of the source (now()) can't be written for the target: only literal defaults are compared
             String sourceComputed = sameDialect ? null : readComputedExpression(sourceColumn);
             String targetComputed = sameDialect ? null : readComputedExpression(targetColumn);
-            boolean compareDefault = sameDialect || !sourceColumn.isAutoGenerated() && !targetColumn.isAutoGenerated()
+            boolean compareDefault = sourceHidden == null && targetHidden == null
+                && (sameDialect || !sourceColumn.isAutoGenerated() && !targetColumn.isAutoGenerated()
                 && sourceComputed == null && targetComputed == null
-                && (normalizeDefault(sourceDefault).isEmpty() || toLiteral(sourceDefault) != null);
+                && (normalizeDefault(sourceDefault).isEmpty() || toLiteral(sourceDefault) != null));
             String targetDefault = targetExpression != null ? null : targetColumn.getDefaultValue();
             String sourceText = sourceDefault == null ? null : nameMapper.unqualify(nameMapper.remap(sourceDefault));
             String targetText = targetDefault == null ? null : nameMapper.unqualify(targetDefault);

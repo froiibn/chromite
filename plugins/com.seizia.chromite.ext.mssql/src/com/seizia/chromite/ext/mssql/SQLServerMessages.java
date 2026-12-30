@@ -29,6 +29,7 @@ import org.eclipse.osgi.util.NLS;
  *   {@code source_unavailable}은 알 수 없을 때만 쓴다 (결함 707, 같은 문서)
  * - 2026-12-29 Chromite: {@code column_character_not_held}: 열의 코드 페이지에 없는 글자의 거절 (작업 1242,
  *   docs/chromite/swing-data-transfer.md "SQL Server varchar 열의 글자")
+ * - 2026-12-30 Chromite: {@code column_default_unread} (작업 1368, docs/chromite/schema-compare.md "SQL Server의 숨은 기본값과 식")
  */
 public class SQLServerMessages extends NLS {
     static final String BUNDLE_NAME = "com.seizia.chromite.ext.mssql.SQLServerMessages"; //$NON-NLS-1$
@@ -62,6 +63,7 @@ public class SQLServerMessages extends NLS {
     public static String storage_growth_none;
     public static String storage_size_unlimited;
     public static String column_default_restore;
+    public static String column_default_unread;
     public static String column_encryption_left_out;
     public static String column_filestream_left_out;
     public static String column_xml_schema_missing;
