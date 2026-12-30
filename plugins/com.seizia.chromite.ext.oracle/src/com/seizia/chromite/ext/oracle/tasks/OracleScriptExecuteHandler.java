@@ -60,6 +60,7 @@ import java.util.regex.Pattern;
  *   스크립트 앞에 보낸다. 로그온이 실패하면 스크립트를 실행하지 않고 실패로 끝나도록 {@code WHENEVER SQLERROR EXIT FAILURE}로 감싸고,
  *   스키마를 골랐으면 그 스키마를 현재 스키마로 정한다 (docs/chromite/swing-database-tasks.md "네이티브 클라이언트로 스크립트 실행")
  * - 2026-12-30 Chromite: 로그온 명령에 쓸 수 없는 사용자 이름, 암호, 주소는 이유를 알리고 실행하지 않음 (작업 1344, docs/chromite/quoted-names.md)
+ * - 2026-12-30 Chromite: 로그온 명령의 {@code &}를 치환 변수로 읽지 않게 함: 암호가 바뀐 채로 로그온했다 (작업 1351, docs/chromite/quoted-names.md)
  */
 public class OracleScriptExecuteHandler extends AbstractNativeToolHandler<OracleScriptExecuteSettings, DBSObject, OracleDataSource> {
 
@@ -113,7 +114,7 @@ public class OracleScriptExecuteHandler extends AbstractNativeToolHandler<Oracle
     /**
      * SQL*Plus commands sent through the standard input before the script: log on (a failed logon exits with a failure
      * code instead of running the script without a session), then the default error handling again, and the chosen schema
-     * as the current schema.
+     * as the current schema. An ampersand in them is no substitution variable; the script has the default for them again.
      *
      * @param maskPassword replace the password with asterisks (to show the commands)
      * @throws IOException also if a part of the logon can't be written in the command: it would end there, and SQL*Plus would
@@ -192,6 +193,10 @@ public class OracleScriptExecuteHandler extends AbstractNativeToolHandler<Oracle
         script.append("WHENEVER SQLERROR CONTINUE NONE\n"); //$NON-NLS-1$
         if (!settings.getDatabaseObjects().isEmpty() && settings.getDatabaseObjects().get(0) instanceof OracleSchema schema) {
             script.append("ALTER SESSION SET CURRENT_SCHEMA = ").append(DBUtils.getQuotedIdentifier(schema)).append(";\n"); //$NON-NLS-1$ //$NON-NLS-2$
+        }
+        if (script.indexOf("&") >= 0 || password.indexOf('&') >= 0) { //$NON-NLS-1$
+            // Only then: ON also replaces what the profile of the user (login.sql) sets for the script
+            script.insert(0, "SET DEFINE OFF\n").append("SET DEFINE ON\n"); //$NON-NLS-1$ //$NON-NLS-2$
         }
         return script.toString();
     }
