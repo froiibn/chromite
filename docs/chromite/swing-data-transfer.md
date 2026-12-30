@@ -2713,6 +2713,28 @@ strict 모드의 서버에는 전과 똑같이 보낸다.
   - Z가 있는 값의 SRID가 4326이면 저장은 되지만 Oracle의 검사(`VALIDATE_GEOMETRY_WITH_CONTEXT`)가 ORA-13029를 준다. 번호를 말없이 바꾸지 않는다.
   - PostGIS가 있는 서버가 없어 PostgreSQL의 기하는 확인하지 못했다.
 
+## 행을 읽을 때 거절하는 값 (2026-12-30, 작업 1264)
+
+- 증상(작업 1264 전): SRID가 앞에 없는 WKB 바이트를 MySQL이나 MariaDB의 기하 열로 옮기면 "Unknown WKB type 0"으로 옮기기가 끝났다. 건너뛸지 묻지 않았고 "모두 건너뛰기"를 골라 두었어도 같았다.
+- 원인: 건너뛰기는 넣기(`insertBatch`)의 오류에만 묻는다. 값을 읽고 대상의 값으로 바꾸는 일은 그 전에 `writeRow`가 하고, 거기서 난 오류는 옮기기 전체를 끝냈다. 기하만의 일이 아니었다.
+- 지금은 그런 값을 `RefusedValue`로 바꿔 넣을 때 거절한다(`DatabaseTransferConsumer.refuseValue`). 다른 거절과 같이 중지, 다시 시도, 건너뛰기를 묻고, 건너뛰면 그 행만 빠진다.
+
+| 값 | 확인한 예 |
+|---|---|
+| 대상의 처리기가 받지 않는 값 | 기하가 아닌 바이트, 참·거짓 열의 `abc` |
+| 원본에서 읽지 못한 값 | H2 `JAVA_OBJECT`의 깨진 바이트 |
+| 숫자, 참·거짓, 날짜 열로 가는 긴 글 | `INT` 열로 가는 3,000자 `CLOB` |
+| 한 비트나 참·거짓 열로 가는 여러 비트 | `BIT(1)` 열로 가는 `B'10'` |
+| 행의 값 때문에 계산하지 못한 식 | `100 / G`에서 G가 0 |
+
+- 그대로 멈추는 것: 읽지 못하는 식(`100 / (`, 어느 행도 쓸 수 없다), 끊긴 연결과 취소, 대량 로드(모두 넣거나 하나도 넣지 않는다). 미리 보기도 전처럼 오류를 낸다.
+- 거절한 값을 쓰는 식도 거절한다. 전에는 오류 표시용 글(`[BLOB]` 등)이 식의 값이 될 수 있었다. 상수와 NULL 변환은 값을 쓰지 않으므로 그 행도 들어간다.
+- 남은 것
+  - SRID가 앞에 없는 WKB는 여전히 저장하지 못한다. 건너뛸 수 있을 뿐이다.
+  - `BLOB` 열의 바이트는 MySQL의 형식이어도 기하 열이 받지 않는다("Unsupported geometry value"). `VARBINARY`는 받는다.
+  - SQLite 기하 열의 WKT는 MySQL의 기하 열에 묶을 때 거절된다.
+  - 서버가 거절한 값은 전처럼 일괄 넣기의 묶음이 통째로 빠진다. 일부만 건너뛰려면 일괄 삽입을 끈다.
+
 ## 읽지 못한 큰 값 (2026-12-29, 작업 1020)
 
 - 증상(26.5.1까지): 옮기는 동안 큰 값(LOB)을 읽지 못하면 다른 값이 저장되었고 작업은 "성공"으로 끝났다. 큰 값은 임시 파일을 거치므로, 파일이 지워지거나 디스크를 읽지 못하면 일어난다. 값을 글로 쓰는 문장에서는 메모리가 모자라도 같다.
@@ -3351,6 +3373,8 @@ MariaDB `items`·`tags`, SQL Server `dbo.customers`에 지울 행 2개). 한국�
 
 ## 변경 이력
 
+- 2026-12-30 작업 1264(`chromite/task-1264-refuse-row-values`): 읽지 못하거나 대상의 값으로 바꾸지 못한 값과 식의 오류에도 건너뛸지 물음("행을 읽을 때 거절하는 값"). `DatabaseTransferConsumer`, `DataTransferTransformerExpression`. 회귀 테스트는 실행하지 않았다.
+  영향받을 수 있는 기능: 데이터베이스로 가는 데이터 전송과 가져오기의 오류 처리, 식 변환.
 - 2026-12-30 작업 1263(`chromite/task-1263-h2-geometry-oracle`): 다른 DB의 기하와 WKT를 Oracle의 `SDO_GEOMETRY` 열에 저장함("Oracle의 SDO_GEOMETRY 열"). `OracleObjectValueHandler`, `OracleCollectionValueHandler`, 새 `OracleGeometryConverter`. 회귀 테스트는 실행하지 않았다.
   영향받을 수 있는 기능: Oracle로 가는 데이터 전송과 CSV 가져오기의 `SDO_GEOMETRY` 열.
 - 2026-12-29 작업 1320(`chromite/task-1320-case-of-quoted-columns`): Redshift, Vertica, BigQuery, Athena에서 대소문자만 다른 두 열을 한 이름으로 봄("대상이 같은 이름으로 보는 두 열"). 네 방언의 `isSameColumnName`. 서버와 회귀 테스트는 실행하지 않았다.

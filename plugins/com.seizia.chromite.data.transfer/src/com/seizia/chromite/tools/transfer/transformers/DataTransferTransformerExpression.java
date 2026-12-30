@@ -18,14 +18,17 @@
 package com.seizia.chromite.tools.transfer.transformers;
 
 import org.apache.commons.jexl3.JexlContext;
+import org.apache.commons.jexl3.JexlException;
 import org.apache.commons.jexl3.JexlExpression;
 import org.jkiss.code.NotNull;
 import org.jkiss.dbeaver.DBException;
+import com.seizia.chromite.DBRuntimeException;
 import com.seizia.chromite.model.DBUtils;
 import com.seizia.chromite.model.data.DBDAttributeBinding;
 import com.seizia.chromite.model.data.json.JSONUtils;
 import com.seizia.chromite.model.exec.DBCException;
 import com.seizia.chromite.model.exec.DBCSession;
+import com.seizia.chromite.model.impl.data.RefusedValue;
 import com.seizia.chromite.model.virtual.DBVUtils;
 import com.seizia.chromite.tools.transfer.IDataTransferAttributeTransformer;
 
@@ -33,6 +36,12 @@ import java.util.Map;
 
 /**
  * Expression attribute transformer
+ * <p>
+ * 설계: 틀린 설정(빈 식, 읽지 못하는 식)은 {@link DBCException}, 행의 값 때문에 난 오류는 {@link RuntimeException}으로 낸다. 데이터 옮기기가 앞의
+ * 것에는 멈추고 뒤의 것에는 행을 건너뛸지 묻는다. 거절한 값({@link RefusedValue})은 글로 읽혀 저장되지 않게 식에 주지 않는다.
+ * <p>
+ * 변경 이력:
+ * - 2026-12-30 Chromite: 위의 구분과 거절한 값의 오류 (작업 1264, docs/chromite/swing-data-transfer.md "행을 읽을 때 거절하는 값")
  */
 public class DataTransferTransformerExpression implements IDataTransferAttributeTransformer {
 
@@ -53,7 +62,11 @@ public class DataTransferTransformerExpression implements IDataTransferAttribute
             if (expr == null) {
                 throw new DBCException("Expression property not specified");
             }
-            jexlExpression = DBVUtils.parseExpression(expr);
+            try {
+                jexlExpression = DBVUtils.parseExpression(expr);
+            } catch (JexlException e) {
+                throw new DBCException("Can't parse the expression " + expr, e);
+            }
         }
 
         return jexlExpression;
@@ -75,7 +88,11 @@ public class DataTransferTransformerExpression implements IDataTransferAttribute
         public Object get(String s) {
             for (DBDAttributeBinding attribute : dataAttributes) {
                 if (attribute.getName().equals(s)) {
-                    return DBUtils.getAttributeValue(attribute, dataAttributes, dataRow);
+                    Object value = DBUtils.getAttributeValue(attribute, dataAttributes, dataRow);
+                    if (value instanceof RefusedValue refused) {
+                        throw new DBRuntimeException(refused.error().getMessage(), refused.error());
+                    }
+                    return value;
                 }
             }
 
