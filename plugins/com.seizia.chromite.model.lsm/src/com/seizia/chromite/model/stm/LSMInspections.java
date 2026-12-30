@@ -44,6 +44,7 @@ import java.util.stream.StreamSupport;
  * 앞의 토큰으로 ATN을 돌린다.
  *
  * 변경 이력:
+ * - 2026-12-30 Chromite: {@code RETURNING}과 괄호로 묶은 INSERT의 쿼리를 그 앞에 제안하지 않음 (작업 1364, docs/chromite/swing-sql-completion.md)
  * - 2026-12-30 Chromite: {@code INSERT … ON CONFLICT}의 낱말을 INSERT 뒤에 제안하지 않음 (작업 1348, docs/chromite/swing-sql-completion.md)
  * - 2026-12-29 Chromite: 문법이 인식한 첫 토큰보다 앞자리도 토큰으로 ATN을 돌림. 앞의 토큰이 없는데 그 상태를 찾다가 예외로 끝나, T-SQL의
  *   {@code IF}·{@code WHILE} 조건에서 완성을 부르면 제안이 없었다 (작업 1170, docs/chromite/swing-sql-completion.md "본문 안의 문장")
@@ -171,6 +172,8 @@ public class LSMInspections {
 
         // What an INSERT does with a row that exists: each database takes another part of it
         SQLStandardParser.RULE_insertConflict,
+        SQLStandardParser.RULE_returningClause,
+        SQLStandardParser.RULE_insertBracketQuery,
 
         // The start of a statement that not every database has
         SQLStandardParser.RULE_mergeWord

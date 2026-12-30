@@ -32,6 +32,7 @@ import com.seizia.chromite.model.lsm.sql.impl.syntax.SQLStandardParser;
  * - 2026-12-29 {@link #insertTable}: INTO 없는 INSERT의 테이블 (작업 1250, docs/chromite/swing-sql-completion.md)
  * - 2026-12-30 {@link #insertConflict}와 그 부분: INSERT의 ON CONFLICT와 ON DUPLICATE KEY (작업 1348, docs/chromite/swing-sql-completion.md)
  * - 2026-12-30 {@link #insertQuery}, {@link #insertWithQuery}: INSERT의 열 목록 없는 쿼리와 WITH가 앞에 온 쿼리 (작업 1348, docs/chromite/swing-sql-completion.md)
+ * - 2026-12-30 {@link #returningClause}, {@link #insertBracketQuery}: RETURNING과 괄호로 묶은 INSERT의 쿼리 (작업 1364, docs/chromite/swing-sql-completion.md)
  * - 2026-12-30 {@link #mergeStatement}와 그 부분 (작업 1277, docs/chromite/swing-sql-completion.md "MERGE 문장")
  */
 public class STMKnownRuleNames {
@@ -381,6 +382,8 @@ public class STMKnownRuleNames {
     public static final String insertConflictTarget = SQLStandardParser.ruleNames[SQLStandardParser.RULE_insertConflictTarget];
     public static final String insertConflictKey = SQLStandardParser.ruleNames[SQLStandardParser.RULE_insertConflictKey];
     public static final String insertConflictUpdate = SQLStandardParser.ruleNames[SQLStandardParser.RULE_insertConflictUpdate];
+    public static final String returningClause = SQLStandardParser.ruleNames[SQLStandardParser.RULE_returningClause];
+    public static final String insertBracketQuery = SQLStandardParser.ruleNames[SQLStandardParser.RULE_insertBracketQuery];
     public static final String updateStatement = SQLStandardParser.ruleNames[SQLStandardParser.RULE_updateStatement];
     public static final String setClauseList = SQLStandardParser.ruleNames[SQLStandardParser.RULE_setClauseList];
     public static final String setClause = SQLStandardParser.ruleNames[SQLStandardParser.RULE_setClause];
