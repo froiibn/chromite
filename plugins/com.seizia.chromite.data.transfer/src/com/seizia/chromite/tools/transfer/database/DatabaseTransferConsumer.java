@@ -241,6 +241,8 @@ import java.util.regex.Pattern;
  *   바로 커밋하지 않는 DB에는 옛 행이 남았다 (작업 1311, docs/chromite/swing-data-transfer.md "행이 없는 원본과 비우기")
  * - 2026-12-30 열이 말없이 다른 값으로 저장할 수를 행을 말하며 거절함({@link DBSLimitedDecimal#isStoredAsAnother}). SQLite의 수 열에서 NaN이 NULL이 되었다
  *   (작업 1354, docs/chromite/sqlite-type-mapping.md "NaN과 값이 없는 기하")
+ * - 2026-12-30 바이트 배열로 온 이진 값도 글자 열에는 글로 바꾸거나 거절함({@link #getBytesText}). Oracle CLOB에 16진수 글이 저장되었다 (작업 1360,
+ *   docs/chromite/swing-data-transfer.md "글자 열에 넣는 이진 값")
  */
 @DBSerializable(DatabaseTransferConsumer.NODE_ID)
 public class DatabaseTransferConsumer implements IDataTransferConsumer<DatabaseConsumerSettings, IDataTransferProcessor>,
@@ -778,7 +780,7 @@ public class DatabaseTransferConsumer implements IDataTransferConsumer<DatabaseC
                         targetType,
                         attrValue,
                         false, false);
-                    if (attrValue instanceof DBDContent content && targetValue == attrValue) {
+                    if (targetValue instanceof DBDContent content && (targetValue == attrValue || attrValue instanceof byte[])) {
                         targetValue = getBytesText(column, targetType, content);
                     }
                     if (isDamagedText(column, targetType, attrValue, targetValue)) {
@@ -1054,8 +1056,9 @@ public class DatabaseTransferConsumer implements IDataTransferConsumer<DatabaseC
     }
 
     /**
-     * The other way round: bytes of the target's own data source as the text that a text column gets from another data source.
-     * Sent as bytes, the server makes a text of them by rules of its own (Oracle, a BLOB into a CLOB column).
+     * The other way round: bytes that a handler left as bytes, of the target's own data source or an array of them, as the text
+     * that a text column gets from the contents of another data source. Sent as bytes, the server makes a text of them by rules of
+     * its own (Oracle, a BLOB into a CLOB column).
      *
      * @return the value itself if the column takes no text
      */

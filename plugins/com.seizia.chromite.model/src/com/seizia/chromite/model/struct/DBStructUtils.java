@@ -143,6 +143,8 @@ import java.util.stream.Stream;
  * - 2026-12-29 {@link #findSameColumnNames}: 대상이 한 이름으로 보는 두 열 (작업 1282)
  * - 2026-12-30 Chromite: {@link #getObjectNameComment} stays one line when the name has line breaks (task 1324,
  *   docs/chromite/script-comments.md)
+ * - 2026-12-30 Chromite: {@link #isNumberKept} for columns that ignore their declared digits (task 1360,
+ *   docs/chromite/sqlite-type-mapping.md "SQLite가 담지 못하는 수")
  */
 public final class DBStructUtils {
 
@@ -1131,21 +1133,33 @@ public final class DBStructUtils {
         } else {
             return !(value instanceof String text && NOT_FINITE_NUMBERS.contains(text.toLowerCase(Locale.ENGLISH)));
         }
+        if (!fixed) {
+            return isNumberKept((DBSLimitedDecimal) column, number);
+        }
         if (number.signum() == 0) {
             return true;
         }
         number = number.stripTrailingZeros();
-        int wholeDigits = number.precision() - number.scale();
-        Integer keptScale;
-        if (fixed) {
-            keptScale = CommonUtils.toInt(column.getScale());
-            if (wholeDigits > CommonUtils.toInt(column.getPrecision()) - keptScale) {
-                return false;
-            }
-        } else {
-            keptScale = ((DBSLimitedDecimal) column).getKeptScale(number);
+        int scale = CommonUtils.toInt(column.getScale());
+        return number.precision() - number.scale() <= CommonUtils.toInt(column.getPrecision()) - scale && isEnoughKept(number, scale);
+    }
+
+    /**
+     * {@link #isNumberHeld} for a column whose declared digits, if it has any, mean nothing to the database: SQLite keeps 12.345 in a
+     * DECIMAL(10,2).
+     */
+    public static boolean isNumberKept(@NotNull DBSLimitedDecimal column, @NotNull BigDecimal number) {
+        if (number.signum() == 0) {
+            return true;
         }
-        return keptScale != null && (number.scale() <= keptScale || keptScale >= 0 && wholeDigits + keptScale >= MIN_KEPT_DIGITS);
+        BigDecimal digits = number.stripTrailingZeros();
+        Integer keptScale = column.getKeptScale(digits);
+        return keptScale != null && isEnoughKept(digits, keptScale);
+    }
+
+    private static boolean isEnoughKept(@NotNull BigDecimal number, int keptScale) {
+        return number.scale() <= keptScale ||
+            keptScale >= 0 && number.precision() - number.scale() + keptScale >= MIN_KEPT_DIGITS;
     }
 
     /**

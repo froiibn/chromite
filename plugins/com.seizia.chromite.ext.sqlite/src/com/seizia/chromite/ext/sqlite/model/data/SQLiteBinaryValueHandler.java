@@ -46,7 +46,7 @@ import java.sql.SQLException;
  * The values of a BLOB column, and of a result column whose first row holds a blob (the driver names an untyped column after it).
  * <p>
  * 설계: SQLite의 BLOB 열은 넣은 값을 그대로 두므로 숫자와 글자도 들어 있다. 이진 값만 아는 {@link JDBCContentValueHandler}는 숫자를 그 글자의
- * 바이트로 바꿨다. 숫자는 숫자 그대로 주고, 나머지는 그 처리기에 맡긴다. 숫자를 담는 {@link DBDContent}를 만들지 않은 것은 그리드가 내용 값을
+ * 바이트로 바꿨다. 숫자는 그대로 주고, 나머지는 그 처리기에 맡긴다. 숫자를 담는 {@link DBDContent}를 만들지 않은 것은 그리드가 내용 값을
  * 바이트로 복사해 두어, 거기서 만드는 문장과 필터에서 다시 이진 값이 되기 때문이다.
  * <p>
  * 다른 DB의 글자는 전처럼 바이트로 저장한다. 글자가 SQLite의 것인지는 {@link DBDContent}의 데이터 소스로 안다.
@@ -55,6 +55,7 @@ import java.sql.SQLException;
  * - 2026-12-28 최초 작성 (작업 992, docs/chromite/sqlite-untyped-columns.md "값의 저장 종류")
  * - 2026-12-30 NaN을 글로 저장함({@link SQLiteValueHandler#checkNaN}): 드라이버가 NULL을 저장했다 (작업 1354, docs/chromite/sqlite-type-mapping.md
  *   "NaN과 값이 없는 기하")
+ * - 2026-12-30 다른 DB의 numeric도 바이트가 아니라 형식 없는 열처럼 저장함 (작업 1360, docs/chromite/sqlite-untyped-columns.md "값의 저장 종류")
  */
 class SQLiteBinaryValueHandler extends JDBCAbstractValueHandler implements DBDContentValueHandler {
 
@@ -83,7 +84,7 @@ class SQLiteBinaryValueHandler extends JDBCAbstractValueHandler implements DBDCo
         int paramIndex,
         @Nullable Object value
     ) throws DBCException, SQLException {
-        if (isStoredNumber(value)) {
+        if (value instanceof Number) {
             statement.setObject(paramIndex, SQLiteValueHandler.checkNaN(paramType, value));
         } else {
             CONTENT_HANDLER.bindValueObject(session, statement, paramType, paramIndex - 1, value);
@@ -111,7 +112,8 @@ class SQLiteBinaryValueHandler extends JDBCAbstractValueHandler implements DBDCo
         boolean copy,
         boolean validateValue
     ) throws DBCException {
-        if (isStoredNumber(object)) {
+        if (object instanceof Number) {
+            // The driver stores the ones with more digits than a double as their text, as in a column without a type
             return object;
         }
         if (object instanceof DBDContent content && !content.isNull() && content.getDataSource() != session.getDataSource()

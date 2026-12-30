@@ -1689,7 +1689,7 @@ XLSX로 내보낸 파일을 열어 바로 읽고, 거르고, 인쇄할 수 있�
 - 고침: 형식에 들어가지 않는 수는 그 수 그대로(`long`, 더 크면 `BigDecimal`) 보내고 서버가 정한다. `INT UNSIGNED`와 `BIGINT UNSIGNED`는 받고, 다른 열은 거절한다. 들어가는 수는 전과 같은 Java 형식으로 보낸다. NaN과 무한대, 100자리가 넘는 정수는 보낼 수 없어 앱이 거절한다.
 - 서버가 거절하지 않는 곳은 앱이 거절한다. 열이 `DBSAttributeValueGuard`를 구현하고, 행을 넣거나 고치기 직전에 쓰는 값만 확인한다. 필터 조건의 값은 확인하지 않는다: `v < 5000000000`은 `INT` 열에도 맞는 조건이다.
   - MySQL·MariaDB의 정수와 비트 열: strict 모드가 아니거나 `INSERT IGNORE`이면 서버가 가장 가까운 값을 저장한다. 모드를 묻지 않고 늘 확인하므로 strict 모드에서도 서버 대신 앱의 글이 나온다. 이 글에는 열과 값이 있다.
-  - SQLite의 정수 열: 64비트를 넘는 정수는 실수로 저장된다. 그 실수가 같은 수가 아니면 거절한다.
+  - SQLite의 정수 열: 64비트를 넘는 정수는 실수로 저장된다. 그 실수가 같은 수가 아니면 거절한다. `NUMERIC`처럼 다른 수 열은 [sqlite-type-mapping.md](sqlite-type-mapping.md) "SQLite가 담지 못하는 수"에 있다.
 - 참거짓 열: 0은 거짓, 다른 수는 모두 참이다. PostgreSQL의 형 변환과 SQL Server `bit`가 그렇게 한다. MySQL·MariaDB `BIT(1)`은 0과 1만 받는다.
 - 거절하는 글은 한 곳(`DBValueFormatting.getOutOfRangeError`)에서 만든다: `Value [5000000000] is out of the range of column 'v' (int)`.
 - 소수는 아래 "정수 열로 옮기는 소수"(작업 1251)에서 다룬다.
@@ -2849,6 +2849,7 @@ strict 모드의 서버에는 전과 똑같이 보낸다.
 
 - **같은 연결 안의 Oracle `BLOB` → `CLOB`:** 앱은 바이트를 그대로 보냈고 서버가 U+FFFD로 바꾸었다. 이제 다른 연결로 옮길 때처럼 앱이 글로 바꿔 넣으므로 같은 규칙을 따른다(`getBytesText`). H2와 SQL Server
   `varbinary(max)`의 같은 연결 복사도 이 길로 간다.
+- **형식 없는 SQLite 열의 바이트 (2026-12-30, 작업 1360):** 이 값은 바이트 배열로 온다. Oracle `CLOB` 열에는 `61 62 63`이 글 `616263`으로 들어갔다. 서버가 바이트를 16진수로 바꾸었다. 이제 다른 이진 값처럼 글이면 글로, 아니면 거절한다.
 - **바이트가 글일 수 없는 형식 (2026-12-30, 작업 1328):** SQL Server `hierarchyid`, `rowversion`, `geometry`, `geography`와 MariaDB `VECTOR`의 바이트는 서버만 아는 모양이다. 우연히 UTF-8로
   읽히면 위의 규칙을 지나 틀린 글이 저장되었다. 이제 글자 열로 가는 이 형식의 값을 언제나 거절하고 형식의 이름을 말한다(`getBinaryForm`).
 
@@ -3171,8 +3172,8 @@ strict 모드의 서버에는 전과 똑같이 보낸다.
   만큼은 늘 지키는 셈이다. 1/3(소수 40자리)은 소수 18자리나 30자리로 들어간다. MySQL, MariaDB, SQL Server는 1E100과 1E-100을 거절한다.
   - 규칙은 하나다(`DBStructUtils.isNumberHeld`). 자릿수가 정해진 형식은 그 자릿수로, Oracle `NUMBER`와 SQLite `NUMERIC`은 열이 답하는 자릿수(`DBSLimitedDecimal`)로 본다. Oracle은 정수 부분의
     자릿수가 짝수면 40자리, 홀수면 39자리를 지킨다.
-  - `NaN`과 무한대도 같은 글로 거절한다. H2와 PostgreSQL만 받는다. 전에는 SQLite가 `NaN`을 NULL이나 글로 말없이 저장했다.
-  - 새 열이고 그 형식을 앱이 골랐을 때만 본다(`DatabaseMappingAttribute.isChosenDecimalType`). 사용자가 형식을 고르면 그 형식대로 줄인다. 이미 있는 테이블과, 원본의 형식을
+  - `NaN`과 무한대도 같은 글로 거절한다. H2와 PostgreSQL만 받는다. 전에는 SQLite가 `NaN`을 NULL이나 글로 말없이 저장했다. SQLite의 수 열은 이미 있는 열에서도 같은 규칙으로 거절한다([sqlite-type-mapping.md](sqlite-type-mapping.md) "SQLite가 담지 못하는 수").
+  - SQLite 말고는 새 열이고 그 형식을 앱이 골랐을 때만 본다(`DatabaseMappingAttribute.isChosenDecimalType`). 사용자가 형식을 고르면 그 형식대로 줄인다. 이미 있는 테이블과, 원본의 형식을
     그대로 쓰는 같은 제품 사이의 복사도 전과 같다. 1E100이 필요하면
     매핑에서 `DOUBLE`(SQL Server는 `float`)을 고른다.
   - 원본을 미리 훑지 않는다. 거절은 그 행에 이르러 나온다.
