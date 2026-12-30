@@ -57,6 +57,7 @@ import java.util.regex.Pattern;
  * - 2026-12-27 처음 작성. 오프셋의 초 (작업 939, docs/chromite/offset-seconds.md)
  * - 2026-12-28 없는 날짜와 날짜 뒤에 다른 글이 붙은 글을 읽지 않음. 2월 30일이 28일로 저장되었다. 시대({@link DateTimeDataFormatter#BC_SUFFIX})를
  *   여기서 읽고, f와 n은 그 수만큼의 소수 자리 (작업 941, docs/chromite/date-input.md)
+ * - 2026-12-30 9999년 뒤의 연도를 부호 없이 쓰고, 소수의 자리를 알려 줌 (작업 1336, docs/chromite/bc-dates.md "9999년 뒤의 연도")
  */
 public final class DateTimePattern {
 
@@ -74,6 +75,7 @@ public final class DateTimePattern {
     private static final String YEAR_LETTERS = "yuY";
     private static final String DAY_AND_MONTH_LETTERS = "dML";
     private static final String HOUR_LETTERS = "HhKk";
+    private static final String FRACTION_LETTERS = "[fnS";
     private static final String ZONE_LETTERS = "VvzOXxZ";
     private static final String YEAR_FIRST_PATTERN = "uuuu-MM-dd HH:mm:ss.SSS";
     // What makes the text after the hour more than a time that can be left out
@@ -293,6 +295,13 @@ public final class DateTimePattern {
     }
 
     /**
+     * The position of the fraction of a pattern, with the brackets of an optional one. -1 if there is none.
+     */
+    static int findFraction(@NotNull String pattern) {
+        return findLetter(pattern, FRACTION_LETTERS);
+    }
+
+    /**
      * Whether a pattern writes a time zone or an offset.
      */
     public static boolean hasZone(@Nullable String pattern) {
@@ -338,7 +347,13 @@ public final class DateTimePattern {
         boolean offsetSeconds = offsetSecondsFormatter != null &&
             value.isSupported(ChronoField.OFFSET_SECONDS) &&
             value.get(ChronoField.OFFSET_SECONDS) % 60 != 0;
-        return (offsetSeconds ? offsetSecondsFormatter : formatter).format(value);
+        String text = (offsetSeconds ? offsetSecondsFormatter : formatter).format(value);
+        if (value.isSupported(ChronoField.YEAR_OF_ERA) && value.get(ChronoField.YEAR_OF_ERA) > DateTimeDataFormatter.LAST_COMMON_YEAR) {
+            // java.time writes a sign before a year of more than four digits, which neither java.util.Date nor a server does
+            String year = String.valueOf(value.get(ChronoField.YEAR_OF_ERA));
+            return text.replace("+" + year, year);
+        }
+        return text;
     }
 
     /**
