@@ -4115,6 +4115,31 @@ SQL Server 세션의 문맥(`SQLServerExecutionContext`)은 현재 데이터베�
   `ANYDATA`는 표에서 고칠 수 없다.
 - YashanDB는 Oracle의 처리기를 쓰므로 시간대가 있는 두 형식의 NULL도 `TIMESTAMP`로 보낸다. 1111은 그 드라이버가 무엇을 받는지 몰라 그대로 둔다. 서버가 없어 실행하지 못했다.
 
+## Hive 열 지우기 (2026-12-30, 작업 1358)
+
+Hive에는 열 하나를 지우는 문장이 없어 `HiveTableColumnManager`가 남는 열을 모두 적은 `ALTER TABLE … REPLACE COLUMNS (…)`를 쓴다. 적은 것이 그대로 새 정의가 되므로
+다르게 적은 형식과 설명은 바뀐다. 26.6.0까지:
+
+- **`DECIMAL(38,0)` 열이 `DECIMAL`로 적혔다.** Hive의 `DECIMAL`은 `DECIMAL(10,0)`이라, 다른 열을 지우면 이 열의 자릿수가 줄었다. 공통 코드(`AbstractSQLDialect.getColumnTypeModifiers`)는
+  열의 자릿수가 형식 목록의 것과 같으면 적지 않는데, 드라이버는 `DECIMAL`의 자릿수로 가장 큰 값(38)을 준다. `HiveSQLDialect`가 `DECIMAL`에는 자릿수를 언제나 쓴다. 열을 더하는 문장도 같다.
+- **설명의 작은따옴표를 이스케이프하지 않았다.** 문장이 실패했고, 역슬래시는 사라지거나 다른 글자가 되었다.
+- **지우는 열을 개체로 찾았다.** 지우기로 한 뒤 저장하기 전에 열 목록을 다시 읽었으면 지울 열이 문장에 남아 아무것도 지워지지 않았다. 이름으로 찾는다. 열이 목록의 끝에 그대로 있으면
+  닫는 괄호 앞에 쉼표가 남을 수 있던 것도 없앴다. 앱에서는 지운 열이 목록에서 먼저 빠져서 이 쉼표는 재현되지 않았다.
+
+문자열: Hive는 `''`를 작은따옴표로 읽지 않는다. 문법(`HiveLexer.g`의 `StringLiteral`)이 붙어 있는 두 문자열로 읽어 `'it''s'`가 `its`가 된다. 이스케이프는 역슬래시다
+(`BaseSemanticAnalyzer.unescapeSQLString`). 방언은 이스케이프 문자가 역슬래시라고 알리면서 글자는 `''`로 썼다. `HiveSQLDialect.escapeString`이 `\'`와 `\\`를 쓴다. 방언에서 고쳤으므로 설명만이
+아니라 앱이 Hive에 쓰는 모든 문자열(결과 표의 필터, 만든 INSERT)이 같이 바뀐다. 전에는 작은따옴표가 든 값의 필터가 오류 없이 다른 값을 찾았다.
+
+새 인덱스: `HiveIndex`가 새 인덱스도 저장된 것이라고 알렸다. 테이블 디자이너는 저장되지 않은 것만 목록에 더하므로(`TableDesignSession.readObjects`) 만든 인덱스가 목록에 나오지 않았고, 같은 이름의
+인덱스가 있는지 보는 검사도 건너뛰었다. 만드는 문장은 전과 같다.
+
+남긴 것:
+
+- 파티션이 있는 테이블에서는 열을 지울 수 없다. 서버가 주는 열 목록에는 파티션 열도 있고(`HiveMetaStore.get_schema_with_environment_context`), 이를 적은 문장은 서버가 거절한다
+  (`Table.validateColumns`). 드라이버의 목록으로는 어느 열이 파티션 열인지 알 수 없다.
+- 한 번에 열을 지우고 나서 새 열을 더하면 `REPLACE COLUMNS`에 새 열도 적혀 뒤의 `ADD COLUMNS`가 실패한다. 더하고 나서 지우면 맞다.
+- 서버가 없어 실행해 보지 못했다. 앱에서 H2 연결에 Hive의 테이블 개체와 방언을 넣어 만든 문장과 Hive 2.3.9의 원본 코드로 확인했다.
+
 ## 확인 (2026-11-07)
 
 빌드한 Swing 제품(`-vm …\bin\server\jvm.dll`, 시험 작업 공간 사본)에 같은 프로세스 안에서 도는 시험 코드를 붙여 모델을 불렀다(OS 입력 없음).
@@ -4678,3 +4703,5 @@ SQL Server 세션의 문맥(`SQLServerExecutionContext`)은 현재 데이터베�
   영향받을 수 있는 기능: StarRocks 열의 속성과 고치기, ER 다이어그램, 스키마 비교, StarRocks를 원본이나 대상으로 하는 데이터 옮기기
 - 2026-12-29 "Oracle이 받지 않던 NULL"(작업 1202, `chromite/task-1202-oracle-zoned-null`): 시간대가 있는 두 형식과 `JSON`, `BFILE`의 NULL을 드라이버가 아는 번호로 보냄. 회귀 테스트는
   실행하지 않았다. 영향받을 수 있는 기능: Oracle 결과 표의 저장, 데이터 전송, 매개변수에 NULL을 보내는 다른 Oracle 기능, YashanDB의 시간대가 있는 열
+- 2026-12-30 "Hive 열 지우기"(작업 1358, `chromite/task-1358-hive-columns`): 남는 열의 `DECIMAL` 자릿수와 설명을 그대로 두고, 문자열을 역슬래시로 이스케이프하고, 새 인덱스를 저장되지 않은 것으로 봄.
+  서버 없이 확인했다. 회귀 테스트는 실행하지 않았다. 영향받을 수 있는 기능: Hive 열 더하기와 지우기, 테이블 디자이너의 인덱스, Hive에 문자열을 쓰는 필터와 만든 SQL
