@@ -72,6 +72,7 @@ import java.util.*;
  *   docs/chromite/model-fixes.md "따옴표로 싸인 것처럼 보이는 이름")
  * - 2026-12-29 Chromite: {@link #describeLosses}에 넣은 번호에 뒤처진 카운터를 더함 (작업 1275, docs/chromite/swing-data-transfer.md "번호를 매기는 카운터")
  * - 2026-12-29 Chromite: {@link #describeLosses}에 저장한 작업이 옮기지 않은 원본 열을 더함 (작업 1256, docs/chromite/swing-data-transfer.md "저장한 작업이 모르는 열")
+ * - 2026-12-30 Chromite: {@link #describeLosses}에 비우고 행을 넣지 않은 테이블을 더함 (작업 1311, docs/chromite/swing-data-transfer.md "행이 없는 원본과 비우기")
  */
 public class DTUtils {
 
@@ -504,7 +505,8 @@ public class DTUtils {
      * What a transfer that succeeded did not carry over, for its result: source columns that a saved task doesn't know
      * ({@link DatabaseTransferConsumer#describeColumnsNotMapped}), rows left out ({@link DatabaseTransferConsumer#describeRowsLeftOut}),
      * cells written as NULL because of an error, and cells whose values the result grid had not read. Also what the target
-     * didn't follow: counters behind the numbers written ({@link DatabaseTransferConsumer#describeCountersBehind}).
+     * didn't follow: counters behind the numbers written ({@link DatabaseTransferConsumer#describeCountersBehind}), and the
+     * tables that were emptied and got no rows ({@link DatabaseTransferConsumer#describeEmptied}).
      *
      * @return null when there is nothing to say
      */
@@ -530,6 +532,10 @@ public class DTUtils {
             if (loss != null) {
                 losses.add(loss);
             }
+        }
+        String emptied = DatabaseTransferConsumer.describeEmptied(pipes);
+        if (emptied != null) {
+            losses.add(emptied);
         }
         List<String> lines = new ArrayList<>(DatabaseTransferConsumer.describeCountersBehind(pipes));
         if (losses.length() > 0) {
