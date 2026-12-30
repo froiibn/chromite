@@ -110,6 +110,8 @@ import java.util.*;
  * - 2026-12-20 Chromite: an aggregate that could not be read is the PostgreSQL routine's one-line read error comment with no
  *   delimiter after it; it was two comment lines with the raw message, whose own line breaks left its other lines as SQL, and
  *   a ";" at the end of the last line (defect 534, docs/chromite/postgresql-schema-ddl.md).
+ * - 2026-12-30 Chromite: 주석으로 쓰는 DROP 문은 이름의 줄마다 주석 기호를 붙임 (작업 1324,
+ *   docs/chromite/script-comments.md)
  */
 public class KingbaseProcedure extends PostgreProcedure{
     private static final Log log = Log.getLog(KingbaseProcedure.class);
@@ -375,7 +377,7 @@ public class KingbaseProcedure extends PostgreProcedure{
         boolean omitHeader = CommonUtils.getOption(options, OPTION_DEBUGGER_SOURCE);
         String procDDL = omitHeader || CommonUtils.getOption(options, OPTION_SKIP_DROPS) ?
             "" :
-            "-- DROP " + getProcedureTypeName() + " " + getFullQualifiedSignature() + ";\n\n";
+            SQLUtils.toCommentLines(getDataSource(), "DROP " + getProcedureTypeName() + " " + getFullQualifiedSignature() + ";") + "\n\n";
         if (isPersisted() && (!getDataSource().getServerType().supportsFunctionDefRead() || omitHeader) && !isAggregate) {
             procSrcJudge(monitor);
             procDDL += omitHeader ? procSrc : generateFunctionDeclaration(getLanguage(monitor), getReturnTypeNameInSQL(), procSrc);

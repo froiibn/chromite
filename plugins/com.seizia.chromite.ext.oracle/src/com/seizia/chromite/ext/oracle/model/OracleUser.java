@@ -62,6 +62,8 @@ import java.util.regex.Pattern;
  *   docs/chromite/table-ddl-read-errors.md "Oracle 원본과 의존 DDL")
  * - 2026-12-20 Chromite: 할당량 블록 끝의 {@code /} 줄을 뺌. 사용자 DDL이 {@code /;}로 끝났다 (결함 546,
  *   docs/chromite/table-ddl-read-errors.md "Oracle 사용자 DDL의 끝")
+ * - 2026-12-30 Chromite: 주석으로 쓰는 DROP 문은 이름의 줄마다 주석 기호를 붙임 (작업 1324,
+ *   docs/chromite/script-comments.md)
  */
 public class OracleUser extends OracleGrantee implements DBAUser, DBSObjectLazy<OracleDataSource>, DBPSaveableObject, DBPRefreshableObject,
     DBPScriptObject {
@@ -243,7 +245,7 @@ public class OracleUser extends OracleGrantee implements DBAUser, DBSObjectLazy<
     @Override
     public String getObjectDefinitionText(@NotNull DBRProgressMonitor monitor, @NotNull Map<String, Object> options) throws DBException {
         StringBuilder sql = new StringBuilder();
-        sql.append("-- DROP USER ").append(DBUtils.getQuotedIdentifier(this)).append(";\n\n");
+        sql.append(SQLUtils.toCommentLines(getDataSource(), "DROP USER " + DBUtils.getQuotedIdentifier(this) + ";")).append("\n\n");
 
         try (JDBCSession session = DBUtils.openMetaSession(
             monitor,

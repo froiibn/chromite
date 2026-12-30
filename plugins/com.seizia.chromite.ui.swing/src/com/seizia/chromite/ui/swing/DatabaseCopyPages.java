@@ -146,6 +146,8 @@ import java.util.function.Supplier;
  * - 2026-12-29 여러 행 INSERT를 쓰지 않는 대상이면 그 칸을 끄고 까닭을 알림({@link #showMultiRowSupport}). 켜도 한 행씩 넣으면서 요약은 여러 행이라고
  *   했다 (작업 1075, docs/chromite/swing-data-transfer.md "여러 행 INSERT를 쓰지 않는 대상")
  * - 2026-12-29 연 작업이 옮기던 열이 원본에 없으면 매핑 화면에 이름을 적음 (작업 1304, 같은 문서 "원본에서 사라진 열")
+ * - 2026-12-30 Chromite: 대상을 비운다는 주석은 이름에 줄바꿈이 있어도 한 줄 (작업 1324,
+ *   docs/chromite/script-comments.md)
  */
 final class DatabaseCopyPages {
 
@@ -1541,7 +1543,10 @@ final class DatabaseCopyPages {
             text = added.isEmpty() ? DbCopyMessages.ddl_no_changes
                 : NLS.bind(DbCopyMessages.ddl_added_columns, mapping.getTargetName(), String.join("\n    ", added)); //$NON-NLS-1$
             if (truncateCheck.isSelected() && DataTransferObjects.acceptsEmptying(mapping.getTarget())) {
-                text = NLS.bind(TransferOptionsMessages.ddl_truncate, DBUtils.getObjectFullName(mapping.getTarget(), DBPEvaluationContext.UI))
+                // One line: a line break in the name would end the comment
+                text = NLS.bind(
+                    TransferOptionsMessages.ddl_truncate,
+                    CommonUtils.getSingleLineString(DBUtils.getObjectFullName(mapping.getTarget(), DBPEvaluationContext.UI)))
                     + "\n\n" + text; //$NON-NLS-1$
             }
         } else {

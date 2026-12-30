@@ -40,6 +40,7 @@ import com.seizia.chromite.model.meta.Property;
 import com.seizia.chromite.model.runtime.DBRProgressMonitor;
 import com.seizia.chromite.model.runtime.MissingObjectReadMonitor;
 import com.seizia.chromite.model.sql.SQLDialect;
+import com.seizia.chromite.model.sql.SQLUtils;
 import com.seizia.chromite.model.struct.DBSEntity;
 import com.seizia.chromite.model.struct.DBSObject;
 import com.seizia.chromite.model.struct.DBSObjectContainer;
@@ -117,6 +118,8 @@ import java.util.stream.Collectors;
  * - 2026-12-29 형식 캐시가 목록에 없는 형식 하나를 이름으로 읽을 수 있음({@link DataTypeCache}) (작업 1224, docs/chromite/oracle-new-types.md)
  * - 2026-12-29 Chromite: 제약 조건의 조회가 DEFERRED와 RELY도 읽음({@link OracleTableConstraint#getCheckState}) (작업 1154,
  *   docs/chromite/schema-compare.md "CHECK 제약 조건")
+ * - 2026-12-30 Chromite: 주석으로 쓰는 DROP 문은 이름의 줄마다 주석 기호를 붙임 (작업 1324,
+ *   docs/chromite/script-comments.md)
  */
 public class OracleSchema extends OracleGlobalObject implements
     DBSSchema,
@@ -758,7 +761,7 @@ public class OracleSchema extends OracleGlobalObject implements
     public String getObjectDefinitionText(@NotNull DBRProgressMonitor monitor, @NotNull Map<String, Object> options) throws DBException {
         StringBuilder sql = new StringBuilder();
         SQLDialect dialect = getDataSource().getSQLDialect();
-        sql.append("-- DROP USER ").append(DBUtils.getQuotedIdentifier(this)).append(";\n\n");
+        sql.append(SQLUtils.toCommentLines(getDataSource(), "DROP USER " + DBUtils.getQuotedIdentifier(this) + ";")).append("\n\n");
         sql.append("CREATE USER ").append(DBUtils.getQuotedIdentifier(this)).append("\n-- IDENTIFIED BY <password>\n").append(";\n");
 
         // Show DDL for all schema objects
