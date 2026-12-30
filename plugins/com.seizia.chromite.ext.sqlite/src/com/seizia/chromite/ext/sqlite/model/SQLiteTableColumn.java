@@ -24,6 +24,7 @@ import com.seizia.chromite.Log;
 import com.seizia.chromite.ext.generic.model.GenericTableBase;
 import com.seizia.chromite.ext.generic.model.GenericTableColumn;
 import com.seizia.chromite.ext.sqlite.SQLiteUtils;
+import com.seizia.chromite.ext.sqlite.model.data.SQLiteValueHandler;
 import com.seizia.chromite.ext.sqlite.edit.SQLiteTableDefinition;
 import com.seizia.chromite.model.DBPNamedObject2;
 import com.seizia.chromite.model.DBValueFormatting;
@@ -61,6 +62,7 @@ import java.util.regex.Pattern;
  * - 2026-12-29 NUMERIC 열이 수의 몇 자리를 지키는지 알려 줌({@link #getKeptScale}) (작업 914, docs/chromite/swing-data-transfer.md "정밀도 없는 수")
  * - 2026-12-29 생성 열의 식을 다른 드라이버처럼 {@link DBSAttributeGenerated}로 알려 줌. 결과 그리드에서 생성 열이 읽기 전용이 된다 (작업 853,
  *   docs/chromite/schema-compare.md "같은 제품의 생성 열")
+ * - 2026-12-30 수 열의 NaN을 데이터 전송에 알려 줌({@link #isStoredAsAnother}) (작업 1354, docs/chromite/sqlite-type-mapping.md "NaN과 값이 없는 기하")
  */
 public class SQLiteTableColumn extends GenericTableColumn implements DBPNamedObject2, DBSAttributeValueGuard, DBSAttributeCollation,
     DBSLimitedDecimal, DBSAttributeGenerated {
@@ -127,6 +129,11 @@ public class SQLiteTableColumn extends GenericTableColumn implements DBPNamedObj
     @Override
     public Integer getKeptScale(@NotNull BigDecimal number) {
         return getNumericScale(number);
+    }
+
+    @Override
+    public boolean isStoredAsAnother(@NotNull Object value) {
+        return CommonUtils.isNaN(value) && !SQLiteValueHandler.isNaNStoredAsText(this);
     }
 
     /**

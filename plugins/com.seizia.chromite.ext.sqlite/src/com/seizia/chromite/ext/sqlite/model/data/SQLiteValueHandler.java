@@ -46,6 +46,7 @@ import com.seizia.chromite.model.impl.jdbc.data.handlers.JDBCAbstractValueHandle
 import com.seizia.chromite.model.sql.SQLUtils;
 import com.seizia.chromite.model.struct.DBSTypedObject;
 import com.seizia.chromite.utils.ContentUtils;
+import org.jkiss.utils.CommonUtils;
 
 import java.math.BigDecimal;
 import java.sql.SQLException;
@@ -74,6 +75,8 @@ import java.util.regex.Pattern;
  * - 2026-12-29 Chromite: 수 열의 칸에 친 글을 사용자의 수 형식으로 읽음({@link #toNumberText}). 독일어 형식의 {@code 1.234,5}가 글로 저장되었다
  *   (작업 918, docs/chromite/swing-grid-editing.md
  *   "글자를 그대로 보내는 열의 수 형식")
+ * - 2026-12-30 Chromite: 값이 없는 기하를 NULL로 저장함. Java 객체의 이름이 저장되었다. NaN은 글자 열에 글로 저장하고 수 열에는 거절함
+ *   ({@link #checkNaN}). 드라이버가 말없이 NULL을 저장했다 (작업 1354, docs/chromite/sqlite-type-mapping.md "NaN과 값이 없는 기하")
  */
 public class SQLiteValueHandler extends JDBCAbstractValueHandler implements DBDValueHandlerConfigurable {
 
@@ -106,7 +109,25 @@ public class SQLiteValueHandler extends JDBCAbstractValueHandler implements DBDV
 
     @Override
     protected void bindParameter(@NotNull JDBCSession session, @NotNull JDBCPreparedStatement statement, @NotNull DBSTypedObject paramType, int paramIndex, Object value) throws DBCException, SQLException {
-        statement.setObject(paramIndex, toStoredValue(session, paramType, value));
+        statement.setObject(paramIndex, checkNaN(paramType, toStoredValue(session, paramType, value)));
+    }
+
+    /**
+     * SQLite has no NaN: the driver stores NULL for it, without an error. A column that holds any text takes its text.
+     */
+    @Nullable
+    static Object checkNaN(@NotNull DBSTypedObject type, @Nullable Object value) throws DBCException {
+        if (!CommonUtils.isNaN(value)) {
+            return value;
+        }
+        if (!isNaNStoredAsText(type)) {
+            throw DBValueFormatting.getNotBoundError(value, type);
+        }
+        return value.toString();
+    }
+
+    public static boolean isNaNStoredAsText(@NotNull DBSTypedObject type) {
+        return type.getDataKind() != DBPDataKind.NUMERIC && type.getDataKind() != DBPDataKind.BOOLEAN;
     }
 
     @NotNull
@@ -118,6 +139,10 @@ public class SQLiteValueHandler extends JDBCAbstractValueHandler implements DBDV
     @Nullable
     @Override
     public Object getValueFromObject(@NotNull DBCSession session, @NotNull DBSTypedObject type, @Nullable Object object, boolean copy, boolean validateValue) throws DBCException {
+        if (DBUtils.isNullValue(object)) {
+            // Also a geometry without a value, whose text is the name of its Java class
+            return null;
+        }
         if (object instanceof String && (type.getTypeID() == Types.REAL || type.getTypeID() == Types.DOUBLE)) {
             switch (((String) object).toLowerCase(Locale.ROOT)) {
                 case "inf":
@@ -153,10 +178,10 @@ public class SQLiteValueHandler extends JDBCAbstractValueHandler implements DBDV
                 return ContentUtils.getContentStringValue(session.getProgressMonitor(), content);
             }
             // Any column takes a blob as it is. The driver would write the text the grid shows for it, cut after some bytes
-            return content.isNull() ? null : ContentUtils.getContentBinaryValue(session.getProgressMonitor(), content);
+            return ContentUtils.getContentBinaryValue(session.getProgressMonitor(), content);
         }
         if (object instanceof DBDComplexValue complex) {
-            return complex.isNull() ? null : getTextForm(complex, type);
+            return getTextForm(complex, type);
         }
 
         return toStoredValue(session, type, object);
@@ -298,7 +323,7 @@ public class SQLiteValueHandler extends JDBCAbstractValueHandler implements DBDV
             if (Double.isInfinite(number)) {
                 return number > 0 ? INFINITY_LITERAL : "-" + INFINITY_LITERAL;
             }
-            // 1.0 stays a REAL with its fraction. The driver stores a NaN as NULL, here it has no literal
+            // 1.0 stays a REAL with its fraction. SQLite has no NaN, so it has no literal here
             return Double.isNaN(number) ? null : Double.toString(number);
         } else if (SQLiteBinaryValueHandler.isStoredNumber(value)) {
             return value.toString();

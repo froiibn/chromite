@@ -4389,7 +4389,7 @@ origin/command 빌드(전)와 이 변경의 빌드(후)를 각각 빈 작업 공
 - `exportData`의 JSON 파일은 이진 값을 64바이트에서 자르지 않는다. 긴 글이 있는 테이블(SQL Server `xml`, MySQL `TEXT`, Oracle `CLOB`)을 JSON으로 내보낼 때 메모리가 모자라 실패하지 않는다: 읽기 전에 1GB를 잡았다.
 - 확인: 원본 PostgreSQL 22개, SQL Server 15개, MySQL·MariaDB 17개, Oracle 14개, SQLite 7개 형식을 여섯 대상의 새 테이블과 글 열에 넣고 서버에서 읽었다. 120,000바이트의 이진 값, CSV와 JSON 파일.
 - 남은 것:
-  - Oracle은 길이가 0인 이진 값을 NULL로 저장한다. SQLite는 `NaN`을 NULL로 저장한다.
+  - Oracle은 길이가 0인 이진 값을 NULL로 저장한다.
   - 다른 DB의 숫자, 날짜, 참거짓 열로 가는 빈 글(SQLite의 숫자 열에는 있을 수 있다)은 전처럼 NULL이 된다. `geometry`, `hierarchyid`처럼 드라이버만 이진이라고 하는 열도 같다.
   - Oracle 사이의 `INTERVAL` 열과 SQL Server 사이의 `rowversion` 열은 서버가 거절한다.
 
@@ -5214,9 +5214,7 @@ SQL Server와 PostgreSQL의 문장은 스키마까지만 말한다. 26.5.1까지
 | Oracle의 두 시간대 형식을 SQL Server `datetimeoffset`에 | 서버가 거절(`+5:30`, 지역 이름) | 저장 |
 | 단정밀도의 `1.1`(SQL Server·PostgreSQL `real`, Oracle `BINARY_FLOAT`)을 더 정밀한 열에, SQLite면 글자 열에도 | `1.1` | `1.1000000238418579` |
 | H2 `DECFLOAT`의 `1E+100`을 글자 열에 | `1E+100` | 0을 모두 적음 |
-| `NaN`을 `numeric`이나 SQLite의 숫자 열에 | 거절 | PostgreSQL에는 `NaN`, SQLite에는 NULL(전송이 만든 `NUMERIC` 열이면 거절) |
-| `NaN`을 SQLite의 글자 열에 | `NaN` | NULL |
-| MySQL·MariaDB, SQLite의 기하 열의 NULL을 SQLite의 글자 열에 | NULL | `com.seizia.chromite.model.gis.DBGeometry@…` |
+| `NaN`을 `numeric`이나 SQLite의 숫자 열에 | 거절 | PostgreSQL에는 `NaN`, SQLite에는 거절 |
 | MySQL·MariaDB의 `geometry`를 PostgreSQL, SQL Server의 새 테이블에 | 이진 열에 서버의 바이트 | 이진 열을 만들고 넣을 때 거절 |
 | H2의 배열을 글자 열에 | `[1,2]` | `{1,2}` |
 | PostgreSQL `interval`을 글자 열에 | `1 days 2 hours 3 mins 4.5 secs` | `1 day 02:03:04.5` |

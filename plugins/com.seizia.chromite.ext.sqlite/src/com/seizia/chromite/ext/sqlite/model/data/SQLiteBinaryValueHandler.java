@@ -53,6 +53,8 @@ import java.sql.SQLException;
  *
  * 변경 이력:
  * - 2026-12-28 최초 작성 (작업 992, docs/chromite/sqlite-untyped-columns.md "값의 저장 종류")
+ * - 2026-12-30 NaN을 글로 저장함({@link SQLiteValueHandler#checkNaN}): 드라이버가 NULL을 저장했다 (작업 1354, docs/chromite/sqlite-type-mapping.md
+ *   "NaN과 값이 없는 기하")
  */
 class SQLiteBinaryValueHandler extends JDBCAbstractValueHandler implements DBDContentValueHandler {
 
@@ -82,7 +84,7 @@ class SQLiteBinaryValueHandler extends JDBCAbstractValueHandler implements DBDCo
         @Nullable Object value
     ) throws DBCException, SQLException {
         if (isStoredNumber(value)) {
-            statement.setObject(paramIndex, value);
+            statement.setObject(paramIndex, SQLiteValueHandler.checkNaN(paramType, value));
         } else {
             CONTENT_HANDLER.bindValueObject(session, statement, paramType, paramIndex - 1, value);
         }
