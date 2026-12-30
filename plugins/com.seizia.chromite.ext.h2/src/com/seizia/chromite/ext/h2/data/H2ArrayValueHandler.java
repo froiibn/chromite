@@ -65,6 +65,7 @@ import java.util.regex.Pattern;
  * - 2026-12-29 JSON 요소를 열과 같은 처리기로 읽음({@link H2JSONValueHandler}). ROW 요소를 드라이버 객체의 이름 대신 그 값으로 읽음 (작업 909,
  *   docs/chromite/swing-data-transfer.md "H2의 JSON과 ROW")
  * - 2026-12-29 기하 요소를 열과 같은 처리기로 씀({@link H2GeometryValueHandler}) (작업 1315)
+ * - 2026-12-30 빈 글은 거절하지 않고 NULL로 읽음: 내보내기가 NULL인 배열을 빈 칸으로 쓴다 (작업 1378, docs/chromite/array-text.md "빈 글")
  */
 public class H2ArrayValueHandler extends JDBCArrayValueHandler {
 
@@ -92,7 +93,7 @@ public class H2ArrayValueHandler extends JDBCArrayValueHandler {
         boolean copy,
         boolean validateValue
     ) throws DBCException {
-        if (object instanceof String text) {
+        if (object instanceof String text && !text.isEmpty()) {
             return makeCollection((JDBCSession) session, type.getFullTypeName(), H2ArrayTextReader.read(text));
         }
         Object value = super.getValueFromObject(session, type, object, copy, validateValue);

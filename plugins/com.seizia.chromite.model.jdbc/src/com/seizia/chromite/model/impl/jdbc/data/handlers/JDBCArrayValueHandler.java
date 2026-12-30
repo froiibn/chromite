@@ -52,6 +52,8 @@ import java.util.Collection;
  *   added (작업 1260, docs/chromite/array-text.md).
  * - 2026-12-29 Chromite: a text whose elements are not certain is refused in every array column. PostgreSQL, Oracle and H2
  *   bind the elements themselves and took the uncertain ones of another database (작업 1260, docs/chromite/array-text.md).
+ * - 2026-12-30 Chromite: an empty text is NULL, as the exports write a NULL array. It was an array of one empty text (task 1378,
+ *   docs/chromite/array-text.md "빈 글").
  *
  * @author Serge Rider
  */
@@ -88,7 +90,7 @@ public class JDBCArrayValueHandler extends JDBCComplexValueHandler {
         boolean copy,
         boolean validateValue
     ) throws DBCException {
-        if (object == null) {
+        if (object == null || object instanceof String text && text.isEmpty()) {
             return JDBCCollection.makeCollectionFromArray((JDBCSession) session, type, null);
         } else if (object instanceof JDBCCollection col) {
             return copy ? col.cloneValue(session.getProgressMonitor()) : col;
