@@ -60,6 +60,8 @@ import java.util.Map;
  * - 2026-12-20 새로 읽기 옵션이면 서버에서 읽은 글을 다시 읽음. 다른 세션이 다시 만든 구체화된 뷰의 DDL 탭·Generate SQL이 새로 고칠 때까지
  *   옛 글이었다 (결함 549, docs/chromite/table-ddl-read-errors.md "새로 읽기")
  * - 2026-12-26 {@link #refreshObject}가 읽어 둔 기본 키의 열도 버림 (작업 757, docs/chromite/column-key-icons.md)
+ * - 2026-12-30 질의의 줄바꿈을 {@code ALL_MVIEWS}의 것으로 되돌림(뷰와 같음, {@link OracleUtils#restoreLineBreaks}) (작업 1357,
+ *   docs/chromite/swing-sql-editor-plus.md "줄바꿈")
  */
 public class OracleMaterializedView extends OracleTableBase implements OracleSourceObject, DBSObjectLazy<OracleDataSource>
 {
@@ -204,12 +206,14 @@ public class OracleMaterializedView extends OracleTableBase implements OracleSou
             newFormat = (OracleDDLFormat) options.get(OracleConstants.PREF_KEY_DDL_FORMAT);
         }
         if (query == null || currentDDLFormat != newFormat && isPersisted()) {
+            String ddl;
             if (query == null || !isFormatInOptions) {
-                query = OracleUtils.getDDL(monitor, getTableTypeName(), this, currentDDLFormat, options);
+                ddl = OracleUtils.getDDL(monitor, getTableTypeName(), this, currentDDLFormat, options);
             } else {
-                query = OracleUtils.getDDL(monitor, getTableTypeName(), this, newFormat, options);
+                ddl = OracleUtils.getDDL(monitor, getTableTypeName(), this, newFormat, options);
                 currentDDLFormat = newFormat;
             }
+            query = OracleUtils.restoreLineBreaks(monitor, this, ddl, "MVIEWS", "MVIEW_NAME", "QUERY");
             queryRead = true;
         }
         return query;

@@ -882,7 +882,7 @@ read it again." 결과 표의 행은 그대로 남고, DB 선택에서 A로 돌�
 - PostgreSQL의 "위치: N"처럼 서버가 센 글자 수는 CR도 센 것이다. Messages의 줄과 열, 오류로 가기는 편집기의 자리다.
 - 복사한 글과 Agent가 읽는 글은 `\n`이다. 클립보드의 줄바꿈으로는 원래 줄바꿈을 알 수 없어 붙여넣을 때도 쓰지 않는다.
 - SQL Server에서 CR만 있는 파일의 루틴이 `GO` 바로 앞의 CR로 끝나면, 그 마지막 줄바꿈이 창과 `@include`에서는 LF로, SQL 스크립트 작업이 직접 실행하면 CR로 저장된다.
-- 스키마 비교의 스크립트는 정의를 `\n`으로 쓴다. 비교는 줄 끝만 다른 정의를 같게 본다([schema-compare.md](schema-compare.md)).
+- 스키마 비교의 스크립트도 정의와 값의 줄바꿈을 원본 그대로 쓴다(작업 1357). 비교는 줄 끝만 다른 정의를 같게 본다([schema-compare.md](schema-compare.md) "줄바꿈").
 
 서버의 정의와 `@include` 파일도 같은 규칙이다:
 
@@ -891,12 +891,14 @@ read it again." 결과 표의 행은 그대로 남고, DB 선택에서 A로 돌�
 - **`@include`**: 파일을 창에서 연 것과 같다. SQL 스크립트 작업과 예약 실행에서도 같다. 26.6.0까지는 파일의 CRLF를 LF로 읽었으므로, `@include`를 쓰는 저장된 작업은 이제 CRLF 파일의
   문자열 값과 루틴 본문을 CRLF로 저장한다. 작업이 직접 실행하는 파일은 전에도 그대로였다.
 - 오류 자리(파일 이름, 줄, 열)는 그 파일을 편집기에 연 자리다. 문자열 안에 홀로 있는 CR도 줄로 센다.
-- Oracle 뷰: `DBMS_METADATA`는 CRLF를 LF로 바꾸어 준다(문자열 안도). 수정과 DDL을 새로 읽을 때 `ALL_VIEWS.TEXT`의 글로 되돌린다(`OracleView.restoreLineBreaks`, 뷰마다 조회 한 번 더).
+- Oracle: `DBMS_METADATA`는 CRLF를 LF로 바꾸어 준다(문자열 안도). 뷰와 구체화된 뷰의 질의를 `ALL_VIEWS`, `ALL_MVIEWS`의 글로 되돌리고(`OracleUtils.restoreLineBreaks`, 하나에 조회 한 번 더), DDL에 딸린
+  트리거를 `ALL_SOURCE`의 글로 되돌린다(`restoreTriggerLineBreaks`, 트리거가 있는 개체만). 트리거를 되돌리지 않으면 뷰의 정의를 고치지 않고 실행해도 `INSTEAD OF` 트리거가 LF로 바뀐다(작업 1357).
+  서버가 덧붙이는 머리글의 줄바꿈은 LF다. 사전에서 글을 찾지 못하면 `DBMS_METADATA`의 글을 그대로 쓴다.
 
 한계:
 
 - 줄바꿈 없이 끝나는 SQL Server 정의는 `GO` 앞에 줄바꿈이 하나 붙어 저장된다(전과 같음).
-- Oracle의 구체화된 뷰, 뷰의 DDL에 딸린 `INSTEAD OF` 트리거와 주석, 테이블의 기본값과 CHECK도 `DBMS_METADATA`가 준 글이라 CR을 잃을 수 있다(확인하지 않음).
+- Oracle 테이블의 DDL에서 열의 기본값, CHECK, 식 인덱스 안의 CRLF는 LF다(`DBMS_METADATA`). 여러 열에 같은 글이 있을 수 있어 글을 찾아 바꾸는 방법으로는 되돌리지 못한다. 설명(`COMMENT ON`)은 그대로다.
 - CREATE 대상이 뷰의 정의 앞에 붙이는 주석(`-- 이름 소스`)은 플랫폼의 줄바꿈이다. 정의의 줄바꿈은 바뀌지 않지만, Windows에서 LF 뷰의 그 창에 입력하는 줄은 CRLF다. 수정에는 이 주석이 없다.
 
 확인(2026-12-30, 이 브랜치 빌드, Docker 테스트 DB):
@@ -1190,3 +1192,5 @@ SQL Server는 통계를 다시 계산하지 않는 `chr_plan_stale`)이다.
 - 2026-12-30 수정과 스크립트 만들기가 연 정의, `@include` 파일도 줄바꿈 그대로 실행함(작업 1325, `chromite/task-1325c-line-ends-modify`), "줄바꿈". 저장된 작업과 예약 실행의 `@include`가 CRLF 파일에서 저장하는 값이
   LF에서 CRLF로 바뀐다. 회귀 테스트는 실행하지 않았다. 영향받을 수 있는 기능: 수정, ALTER 대상, CREATE 대상, DDL 탭에서 열기, 새 개체 템플릿, 소스로 가기와 컴파일 오류로 가기, `@include`를 쓰는
   쿼리 창·SQL 스크립트 작업·예약 실행, Oracle 뷰의 정의.
+- 2026-12-30 Oracle의 구체화된 뷰와 DDL에 딸린 트리거의 줄바꿈도 되돌리고, 스키마 비교의 스크립트가 줄바꿈을 지킴(작업 1357, `chromite/task-1357-compare-line-ends`), "줄바꿈". 회귀 테스트는 실행하지 않았다.
+  영향받을 수 있는 기능: Oracle 뷰·구체화된 뷰·트리거가 있는 테이블의 DDL과 수정, 스키마 비교의 스크립트.

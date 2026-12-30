@@ -360,6 +360,7 @@ import java.util.regex.Pattern;
  *   했다 (작업 1074, docs/chromite/schema-compare.md "SQL Server 기본값 제약 조건")
  * - 2026-12-30 정의에서 문자열과 이름 안의 공백, 줄 주석의 끝을 무시하지 않음({@link DefinitionText}): 하는 일이 다른 정의가 같다고 나왔다 (작업 1345,
  *   docs/chromite/schema-compare.md "정의의 공백")
+ * - 2026-12-30 정의는 원본의 줄바꿈 그대로 두고, 드라이버가 만든 문장은 값 밖의 줄바꿈만 LF로 씀({@link #collect}) (작업 1357, 같은 문서 "줄바꿈")
  */
 public final class SchemaScriptGenerator {
 
@@ -843,12 +844,29 @@ public final class SchemaScriptGenerator {
         for (List<DBEPersistAction> phase : List.of(dropForeignKeys, dropCode, dropDependentIndexes, dropIndexes, dropKeys, dropColumns,
             dropTables, dropSequences, sequences, createTables, columns, generatedColumns, addClusteredIndexes, addKeys, autoGeneration, addIndexes,
             addDependentIndexes, addForeignKeys, systemVersioning, createCode, descriptions)) {
-            actions.addAll(phase);
+            for (DBEPersistAction action : phase) {
+                actions.add(phase == createCode ? action : withLineFeeds(action));
+            }
         }
         if (descriptionsLost) {
             actions.add(comment(SchemaCompareMessages.script_descriptions_not_copied));
         }
         return actions;
+    }
+
+    /**
+     * A statement that the driver writes has the platform's line breaks, and the rest of the script has LF. Those in a default,
+     * a CHECK or a description belong to the value.
+     */
+    @NotNull
+    private DBEPersistAction withLineFeeds(@NotNull DBEPersistAction action) {
+        String script = action.getScript();
+        DBPDataSource dataSource = result.getTarget().getDataSource();
+        if (script == null || dataSource == null || !script.contains("\r\n")) { //$NON-NLS-1$
+            return action;
+        }
+        return new SQLDatabasePersistAction(
+            action.getTitle(), DefinitionText.withLineFeeds(dataSource, script), action.getType(), action.isComplex());
     }
 
     private void discard() {

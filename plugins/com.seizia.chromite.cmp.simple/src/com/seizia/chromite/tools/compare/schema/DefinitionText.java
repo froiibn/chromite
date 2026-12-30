@@ -54,6 +54,7 @@ import java.util.regex.Pattern;
  * 변경 이력:
  * - 2026-12-30 최초 작성. 전에는 문자열 안의 공백과 줄 주석의 끝도 무시해, 하는 일이 다른 정의가 같다고 나왔다 (작업 1345,
  *   docs/chromite/schema-compare.md "정의의 공백")
+ * - 2026-12-30 문자열과 이름 밖의 CRLF를 LF로 쓴 글({@link #withLineFeeds}) (작업 1357, 같은 문서 "줄바꿈")
  */
 final class DefinitionText {
 
@@ -97,6 +98,22 @@ final class DefinitionText {
     }
 
     /**
+     * The text with LF for each CRLF that is not in a string or a quoted name.
+     */
+    @NotNull
+    static String withLineFeeds(@NotNull DBPDataSource dataSource, @NotNull String text) {
+        String input = text + '\n';
+        TPRuleBasedScanner scanner = new DefinitionText(dataSource).createScanner(input);
+        StringBuilder result = new StringBuilder(input.length());
+        for (TPToken token = scanner.nextToken(); !token.isEOF(); token = scanner.nextToken()) {
+            String part = input.substring(scanner.getTokenOffset(), scanner.getTokenEndOffset());
+            Object type = token.getData();
+            result.append(type == SQLTokenType.T_STRING || type == SQLTokenType.T_QUOTED ? part : part.replace("\r\n", "\n")); //$NON-NLS-1$ //$NON-NLS-2$
+        }
+        return result.substring(0, result.length() - 1);
+    }
+
+    /**
      * The text with each white space as one space, wherever it is, and without the delimiter at its end.
      */
     @NotNull
@@ -122,9 +139,7 @@ final class DefinitionText {
     private String normalize(@NotNull String text, boolean definition) {
         // A line feed at the end: the rule of E'..' wants to see the character after the closing quote
         String input = text + '\n';
-        TPRuleBasedScanner scanner = new TPRuleBasedScanner();
-        scanner.setRules(rules);
-        scanner.setRange(new Document(input), 0, input.length());
+        TPRuleBasedScanner scanner = createScanner(input);
         StringBuilder result = new StringBuilder(input.length());
         String previousWord = ""; //$NON-NLS-1$
         String language = null;
@@ -166,6 +181,14 @@ final class DefinitionText {
             previousWord = part;
         }
         return withoutDelimiter(result.toString());
+    }
+
+    @NotNull
+    private TPRuleBasedScanner createScanner(@NotNull String input) {
+        TPRuleBasedScanner scanner = new TPRuleBasedScanner();
+        scanner.setRules(rules);
+        scanner.setRange(new Document(input), 0, input.length());
+        return scanner;
     }
 
     /**
