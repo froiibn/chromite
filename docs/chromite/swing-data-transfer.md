@@ -2733,7 +2733,7 @@ strict 모드의 서버에는 전과 똑같이 보낸다.
   - Z가 있는 값의 SRID가 4326이면 저장은 되지만 Oracle의 검사(`VALIDATE_GEOMETRY_WITH_CONTEXT`)가 ORA-13029를 준다. 번호를 말없이 바꾸지 않는다.
   - PostGIS가 있는 서버가 없어 PostgreSQL의 기하는 확인하지 못했다.
 
-## MySQL과 MariaDB의 기하 열 (2026-12-30, 작업 1330, 1335, 1333)
+## MySQL과 MariaDB의 기하 열 (2026-12-30, 작업 1330, 1335, 1333, 1346)
 
 - 증상(작업 1330 전): 다른 DB에서 온 다음 값을 기하 열이 거절했다. SRID가 앞에 없는 WKB, 큰 값(`BLOB`, `CLOB`)의 모든 내용, SQLite 기하 열의 올바른 WKT.
 - 고친 곳: `MySQLGeometryValueHandler.readForeignValue`. 데이터 전송과 CSV 가져오기가 같은 처리기를 쓴다. 그리드의 기하 칸은 전부터 읽기 전용이다.
@@ -2754,6 +2754,17 @@ strict 모드의 서버에는 전과 똑같이 보낸다.
   - 전에는 "Unknown WKB type 12"라는 오류였다. 빈 기하(`POINT EMPTY` 등)는 빈 MULTIPOINT로 읽혔고, MariaDB에는 읽을 수 없는 값(`MULTIPOINT)`)으로 말없이 저장되었다.
   - 옮기는 방법: 원본 쿼리에서 `g.STAsBinary()`나 `g.ToString()`으로 읽는다. 둘 다 SRID를 주지 않는다. SRID도 옮기려면 `CONCAT('SRID=', g.STSrid, ';', g.ToString())`으로 읽는다. `STAsBinary()`는 SQL Server가 Z와 M을 빼고 준다.
   - 드라이버의 `Geometry` 클래스로 읽지 않는 까닭: 서버의 글(`AsTextZM()`)과 34개 값을 견주니 말없이 다른 기하를 주는 값이 있었다(mssql-jdbc 13.4.0). `1E+20`은 2147483647이 되고, 묶음 안의 묶음은 도형이 다른 묶음으로 옮겨 갔다.
+- **빈 도형과 숫자가 아닌 좌표:** 두 서버에는 빈 도형이 `GEOMETRYCOLLECTION EMPTY`(다른 묶음 안의 것도)뿐이다. 그 밖의 빈 도형, 그것이 든 묶음, NaN이나 무한대 좌표는 거절한다(작업 1346, `checkReadable`). 전에는 `POINT EMPTY`가 말없이 아래처럼 저장되었다.
+
+| 전에 보낸 바이트 | MySQL 8.4 | MariaDB 11.8 |
+|---|---|---|
+| 빈 점, 빈 점이 든 묶음 | 저장하고 읽지 못함("Invalid GIS data") | `POINT(0 0)` |
+| 그 밖의 빈 도형, 그것이 든 묶음 | 서버가 거절 | 깨진 값(`POLYGON)`, `MULTIPOINT)`, `NULL`) |
+| NaN이나 무한대 좌표 | 저장하고 읽지 못함(`NULL`) | 그 좌표가 0 |
+| `GEOMETRYCOLLECTION EMPTY`, 묶음 안의 것 | 그대로 | 그대로 |
+
+  - 이미 저장된 값은 그대로 보이고, 그 행을 복제해도 거절하지 않는다. 다른 테이블로 옮기면(같은 서버라도) 거절한다.
+  - SQL 글(값을 문장에 쓰는 방식, SQL로 복사): 서버가 WKT에서 읽지 못하는 값은 서버의 바이트(`0x…`)로 쓴다. MariaDB는 빈 묶음이 든 묶음의 WKT를 `NULL`로 바꾼다. MySQL에서도 같은 글을 쓴다.
 - 남은 것: 16진수 글(`0101…`, `0x0101…`)과 빈 글은 전송과 CSV가 똑같이 거절한다. DuckDB, Exasol, H2GIS, Mimer의 기하 처리기도 큰 값과 글만 가진 기하를 거절한다(코드에서 확인, 서버가 없어 고치지 않았다).
 
 ## MariaDB의 VECTOR 열 (2026-12-30, 작업 1333)
@@ -3434,6 +3445,8 @@ MariaDB `items`·`tags`, SQL Server `dbo.customers`에 지울 행 2개). 한국�
 
 ## 변경 이력
 
+- 2026-12-30 작업 1346(`chromite/task-1346-empty-geometries`): MySQL과 MariaDB의 기하 열이 서버에 값이 없는 빈 도형과 NaN·무한대 좌표를 거절함("MySQL과 MariaDB의 기하 열"). WKT로 쓰면 서버가 읽지 못하는 값의 SQL 글은 바이트로 씀. `MySQLGeometryValueHandler`. 회귀 테스트는 실행하지 않았다.
+  영향받을 수 있는 기능: MySQL과 MariaDB의 기하 열로 하는 데이터 전송, 저장된 작업, 가져오기, 기하 값을 SQL로 복사하기.
 - 2026-12-30 작업 1333(`chromite/task-1333-spatial-and-vector`): MySQL과 MariaDB의 기하 열이 SQL Server의 기하를 옮길 방법과 함께 거절하고("MySQL과 MariaDB의 기하 열"), MariaDB의 `VECTOR` 열로 옮길 수 있음("MariaDB의 VECTOR 열"). `MySQLGeometryValueHandler`, `MySQLValueHandlerProvider`, `plugin.xml`. 회귀 테스트는 실행하지 않았다.
   영향받을 수 있는 기능: MySQL과 MariaDB의 기하 열과 `VECTOR` 열로 하는 데이터 전송과 가져오기, `VECTOR` 값의 표시와 저장.
 - 2026-12-30 작업 1335(`chromite/task-1335-mysql-geometry-z`): MySQL과 MariaDB의 기하 열이 Z나 M이 있는 값을 어디서 왔든 거절함("MySQL과 MariaDB의 기하 열"). 전에는 Z와 M이 말없이 빠졌다. `MySQLGeometryValueHandler`. 회귀 테스트는 실행하지 않았다.

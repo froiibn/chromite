@@ -37,9 +37,13 @@ import com.seizia.chromite.utils.ContentUtils;
 import org.jkiss.utils.CommonUtils;
 import org.locationtech.jts.geom.Coordinate;
 import org.locationtech.jts.geom.Geometry;
+import org.locationtech.jts.geom.GeometryCollection;
+import org.locationtech.jts.geom.Polygon;
+import org.locationtech.jts.io.ByteOrderValues;
 import org.locationtech.jts.io.ParseException;
 import org.locationtech.jts.io.WKBConstants;
 import org.locationtech.jts.io.WKBReader;
+import org.locationtech.jts.io.WKBWriter;
 
 import java.nio.BufferUnderflowException;
 import java.nio.ByteBuffer;
@@ -67,6 +71,8 @@ import java.sql.SQLException;
  *   서버의 값은 따로 읽어 거절하지 않음({@link #fetchColumnValue}) (작업 1335, 같은 문서의 같은 곳)
  * - 2026-12-30 Chromite: SQL Server의 기하를 옮길 방법과 함께 거절함. 전에는 "Unknown WKB type 12"였고, 빈 기하는 빈 MULTIPOINT로 읽혔다
  *   (작업 1333, 같은 문서의 같은 곳)
+ * - 2026-12-30 Chromite: 서버에 값이 없는 빈 도형과 NaN·무한대 좌표를 거절함({@link #checkReadable}). 말없이 다른 값이나 읽지 못하는 값이 되었다.
+ *   글로 읽히지 않는 값의 리터럴은 바이트로 씀({@link #getBytesLiteral}) (작업 1346, 같은 문서의 같은 곳)
  */
 public class MySQLGeometryValueHandler extends GISGeometryValueHandler {
 
@@ -110,6 +116,10 @@ public class MySQLGeometryValueHandler extends GISGeometryValueHandler {
     public DBGeometry getValueFromObject(@NotNull DBCSession session, @NotNull DBSTypedObject type, @Nullable Object object, boolean copy, boolean validateValue) throws DBCException {
         final DBGeometry geometry = readValue(session, type, readForeignValue(session, object), copy, validateValue);
         checkFlat(geometry);
+        if (!copy) {
+            // A copy is of a value that this column has already
+            checkReadable(geometry);
+        }
         return geometry;
     }
 
@@ -283,6 +293,79 @@ public class MySQLGeometryValueHandler extends GISGeometryValueHandler {
         }
     }
 
+    /**
+     * The servers know no empty shape but an empty collection, and no coordinate without a number. MySQL stores most of them as a
+     * value that it can't read, MariaDB as another geometry (POINT(0 0) for an empty point), both without an error.
+     */
+    private static void checkReadable(@NotNull DBGeometry value) throws DBCException {
+        Geometry geometry = value.getGeometry();
+        if (geometry == null) {
+            return;
+        }
+        String reason = hasEmptyShape(geometry, false) ? "empty shape" : !isFinite(geometry) ? "NaN or infinite coordinates" : null;
+        if (reason != null) {
+            throw new DBCException("The column can't store the " + reason + " of the geometry ["
+                + CommonUtils.truncateString(value.toString(), MAX_ERROR_VALUE_LENGTH) + "]");
+        }
+    }
+
+    /**
+     * @param collections whether an empty collection counts too
+     */
+    private static boolean hasEmptyShape(@NotNull Geometry geometry, boolean collections) {
+        if (geometry instanceof GeometryCollection) {
+            if (geometry.getNumGeometries() == 0) {
+                return collections || !isPlainCollection(geometry);
+            }
+            for (int i = 0; i < geometry.getNumGeometries(); i++) {
+                if (hasEmptyShape(geometry.getGeometryN(i), collections)) {
+                    return true;
+                }
+            }
+            return false;
+        }
+        if (geometry instanceof Polygon polygon) {
+            for (int i = 0; i < polygon.getNumInteriorRing(); i++) {
+                if (polygon.getInteriorRingN(i).isEmpty()) {
+                    return true;
+                }
+            }
+        }
+        return geometry.isEmpty();
+    }
+
+    // The classes of multipoints, multilines and multipolygons are collections too
+    private static boolean isPlainCollection(@NotNull Geometry geometry) {
+        return Geometry.TYPENAME_GEOMETRYCOLLECTION.equals(geometry.getGeometryType());
+    }
+
+    private static boolean isFinite(@NotNull Geometry geometry) {
+        for (Coordinate coordinate : geometry.getCoordinates()) {
+            if (!Double.isFinite(coordinate.getX()) || !Double.isFinite(coordinate.getY())) {
+                return false;
+            }
+        }
+        return true;
+    }
+
+    /**
+     * Whether the server reads the text of the geometry as this geometry. MariaDB makes NULL of a collection with an empty one in it.
+     */
+    private static boolean isReadableText(@NotNull Geometry geometry) {
+        return isFinite(geometry)
+            && (!hasEmptyShape(geometry, true) || isPlainCollection(geometry) && geometry.getNumGeometries() == 0);
+    }
+
+    /**
+     * The bytes that the server stores, which it takes for a geometry column as they are.
+     */
+    @NotNull
+    private static String getBytesLiteral(@NotNull Geometry geometry, int srid) {
+        byte[] wkb = new WKBWriter(2, ByteOrderValues.LITTLE_ENDIAN, false).write(geometry);
+        ByteBuffer bytes = ByteBuffer.allocate(Integer.BYTES + wkb.length).order(ByteOrder.LITTLE_ENDIAN).putInt(srid).put(wkb);
+        return "0x" + WKBWriter.toHex(bytes.array());
+    }
+
     @Nullable
     @Override
     public String getValueLiteral(@NotNull DBPDataSource dataSource, @NotNull DBSTypedObject type, @NotNull Object value) {
@@ -300,6 +383,9 @@ public class MySQLGeometryValueHandler extends GISGeometryValueHandler {
             if (type instanceof MySQLTableColumn c && c.getSrid() != null) {
                 srid = c.getSrid();
             }
+        }
+        if (value instanceof DBGeometry geometry && geometry.getGeometry() != null && !isReadableText(geometry.getGeometry())) {
+            return getBytesLiteral(geometry.getGeometry(), srid);
         }
         String text = "ST_GeomFromText('" + value + "'";
         if (srid != 0) {
