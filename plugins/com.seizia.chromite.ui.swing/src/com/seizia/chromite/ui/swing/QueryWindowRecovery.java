@@ -77,6 +77,8 @@ import java.util.concurrent.Executors;
  * - 2026-12-02 창의 실행 기준({@link Window#runPlace}, 없는 옛 파일은 없음)을 저장·복원. 전에는 복원한 프로시저 실행·수정·CREATE 대상·SQL 생성 ▸ DDL·
  *   미리 보기 창이 주 세션을 함께 쓰는 SQL Server·MySQL/MariaDB·Oracle 연결에서 글의 {@code USE}·{@code ALTER SESSION}으로 그 세션을 옮겼다(앱 변경 #211,
  *   docs/chromite/swing-query-window-recovery.md "실행 기준")
+ * - 2026-12-30 글을 들어온 줄바꿈 그대로, 새 줄의 줄바꿈({@link Window#lineSeparator}, 없는 옛 파일은 파일의 것)과 함께 저장·복원 (작업 1325,
+ *   docs/chromite/swing-query-window-recovery.md "줄바꿈")
  */
 final class QueryWindowRecovery {
 
@@ -123,10 +125,12 @@ final class QueryWindowRecovery {
      * @param catalog    default database, or null
      * @param schema     default schema, or null
      * @param modified   the text differs from the file (or a never saved window was typed in)
-     * @param text       the text when it is not in the file (modified, or never saved); null otherwise
+     * @param text       the text with its line breaks when it is not in the file (modified, or never saved); null otherwise
      * @param caret      caret offset
      * @param pinned     the document tab is pinned ({@link DocumentTabMenu#isPinned}); false in files written before
      * @param runPlace   where the window's runs go ({@link SqlEditorPanel#getRunPlace}); null without one and in files written before
+     * @param lineSeparator the line break of new lines ({@link SqlFileContent#lineSeparator}); null without a text, for a query
+     *                   that has none yet, and in files written before, whose text has only {@code \n}
      */
     record Window(
         @NotNull String name,
@@ -139,7 +143,8 @@ final class QueryWindowRecovery {
         @Nullable String text,
         int caret,
         boolean pinned,
-        @Nullable SqlEditorPanel.RunPlace runPlace
+        @Nullable SqlEditorPanel.RunPlace runPlace,
+        @Nullable String lineSeparator
     ) {
     }
 
@@ -280,6 +285,7 @@ final class QueryWindowRecovery {
         Path file = editor.getFile();
         DBPDataSourceContainer container = editor.getDataSourceContainer();
         SqlEditorPanel.DefaultObjectNames defaults = editor.getDefaultObjectNames();
+        SqlFileContent content = modified || file == null ? editor.getContent() : null;
         return new Window(
             editor.getFileName(),
             file != null ? file.toString() : null,
@@ -288,10 +294,11 @@ final class QueryWindowRecovery {
             defaults != null ? defaults.catalog() : null,
             defaults != null ? defaults.schema() : null,
             modified,
-            modified || file == null ? editor.getContent().text() : null,
+            content != null ? content.text() : null,
             editor.getTextArea().getCaretPosition(),
             DocumentTabMenu.isPinned(editor),
-            editor.getRunPlace());
+            editor.getRunPlace(),
+            content != null ? content.lineSeparator() : null);
     }
 
     /**
@@ -339,9 +346,17 @@ final class QueryWindowRecovery {
             log.debug("File of restored query window not found: " + file);
             return null;
         }
-        String text = window.text() != null ? window.text() : content.text();
+        if (window.text() != null) {
+            String text = window.text();
+            String lineSeparator = window.lineSeparator() != null ? window.lineSeparator() : content.lineSeparator();
+            if (window.lineSeparator() == null && lineSeparator != null) {
+                // Written before the text had its line breaks: those of the file
+                text = SqlFileContent.toEditorText(text).replace("\n", lineSeparator); //$NON-NLS-1$
+            }
+            content = new SqlFileContent(text, content.charset(), content.bom(), lineSeparator);
+        }
         SqlEditorPanel editor = host.openQueryWindow(findConnection(window), file != null ? file.getFileName().toString() : window.name());
-        editor.setContent(content.withText(text), file);
+        editor.setContent(content, file);
         if (window.modified()) {
             editor.markModified();
         }

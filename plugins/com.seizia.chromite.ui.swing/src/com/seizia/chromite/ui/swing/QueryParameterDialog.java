@@ -61,6 +61,8 @@ import java.util.Map;
  * - 2026-12-26 입력 칸을 {@link QueryParameterForm}으로 옮겨 예약 대화상자와 함께 씀. 읽지 못한 조회 목록을 오류 줄에 보임
  *   (앱 변경 719, docs/chromite/swing-query-library.md "입력 폼")
  * - 2026-12-26 조회 목록을 실행할 DB/스키마에서 읽음(앱 변경 728, 같은 문서 "조회 목록 읽기")
+ * - 2026-12-30 문장을 줄바꿈 {@code \n}으로 보임: 실행하는 문장이 파일의 줄바꿈을 가진다 (작업 1325,
+ *   docs/chromite/swing-sql-editor-plus.md "줄바꿈")
  */
 final class QueryParameterDialog extends JDialog {
 
@@ -147,7 +149,7 @@ final class QueryParameterDialog extends JDialog {
         content.setBorder(BorderFactory.createEmptyBorder(10, 12, 10, 12));
         if (statement != null) {
             SqlEditorPanel.SqlTextArea statementText = new SqlEditorPanel.SqlTextArea();
-            statementText.setText(statement);
+            statementText.setText(SqlFileContent.toEditorText(statement));
             statementText.setEditable(false);
             statementText.setCaretPosition(0);
             JScrollPane statementScroll = new JScrollPane(statementText);

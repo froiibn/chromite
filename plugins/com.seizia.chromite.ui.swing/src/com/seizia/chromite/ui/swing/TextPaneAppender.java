@@ -43,6 +43,8 @@ import javax.swing.text.StyledDocument;
  * 변경 이력:
  * - 2026-12-28 최초 작성: 짧은 문장이 많은 스크립트에서 Messages와 Terminal이 화면을 멈추던 것 (작업 1052,
  *   docs/chromite/swing-frontend.md "Results / Messages")
+ * - 2026-12-30 글의 줄바꿈을 {@code \n}으로 바꿔 넣음: 서버의 오류가 문장의 줄바꿈을 그대로 되풀이한다 (작업 1325,
+ *   docs/chromite/swing-sql-editor-plus.md "줄바꿈")
  */
 final class TextPaneAppender {
 
@@ -64,7 +66,9 @@ final class TextPaneAppender {
         this.afterWrite = afterWrite;
     }
 
-    void append(@NotNull String text, @Nullable AttributeSet attributes) {
+    void append(@NotNull String message, @Nullable AttributeSet attributes) {
+        // A server's error repeats a part of the statement with its line breaks; a CR stays in the document as a character
+        String text = SqlFileContent.toEditorText(message);
         AttributeSet pieceAttributes = attributes == null ? SimpleAttributeSet.EMPTY : attributes;
         Piece last = pending.isEmpty() ? null : pending.getLast();
         if (last != null && last.attributes().isEqual(pieceAttributes)) {

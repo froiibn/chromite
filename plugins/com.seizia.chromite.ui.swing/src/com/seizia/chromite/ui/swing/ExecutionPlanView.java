@@ -130,6 +130,8 @@ import java.util.StringJoiner;
  * - 2026-12-21 계획 나무의 쿼리 첫 줄(200자)을 두 반쪽 문자(UTF-16 서로게이트 쌍) 사이에서 자르지 않음(결함 656, docs/chromite/swing-frontend.md "화면 글을 자르는 곳의 두 반쪽 문자")
  * - 2026-12-28 머리 글이 실제 계획과 예상 계획을 따로 셈: 직접 친 EXPLAIN은 한 스크립트에서 둘 다 줄 수 있다 (작업 1130,
  *   docs/chromite/swing-sql-editor-plus.md "직접 친 EXPLAIN의 계획")
+ * - 2026-12-30 속성의 문장을 줄바꿈 {@code \n}으로 보임: 실행한 문장이 파일의 줄바꿈을 가진다 (작업 1325,
+ *   docs/chromite/swing-sql-editor-plus.md "줄바꿈")
  */
 final class ExecutionPlanView {
 
@@ -952,12 +954,12 @@ final class ExecutionPlanView {
         int errorRow = -1;
         if (item != null) {
             if (item instanceof Entry entry) {
-                properties.add(new String[]{EditorMessages.editor_plan_statement, entry.query().strip()});
+                properties.add(new String[]{EditorMessages.editor_plan_statement, SqlFileContent.toEditorText(entry.query().strip())});
                 if (entry.plan() != null) {
                     try {
                         String planQuery = entry.plan().getPlanQueryString();
                         if (!planQuery.equals(entry.query()) && !planQuery.equals(entry.query().strip())) {
-                            properties.add(new String[]{EditorMessages.editor_plan_plan_query, planQuery});
+                            properties.add(new String[]{EditorMessages.editor_plan_plan_query, SqlFileContent.toEditorText(planQuery)});
                         }
                     } catch (Exception e) {
                         log.debug("Can't read the plan query", e);
