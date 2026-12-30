@@ -53,9 +53,11 @@ import java.sql.SQLFeatureNotSupportedException;
 import java.time.LocalTime;
 import java.time.temporal.ChronoUnit;
 import java.util.ArrayList;
+import java.util.Arrays;
 import java.util.Comparator;
 import java.util.LinkedHashMap;
 import java.util.List;
+import java.util.Locale;
 import java.util.Map;
 import java.util.function.Consumer;
 
@@ -152,6 +154,8 @@ import java.util.function.Consumer;
  *   docs/chromite/ai-agent.md "질문의 제목")
  * - 2026-12-29 디버그 로그에 적는 도구의 오류에 드라이버가 넣은 문장이 없음 (작업 1317,
  *   docs/chromite/support-tools.md "오류에 실린 문장")
+ * - 2026-12-29 도구에 없는 인수를 거절함({@link #checkArguments}). 무시하면 기본값으로 실행된다 (작업 1080,
+ *   docs/chromite/ai-agent.md "모르는 인수")
  */
 public final class AIToolExecutor {
 
@@ -278,7 +282,7 @@ public final class AIToolExecutor {
         AIToolCallContext context = null;
         try {
             connection = resolveConnection(tool, args, chatContext);
-            checkRequired(tool, args);
+            checkArguments(tool, args);
             context = new AIToolCallContext(monitor, chatContext, tool, client, connection, progressListener);
             AIFunction instance = tool.getInstance();
             // The class the policy decided without the connection's data source; the call never runs above it
@@ -664,8 +668,23 @@ public final class AIToolExecutor {
         }
     }
 
-    private static void checkRequired(@NotNull AIFunctionDescriptor tool, @NotNull Map<String, Object> args)
+    /**
+     * An argument that the tool does not have is refused, not ignored: the call would run with a default in its place.
+     */
+    private static void checkArguments(@NotNull AIFunctionDescriptor tool, @NotNull Map<String, Object> args)
         throws AIToolArgumentException {
+        for (Map.Entry<String, Object> argument : args.entrySet()) {
+            if (argument.getValue() != null && tool.getParameter(argument.getKey()) == null) {
+                List<String> names = Arrays.stream(tool.getParameters()).map(AIFunctionParameter::getName).toList();
+                String name = argument.getKey().toLowerCase(Locale.ROOT);
+                String similar = name.isEmpty() ? null : names.stream()
+                    .filter(n -> n.toLowerCase(Locale.ROOT).contains(name) || name.contains(n.toLowerCase(Locale.ROOT)))
+                    .findFirst().orElse(null);
+                throw new AIToolArgumentException("Tool '" + tool.getId() + "' has no argument '" + argument.getKey() + "'" +
+                    (similar == null ? "." : ". Did you mean '" + similar + "'?") +
+                    (names.isEmpty() ? " It takes none" : " Its arguments: " + String.join(", ", names)));
+            }
+        }
         for (AIFunctionParameter parameter : tool.getParameters()) {
             if (parameter.isRequired() && CommonUtils.isEmptyTrimmed(CommonUtils.toString(args.get(parameter.getName()), null))) {
                 throw new AIToolArgumentException("Argument '" + parameter.getName() + "' is required");
