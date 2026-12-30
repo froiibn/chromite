@@ -52,6 +52,7 @@ import java.util.stream.Stream;
  *
  * 변경 이력:
  * - 2026-12-16 인자를 쓴 형식 참조(CAST)의 보이는 이름을 쓴 그대로 (결함 418, docs/chromite/swing-sql-editor-ergonomics.md "Outline (S28)")
+ * - 2026-12-30 객체 종류를 짐작하는 차례를 정함: 앱을 시작할 때마다 달랐다 (작업 1341, docs/chromite/swing-sql-editor-ergonomics.md "Outline (S28)")
  */
 public class SQLQuerySemanticUtils {
 
@@ -510,7 +511,8 @@ public class SQLQuerySemanticUtils {
         }
     }
 
-    private static final Set<DBSObjectType> knownObjectTypes = Set.of(
+    // In this order: an object can be of several types (the stand-in for metadata is of many), and a set has another order in each run
+    private static final List<DBSObjectType> knownObjectTypes = List.of(
         RelationalObjectType.TYPE_TABLE,
         RelationalObjectType.TYPE_SCHEMA,
         RelationalObjectType.TYPE_CATALOG,

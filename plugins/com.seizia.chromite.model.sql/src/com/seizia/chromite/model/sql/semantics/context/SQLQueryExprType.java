@@ -48,6 +48,7 @@ import java.util.stream.Collectors;
  * 변경 이력:
  * - 2026-12-16 열·속성과 인자를 쓴 형식 참조의 보이는 이름을 선언·쓴 그대로. 데이터 형식의 이름이 Outline과 자동완성에
  *   SQL Server {@code varchar(10)}을 {@code varchar(MAX)}로 보였다 (결함 418, docs/chromite/swing-sql-editor-ergonomics.md "Outline (S28)")
+ * - 2026-12-30 메타데이터 없이 분석한 표의 행({@code i.*})은 찾지 못한 표처럼 쓴 이름으로 보임. 대역 표의 종류가 보였다 (작업 1341, 같은 문서)
  */
 public abstract class SQLQueryExprType {
 
@@ -534,9 +535,11 @@ public abstract class SQLQueryExprType {
         @NotNull
         @Override
         public String getDisplayName() {
-            String tableObjectName = this.referencedSource.tableOrNull == null
+            DBSEntity table = this.referencedSource.tableOrNull;
+            // The stand-in used without metadata doesn't tell what the name is
+            String tableObjectName = table == null || SQLQueryConnectionDummyContext.isDummyObject(table)
                 ? null
-                : SQLQuerySemanticUtils.getObjectTypeName(this.referencedSource.tableOrNull);
+                : SQLQuerySemanticUtils.getObjectTypeName(table);
             return tableObjectName != null ? tableObjectName : this.reference.getNameString();
         }
 
