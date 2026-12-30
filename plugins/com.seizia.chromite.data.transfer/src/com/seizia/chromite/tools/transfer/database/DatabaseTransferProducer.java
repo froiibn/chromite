@@ -121,6 +121,8 @@ import java.util.Map;
  *   docs/chromite/swing-data-transfer.md "저장된 쿼리가 읽는 DB")
  * - 2026-12-29 다른 테이블로 옮길 때 원본의 열을 하나씩 읽음({@link DBSDataContainer#FLAG_SEPARATE_COLUMNS}) (작업 1229,
  *   docs/chromite/swing-data-transfer.md "결과에 없는 원본 열")
+ * - 2026-12-30 행 수를 제한한 읽기는 첫 행부터라고 말함. MariaDB와 MySQL에 {@code LIMIT -1, 1}을 보내 열 확인이 실패했다 (작업 1350,
+ *   docs/chromite/swing-data-transfer.md "원본에서 사라진 열")
  */
 @DBSerializable("databaseTransferProducer")
 public class DatabaseTransferProducer implements IDataTransferProducer<DatabaseProducerSettings>, IDataTransferNodePrimary {
@@ -420,7 +422,8 @@ public class DatabaseTransferProducer implements IDataTransferProducer<DatabaseP
                                 session,
                                 delivered,
                                 dataFilter,
-                                -1,
+                                // -1 means no range, and a limit needs one: it goes into the text of the query (LIMIT)
+                                maxRows > 0 ? 0 : -1,
                                 maxRows,
                                 rowFlags,
                                 settings.getFetchSize()
