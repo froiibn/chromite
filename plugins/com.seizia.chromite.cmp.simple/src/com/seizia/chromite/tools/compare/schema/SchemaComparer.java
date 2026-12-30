@@ -309,6 +309,8 @@ import java.util.stream.Stream;
  *   docs/chromite/schema-compare.md "CHECK 제약 조건")
  * - 2026-12-30 정의에서 문자열과 이름 안의 공백, 줄 주석의 끝을 무시하지 않음({@link DefinitionText}): 하는 일이 다른 정의가 같다고 나왔다 (작업 1345,
  *   docs/chromite/schema-compare.md "정의의 공백")
+ * - 2026-12-30 형식의 따옴표 안에서는 공백과 대소문자를 봄({@link #normalizeType}): ENUM의 다른 값 목록이 같다고 나왔다 (작업 1349,
+ *   docs/chromite/schema-compare.md "ENUM과 SET의 값")
  */
 public final class SchemaComparer {
 
@@ -342,6 +344,12 @@ public final class SchemaComparer {
      * What is in quotes in a default, a text or a name. The quoted name of a type stays for {@link #CAST}.
      */
     private static final Pattern QUOTED = Pattern.compile("'[^']*+(?:''[^']*+)*+'|(?<!::)\"[^\"]*+(?:\"\"[^\"]*+)*+\""); //$NON-NLS-1$
+    /**
+     * What is in quotes in a type: a value of ENUM or SET, or a quoted name. MySQL, MariaDB and ClickHouse write a backslash in a
+     * value as an escape. In brackets a number or nothing is an array's length.
+     */
+    private static final Pattern TYPE_QUOTED = Pattern.compile("'[^'\\\\]*+(?:(?:\\\\.|'')[^'\\\\]*+)*+'" //$NON-NLS-1$
+        + "|\"[^\"]*+(?:\"\"[^\"]*+)*+\"|`[^`]*+(?:``[^`]*+)*+`|\\[(?!\\s*\\d*\\s*])[^\\]]*+]", Pattern.DOTALL); //$NON-NLS-1$
     private static final Pattern QUOTED_PLACE = Pattern.compile("\0(\\d+)\0"); //$NON-NLS-1$
     private static final Pattern LITERAL = Pattern.compile("-?\\d+(\\.\\d+)?|'([^']|'')*'"); //$NON-NLS-1$
     /**
@@ -2741,14 +2749,24 @@ public final class SchemaComparer {
 
     /**
      * A type without spaces and letter case; DECIMAL is NUMERIC (synonyms in the SQL standard and in the databases that
-     * have both; the data transfer maps PostgreSQL numeric to SQL Server numeric where the table has decimal).
+     * have both; the data transfer maps PostgreSQL numeric to SQL Server numeric where the table has decimal). What is in
+     * quotes stays as it is: the values of an ENUM or SET and the quoted name of a type are other ones with another space or case.
      */
     @NotNull
     static String normalizeType(@Nullable String type) {
         if (type == null) {
             return ""; //$NON-NLS-1$
         }
-        String normalized = WHITESPACE.matcher(type).replaceAll("").toLowerCase(Locale.ROOT); //$NON-NLS-1$
+        StringBuilder text = new StringBuilder(type.length());
+        Matcher quoted = TYPE_QUOTED.matcher(type);
+        int end = 0;
+        while (quoted.find()) {
+            text.append(WHITESPACE.matcher(type.substring(end, quoted.start())).replaceAll("").toLowerCase(Locale.ROOT)) //$NON-NLS-1$
+                .append(quoted.group());
+            end = quoted.end();
+        }
+        text.append(WHITESPACE.matcher(type.substring(end)).replaceAll("").toLowerCase(Locale.ROOT)); //$NON-NLS-1$
+        String normalized = text.toString();
         return normalized.startsWith("decimal") ? "numeric" + normalized.substring("decimal".length()) : normalized; //$NON-NLS-1$ //$NON-NLS-2$ //$NON-NLS-3$
     }
 
