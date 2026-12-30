@@ -47,7 +47,6 @@ import java.util.ArrayList;
 import java.util.Collection;
 import java.util.List;
 import java.util.Map;
-import java.util.regex.Pattern;
 
 /**
  * SQLServer table column manager
@@ -103,7 +102,6 @@ public class SQLServerTableColumnManager extends SQLTableColumnManager<SQLServer
     private static final String XML_SCHEMA = "xmlSchema"; //$NON-NLS-1$
     // The only mask that every type takes
     private static final String MASK_OF_ANY_TYPE = "default()"; //$NON-NLS-1$
-    private static final Pattern LINE_BREAK = Pattern.compile("\r\n|\r|\n"); //$NON-NLS-1$
 
     protected final ColumnModifier<SQLServerTableColumn> IdentityModifier = (monitor, column, sql, command) -> {
         // ALTER COLUMN takes no IDENTITY: the column keeps its own. One set on a saved column is written, so that the server refuses it
@@ -573,8 +571,7 @@ public class SQLServerTableColumnManager extends SQLTableColumnManager<SQLServer
             + " DEFAULT " + column.readDefaultDefinition(monitor) + " FOR " + DBUtils.getQuotedIdentifier(column); //$NON-NLS-1$ //$NON-NLS-2$
         if (!column.getDataSource().isServerVersionAtLeast(SQLServerConstants.SQL_SERVER_2012_VERSION_MAJOR, 0)) {
             String comment = NLS.bind(SQLServerMessages.column_default_restore, table.getName() + "." + column.getName(), restore); //$NON-NLS-1$
-            // A default and a name can have several lines. The line breaks stay as they are: they can be in the default's value
-            actionList.add(new SQLDatabasePersistActionComment(column.getDataSource(), LINE_BREAK.matcher(comment).replaceAll("$0-- "))); //$NON-NLS-1$
+            actionList.add(new SQLDatabasePersistActionComment(column.getDataSource(), comment));
             actionList.addAll(actions);
             return;
         }

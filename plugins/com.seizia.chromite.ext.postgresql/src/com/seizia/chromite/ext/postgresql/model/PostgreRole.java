@@ -60,6 +60,8 @@ import java.util.*;
  * - 2026-12-19 Chromite: the routine privilege's object name is the quoted signature; it was the navigator name, so the
  *   role's GRANT on a routine with a mixed-case name or a type such as "a,b" failed (defect 468,
  *   docs/chromite/postgresql-routine-signature.md).
+ * - 2026-12-30 Chromite: the commented DROP has the comment sign before each line of the name (task 1324,
+ *   docs/chromite/script-comments.md)
  */
 public class PostgreRole implements
     PostgreObject,
@@ -426,7 +428,7 @@ public class PostgreRole implements
         final PostgreServerExtension extension = dataSource.getServerType();
         StringBuilder ddl = new StringBuilder();
         String roleName = DBUtils.getQuotedIdentifier(this);
-        ddl.append("-- DROP ROLE ").append(roleName).append(";\n\n"); //$NON-NLS-1$ //$NON-NLS-2$
+        ddl.append(SQLUtils.toCommentLines(dataSource, "DROP ROLE " + roleName + ";")).append("\n\n"); //$NON-NLS-1$ //$NON-NLS-2$ //$NON-NLS-3$
         ddl.append("CREATE ROLE ").append(roleName).append(" WITH ");
         if (extension.supportsSuperusers()) {
             addOptionToDDL(ddl, isSuperUser(), "SUPERUSER");

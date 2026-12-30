@@ -113,6 +113,8 @@ import java.util.Map;
  *   (작업 1255, docs/chromite/swing-data-transfer.md "SQL Server에서 반올림되던 소수")
  * - 2026-12-29 Chromite: 서버의 이름은 따옴표로 싸인 것처럼 보여도 다시 쌈. 다른 객체를 가리켰다 (작업 869 PR 2,
  *   docs/chromite/model-fixes.md "따옴표로 싸인 것처럼 보이는 이름")
+ * - 2026-12-30 Chromite: 정의가 없다는 주석은 이름에 줄바꿈이 있어도 한 줄 (작업 1324,
+ *   docs/chromite/script-comments.md)
  */
 public class SQLServerMetaModel extends GenericMetaModel implements DBCQueryTransformProvider, DBDValueHandlerProvider
 {
@@ -463,7 +465,7 @@ public class SQLServerMetaModel extends GenericMetaModel implements DBCQueryTran
                                 }
                                 return dbResult.getString(2);
                             }
-                            return "-- Routine '" + objectName + "' definition not found";
+                            return "-- Routine '" + CommonUtils.getSingleLineString(objectName) + "' definition not found";
                         }
                     }
                 }

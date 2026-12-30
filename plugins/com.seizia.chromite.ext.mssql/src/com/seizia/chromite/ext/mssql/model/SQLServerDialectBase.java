@@ -81,6 +81,8 @@ import java.util.*;
  *   {@code xml(2000)}을 서버가 거절했다 (작업 903, docs/chromite/swing-data-transfer.md "원본에만 있는 형식")
  * - 2026-12-29 Chromite: {@link #getDefaultMultiValueInsertMode}: Sybase와 2008 전의 SQL Server는 INSERT 하나가 한 행만 받는다고 답함. SQL 내보내기의
  *   파일이 실행되지 않는다 (작업 1075, docs/chromite/swing-data-transfer.md "SQL 내보내기의 문장당 행 수")
+ * - 2026-12-30 Chromite: EXEC 스크립트의 매개변수 주석은 형식 이름에 줄바꿈이 있어도 한 줄 (작업 1324,
+ *   docs/chromite/script-comments.md)
  */
 public abstract class SQLServerDialectBase extends JDBCSQLDialect implements TPRuleProvider, SQLDialectDDLExtension, SQLDialectSchemaController {
 
@@ -427,7 +429,8 @@ public abstract class SQLServerDialectBase extends JDBCSQLDialect implements TPR
                 sql.append(" ");
             }
             int width = maxParamLength + 70 - name.length() / 2;
-            String typeName = parameter.getParameterType().getFullTypeName();
+            // A line break in a user-defined type's name would end the comment
+            String typeName = CommonUtils.getSingleLineString(parameter.getParameterType().getFullTypeName());
             sql.append(CommonUtils.fixedLengthString("-- put the " + name + " parameter value instead of '?' (" + typeName + ")\n", width));
         }
         if (!outParameters.isEmpty()) {

@@ -94,6 +94,8 @@ import java.util.function.Consumer;
  *   docs/chromite/model-fixes.md "따옴표로 싸인 것처럼 보이는 이름")
  * - 2026-12-29 Chromite: 메모리 최적화 테이블의 인덱스는 {@code ALTER TABLE … ADD INDEX}로 씀({@link #getTableElement}). 서버가 거절하는
  *   {@code CREATE INDEX}가 나왔고 해시 인덱스는 보통 인덱스가 되었다 (작업 1270, docs/chromite/mssql-schema-ddl.md "메모리 최적화 테이블")
+ * - 2026-12-30 Chromite: 비활성 클러스터형 인덱스의 주석은 이름의 줄마다 주석 기호를 붙임 (작업 1324,
+ *   docs/chromite/script-comments.md)
  */
 public class SQLServerTableIndex extends JDBCTableIndex<SQLServerSchema, SQLServerTableBase>
     implements SQLServerObject, DBSTableConstraint, DBPNamedObject2, DBSObjectWithScript
@@ -465,8 +467,9 @@ public class SQLServerTableIndex extends JDBCTableIndex<SQLServerSchema, SQLServ
         if (CommonUtils.isEmpty(definition) || indexOptions == null || !indexOptions.isDisabled()) {
             return definition;
         }
-        return definition + ";\n" + (DBSIndexType.CLUSTERED.equals(getIndexType()) ? "-- " : "") + "ALTER INDEX " + DBUtils.getQuotedIdentifier(this)
+        String disable = "ALTER INDEX " + DBUtils.getQuotedIdentifier(this)
             + " ON " + getTable().getFullyQualifiedName(DBPEvaluationContext.DDL) + " DISABLE";
+        return definition + ";\n" + (DBSIndexType.CLUSTERED.equals(getIndexType()) ? SQLUtils.toCommentLines(getDataSource(), disable) : disable);
     }
 
     // Index DDL gen script taken from MS technet

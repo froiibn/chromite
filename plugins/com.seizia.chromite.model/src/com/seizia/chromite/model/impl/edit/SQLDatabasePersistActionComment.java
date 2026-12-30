@@ -28,19 +28,20 @@ import org.jkiss.utils.CommonUtils;
  * Comment action
  *
  * 설계: a comment action is never executed (the command context skips it), so a generated DDL can carry notes such as the
- * part that could not be read ({@link #makeReadErrorComment}) without changing what saving an object runs.
+ * part that could not be read ({@link #makeReadErrorComment}) without changing what saving an object runs. The text can hold
+ * names, definitions and messages of the server, so the comment sign stands before each of its lines: a line without it
+ * would be a statement of the script the user runs.
  *
  * 변경 이력:
  * - 2026-12-19 Chromite: {@link #makeReadErrorComment}, shared by the generic table DDL and the PostgreSQL table and function
  *   DDL (defects 508 and 511, docs/chromite/table-ddl-read-errors.md).
+ * - 2026-12-30 Chromite: the comment sign before every line; it was only before the first one (task 1324,
+ *   docs/chromite/script-comments.md).
  */
 public class SQLDatabasePersistActionComment extends SQLDatabasePersistAction {
 
     public SQLDatabasePersistActionComment(DBPDataSource dataSource, String comment) {
-        super("Comment",
-            SQLUtils.getDialectFromDataSource(dataSource).getSingleLineComments()[0] + " " + comment,
-            ActionType.COMMENT,
-            false);
+        super("Comment", SQLUtils.toCommentLines(dataSource, comment), ActionType.COMMENT, false);
     }
 
     /**

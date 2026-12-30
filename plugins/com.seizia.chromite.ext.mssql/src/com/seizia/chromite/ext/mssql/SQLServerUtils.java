@@ -101,6 +101,8 @@ import java.util.regex.Pattern;
  * - 2026-12-29 Chromite: {@link #isDriverMicrosoft} (작업 1255, docs/chromite/swing-data-transfer.md "SQL Server에서 반올림되던 소수")
  * - 2026-12-29 Chromite: 서버의 이름은 따옴표로 싸인 것처럼 보여도 다시 쌈. 다른 객체를 가리켰다 (작업 869 PR 2,
  *   docs/chromite/model-fixes.md "따옴표로 싸인 것처럼 보이는 이름")
+ * - 2026-12-30 Chromite: 정의를 읽지 못한 까닭의 주석은 이름에 줄바꿈이 있어도 한 줄 (작업 1324,
+ *   docs/chromite/script-comments.md)
  */
 public class SQLServerUtils {
 
@@ -932,7 +934,8 @@ public class SQLServerUtils {
      */
     @NotNull
     private static String explainMissingDefinition(@NotNull JDBCSession session, @NotNull SQLServerObject object) throws DBException {
-        String objectName = DBUtils.getObjectFullName(object, DBPEvaluationContext.UI);
+        // One line: a line break in the name would end the comment
+        String objectName = CommonUtils.getSingleLineString(DBUtils.getObjectFullName(object, DBPEvaluationContext.UI));
         String databaseName = object.getDatabase() == null ? null : object.getDatabase().getName();
         String systemSchema = getSystemSchemaFQN(object.getDataSource(), databaseName, SQLServerConstants.SQL_SERVER_SYSTEM_SCHEMA);
         // A database trigger is in sys.triggers only, and its permission is the database's

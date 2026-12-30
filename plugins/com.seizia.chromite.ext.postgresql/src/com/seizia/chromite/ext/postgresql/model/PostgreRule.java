@@ -27,12 +27,17 @@ import com.seizia.chromite.model.DBUtils;
 import com.seizia.chromite.model.impl.jdbc.JDBCUtils;
 import com.seizia.chromite.model.meta.Property;
 import com.seizia.chromite.model.runtime.DBRProgressMonitor;
+import com.seizia.chromite.model.sql.SQLUtils;
 
 import java.sql.ResultSet;
 import java.util.Map;
 
 /**
  * PostgreRule
+ *
+ * 변경 이력:
+ * - 2026-12-30 Chromite: the commented DROP has the comment sign before each line of the name (task 1324,
+ *   docs/chromite/script-comments.md)
  */
 public class PostgreRule implements PostgreObject, PostgreScriptObject, DBPQualifiedObject
 {
@@ -142,8 +147,8 @@ public class PostgreRule implements PostgreObject, PostgreScriptObject, DBPQuali
     {
         if (body == null) {
             StringBuilder ddl = new StringBuilder();
-            ddl.append("-- DROP RULE ").append(DBUtils.getQuotedIdentifier(this)).append(" ON ")
-                    .append(getTable().getFullyQualifiedName(DBPEvaluationContext.DDL)).append(";\n\n");
+            ddl.append(SQLUtils.toCommentLines(getDataSource(), "DROP RULE " + DBUtils.getQuotedIdentifier(this) + " ON "
+                    + getTable().getFullyQualifiedName(DBPEvaluationContext.DDL) + ";")).append("\n\n");
 
             ddl.append(definition);
             this.body = ddl.toString();

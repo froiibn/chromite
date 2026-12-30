@@ -99,6 +99,8 @@ import java.util.*;
  *   docs/chromite/postgresql-unlisted-types.md).
  * - 2026-12-29 Chromite: {@link #mayRefuseNull}: a NOT NULL domain refuses NULL in a column that takes it (task 1191,
  *   docs/chromite/swing-data-transfer.md "기본값이 있는 열의 NULL").
+ * - 2026-12-30 Chromite: the commented DROP has the comment sign before each line of the name (task 1324,
+ *   docs/chromite/script-comments.md)
  */
 public class PostgreDataType extends JDBCDataType<PostgreSchema> 
     implements PostgreClass, DBSDataTypeSerial, PostgreScriptObject, DBPQualifiedObject, DBPImageProvider, DBSBindableDataType, DBPNamedObject2,
@@ -985,10 +987,11 @@ public class PostgreDataType extends JDBCDataType<PostgreSchema>
         StringBuilder sql = new StringBuilder();
 
         if (typeType == PostgreTypeType.d) {
-            sql.append("-- DROP DOMAIN ").append(getFullyQualifiedName(DBPEvaluationContext.DDL)).append(";\n\n"); //$NON-NLS-1$ //$NON-NLS-2$
+            sql.append(SQLUtils.toCommentLines(getDataSource(), "DROP DOMAIN " + getFullyQualifiedName(DBPEvaluationContext.DDL) + ";")); //$NON-NLS-1$ //$NON-NLS-2$
         } else {
-            sql.append("-- DROP TYPE ").append(getFullyQualifiedName(DBPEvaluationContext.DDL)).append(";\n\n"); //$NON-NLS-1$ //$NON-NLS-2$
+            sql.append(SQLUtils.toCommentLines(getDataSource(), "DROP TYPE " + getFullyQualifiedName(DBPEvaluationContext.DDL) + ";")); //$NON-NLS-1$ //$NON-NLS-2$
         }
+        sql.append("\n\n"); //$NON-NLS-1$
 
         switch (typeType) {
             case p: {
@@ -1105,7 +1108,10 @@ public class PostgreDataType extends JDBCDataType<PostgreSchema>
                 break;
             }
             default: {
-                sql.append("-- Data type ").append(getFullyQualifiedName(DBPEvaluationContext.UI)).append(" (").append(typeType.getName()).append(") DDL is not supported\n");
+                sql.append(SQLUtils.toCommentLines(
+                    getDataSource(),
+                    "Data type " + getFullyQualifiedName(DBPEvaluationContext.UI) + " (" + typeType.getName() + ") DDL is not supported"
+                )).append("\n");
                 break;
             }
         }
