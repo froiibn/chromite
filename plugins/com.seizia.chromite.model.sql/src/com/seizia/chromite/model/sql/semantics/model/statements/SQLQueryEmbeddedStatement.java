@@ -29,16 +29,20 @@ import com.seizia.chromite.model.sql.semantics.model.SQLQueryNodeModelVisitor;
 import com.seizia.chromite.model.sql.semantics.model.ddl.SQLQueryTableCreateModel;
 import com.seizia.chromite.model.sql.semantics.model.ddl.SQLQueryTableDropModel;
 import com.seizia.chromite.model.sql.semantics.model.dml.SQLQueryCallModel;
-import com.seizia.chromite.model.sql.semantics.model.dml.SQLQueryDeleteModel;
-import com.seizia.chromite.model.sql.semantics.model.dml.SQLQueryInsertModel;
-import com.seizia.chromite.model.sql.semantics.model.dml.SQLQueryMergeModel;
-import com.seizia.chromite.model.sql.semantics.model.dml.SQLQueryUpdateModel;
 import com.seizia.chromite.model.sql.semantics.model.select.SQLQueryRowsTableDataModel;
 import com.seizia.chromite.model.stm.STMTreeNode;
 
 import java.util.List;
 
-/** Existing SQL semantic model embedded in a procedural statement. */
+/**
+ * Existing SQL semantic model embedded in a procedural statement.
+ * <p>
+ * 설계: 문장의 모델은 최상위 문장과 같은 곳({@link SQLQueryModelRecognizer})에서 만든다.
+ * <p>
+ * 변경 이력:
+ * - 2026-12-30 Chromite: 여기 따로 있던 SELECT, INSERT, UPDATE, DELETE, MERGE의 분기를 없앰
+ *   (작업 1340, docs/chromite/swing-sql-completion.md "INSERT, UPDATE, DELETE, MERGE 앞의 WITH")
+ */
 public final class SQLQueryEmbeddedStatement extends SQLQueryStatementModel {
     @Nullable
     private final SQLQueryModelContent sql;
@@ -51,7 +55,7 @@ public final class SQLQueryEmbeddedStatement extends SQLQueryStatementModel {
     @NotNull
     public static SQLQueryEmbeddedStatement recognize(@NotNull SQLQueryModelRecognizer recognizer, @NotNull STMTreeNode node) {
         SQLQueryModelContent sql = switch (node.getNodeKindId()) {
-            case SQLStandardParser.RULE_directSqlDataStatement -> recognizeSql(recognizer, node);
+            case SQLStandardParser.RULE_directSqlDataStatement -> recognizer.recognizeDataStatement(node);
             case SQLStandardParser.RULE_selectStatementSingleRow -> recognizer.collectQueryExpression(node);
             case SQLStandardParser.RULE_dropTableStatement -> SQLQueryTableDropModel.recognize(recognizer, node, false);
             case SQLStandardParser.RULE_createTableStatement -> SQLQueryTableCreateModel.recognize(recognizer, node);
@@ -59,21 +63,6 @@ public final class SQLQueryEmbeddedStatement extends SQLQueryStatementModel {
             default -> null;
         };
         return new SQLQueryEmbeddedStatement(node, sql);
-    }
-
-    @Nullable
-    static SQLQueryModelContent recognizeSql(@NotNull SQLQueryModelRecognizer recognizer, @NotNull STMTreeNode node) {
-        STMTreeNode body = node.findLastNonErrorChild();
-        if (body == null) {
-            return null;
-        }
-        return switch (body.getNodeKindId()) {
-            case SQLStandardParser.RULE_deleteStatement -> SQLQueryDeleteModel.recognize(recognizer, body);
-            case SQLStandardParser.RULE_insertStatement -> SQLQueryInsertModel.recognize(recognizer, body);
-            case SQLStandardParser.RULE_updateStatement -> SQLQueryUpdateModel.recognize(recognizer, body);
-            case SQLStandardParser.RULE_mergeStatement -> SQLQueryMergeModel.recognize(recognizer, body);
-            default -> recognizer.collectQueryExpression(node);
-        };
     }
 
     @Nullable

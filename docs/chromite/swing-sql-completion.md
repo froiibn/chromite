@@ -664,7 +664,7 @@ T-SQL에서 `BEGIN` 없이 `IF 조건`이나 `WHILE 조건` 바로 뒤에 쓴 �
   토큰의 종류를 바꾼다. 확실하지 않으면 전처럼 이름이다. 세 토큰(`MERGE`, `MATCHED`, `MERGE_TAIL`)은 어떤 글과도 맞지 않는 글자로 적어 어휘 분석기가 스스로 만들지 않는다.
 - **`OUTPUT`·`RETURNING`·`OPTION`·`LOG`의 토큰이 따로인 까닭.** 아무 낱말이나 받게 하면 문법이 다른 문장에서도 식 뒤의 낱말을 `MERGE`의 끝으로 내다봐, `MERGE`가 없는 글의 나무가 달라졌다.
 - 문장을 시작하는 낱말의 목록에는 `MERGE`를 더하지 않는다(`LSMInspections`의 `mergeWord`). 스크립트를 나누는 자리와 문장 첫 낱말의 제안은 전과 같다.
-- 남은 것: `WITH … MERGE`는 `WITH`의 이름을 테이블로 찾는다. `WITH … UPDATE`·`DELETE`도 전부터 그렇다. `inserted`·`deleted`의 열은 나오지 않는다.
+- 남은 것: `inserted`·`deleted`의 열은 나오지 않는다.
 
 ### 열 이름의 첫 글자를 친 뒤
 
@@ -674,6 +674,16 @@ T-SQL에서 `BEGIN` 없이 `IF 조건`이나 `WHILE 조건` 바로 뒤에 쓴 �
 - **고침.** 친 낱말의 출처가 그런 열 이름이면 문법에 묻지 않는다(`isColumnNameTyped`). 문법의 답은 고치지 않는다. `SELECT id AS i|`처럼 새 이름을 짓는 자리도 문법에서는 같은 열 이름이라, 거기에 있는 열을 내놓게 되기 때문이다. 이름 뒤에 넣는 빈칸도 빈 자리와 같다.
 - 같은 출처를 쓰는 `ALTER TABLE t DROP COLUMN i|`(`ALTER`, `RENAME`)과 `REFERENCES u (u|)`에서도 열이 나온다. `ALTER TABLE t ADD COLUMN i|`는 새 이름이라 나오지 않는다.
 - 남은 것: 이 두 자리는 글자를 치기 전에는 비어 있다. `CREATE INDEX i ON t (|)`, `CREATE TRIGGER … UPDATE OF |`에는 칠 때도 열이 나오지 않는다. `ON CONFLICT` 뒤는 문법이 읽지 않는다.
+
+### INSERT, UPDATE, DELETE, MERGE 앞의 WITH
+
+`WITH d AS (SELECT …) DELETE FROM t WHERE id IN (SELECT id FROM d)`. 26.5.1까지 이 네 문장 앞의 `WITH`는 의미 모델에 없었다. 그래서 `WITH`의 하위 쿼리 안에는 열이 나오지 않았고, 문장 안에서는 `d`를 실제 테이블로 찾아 `d.` 뒤가 비었으며, Outline에는 문장만 보였다.
+
+- **구조.** `SQLQueryWithStatementModel`이 하위 쿼리들과 문장을 묶는다. 하위 쿼리의 모델과 이름을 찾는 맥락은 `SELECT`와 같은 것을 쓴다(`SQLQueryExpressionMapper.collectCteSubqueries`). 문법은 이미 `WITH`를 읽으므로 고치지 않았다. 최상위 문장과 블록 안의 문장이 한 곳(`SQLQueryModelRecognizer.recognizeDataStatement`)에서 모델을 만든다.
+- **자동 완성.** `WITH`의 이름이 테이블이 올 자리(`FROM`, `JOIN`, `USING`)에 나오고, 그 열이 `d.` 뒤와 조건에 나온다. 문장의 모델이 읽지 않는 빈 자리에는 이름만 알려 주고, 무엇을 내놓을지는 `WITH`가 없을 때처럼 문법이 정한다(`KnownRowsSources`).
+- **바꾸는 테이블.** `INSERT INTO`, `UPDATE`, `DELETE FROM`, `MERGE INTO` 바로 뒤의 이름은 실제 테이블에서 먼저 찾는다. 대부분의 DB는 거기서 `WITH`의 이름을 보지 않는다. 그 이름의 테이블이 없으면 `WITH`에서 찾는다. SQL Server의 `WITH d AS (…) DELETE FROM d WHERE |`에 `d`의 열이 나온다. 이 자리에 `WITH`의 이름을 내놓지는 않는다.
+- **이름 이동.** `d`에서 `WITH`의 `d`로 간다. **Outline.** `SELECT`처럼 `WITH` 아래에 하위 쿼리와 문장이 온다.
+- 남은 것: SQL Server에서 `WITH`의 이름이 실제 테이블과 같으면 바꾸는 테이블을 실제 테이블로 본다. `INSERT INTO t (id) WITH d AS (…) SELECT …`처럼 `INSERT` 뒤에 쓴 `WITH`는 읽지 않는다. `INSERT … SELECT | FROM d`처럼 이 문장들 안에 있는 쿼리의 빈 열 자리는 `WITH`가 없을 때도 비어 있다. 첫 글자를 치면 나온다.
 
 ### 이 문법을 읽는 곳
 
@@ -704,6 +714,7 @@ T-SQL에서 `BEGIN` 없이 `IF 조건`이나 `WHILE 조건` 바로 뒤에 쓴 �
 | `MERGE` 문장 | `MERGE`의 자리 66곳(로컬 SQLite 파일) 중 아무것도 나오지 않던 64곳에 나오고, 한 곳은 문장 첫 낱말 대신 열이 나옴. `SET n\|`은 전처럼 비어 있음. `MERGE`가 아닌 476곳은 같음 | DB마다 3개(`MERGE`가 있는 글 모두), 오류는 1개씩 줄어듦. 나머지 약 3,000개는 같음 | 문장 나누기, 읽기 전용·`DROP` 판단, DDL 작업은 `MERGE`를 쓴 글을 비롯한 190개에서 SQLite, SQL Server, PostgreSQL, Oracle 모두 같음. 읽는 이름과 별칭 목록이 늘고 Outline에 대상, `USING`, `ON`, 갈래가 나옴 |
 | 닫히지 않은 괄호 | 괄호를 쓴 자리 195곳(닫힌 짝 포함). PostgreSQL과 MariaDB에서 49곳은 없던 열이 나오고, 37곳은 틀린 이름 대신 맞는 열이 나오고, 3곳은 키워드만 다름. 나머지와 괄호가 닫힌 자리는 같음 | 없음(문법을 고치지 않음) | 읽지 않음 |
 | 열 이름의 첫 글자를 친 뒤 | 이름이 나오는 자리마다 그 첫 글자를 친 933곳(로컬 SQLite 파일). 사라지던 129곳 중 90곳에 열이 나옴. 남은 39곳은 별칭을 짓는 자리거나 빈 자리의 이름이 틀린 곳. 블록 안의 닫히지 않은 괄호에서는 거기에 올 수 없는 문장 키워드가 빠짐. 글자를 치지 않은 자리는 같음 | 없음(문법을 고치지 않음) | 이름, 별칭 목록, Outline, 문장 나누기, 읽기 전용·`DROP` 판단은 190개 글에서 같음 |
+| `WITH`가 앞에 온 문장 | 143곳의 이름(로컬 SQLite 파일)과 158개 글(SQLite·SQL Server·PostgreSQL·Oracle 방언). 다른 자리 1,580곳은 `WITH … INSERT`가 든 1곳에 열이 나온 것 말고는 같음 | 없음(문법을 고치지 않음) | 읽기 전용·`DROP` 판단, 문장 나누기, 별칭 목록이 모두 같음. 다른 글 2,902개는 `WITH`가 앞에 온 글만 이름과 Outline이 달라짐 |
 
 회귀 테스트는 실행하지 않았다.
 
@@ -750,3 +761,4 @@ T-SQL에서 `BEGIN` 없이 `IF 조건`이나 `WHILE 조건` 바로 뒤에 쓴 �
 - 2026-12-29 닫히지 않은 괄호 안에서 열이 나옴(작업 1250, 위 "닫히지 않은 괄호"). 영향받을 수 있는 기능: 자동 완성. 회귀 테스트는 실행하지 않았다
 - 2026-12-30 `MERGE` 문장에서 테이블과 열이 나오고 이름을 찾음(작업 1277, `chromite/task-1277-merge-completion`, 위 "MERGE 문장"). 영향받을 수 있는 기능: 위 "이 문법을 읽는 곳"의 자동 완성, 이름 이동, Outline. 회귀 테스트는 실행하지 않았다
 - 2026-12-30 열 이름만 오는 자리에서 첫 글자를 친 뒤에도 열이 나옴(작업 1339, `chromite/task-1339-first-letter`, 위 "열 이름의 첫 글자를 친 뒤"). 영향받을 수 있는 기능: 자동 완성. 회귀 테스트는 실행하지 않았다
+- 2026-12-30 `INSERT`, `UPDATE`, `DELETE`, `MERGE` 앞의 `WITH`에 있는 이름을 읽음(작업 1340, `chromite/task-1340-with-dml`, 위 "INSERT, UPDATE, DELETE, MERGE 앞의 WITH"). 영향받을 수 있는 기능: 자동 완성, 이름 이동, 마우스 올림, Outline. 회귀 테스트는 실행하지 않았다

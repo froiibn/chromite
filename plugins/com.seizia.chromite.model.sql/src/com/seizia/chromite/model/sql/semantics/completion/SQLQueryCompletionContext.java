@@ -79,6 +79,8 @@ import java.util.stream.Stream;
  * - 2026-12-29 Chromite: {@code @}로 시작하는 낱말에는 문법이 읽지 못한 자리에서도 변수를 제안({@code prepareTypedVariableCompletions}).
  *   {@code @}만 쓴 자리는 문법에 없는 글이라 열을 기대하는 자리로 보이지 않거나({@code UPDATE … SET a = @}) 구문 트리에 들지도 않는다
  *   ({@code VALUES (@}). 그래서 낱말을 글에서 읽는다 (작업 1170, docs/chromite/swing-sql-completion.md "본문 안의 문장")
+ * - 2026-12-30 Chromite: 모델이 읽지 않은 자리에서도 문장 앞 WITH의 이름을 앎 ({@code KnownRowsSources})
+ *   (작업 1340, docs/chromite/swing-sql-completion.md "INSERT, UPDATE, DELETE, MERGE 앞의 WITH")
  * - 2026-12-30 Chromite: 열 이름만 오는 자리(INSERT의 열 목록, SET 대상, USING)에서 첫 글자를 친 뒤에도 열을 제안
  *   ({@code isColumnNameTyped}) (작업 1339, docs/chromite/swing-sql-completion.md "열 이름의 첫 글자를 친 뒤")
  */
@@ -353,7 +355,9 @@ public abstract class SQLQueryCompletionContext {
                 }  else if (this.nameNodesAreUseful(parts)) {
                     this.tryApplyOriginContext();
                     this.prepareInspectedIdentifierCompletions(monitor, request, parts, completionSets);
-                } else if (context.symbolsOrigin() != null) {
+                } else if (context.symbolsOrigin() != null
+                    && !(context.symbolsOrigin() instanceof SQLQuerySymbolOrigin.KnownRowsSources)
+                ) {
                     this.accomplishFromKnownOrigin(monitor, request, context.symbolsOrigin(), null, completionSets);
                 } else if (syntaxInspectionResult.expectingIdentifier()) {
                     this.tryApplyOriginContext();

@@ -59,6 +59,7 @@ import com.seizia.chromite.model.sql.semantics.model.dml.SQLQueryMergeModel;
 import com.seizia.chromite.model.sql.semantics.model.dml.SQLQuerySelectIntoModel;
 import com.seizia.chromite.model.sql.semantics.model.dml.SQLQueryUpdateModel;
 import com.seizia.chromite.model.sql.semantics.model.dml.SQLQueryUpdateSetClauseModel;
+import com.seizia.chromite.model.sql.semantics.model.dml.SQLQueryWithStatementModel;
 import com.seizia.chromite.model.sql.semantics.model.expressions.SQLQueryValueConstantExpression;
 import com.seizia.chromite.model.sql.semantics.model.expressions.SQLQueryValueExpression;
 import com.seizia.chromite.model.sql.semantics.model.expressions.SQLQueryValueFlattenedExpression;
@@ -136,6 +137,7 @@ import java.util.stream.Stream;
  * 변경 이력:
  * - 2026-12-15 최초 작성: Outline의 문장 안 구조(앱 변경 410, P24, docs/chromite/swing-sql-editor-ergonomics.md "Outline (S28)")
  * - 2026-12-15 FROM 없는 쿼리(SELECT 1, WAITFOR 뒤 SELECT 42)에 모델이 쿼리 전체에 만드는 빈 행 원본을 FROM으로 보이지 않음
+ * - 2026-12-30 INSERT, UPDATE, DELETE, MERGE 앞의 WITH(작업 1340, docs/chromite/swing-sql-completion.md "INSERT, UPDATE, DELETE, MERGE 앞의 WITH")
  * - 2026-12-30 MERGE의 대상, 원본, 조건과 가지(작업 1277, docs/chromite/swing-sql-completion.md "MERGE 문장")
  * - 2026-12-21 노드 미리 보기 글을 두 반쪽 문자(UTF-16 서로게이트 쌍) 사이에서 자르지 않음(결함 656, docs/chromite/swing-frontend.md "화면 글을 자르는 곳의 두 반쪽 문자")
  */
@@ -356,6 +358,13 @@ final class SqlOutlineBuilder {
         @Override
         public Object visitRowsCte(@NotNull SQLQueryRowsCteModel cte, @NotNull Node node) {
             makeNode(node, cte, WITH, "folder", cte.getAllQueries().toArray(SQLQueryRowsSourceModel[]::new)); //$NON-NLS-1$
+            return null;
+        }
+
+        @Nullable
+        @Override
+        public Object visitTableStatementWith(@NotNull SQLQueryWithStatementModel withStatement, @NotNull Node node) {
+            makeNode(node, withStatement, WITH, "folder", withStatement.getAllParts().toArray(SQLQueryNodeModel[]::new)); //$NON-NLS-1$
             return null;
         }
 

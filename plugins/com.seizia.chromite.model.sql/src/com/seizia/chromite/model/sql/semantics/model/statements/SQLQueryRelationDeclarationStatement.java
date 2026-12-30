@@ -100,7 +100,7 @@ public final class SQLQueryRelationDeclarationStatement extends SQLQueryStatemen
         if (cursor) {
             STMTreeNode query = node.findFirstChildOfName(STMKnownRuleNames.directSqlDataStatement);
             if (query != null) {
-                sql = SQLQueryEmbeddedStatement.recognizeSql(recognizer, query);
+                sql = recognizer.recognizeDataStatement(query);
             }
         }
         SQLDialectFeatures.LocalVariableKind bindingKind = null;

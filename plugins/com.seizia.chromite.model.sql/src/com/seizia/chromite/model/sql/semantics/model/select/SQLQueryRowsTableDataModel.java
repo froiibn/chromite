@@ -46,6 +46,13 @@ import java.util.stream.Stream;
 
 /**
  * Describes table definition
+ * <p>
+ * 설계: 이름은 WITH의 이름, 실제 테이블 순서로 찾는다. WITH가 앞에 온 INSERT, UPDATE, DELETE, MERGE가 바꾸는 테이블만 거꾸로 찾는다.
+ * 같은 이름의 실제 테이블이 있으면 대부분의 DB가 그 테이블을 바꾸기 때문이다.
+ * <p>
+ * 변경 이력:
+ * - 2026-12-30 Chromite: 문장이 바꾸는 테이블의 이름을 실제 테이블에서 먼저 찾음
+ *   (작업 1340, docs/chromite/swing-sql-completion.md "INSERT, UPDATE, DELETE, MERGE 앞의 WITH")
  */
 public class SQLQueryRowsTableDataModel extends SQLQueryRowsSourceModel
     implements SQLQuerySymbolDefinition, SQLQueryNodeModel.NodeSubtreeTraverseControl<SQLQueryRowsSourceModel, SQLQueryRowsDataContext> {
@@ -61,6 +68,8 @@ public class SQLQueryRowsTableDataModel extends SQLQueryRowsSourceModel
 
     private final boolean forDdl;
 
+    private boolean statementTarget = false;
+
     @Nullable
     protected SQLQueryRowsSourceModel referencedSource = null;
 
@@ -68,6 +77,26 @@ public class SQLQueryRowsTableDataModel extends SQLQueryRowsSourceModel
         super(syntaxNode);
         this.name = name;
         this.forDdl = forDdl;
+    }
+
+    /**
+     * Mark the table as the one a statement with WITH changes: its name is looked up among the real tables before those of WITH,
+     * and completion proposes only the real ones
+     */
+    public void markAsStatementTarget() {
+        this.statementTarget = true;
+    }
+
+    @NotNull
+    private SQLQuerySymbolOrigin prepareNameOrigin(@NotNull SQLQueryRowsSourceContext nameContext) {
+        return new SQLQuerySymbolOrigin.RowsSourceRef(this.statementTarget ? nameContext.withoutCteSources() : nameContext);
+    }
+
+    private boolean isRealTableTaken(@NotNull SQLQueryRowsSourceContext context, @NotNull SQLQueryRecognitionContext statistics) {
+        // Without metadata every name would be a table
+        return this.statementTarget && this.name != null && !context.getConnectionInfo().isDummy()
+            && !context.getConnectionInfo().findRealObjects(
+                statistics.getMonitor(), RelationalObjectType.TYPE_UNKNOWN, this.name.stringParts).isEmpty();
     }
 
     @Nullable
@@ -127,7 +156,7 @@ public class SQLQueryRowsTableDataModel extends SQLQueryRowsSourceModel
                 nameContext,
                 statistics,
                 this.name,
-                new SQLQuerySymbolOrigin.RowsSourceRef(nameContext),
+                this.prepareNameOrigin(nameContext),
                 SQLQuerySymbolOrigin.DbObjectFilterMode.ROWSET,
                 SQLQuerySymbolClass.ERROR
             );
@@ -141,13 +170,13 @@ public class SQLQueryRowsTableDataModel extends SQLQueryRowsSourceModel
                 return originalContext.reset();
             } else {
                 SourceResolutionResult dynamicSource = originalContext.findDynamicRowsSource(this.name.parts.getFirst());
-                if (dynamicSource != null) {
+                if (dynamicSource != null && !this.isRealTableTaken(originalContext, statistics)) {
                     this.referencedSource = dynamicSource.source;
                     SQLQueryComplexName referenceName = dynamicSource.referenceName;
                     SQLQueryRowsSourceContext nameContext = originalContext.reset();
                     if (referenceName != null) {
                         this.name.parts.getFirst().setDefinition(referenceName.parts.getLast());
-                        this.name.parts.getFirst().setOrigin(new SQLQuerySymbolOrigin.RowsSourceRef(nameContext));
+                        this.name.parts.getFirst().setOrigin(this.prepareNameOrigin(nameContext));
                     }
                     return nameContext.appendSource(this, name, null);
                 }
@@ -170,7 +199,7 @@ public class SQLQueryRowsTableDataModel extends SQLQueryRowsSourceModel
             SQLQueryRowsSourceContext nameContext = originalContext.reset();
             SQLQuerySemanticUtils.setNamePartsDefinition(
                 nameContext, this.name, refTarget, SQLQuerySymbolClass.TABLE,
-                new SQLQuerySymbolOrigin.RowsSourceRef(nameContext),
+                this.prepareNameOrigin(nameContext),
                 SQLQuerySymbolOrigin.DbObjectFilterMode.ROWSET
             );
             resultContext = nameContext.appendSource(this, name, this.table);
@@ -183,7 +212,7 @@ public class SQLQueryRowsTableDataModel extends SQLQueryRowsSourceModel
                 nameContext,
                 statistics,
                 this.name,
-                new SQLQuerySymbolOrigin.RowsSourceRef(nameContext),
+                this.prepareNameOrigin(nameContext),
                 SQLQuerySymbolOrigin.DbObjectFilterMode.ROWSET,
                 tableSymbolClass
             );

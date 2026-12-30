@@ -60,7 +60,7 @@ public final class SQLQueryCursorOperationStatement extends SQLQueryStatementMod
         }
         STMTreeNode query = node.findFirstChildOfName(STMKnownRuleNames.directSqlDataStatement);
         return new SQLQueryCursorOperationStatement(node, names,
-            query == null ? null : SQLQueryEmbeddedStatement.recognizeSql(recognizer, query));
+            query == null ? null : recognizer.recognizeDataStatement(query));
     }
 
     @NotNull

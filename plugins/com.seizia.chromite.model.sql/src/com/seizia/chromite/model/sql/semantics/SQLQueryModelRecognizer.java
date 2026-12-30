@@ -48,6 +48,7 @@ import com.seizia.chromite.model.sql.semantics.model.dml.SQLQueryDeleteModel;
 import com.seizia.chromite.model.sql.semantics.model.dml.SQLQueryInsertModel;
 import com.seizia.chromite.model.sql.semantics.model.dml.SQLQueryMergeModel;
 import com.seizia.chromite.model.sql.semantics.model.dml.SQLQueryUpdateModel;
+import com.seizia.chromite.model.sql.semantics.model.dml.SQLQueryWithStatementModel;
 import com.seizia.chromite.model.sql.semantics.model.expressions.*;
 import com.seizia.chromite.model.sql.semantics.model.select.SQLQueryRowsSourceModel;
 import com.seizia.chromite.model.sql.semantics.model.select.SQLQueryRowsTableDataModel;
@@ -67,6 +68,8 @@ import java.util.stream.Stream;
  * Responsible for semantics model preparation based on the parsing result
  * <p>
  * 변경 이력:
+ * - 2026-12-30 Chromite: INSERT, UPDATE, DELETE, MERGE 앞의 WITH를 읽음
+ *   (작업 1340, docs/chromite/swing-sql-completion.md "INSERT, UPDATE, DELETE, MERGE 앞의 WITH")
  * - 2026-12-30 Chromite: MERGE의 모델 (작업 1277, docs/chromite/swing-sql-completion.md "MERGE 문장")
  * - 2026-12-29 Chromite: 앞 문장이 선언한 테이블 변수를 받아 한 문장만 분석함 (작업 1239, docs/chromite/swing-sql-completion.md "본문 안의 문장")
  */
@@ -192,17 +195,7 @@ public class SQLQueryModelRecognizer {
             return null;
         }
         return switch (queryNode.getNodeKindId()) {
-            case SQLStandardParser.RULE_directSqlDataStatement -> {
-                STMTreeNode stmtBodyNode = queryNode.findLastNonErrorChild();
-                // TODO collect CTE for insert-update-delete as well as recursive CTE
-                yield stmtBodyNode == null ? null : switch (stmtBodyNode.getNodeKindId()) {
-                    case SQLStandardParser.RULE_deleteStatement -> SQLQueryDeleteModel.recognize(this, stmtBodyNode);
-                    case SQLStandardParser.RULE_insertStatement -> SQLQueryInsertModel.recognize(this, stmtBodyNode);
-                    case SQLStandardParser.RULE_updateStatement -> SQLQueryUpdateModel.recognize(this, stmtBodyNode);
-                    case SQLStandardParser.RULE_mergeStatement -> SQLQueryMergeModel.recognize(this, stmtBodyNode);
-                    default -> this.collectQueryExpression(queryBodyNode);
-                };
-            }
+            case SQLStandardParser.RULE_directSqlDataStatement -> this.recognizeDataStatement(queryNode);
             case SQLStandardParser.RULE_sqlSchemaStatement -> {
                 STMTreeNode stmtBodyNode = queryNode.findFirstNonErrorChild();
                 yield stmtBodyNode == null ? null : switch (stmtBodyNode.getNodeKindId()) {
@@ -228,6 +221,32 @@ public class SQLQueryModelRecognizer {
             case SQLStandardParser.RULE_callStatement -> SQLQueryCallModel.recognize(this, queryNode);
             default -> null;
         };
+    }
+
+    /**
+     * Recognizes SELECT, INSERT, UPDATE, DELETE or MERGE with the WITH before it
+     *
+     * @param node {@code directSqlDataStatement}
+     */
+    @Nullable
+    public SQLQueryModelContent recognizeDataStatement(@NotNull STMTreeNode node) {
+        STMTreeNode bodyNode = node.findLastNonErrorChild();
+        if (bodyNode == null) {
+            return null;
+        }
+        SQLQueryModelContent statement = switch (bodyNode.getNodeKindId()) {
+            case SQLStandardParser.RULE_deleteStatement -> SQLQueryDeleteModel.recognize(this, bodyNode);
+            case SQLStandardParser.RULE_insertStatement -> SQLQueryInsertModel.recognize(this, bodyNode);
+            case SQLStandardParser.RULE_updateStatement -> SQLQueryUpdateModel.recognize(this, bodyNode);
+            case SQLStandardParser.RULE_mergeStatement -> SQLQueryMergeModel.recognize(this, bodyNode);
+            default -> null;
+        };
+        if (statement == null) {
+            return this.collectQueryExpression(node);
+        }
+        STMTreeNode withNode = node.findFirstChildOfName(STMKnownRuleNames.withClause);
+        return withNode == null ? statement : new SQLQueryWithStatementModel(
+            node, SQLQueryExpressionMapper.collectCteSubqueries(withNode, this::collectQueryExpression, this), statement);
     }
 
     /**

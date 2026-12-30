@@ -38,6 +38,8 @@ import java.util.Set;
  * 변경 이력:
  * - 2026-11-07 Chromite: 호출문(CALL/EXEC)의 루틴 이름을 나타내는 {@link DbObjectFilterMode#CALL}과 {@link DbObjectRef}의 거르기 방식을 추가.
  *   CALL 뒤는 테이블 자리가 아니라서 이름 원천이 자동완성에 쓰이지 않았다 (docs/chromite/swing-sql-completion.md)
+ * - 2026-12-30 Chromite: 모델이 읽지 않은 자리의 이름 원천 {@link KnownRowsSources}
+ *   (작업 1340, docs/chromite/swing-sql-completion.md "INSERT, UPDATE, DELETE, MERGE 앞의 WITH")
  */
 public abstract class SQLQuerySymbolOrigin {
 
@@ -296,6 +298,15 @@ public abstract class SQLQuerySymbolOrigin {
         @Override
         public void apply(Visitor visitor) {
             visitor.visitRowsSourceRef(this);
+        }
+    }
+
+    /**
+     * The rows sources known at a place the model does not describe: what can stand there is left to the syntax inspection
+     */
+    public static class KnownRowsSources extends RowsSourceRef {
+        public KnownRowsSources(@NotNull SQLQueryRowsSourceContext rowsSourceContext) {
+            super(rowsSourceContext);
         }
     }
 
