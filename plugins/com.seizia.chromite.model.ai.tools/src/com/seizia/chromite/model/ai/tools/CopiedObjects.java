@@ -19,6 +19,7 @@ package com.seizia.chromite.model.ai.tools;
 import org.jkiss.code.NotNull;
 import org.jkiss.code.Nullable;
 import org.jkiss.dbeaver.DBException;
+import com.seizia.chromite.ext.mssql.model.data.SQLServerSpatialValueHandler;
 import com.seizia.chromite.model.DBPDataKind;
 import com.seizia.chromite.model.DBPDataSource;
 import com.seizia.chromite.model.DBUtils;
@@ -69,6 +70,8 @@ import java.util.Map;
  * - 2026-12-30 {@code sql_variant} 열에 넣는 값과 시간대가 있는 시각 (작업 1353, 같은 문서 "copyTable이 말없이 바꾸던 값")
  * - 2026-12-30 글자 열에 넣는 순간에 오프셋을 씀({@link #addInstant}). 데이터 전송과 같은 글이다 (작업 1327, docs/chromite/exact-times.md
  *   "글자 열로 복사하는 순간")
+ * - 2026-12-30 기하 열에 넣는 글({@code SRID=4326;POINT (1 2)})을 대상 열의 처리기로 읽음. MySQL과 MariaDB는 글을 받지 않고 SQL Server는 SRID가 앞에
+ *   있는 글을 받지 않는다 (작업 1355, docs/chromite/swing-data-transfer.md "글자 열에 넣는 기하")
  */
 final class CopiedObjects {
 
@@ -236,8 +239,12 @@ final class CopiedObjects {
                     }
                 }
             }
+            // The server reads no such text, or only one without an SRID
+            boolean ownForm = type.sqliteType() == null && AgentValues.holdsBytes(type) && type.ownText();
             Map<Integer, Object> columnInstants = variant ? Map.of() : instants.getOrDefault(i, Map.of());
-            if (!named && !variant && columnInstants.isEmpty() && rows.stream().noneMatch(row -> row.get(column) instanceof SourceValue)) {
+            if (!named && !variant && columnInstants.isEmpty() && rows.stream().noneMatch(
+                row -> row.get(column) instanceof SourceValue || ownForm && isText(row.get(column)))
+            ) {
                 continue;
             }
             if (attributes == null) {
@@ -245,6 +252,7 @@ final class CopiedObjects {
             }
             DBSAttributeBase attribute = attributes.get(targetColumns.get(i));
             DBDValueHandler handler = DBUtils.findValueHandler(dataSource, attribute);
+            boolean shape = ownForm && (isGeometry(attribute, handler) || handler instanceof SQLServerSpatialValueHandler);
             SourceColumn source = sourceColumns.get(i);
             columnInstants.forEach((row, instant) -> {
                 Object given = DatabaseTransferConsumer.getDriverObjectText(source.attribute(), source.handler(), attribute, handler, instant);
@@ -258,7 +266,7 @@ final class CopiedObjects {
                     List<Object> values = variantValues.get(i);
                     value = values != null ? values.get(r) : AgentValues.getTypedTime(value, sourceColumns.get(i).typeId());
                 }
-                if (named || variant || value instanceof SourceValue) {
+                if (named || variant || value instanceof SourceValue || shape && isText(value)) {
                     String place = getPlace(r, targetColumns.get(i));
                     try {
                         rows.get(r).set(i, getTargetValue(runner.getSession(), source, attribute, handler, type, value, place));
@@ -268,6 +276,11 @@ final class CopiedObjects {
                 }
             }
         }
+    }
+
+    private static boolean isText(@Nullable Object value) {
+        // An empty one is NULL for these columns
+        return value instanceof String text && !text.isEmpty();
     }
 
     @NotNull
