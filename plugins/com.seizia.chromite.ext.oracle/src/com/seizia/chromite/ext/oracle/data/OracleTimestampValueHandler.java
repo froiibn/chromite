@@ -65,6 +65,7 @@ import java.util.Calendar;
 import java.util.Comparator;
 import java.util.Locale;
 import java.util.TimeZone;
+import java.util.regex.Pattern;
 
 /**
  * Object type support
@@ -85,6 +86,8 @@ import java.util.TimeZone;
  *   "Oracle이 받지 않던 NULL")
  * - 2026-12-30 글자 열에 넣을 WITH LOCAL TIME ZONE의 글에 앱의 시간대의 오프셋을 씀({@link #getInstantText}). 그 글을 다시 WITH LOCAL TIME ZONE
  *   열에 넣을 때는 앱이 읽음({@link #readInstantText}) (작업 1327, docs/chromite/exact-times.md "글자 열로 복사하는 순간")
+ * - 2026-12-30 파일에 쓸 WITH LOCAL TIME ZONE의 순간({@link #getInstant}). 파일의 오프셋(+0900)도 읽음: 서버가 거절해 가져오기가 멈췄다
+ *   (작업 1362, 같은 문서 "파일로 내보내는 순간")
  */
 public class OracleTimestampValueHandler extends JDBCDateTimeValueHandler {
 
@@ -98,6 +101,9 @@ public class OracleTimestampValueHandler extends JDBCDateTimeValueHandler {
     // The texts that the valueOf methods of java.sql take, which also make a day of 30 February
     private static final DateTimePattern JDBC_TIMESTAMP_PATTERN = new DateTimePattern("yyyy-MM-dd HH:mm:ss.SSS", Locale.ENGLISH);
     private static final DateTimePattern JDBC_DATE_PATTERN = new DateTimePattern("yyyy-MM-dd", Locale.ENGLISH);
+
+    // The offset at the end of a time in a file: +0900, +09:00 or +08:27:52
+    private static final Pattern FILE_OFFSET = Pattern.compile("(?<=:\\d\\d(?:\\.\\d{1,9})?) ?([+-]\\d\\d):?(\\d\\d(?::\\d\\d)?)$");
 
     @NotNull
     private DBPDataSource dataSource;
@@ -172,19 +178,40 @@ public class OracleTimestampValueHandler extends JDBCDateTimeValueHandler {
         if (!isInstant(type)) {
             return null;
         }
-        ZoneId zone = ZoneId.systemDefault();
         try {
-            ZonedDateTime instant = switch (value) {
-                case ZonedDateTime dateTime -> dateTime.withZoneSameInstant(zone);
-                case OffsetDateTime dateTime -> dateTime.atZoneSameInstant(zone);
-                case Timestamp timestamp -> DateTimeDataFormatter.toLocalDateTime(timestamp).atZone(zone);
-                default -> null;
-            };
-            return instant == null ? null : DateTimeDataFormatter.toInstantText(instant.toOffsetDateTime());
+            OffsetDateTime instant = toInstant(value);
+            return instant == null ? null
+                : DateTimeDataFormatter.toInstantText(instant.atZoneSameInstant(ZoneId.systemDefault()).toOffsetDateTime());
         } catch (DateTimeException e) {
             // A leap day that only the Julian calendar has
             return super.getInstantText(type, value);
         }
+    }
+
+    @Nullable
+    @Override
+    public OffsetDateTime getInstant(@NotNull DBSTypedObject type, @NotNull Object value) {
+        if (!isInstant(type)) {
+            return null;
+        }
+        try {
+            OffsetDateTime instant = toInstant(value);
+            return instant == null ? null : toShownZone(type, instant);
+        } catch (DateTimeException e) {
+            // A leap day that only the Julian calendar has
+            return super.getInstant(type, value);
+        }
+    }
+
+    @Nullable
+    private static OffsetDateTime toInstant(@NotNull Object value) {
+        return switch (value) {
+            case ZonedDateTime dateTime -> dateTime.toOffsetDateTime();
+            case OffsetDateTime dateTime -> dateTime;
+            case Timestamp timestamp ->
+                DateTimeDataFormatter.toLocalDateTime(timestamp).atZone(ZoneId.systemDefault()).toOffsetDateTime();
+            default -> null;
+        };
     }
 
     @NotNull
@@ -300,13 +327,14 @@ public class OracleTimestampValueHandler extends JDBCDateTimeValueHandler {
     }
 
     /**
-     * A text of {@link #getInstantText}. The session's format for WITH LOCAL TIME ZONE is that of TIMESTAMP, which has no offset, so
+     * A text of {@link #getInstantText}, or of a file with a space before the offset and no colon in it. The session's format for WITH LOCAL TIME ZONE is that of TIMESTAMP, which has no offset, so
      * the server refuses the text.
      */
     @Nullable
     private static OffsetDateTime readInstantText(@NotNull String text) {
         try {
-            return OffsetDateTime.parse(DateTimeDataFormatter.toIsoText(text).replace(' ', 'T'));
+            String isoText = FILE_OFFSET.matcher(DateTimeDataFormatter.toIsoText(text)).replaceFirst("$1:$2");
+            return OffsetDateTime.parse(isoText.replace(' ', 'T'));
         } catch (DateTimeParseException e) {
             return null;
         }

@@ -49,6 +49,7 @@ import java.text.DecimalFormat;
 import java.text.DecimalFormatSymbols;
 import java.text.ParseException;
 import java.time.LocalTime;
+import java.time.OffsetDateTime;
 import java.time.format.DateTimeFormatter;
 import java.time.format.DateTimeFormatterBuilder;
 import java.time.temporal.ChronoField;
@@ -90,6 +91,7 @@ import java.util.regex.Pattern;
  *   docs/chromite/swing-data-transfer.md "잘린 글")
  * - 2026-12-29 파일에 쓸 시각의 글에 기본 형식이 줄인 소수 초를 채움({@link #getExactDisplayString}). CSV와 XML 파일에는 밀리초나 초까지만
  *   있었다 (작업 1184, docs/chromite/exact-times.md "CSV와 XML")
+ * - 2026-12-30 그 글이 순간인데 기본 형식에 오프셋이 없으면 오프셋도 씀 (작업 1362, docs/chromite/exact-times.md "파일로 내보내는 순간")
  */
 public final class DBValueFormatting {
 
@@ -111,6 +113,8 @@ public final class DBValueFormatting {
     private static final DateTimeFormatter FRACTION = new DateTimeFormatterBuilder()
         .appendFraction(ChronoField.NANO_OF_SECOND, 0, 9, true)
         .toFormatter();
+    // The end of a time in the default format without an offset
+    private static final Pattern NO_OFFSET = Pattern.compile(":\\d\\d\\.\\d+( BC)?$");
     // The fraction in the text of a time, or the place for it
     private static final Pattern TEXT_FRACTION = Pattern.compile("(?<=\\d:\\d\\d:\\d\\d)(\\.\\d+)?(?!\\d)");
 
@@ -621,7 +625,8 @@ public final class DBValueFormatting {
 
     /**
      * The text of a time, or of the times in an array or a structure, for a file: with the digits of the fraction that the default display format
-     * leaves out. A format that the user has set tells which digits to write, so its text is not changed.
+     * leaves out, and with the offset of an instant that it shows as a wall time. A format that the user has set tells what to write, so
+     * its text is not changed.
      *
      * @param text the text that the renderer gives
      */
@@ -646,8 +651,11 @@ public final class DBValueFormatting {
             }
         }
         String exact = value == null ? text : addFraction(text, value);
-        return exact.equals(text) || !(renderer instanceof DBDInstantValueHandler timeHandler) || !timeHandler.isDefaultFormat(type) ?
-            text : exact;
+        if (value == null || !(renderer instanceof DBDInstantValueHandler timeHandler) || !timeHandler.isDefaultFormat(type)) {
+            return text;
+        }
+        OffsetDateTime instant = NO_OFFSET.matcher(exact).find() ? timeHandler.getInstant(type, value) : null;
+        return instant == null ? exact : DateTimeDataFormatter.toZonedText(instant);
     }
 
     /**

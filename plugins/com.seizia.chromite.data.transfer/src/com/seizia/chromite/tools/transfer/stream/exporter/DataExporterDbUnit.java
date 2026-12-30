@@ -77,6 +77,8 @@ import java.util.Locale;
  *   (작업 1314, 같은 문서 "DbUnit 내보내기의 오프셋이 있는 날짜와 시각")
  * - 2026-12-30 Chromite: 기원전과 9999년 뒤의 날짜를 거절함. 기원전 44년이 서기 44년이 되었다
  *   (작업 1337, 같은 문서 "DbUnit 내보내기가 거절하는 날짜")
+ * - 2026-12-30 Chromite: 순간에 오프셋을 씀: 다른 시간대의 컴퓨터에서 다른 순간으로 읽혔다
+ *   (작업 1362, docs/chromite/exact-times.md "파일로 내보내는 순간")
  */
 public class DataExporterDbUnit extends StreamExporterAbstract {
 
@@ -156,7 +158,10 @@ public class DataExporterDbUnit extends StreamExporterAbstract {
                 columnName = columnName.toUpperCase();
             }
             out.write(" " + columnName + "=\"");
-            Object columnValue = row[i];
+            OffsetDateTime instant = getInstant(column, row[i]);
+            // In the zone of this computer, whatever the settings show: DbUnit reads the text into a java.sql.Timestamp
+            Object columnValue = instant == null ? row[i]
+                : DateTimeDataFormatter.toOffsetDateTime(DateTimeDataFormatter.toTimestamp(instant));
             if (DBUtils.isNullValue(columnValue)) {
                 writeTextCell("" + getSite().getProperties().get(PROP_NULL_VALUE_STRING));
             } else if (columnValue instanceof BigDecimal number) {

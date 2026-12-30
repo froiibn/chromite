@@ -2388,6 +2388,8 @@ PostgreSQL `timetz`를 `10:20:30 +0900`으로 썼다. DbUnit은 `TIME` 열의 �
 - 1년 전과 9999년 뒤의 날짜는 거절한다(아래 "DbUnit 내보내기가 거절하는 날짜").
 - 드라이버가 `LocalDateTime`으로 주는 시각도 모든 자리를 쓴다.
 - 다른 형식: CSV, XML, JSON, 소스 코드, Excel은 이미 모든 자리를 쓴다. HTML, Markdown, TXT는 화면의 글로 둔다([exact-times.md](exact-times.md)).
+- PostgreSQL `timestamptz`와 Oracle `TIMESTAMP WITH LOCAL TIME ZONE`은 26.6.0까지 오프셋이 없었다. 이제 이 컴퓨터의 시간대로 오프셋을 쓴다(작업 1362, [exact-times.md](exact-times.md) "파일로 내보내는 순간").
+  DbUnit의 `TimestampDataType`은 오프셋이 없는 글을 읽는 컴퓨터의 시간대로 읽고, 있으면 그 순간으로 읽는다. `OracleDataTypeFactory`는 세 `TIMESTAMP` 형식에 모두 이 클래스를 쓴다. 2.4.8(2010년)보다 낮은 버전은 오프셋을 읽지 못한다.
 - **DbUnit 쪽의 한계:** DbUnit은 오프셋을 순간으로 계산한 뒤 시간대가 없는 `java.sql.Timestamp`로 넣는다. DbUnit 2.7.3보다 낮은 버전은 이 컴퓨터의 시간대에 일광 절약 시간이 있으면 한 시간 다르게 읽을 수 있다.
 
 ## DbUnit 내보내기가 거절하는 날짜 (2026-12-30, 작업 1337)
@@ -4001,6 +4003,7 @@ MySQL, MariaDB, Oracle은 사용자가 `INVISIBLE`로 선언한 열을 `SELECT *
   영향받을 수 있는 기능: 내보내기 마법사의 이진 인코딩 목록.
 - 2026-12-30 작업 1337(`chromite/task-1337-dbunit-era`): DbUnit 내보내기가 1년 전과 9999년 뒤의 날짜를 거절함(위 "DbUnit 내보내기가 거절하는 날짜"). 기원전 44년이 서기 44년으로 쓰였다. 회귀 테스트는 실행하지 않았다.
   영향받을 수 있는 기능: DbUnit 내보내기와 저장된 DbUnit 내보내기 작업.
+- 2026-12-30 작업 1362(`chromite/task-1362-export-offset`): DbUnit 내보내기가 PostgreSQL `timestamptz`와 Oracle `TIMESTAMP WITH LOCAL TIME ZONE`에 오프셋을 씀(위 "DbUnit 내보내기의 오프셋이 있는 날짜와 시각"). 회귀 테스트는 실행하지 않았다.
 - 2026-12-30 작업 1342(`chromite/task-1342-dupkey-index`): Oracle의 중복 키를 건너뛰는 INSERT가 제약조건의 이름 대신 서버가 말하는 인덱스를 힌트에 쓰고, 행을 하나씩 보내고, 뺄 수 없는 키는 거절함(위 "INSERT 변형이 넣지 않은 행").
   회귀 테스트는 실행하지 않았다. 영향받을 수 있는 기능: Oracle로 가는 "중복 키일 때" 전송과 저장된 작업, 결과의 SQL 생성 메뉴, 다른 DB의 INSERT 변형.
 - 2026-12-30 작업 1350(`chromite/task-1350-first-row-limit`): 원본의 열을 확인하는 읽기가 시작 행을 0으로 말함(위 "원본에서 사라진 열"). MariaDB와 MySQL이 원본인 저장한 작업이 대상을 만들 때 실패했다(26.5.1에는 없던 결함).
