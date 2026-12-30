@@ -63,6 +63,8 @@ import java.util.Map;
  *   (작업 1007, docs/chromite/swing-data-transfer.md "가져온 이진 값")
  * - 2026-12-29 Chromite: 머리글이 있어야 하는데 줄이 하나도 없는 파일을 알고({@link StreamEntityMapping#isHeaderMissing}), 읽은 행 수를 돌려줌
  *   (작업 1305, docs/chromite/swing-data-transfer.md "내용이 없는 파일")
+ * - 2026-12-30 Chromite: 파일을 끝까지 읽었음을 넣는 쪽에 알림({@link DatabaseTransferConsumer#sourceRead}). 행이 없는 파일도 대상을 비운다
+ *   (작업 1311, docs/chromite/swing-data-transfer.md "행이 없는 원본과 비우기")
  */
 public class DataImporterCSV extends StreamImporterAbstract {
     private static final Log log = Log.getLog(DataImporterCSV.class);
@@ -378,6 +380,9 @@ public class DataImporterCSV extends StreamImporterAbstract {
                                     monitor.subTask(Long.toUnsignedString(lineNum) + " rows processed");
                                 }
                             }
+                        }
+                        if (consumer instanceof DatabaseTransferConsumer target) {
+                            target.sourceRead();
                         }
                     } catch (IOException e) {
                         String message = e instanceof ImportFileReader.FormatException

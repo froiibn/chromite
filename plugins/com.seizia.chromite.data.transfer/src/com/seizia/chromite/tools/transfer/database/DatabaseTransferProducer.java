@@ -123,6 +123,8 @@ import java.util.Map;
  *   docs/chromite/swing-data-transfer.md "결과에 없는 원본 열")
  * - 2026-12-30 행 수를 제한한 읽기는 첫 행부터라고 말함. MariaDB와 MySQL에 {@code LIMIT -1, 1}을 보내 열 확인이 실패했다 (작업 1350,
  *   docs/chromite/swing-data-transfer.md "원본에서 사라진 열")
+ * - 2026-12-30 행을 아직 주지 않은 넣기도 읽기가 돌아온 뒤에 끝내고, 끝까지 읽었는지 알림({@link DeliveryCounter#readRows}). 행이 없는 원본과
+ *   실패한 읽기를 소비자가 가르지 못했다 (작업 1311, docs/chromite/swing-data-transfer.md "행이 없는 원본과 비우기")
  */
 @DBSerializable("databaseTransferProducer")
 public class DatabaseTransferProducer implements IDataTransferProducer<DatabaseProducerSettings>, IDataTransferNodePrimary {
@@ -539,7 +541,8 @@ public class DatabaseTransferProducer implements IDataTransferProducer<DatabaseP
     /**
      * Counts the rows a read hands to the consumer, for the recovery to know whether the read may be repeated.
      * Ends a bulk load after the read ({@link #readRows}): the statement closes, and with it the receiver, also when the read
-     * failed, and the consumer can't tell the two apart. A bulk load would send the rows of a cut read.
+     * failed, and the consumer can't tell the two apart. A bulk load would send the rows of a cut read. A load that got no rows
+     * yet ends after the read too: it would commit the emptying of its table for a source that could not be read.
      */
     private final class DeliveryCounter implements DBDDataReceiver {
         private final DBDDataReceiver consumer;
@@ -548,8 +551,8 @@ public class DatabaseTransferProducer implements IDataTransferProducer<DatabaseP
         private boolean consumerFailed;
         // A failed read ended a bulk load: the error says what stays in the table
         private boolean bulkLoadStopped;
-        // Set when the read of a bulk load closed
-        private DBCResultSet bulkLoadRows;
+        // Set when the read closed and its end is held
+        private DBCResultSet heldRows;
 
         DeliveryCounter(@NotNull DBDDataReceiver consumer) {
             this.consumer = consumer;
@@ -557,11 +560,14 @@ public class DatabaseTransferProducer implements IDataTransferProducer<DatabaseP
 
         @NotNull
         DBCStatistics readRows(@NotNull DBCSession session, @NotNull RowsRead read) throws DBException {
-            bulkLoadRows = null;
+            heldRows = null;
+            boolean readFailed = true;
             try {
                 DBCStatistics statistics = read.run();
-                if (bulkLoadRows != null) {
-                    endConsumer(session, bulkLoadRows);
+                readFailed = false;
+                if (heldRows != null) {
+                    ((DatabaseTransferConsumer) consumer).sourceRead();
+                    endConsumer(session, heldRows);
                 }
                 return statistics;
             } catch (DBException e) {
@@ -572,10 +578,22 @@ public class DatabaseTransferProducer implements IDataTransferProducer<DatabaseP
                 }
                 throw e;
             } finally {
-                if (isBulkLoad()) {
+                if (isEndHeld()) {
+                    if (readFailed && heldRows != null) {
+                        try {
+                            // Not the end of the source: restores the session (IDENTITY_INSERT), and commits nothing
+                            consumer.fetchEnd(session, heldRows);
+                        } catch (Throwable e) {
+                            log.debug("Can't end the load of the failed read", e);
+                        }
+                    }
                     consumer.close();
                 }
             }
+        }
+
+        private boolean isEndHeld() {
+            return isBulkLoad() || rows == 0 && consumer instanceof DatabaseTransferConsumer;
         }
 
         private boolean isBulkLoad() {
@@ -600,8 +618,8 @@ public class DatabaseTransferProducer implements IDataTransferProducer<DatabaseP
 
         @Override
         public void fetchEnd(@NotNull DBCSession session, @NotNull DBCResultSet resultSet) throws DBException {
-            if (isBulkLoad()) {
-                bulkLoadRows = resultSet;
+            if (isEndHeld()) {
+                heldRows = resultSet;
                 return;
             }
             endConsumer(session, resultSet);
@@ -618,7 +636,7 @@ public class DatabaseTransferProducer implements IDataTransferProducer<DatabaseP
 
         @Override
         public void close() throws DBException {
-            if (!isBulkLoad()) {
+            if (!isEndHeld()) {
                 consumer.close();
             }
         }

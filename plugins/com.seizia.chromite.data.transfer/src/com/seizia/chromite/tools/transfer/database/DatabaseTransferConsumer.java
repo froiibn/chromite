@@ -237,6 +237,8 @@ import java.util.regex.Pattern;
  *   UTF-8 글이면 {@code /1/2/}가 {@code [@}로 저장되었다 (작업 1328, docs/chromite/swing-data-transfer.md "글자 열에 넣는 이진 값")
  * - 2026-12-30 PostgreSQL {@code timestamptz}처럼 오프셋 없이 읽은 순간을 글자 열에 오프셋과 함께 넣음({@link #getDriverObjectText}) (작업 1327,
  *   docs/chromite/exact-times.md "글자 열로 복사하는 순간")
+ * - 2026-12-30 끝까지 읽은 원본({@link #sourceRead})에 행이 없어도 비우기를 커밋하고, 비운 테이블을 결과에 적음({@link #describeEmptied}). TRUNCATE를
+ *   바로 커밋하지 않는 DB에는 옛 행이 남았다 (작업 1311, docs/chromite/swing-data-transfer.md "행이 없는 원본과 비우기")
  */
 @DBSerializable(DatabaseTransferConsumer.NODE_ID)
 public class DatabaseTransferConsumer implements IDataTransferConsumer<DatabaseConsumerSettings, IDataTransferProcessor>,
@@ -288,6 +290,10 @@ public class DatabaseTransferConsumer implements IDataTransferConsumer<DatabaseC
     // What the load transaction holds that is not committed yet (manual commit): told to the user when it is rolled back
     private boolean truncateUncommitted;
     private boolean truncated;
+    // The producer read its source to the end: only then is a load without rows a source without rows
+    private boolean sourceRead;
+    // The table was emptied for good, and the source had no rows for it
+    private boolean emptied;
     private long rowsCommitted;
     // Rows inserted in the load transaction by earlier executions (manual commit): lost if the database ends the transaction
     private boolean executedUncommitted;
@@ -415,6 +421,7 @@ public class DatabaseTransferConsumer implements IDataTransferConsumer<DatabaseC
             throw new DBCException("Internal error: consumer mappings not set");
         }
 
+        sourceRead = false;
         AbstractExecutionSource executionSource = new AbstractExecutionSource(containerMapping.getSource(), targetContext, this);
 
         boolean dynamicTarget = targetContext.getDataSource().getInfo().isDynamicMetadata();
@@ -1628,7 +1635,13 @@ public class DatabaseTransferConsumer implements IDataTransferConsumer<DatabaseC
                 } while (retryInsert);
             }
         }
-        if (settings.isUseTransactions() && needCommit && !targetSession.getProgressMonitor().isCanceled()) {
+        if (needCommit) {
+            commitLoad();
+        }
+    }
+
+    private void commitLoad() throws DBCException {
+        if (settings.isUseTransactions() && !targetSession.getProgressMonitor().isCanceled()) {
             DBCTransactionManager txnManager = DBUtils.getTransactionManager(targetSession.getExecutionContext());
             if (txnManager != null && txnManager.isSupportsTransactions() && !txnManager.isAutoCommit()) {
                 targetSession.getProgressMonitor().subTask("Commit changes");
@@ -1818,6 +1831,14 @@ public class DatabaseTransferConsumer implements IDataTransferConsumer<DatabaseC
     }
 
     /**
+     * The producer read its source to the end, and {@link #fetchEnd} comes next. That call comes after a failed read too, and
+     * without rows nothing else tells the two apart: only a source that was read empties its target for good.
+     */
+    public void sourceRead() {
+        sourceRead = true;
+    }
+
+    /**
      * Stops the load after a source that could not be read to its end, or after any error of a bulk load: the rows held are not
      * inserted any more, and those not committed yet are rolled back when the consumer closes, as after a failed insert.
      *
@@ -1951,10 +1972,14 @@ public class DatabaseTransferConsumer implements IDataTransferConsumer<DatabaseC
     public void fetchEnd(@NotNull DBCSession session, @NotNull DBCResultSet resultSet) throws DBCException {
         boolean canceled = isTransferCanceled(session);
         try {
-            if (!canceled && !insertStopped && bulkLoadManager == null && rowsExported > 0) {
-                insertBatch(true);
+            if (!canceled && !insertStopped && bulkLoadManager == null) {
+                if (rowsExported > 0) {
+                    insertBatch(true);
+                } else if (sourceRead && truncateUncommitted) {
+                    commitLoad();
+                }
             }
-            if (!canceled && !insertStopped && bulkLoadManager != null) {
+            if (!canceled && !insertStopped && sourceRead && bulkLoadManager != null) {
                 // (commits the load)
                 try {
                     bulkLoadManager.finishBulkLoad(targetSession);
@@ -1971,6 +1996,7 @@ public class DatabaseTransferConsumer implements IDataTransferConsumer<DatabaseC
                 executeBatch.close();
                 executeBatch = null;
             }
+            emptied = !canceled && !insertStopped && sourceRead && truncated && rowsExported == 0;
         } finally {
             DBSDataManipulator targetObject = getTargetObject();
             if (!canceled && !isPreview && targetObject instanceof DBSDataManipulatorExt) {
@@ -2731,6 +2757,22 @@ public class DatabaseTransferConsumer implements IDataTransferConsumer<DatabaseC
                 : DTMessages.database_transfer_consumer_left_out, total.getRowsLeftOut()));
         }
         return texts.isEmpty() ? null : String.join(", ", texts);
+    }
+
+    /**
+     * The tables that a transfer emptied and wrote no rows to, because its source has none.
+     *
+     * @return null when there are none
+     */
+    @Nullable
+    public static String describeEmptied(@NotNull List<DataTransferPipe> pipes) {
+        Set<String> tables = new LinkedHashSet<>();
+        for (DataTransferPipe pipe : pipes) {
+            if (pipe.getConsumer() instanceof DatabaseTransferConsumer consumer && consumer.emptied) {
+                tables.add(consumer.getTargetName());
+            }
+        }
+        return tables.isEmpty() ? null : NLS.bind(DTMessages.database_transfer_consumer_emptied, String.join(", ", tables));
     }
 
     /**

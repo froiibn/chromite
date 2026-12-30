@@ -192,6 +192,7 @@ public class DTMessages extends NLS {
     public static String sql_script_task_choose_schema;
 
     public static String database_transfer_consumer_duplicates_skipped;
+    public static String database_transfer_consumer_emptied;
     public static String database_transfer_consumer_left_out;
     public static String database_transfer_consumer_left_out_partial;
     public static String database_transfer_consumer_columns_not_mapped;
