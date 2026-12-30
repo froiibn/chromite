@@ -58,6 +58,7 @@ import java.util.Map;
  * - 2026-12-21 Chromite: DROP의 종류와 서명, 루틴 원본을 루틴의 행이 있는 카탈로그 뷰로 정함. 목록의 종류로 뷰와 DROP 낱말을 골라 프로시저가
  *   함수로 보이면 지우기가 실패했고, 원본은 종류와 상관없이 {@code _V_PROCEDURE}만 읽었다 (결함 665, docs/chromite/model-fixes.md
  *   "Netezza 루틴의 종류")
+ * - 2026-12-30 Chromite: 뷰 DDL의 뷰 이름을 필요하면 따옴표로 쌈 (작업 1344, docs/chromite/quoted-names.md)
  */
 public class NetezzaMetaModel extends GenericMetaModel
 {
@@ -102,7 +103,7 @@ public class NetezzaMetaModel extends GenericMetaModel
                 try (JDBCResultSet dbResult = dbStat.executeQuery()) {
                     if (dbResult.nextRow()) {
                         return
-                            "CREATE OR REPLACE VIEW " + sourceObject.getName() + " AS\n" +
+                            "CREATE OR REPLACE VIEW " + DBUtils.getQuotedIdentifier(sourceObject) + " AS\n" +
                             dbResult.getString(1);
                     }
                     return "-- Netezza view definition not found";

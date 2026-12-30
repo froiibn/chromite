@@ -36,6 +36,10 @@ import com.seizia.chromite.model.struct.rdb.DBSIndexType;
 import java.util.List;
 import java.util.Map;
 
+/**
+ * 변경 이력:
+ * - 2026-12-30 Chromite: 인덱스와 테이블의 이름을 필요하면 따옴표로 쌈 (작업 1344, docs/chromite/quoted-names.md)
+ */
 public class HiveIndexManager extends GenericIndexManager {
 
     @Override
@@ -63,8 +67,9 @@ public class HiveIndexManager extends GenericIndexManager {
     protected void addObjectCreateActions(@NotNull DBRProgressMonitor monitor, @NotNull DBCExecutionContext executionContext, @NotNull List<DBEPersistAction> actions, @NotNull ObjectCreateCommand command, @NotNull Map<String, Object> options) {
         HiveIndex tableIndex = (HiveIndex) command.getObject();
         DBSIndexType indexType = tableIndex.getIndexType();
-        String indexName = tableIndex.getName();
-        String tableName = tableIndex.getTable().getName();
+        // The name the user typed. Hive ignores the case of names, so the case alone is no reason for quotes
+        String indexName = DBUtils.getQuotedIdentifier(tableIndex.getDataSource(), tableIndex.getName(), false, false);
+        String tableName = DBUtils.getQuotedIdentifier(tableIndex.getTable());
         String hiveIndexType;
         List<GenericTableIndexColumn> indexColumns = tableIndex.getAttributeReferences(monitor);
         if (indexType.getId().equals("COMPACT")) {
@@ -91,7 +96,7 @@ public class HiveIndexManager extends GenericIndexManager {
     @Override
     protected void addObjectDeleteActions(@NotNull DBRProgressMonitor monitor, @NotNull DBCExecutionContext executionContext, @NotNull List<DBEPersistAction> actions, @NotNull ObjectDeleteCommand command, @NotNull Map<String, Object> options) {
         GenericTableIndex tableIndex = command.getObject();
-        actions.add(new SQLDatabasePersistAction("Drop index table", "DROP INDEX " + tableIndex.getName() +
+        actions.add(new SQLDatabasePersistAction("Drop index table", "DROP INDEX " + DBUtils.getQuotedIdentifier(tableIndex) +
                             " ON " + tableIndex.getTable().getFullyQualifiedName(DBPEvaluationContext.DDL))); //$NON-NLS-2$
     }
 }

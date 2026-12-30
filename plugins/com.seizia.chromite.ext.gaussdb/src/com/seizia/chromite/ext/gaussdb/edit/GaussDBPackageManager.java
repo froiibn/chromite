@@ -26,6 +26,7 @@ import com.seizia.chromite.ext.gaussdb.model.GaussDBPackage;
 import com.seizia.chromite.ext.gaussdb.model.GaussDBSchema;
 import com.seizia.chromite.model.DBConstants;
 import com.seizia.chromite.model.DBPDataSource;
+import com.seizia.chromite.model.DBUtils;
 import com.seizia.chromite.model.edit.DBECommandContext;
 import com.seizia.chromite.model.edit.DBEObjectRenamer;
 import com.seizia.chromite.model.edit.DBEPersistAction;
@@ -53,6 +54,7 @@ import java.util.Map;
  * 변경 이력:
  * - 2026-12-20 Chromite: 머리·본문 끝의 {@code ;}를 {@code SQLUtils.getStatementEnd}로 (결함 519,
  *   docs/chromite/table-ddl-read-errors.md "끝의 구분자")
+ * - 2026-12-30 Chromite: 지우는 문장의 패키지 이름을 필요하면 따옴표로 쌈 (작업 1344, docs/chromite/quoted-names.md)
  */
 public class GaussDBPackageManager extends SQLObjectEditor<GaussDBPackage, GaussDBDatabase>
     implements DBEObjectRenamer<GaussDBPackage> {
@@ -120,7 +122,7 @@ public class GaussDBPackageManager extends SQLObjectEditor<GaussDBPackage, Gauss
                                           @NotNull Map<String, Object> options) throws DBException {
 
         GaussDBPackage pack = command.getObject();
-        actions.add(new SQLDatabasePersistAction("Drop package", "DROP PACKAGE " + pack.getName()) //$NON-NLS-2$
+        actions.add(new SQLDatabasePersistAction("Drop package", "DROP PACKAGE " + DBUtils.getQuotedIdentifier(pack)) //$NON-NLS-2$
         );
     }
 
@@ -137,7 +139,7 @@ public class GaussDBPackageManager extends SQLObjectEditor<GaussDBPackage, Gauss
             body += SQLUtils.getStatementEnd(dialect, body, SQLConstants.DEFAULT_STATEMENT_DELIMITER, "\n");
             actionList.add(new SQLDatabasePersistAction("Create package body", body));
         } else {
-            actionList.add(new SQLDatabasePersistAction("Drop package header", "DROP PACKAGE BODY " + pack.getName(),
+            actionList.add(new SQLDatabasePersistAction("Drop package header", "DROP PACKAGE BODY " + DBUtils.getQuotedIdentifier(pack),
                 DBEPersistAction.ActionType.OPTIONAL) // $NON-NLS-1$
             );
         }

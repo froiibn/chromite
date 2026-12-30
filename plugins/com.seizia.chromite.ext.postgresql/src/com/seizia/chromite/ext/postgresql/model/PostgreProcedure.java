@@ -970,7 +970,7 @@ public class PostgreProcedure extends AbstractProcedure<PostgreDataSource, Postg
      * The name of a language as SQL. The dialect lists "sql" as a keyword and would quote it; the server takes it as a name.
      */
     @NotNull
-    private String getLanguageNameInSQL(@NotNull PostgreLanguage language) {
+    protected String getLanguageNameInSQL(@NotNull PostgreLanguage language) {
         return LANGUAGE_SQL.equals(language.getName())
             ? LANGUAGE_SQL
             : getDataSource().getSQLDialect().getQuotedObjectName(language.getName());

@@ -112,6 +112,7 @@ import java.util.*;
  *   a ";" at the end of the last line (defect 534, docs/chromite/postgresql-schema-ddl.md).
  * - 2026-12-30 Chromite: 주석으로 쓰는 DROP 문은 이름의 줄마다 주석 기호를 붙임 (작업 1324,
  *   docs/chromite/script-comments.md)
+ * - 2026-12-30 Chromite: 선언의 언어 이름을 필요하면 따옴표로 쌈 (작업 1344, docs/chromite/quoted-names.md)
  */
 public class KingbaseProcedure extends PostgreProcedure{
     private static final Log log = Log.getLog(KingbaseProcedure.class);
@@ -683,7 +684,7 @@ public class KingbaseProcedure extends PostgreProcedure{
     
     private StringBuilder languageJudge(PostgreLanguage language, StringBuilder decl, String lineSeparator) {
         if (language != null) {
-            decl.append("\tLANGUAGE ").append(language).append(lineSeparator);
+            decl.append("\tLANGUAGE ").append(getLanguageNameInSQL(language)).append(lineSeparator);
         }
         return decl;
     }
