@@ -24,6 +24,7 @@ import com.seizia.chromite.model.sql.semantics.context.SQLQueryExprType;
 import com.seizia.chromite.model.sql.semantics.context.SQLQueryResultColumn;
 import com.seizia.chromite.model.sql.semantics.context.SQLQueryRowsDataContext;
 import com.seizia.chromite.model.sql.semantics.context.SQLQueryRowsSourceContext;
+import com.seizia.chromite.model.sql.semantics.model.SQLQueryNodeModel;
 import com.seizia.chromite.model.sql.semantics.model.SQLQueryNodeModelVisitor;
 import com.seizia.chromite.model.sql.semantics.model.expressions.SQLQueryValueExpression;
 import com.seizia.chromite.model.stm.STMTreeNode;
@@ -34,6 +35,11 @@ import java.util.List;
 
 /**
  * Describes a table constructed by VALUES clause
+ * <p>
+ * 설계: 값을 하위 노드로 등록한다. 값으로 쓴 쿼리 안의 빈 자리에서 그 쿼리의 열과 테이블을 찾는다.
+ * <p>
+ * 변경 이력:
+ * - 2026-12-30 Chromite: 값을 하위 노드로 등록함 (작업 1347, docs/chromite/swing-sql-completion.md "INSERT, UPDATE, DELETE 안의 쿼리")
  */
 public class SQLQueryRowsTableValueModel extends SQLQueryRowsSourceModel {
     @NotNull
@@ -45,7 +51,7 @@ public class SQLQueryRowsTableValueModel extends SQLQueryRowsSourceModel {
         @NotNull List<List<SQLQueryValueExpression>> rows,
         boolean isIncomplete
     ) {
-        super(syntaxNode);
+        super(syntaxNode, rows.stream().flatMap(List::stream).toArray(SQLQueryNodeModel[]::new));
         this.rows = rows;
         this.isIncomplete = isIncomplete;
     }

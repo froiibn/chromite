@@ -38,6 +38,8 @@ import java.util.List;
  * Describes INSERT statement
  * <p>
  * 변경 이력:
+ * - 2026-12-30 Chromite: 넣을 행의 쿼리를 하위 노드로 등록함
+ *   (작업 1347, docs/chromite/swing-sql-completion.md "INSERT, UPDATE, DELETE 안의 쿼리")
  * - 2026-12-29 Chromite: INTO 없이 쓴 테이블을 읽음 (작업 1250, docs/chromite/swing-sql-completion.md "세미콜론 없이 이어진 문장")
  */
 public class SQLQueryInsertModel extends SQLQueryDMLStatementModel {
@@ -90,6 +92,9 @@ public class SQLQueryInsertModel extends SQLQueryDMLStatementModel {
         this.columnNames = columnNames;
         this.valuesRows = valuesRows;
         this.columnsScope = columnsScope;
+        if (valuesRows != null) {
+            this.registerSubnode(valuesRows);
+        }
         if (columnsScope != null) {
             this.registerLexicalScope(columnsScope);
         }

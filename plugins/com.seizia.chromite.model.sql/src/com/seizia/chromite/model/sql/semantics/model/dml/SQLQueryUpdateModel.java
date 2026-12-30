@@ -25,6 +25,7 @@ import com.seizia.chromite.model.sql.semantics.*;
 import com.seizia.chromite.model.sql.semantics.context.SQLQueryRowsDataContext;
 import com.seizia.chromite.model.sql.semantics.context.SQLQueryRowsSourceContext;
 import com.seizia.chromite.model.sql.semantics.model.SQLQueryModelContent;
+import com.seizia.chromite.model.sql.semantics.model.SQLQueryNodeModel;
 import com.seizia.chromite.model.sql.semantics.model.SQLQueryNodeModelVisitor;
 import com.seizia.chromite.model.sql.semantics.model.expressions.SQLQueryValueTargetReferenceExpression;
 import com.seizia.chromite.model.sql.semantics.model.expressions.SQLQueryValueExpression;
@@ -35,14 +36,18 @@ import com.seizia.chromite.model.stm.STMUtils;
 
 import java.util.*;
 import java.util.stream.Collectors;
+import java.util.stream.Stream;
 
 /**
  * Describes UPDATE statement
  * <p>
  * 설계: SET의 대상은 두 가지로 푼다. 이름 하나로 쓴 열({@link SQLQueryValueTargetReferenceExpression})은 바꾸는 테이블에서만 찾고, 앞에
  * 테이블이나 별칭을 붙인 열은 FROM의 원본에서도 찾는다. T-SQL은 {@code UPDATE l SET l.x = … FROM t l}처럼 바꾸는 테이블의 별칭을 FROM에서 준다.
+ * SET의 값은 FROM의 원본도 볼 수 있어서, FROM이 있으면 값의 자리가 대상의 자리와 따로 범위를 가진다.
  * <p>
  * 변경 이력:
+ * - 2026-12-30 Chromite: 테이블과 식을 하위 노드로 등록함: 그 안의 쿼리에도 자리마다 제 이름이 있음. SET의 값에서 FROM의 열도 제안함
+ *   (작업 1347, docs/chromite/swing-sql-completion.md "INSERT, UPDATE, DELETE 안의 쿼리")
  * - 2026-12-29 Chromite: SET의 대상에 붙은 테이블·별칭과 괄호로 묶은 대상 목록을 읽음 (작업 1250,
  *   docs/chromite/swing-sql-completion.md "UPDATE의 SET 대상")
  * - 2026-12-30 Chromite: SET 하나를 읽는 코드를 MERGE와 함께 씀 (작업 1277, docs/chromite/swing-sql-completion.md "MERGE 문장")
@@ -58,6 +63,8 @@ public class SQLQueryUpdateModel extends SQLQueryModelContent {
     private final SQLQueryValueExpression whereClause;
     @Nullable
     private final SQLQueryValueExpression orderByClause;
+    @NotNull
+    private final List<SQLQueryLexicalScope> valueScopes;
     @Nullable
     private final SQLQueryLexicalScope targetsScope;
     @Nullable
@@ -72,20 +79,30 @@ public class SQLQueryUpdateModel extends SQLQueryModelContent {
         @Nullable SQLQueryRowsSourceModel sourceRows,
         @Nullable SQLQueryValueExpression whereClause,
         @Nullable SQLQueryValueExpression orderByClause,
+        @NotNull List<SQLQueryLexicalScope> valueScopes,
         @Nullable SQLQueryLexicalScope targetsScope,
         @Nullable SQLQueryLexicalScope conditionsScope,
         @Nullable SQLQueryLexicalScope tailScope
     ) {
-        super(syntaxNode.getRealInterval(), syntaxNode);
+        super(
+            syntaxNode.getRealInterval(),
+            syntaxNode,
+            Stream.concat(
+                setClauseList == null ? Stream.empty() : setClauseList.stream(),
+                Stream.of(targetRows, sourceRows, whereClause, orderByClause)
+            ).toArray(SQLQueryNodeModel[]::new)
+        );
         this.targetRows = targetRows;
         this.setClauseList = setClauseList;
         this.sourceRows = sourceRows;
         this.whereClause = whereClause;
         this.orderByClause = orderByClause;
+        this.valueScopes = valueScopes;
         this.targetsScope = targetsScope;
         this.conditionsScope = conditionsScope;
         this.tailScope = tailScope;
 
+        valueScopes.forEach(this::registerLexicalScope); // before targetsScope, which covers the same places
         if (targetsScope != null) {
             this.registerLexicalScope(targetsScope);
         }
@@ -123,6 +140,10 @@ public class SQLQueryUpdateModel extends SQLQueryModelContent {
 
         STMTreeNode fromClauseNode = node.findFirstChildOfName(STMKnownRuleNames.fromClause);
         SQLQueryRowsSourceModel sourceSet = fromClauseNode == null ? null : recognizer.collectQueryExpression(fromClauseNode);
+
+        List<SQLQueryLexicalScope> valueScopes = setClauseListNode == null || fromClauseNode == null
+            ? List.of()
+            : collectValueScopes(setClauseListNode, fromClauseNode);
 
         SQLQueryValueExpression whereClauseExpr;
         SQLQueryValueExpression orderByExpr;
@@ -166,7 +187,31 @@ public class SQLQueryUpdateModel extends SQLQueryModelContent {
             targetsScope.setInterval(targetsScopeInterval);
         }
 
-        return new SQLQueryUpdateModel(node, targetSet, setClauseList, sourceSet, whereClauseExpr, orderByExpr, targetsScope, conditionsScope, tailScope);
+        return new SQLQueryUpdateModel(
+            node, targetSet, setClauseList, sourceSet, whereClauseExpr, orderByExpr, valueScopes, targetsScope, conditionsScope, tailScope
+        );
+    }
+
+    /**
+     * The places of the values of a SET list that a FROM follows: only there more is visible than the columns of the target.
+     */
+    @NotNull
+    private static List<SQLQueryLexicalScope> collectValueScopes(@NotNull STMTreeNode setClauseListNode, @NotNull STMTreeNode fromClauseNode) {
+        List<SQLQueryLexicalScope> scopes = new ArrayList<>();
+        STMTreeNode after = fromClauseNode;
+        for (STMTreeNode child : setClauseListNode.getChildren().reversed()) {
+            if (child.getNodeName().equals(STMKnownRuleNames.COMMA_TERM)) {
+                after = child;
+            } else if (child.getNodeName().equals(STMKnownRuleNames.setClause)) {
+                STMTreeNode equalsNode = child.findFirstChildOfName(STMKnownRuleNames.EQUALS_TERM);
+                if (equalsNode != null) {
+                    SQLQueryLexicalScope scope = new SQLQueryLexicalScope();
+                    scope.setInterval(Interval.of(equalsNode.getRealInterval().b + 1, after.getRealInterval().a));
+                    scopes.add(scope);
+                }
+            }
+        }
+        return scopes;
     }
 
     /**
@@ -339,6 +384,9 @@ public class SQLQueryUpdateModel extends SQLQueryModelContent {
         
         if (targetContext != context || sourceContext != context) {
             context = targetContext.combine(sourceContext);
+        }
+        for (SQLQueryLexicalScope valueScope : this.valueScopes) {
+            valueScope.setSymbolsOrigin(new SQLQuerySymbolOrigin.RowsDataRef(context));
         }
         
         if (this.setClauseList != null) {

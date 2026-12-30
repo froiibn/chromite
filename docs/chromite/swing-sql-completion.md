@@ -683,7 +683,16 @@ T-SQL에서 `BEGIN` 없이 `IF 조건`이나 `WHILE 조건` 바로 뒤에 쓴 �
 - **자동 완성.** `WITH`의 이름이 테이블이 올 자리(`FROM`, `JOIN`, `USING`)에 나오고, 그 열이 `d.` 뒤와 조건에 나온다. 문장의 모델이 읽지 않는 빈 자리에는 이름만 알려 주고, 무엇을 내놓을지는 `WITH`가 없을 때처럼 문법이 정한다(`KnownRowsSources`).
 - **바꾸는 테이블.** `INSERT INTO`, `UPDATE`, `DELETE FROM`, `MERGE INTO` 바로 뒤의 이름은 실제 테이블에서 먼저 찾는다. 대부분의 DB는 거기서 `WITH`의 이름을 보지 않는다. 그 이름의 테이블이 없으면 `WITH`에서 찾는다. SQL Server의 `WITH d AS (…) DELETE FROM d WHERE |`에 `d`의 열이 나온다. 이 자리에 `WITH`의 이름을 내놓지는 않는다.
 - **이름 이동.** `d`에서 `WITH`의 `d`로 간다. **Outline.** `SELECT`처럼 `WITH` 아래에 하위 쿼리와 문장이 온다.
-- 남은 것: SQL Server에서 `WITH`의 이름이 실제 테이블과 같으면 바꾸는 테이블을 실제 테이블로 본다. `INSERT INTO t (id) WITH d AS (…) SELECT …`처럼 `INSERT` 뒤에 쓴 `WITH`는 읽지 않는다. `INSERT … SELECT | FROM d`처럼 이 문장들 안에 있는 쿼리의 빈 열 자리는 `WITH`가 없을 때도 비어 있다. 첫 글자를 치면 나온다.
+- 남은 것: SQL Server에서 `WITH`의 이름이 실제 테이블과 같으면 바꾸는 테이블을 실제 테이블로 본다. `INSERT INTO t (id) WITH d AS (…) SELECT …`처럼 `INSERT` 뒤에 쓴 `WITH`는 읽지 않는다.
+
+### INSERT, UPDATE, DELETE 안의 쿼리
+
+`INSERT INTO t (id) SELECT | FROM u`, `UPDATE t SET nm = (SELECT | FROM u)`, `DELETE FROM t WHERE id IN (SELECT | FROM u)`. 26.5.1까지 이런 빈 자리에는 아무것도 나오지 않거나 `t`의 열만 나왔다. 세 문장의 모델이 안쪽 쿼리의 모델을 들고 있으면서 하위 노드로 등록하지 않아, 커서 자리로 그 쿼리를 찾을 수 없었다. 글자를 치면 이름의 기호에서 바로 찾으므로 그때는 나왔다.
+
+- **등록.** `SQLQueryInsertModel`은 넣을 행을, `SQLQueryUpdateModel`은 테이블, `SET`, `FROM`, `WHERE`, `ORDER BY`를, `SQLQueryDeleteModel`은 `WHERE`를 하위 노드로 등록한다. `SQLQueryRowsTableValueModel`은 `VALUES`의 값을 등록한다. `MERGE`의 모델은 전부터 모두 등록한다.
+- **보이는 이름.** 조건과 `SET`의 하위 쿼리에는 `SELECT`의 하위 쿼리처럼 안쪽 쿼리의 이름과 바깥 테이블의 이름이 함께 나온다. `INSERT`의 쿼리와 `UPDATE`의 `FROM` 안에 있는 쿼리에는 바꾸는 테이블이 보이지 않으므로 그 열이 나오지 않는다.
+- **SET의 값.** `UPDATE t SET nm = | FROM u`에 `u`의 열도 나온다. `FROM`이 있으면 값의 자리마다 따로 범위를 두고, 대상의 자리(`SET |`)에는 전처럼 바꾸는 테이블의 열만 나온다.
+- 남은 것: 문법이 그 자리를 읽지 못하는 글은 그대로다. 열 목록 없는 `INSERT INTO t SELECT | FROM u`에는 테이블만, 하위 쿼리의 빈 `ORDER BY |`에는 바깥 이름만(`SELECT`의 하위 쿼리도 같다), `SET (id, nm) = (|, 1) FROM u`에는 `t`의 이름만 나온다.
 
 ### 이 문법을 읽는 곳
 
@@ -715,6 +724,7 @@ T-SQL에서 `BEGIN` 없이 `IF 조건`이나 `WHILE 조건` 바로 뒤에 쓴 �
 | 닫히지 않은 괄호 | 괄호를 쓴 자리 195곳(닫힌 짝 포함). PostgreSQL과 MariaDB에서 49곳은 없던 열이 나오고, 37곳은 틀린 이름 대신 맞는 열이 나오고, 3곳은 키워드만 다름. 나머지와 괄호가 닫힌 자리는 같음 | 없음(문법을 고치지 않음) | 읽지 않음 |
 | 열 이름의 첫 글자를 친 뒤 | 이름이 나오는 자리마다 그 첫 글자를 친 933곳(로컬 SQLite 파일). 사라지던 129곳 중 90곳에 열이 나옴. 남은 39곳은 별칭을 짓는 자리거나 빈 자리의 이름이 틀린 곳. 블록 안의 닫히지 않은 괄호에서는 거기에 올 수 없는 문장 키워드가 빠짐. 글자를 치지 않은 자리는 같음 | 없음(문법을 고치지 않음) | 이름, 별칭 목록, Outline, 문장 나누기, 읽기 전용·`DROP` 판단은 190개 글에서 같음 |
 | `WITH`가 앞에 온 문장 | 143곳의 이름(로컬 SQLite 파일)과 158개 글(SQLite·SQL Server·PostgreSQL·Oracle 방언). 다른 자리 1,580곳은 `WITH … INSERT`가 든 1곳에 열이 나온 것 말고는 같음 | 없음(문법을 고치지 않음) | 읽기 전용·`DROP` 판단, 문장 나누기, 별칭 목록이 모두 같음. 다른 글 2,902개는 `WITH`가 앞에 온 글만 이름과 Outline이 달라짐 |
+| `INSERT`, `UPDATE`, `DELETE` 안의 쿼리 | 안쪽 쿼리의 빈 자리 753곳과 거기에 글자를 친 3,074곳(로컬 SQLite 파일, 절반쯤은 `WITH`가 앞에 옴). 빈 자리 240곳과 글자를 친 64곳에 안쪽 쿼리의 이름이 나옴. 그중 `UPDATE`의 `FROM` 안에 있는 쿼리와 닫히지 않은 괄호의 테이블 자리에서는 거기서 쓸 수 없는 `t`의 이름이 빠지고, 블록 안에서 `WITH`를 쓴 `SET` 값 2곳은 블록 밖과 같아져 테이블 이름 둘이 빠짐. 앞의 자리 1,773곳은 19곳 말고는 같음(17곳은 같은 까닭, 2곳은 `WITH … UPDATE t JOIN \|`에 `WITH`의 이름이 더 나옴) | 없음(문법을 고치지 않음) | 읽기 전용·`DROP` 판단, 문장 나누기, 별칭 목록, 이름, Outline이 모두 같음. 쿼리를 품은 글 683개(SQLite·SQL Server·PostgreSQL·Oracle 방언)와 다른 글 3,250개 |
 
 회귀 테스트는 실행하지 않았다.
 
@@ -762,3 +772,4 @@ T-SQL에서 `BEGIN` 없이 `IF 조건`이나 `WHILE 조건` 바로 뒤에 쓴 �
 - 2026-12-30 `MERGE` 문장에서 테이블과 열이 나오고 이름을 찾음(작업 1277, `chromite/task-1277-merge-completion`, 위 "MERGE 문장"). 영향받을 수 있는 기능: 위 "이 문법을 읽는 곳"의 자동 완성, 이름 이동, Outline. 회귀 테스트는 실행하지 않았다
 - 2026-12-30 열 이름만 오는 자리에서 첫 글자를 친 뒤에도 열이 나옴(작업 1339, `chromite/task-1339-first-letter`, 위 "열 이름의 첫 글자를 친 뒤"). 영향받을 수 있는 기능: 자동 완성. 회귀 테스트는 실행하지 않았다
 - 2026-12-30 `INSERT`, `UPDATE`, `DELETE`, `MERGE` 앞의 `WITH`에 있는 이름을 읽음(작업 1340, `chromite/task-1340-with-dml`, 위 "INSERT, UPDATE, DELETE, MERGE 앞의 WITH"). 영향받을 수 있는 기능: 자동 완성, 이름 이동, 마우스 올림, Outline. 회귀 테스트는 실행하지 않았다
+- 2026-12-30 `INSERT`, `UPDATE`, `DELETE` 안에 있는 쿼리의 빈 자리에 그 쿼리의 열과 테이블이 나옴(작업 1347, `chromite/task-1347-inner-queries`, 위 "INSERT, UPDATE, DELETE 안의 쿼리"). 영향받을 수 있는 기능: 자동 완성. 전체 테스트(`mvn verify`) 2,565개 실행, 실패 0, 건너뜀 25
