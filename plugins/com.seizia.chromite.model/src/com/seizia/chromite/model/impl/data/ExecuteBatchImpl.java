@@ -87,6 +87,8 @@ import java.util.Map;
  * - 2026-12-29 Chromite: 값마다 다른 매개 변수의 글({@link DBDValueBinder})이 달라져도 문장을 새로 준비함({@link #getStatementForm}). 앞 행의 SRID로
  *   기하를 넣을 수 있었다. 글로 쓸 때 그 글도 함께 바꿈 (작업 1100, docs/chromite/swing-data-transfer.md "SQL Server의 기하 열")
  * - 2026-12-29 Chromite: NULL의 매개 변수도 처리기의 글({@link DBDValueBinder#makeNullBind})로 씀 (작업 1259, 같은 문서 "sql_variant의 값")
+ * - 2026-12-30 Chromite: 일괄 처리를 할 수 없는 INSERT 변형({@link DBDInsertReplaceMethod#isBatchSupported})은 한 행씩 실행함
+ *   (작업 1342, 같은 문서 "INSERT 변형이 넣지 않은 행")
 */
 public abstract class ExecuteBatchImpl implements DBSDataManipulator.ExecuteBatch {
 
@@ -243,6 +245,9 @@ public abstract class ExecuteBatchImpl implements DBSDataManipulator.ExecuteBatc
         }
         boolean skipBindValues = CommonUtils.toBoolean(options.get(DBSDataManipulator.OPTION_SKIP_BIND_VALUES));
         if (skipBindValues) {
+            useBatch = false;
+        }
+        if (options.get(DBSDataManipulator.OPTION_INSERT_REPLACE_METHOD) instanceof DBDInsertReplaceMethod method && !method.isBatchSupported()) {
             useBatch = false;
         }
 

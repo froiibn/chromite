@@ -69,6 +69,7 @@ import java.util.StringJoiner;
  *   (작업 1100, docs/chromite/swing-data-transfer.md "SQL Server의 기하 열")
  * - 2026-12-29 Chromite: 넣을 열이 없는 행도 기본값의 행을 넣음. "/ by zero"로 멈췄다 (작업 1269,
  *   docs/chromite/swing-data-transfer.md "모든 열을 건너뛴 테이블")
+ * - 2026-12-30 Chromite: 변형이 테이블을 거절하면 그 이유로 실패함 (작업 1342, 같은 문서 "INSERT 변형이 넣지 않은 행")
  */
 public class ExecuteInsertBatchImpl extends ExecuteBatchImpl {
 
@@ -287,7 +288,11 @@ public class ExecuteInsertBatchImpl extends ExecuteBatchImpl {
         if (useUpsert) {
             query.append(SQLConstants.KEYWORD_UPSERT).append(" INTO");
         } else {
-            query.append(method.getOpeningClause(session.getProgressMonitor(), table));
+            try {
+                query.append(method.getOpeningClause(session.getProgressMonitor(), table));
+            } catch (DBException e) {
+                throw new DBCException(e.getMessage(), e);
+            }
         }
         query.append(" ").append(tableName).append(" ("); //$NON-NLS-1$ //$NON-NLS-2$
 
