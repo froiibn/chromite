@@ -359,7 +359,7 @@ nonJoinQueryTerm: queryPrimary intersectTerm*;
 intersectTerm: (INTERSECT (ALL)? (correspondingSpec)? queryPrimary);
 nonJoinQueryPrimary: (simpleTable|LeftParen nonJoinQueryExpression RightParen);
 simpleTable: (querySpecification|tableValueConstructor|explicitTable);
-querySpecification: SELECT (setQuantifier)? (topExpression)? selectList tableExpression?;
+querySpecification: SELECT (setQuantifier)? (topExpression)? selectList (tableExpression|selectCondition)?;
 setQuantifier: DISTINCT | ALL | UNIQUE;
 selectList: selectSublist (Comma selectSublist)*; // (Comma selectSublist)* contains any quantifier for error recovery;
 selectSublist: (Asterisk|derivedColumn)? anyUnexpected??;
@@ -686,7 +686,7 @@ createTriggerStatement: (CREATE (OR (REPLACE|ALTER))?|RECREATE) routineCreateMod
 alterTriggerStatement: ALTER TRIGGER ifExistsSpec? qualifiedName triggerHeaderPart* (triggerBody|ddlStatementTail)?;
 dropTriggerStatement: DROP TRIGGER ifExistsSpec? qualifiedName (ON tableName)? (Comma qualifiedName (ON tableName)?)* dropBehaviour?;
 triggerHeaderPart: (BEFORE|AFTER|INSTEAD OF) triggerEventList?
-    | ON tableName | FOR (EACH ROW|tableName) | REFERENCING triggerTransition+ | anyWord | routineSignature;
+    | ON tableName | FOR (EACH ROW|tableName) | REFERENCING triggerTransition+ | triggerCondition | anyWord | routineSignature;
 triggerEventList: triggerEvent (OR triggerEvent)*;
 triggerEvent: INSERT|UPDATE (OF columnNameList)?|DELETE|TRIGGER|anyWord;
 triggerTransition: (NEW|OLD) (ROW|TABLE)? AS? identifier;
@@ -859,3 +859,9 @@ returningClause: RETURNING selectList? mergeTailTarget?;
 
 // INSERT INTO t (SELECT …). A rule of its own, so that no tables are proposed where the first column goes
 insertBracketQuery: LeftParen insertWithQuery RightParen?|{this.getInputStream().LA(1) == SQLStandardLexer.LeftParen}? queryExpression;
+
+// WHEN (new.a <> old.a) of a trigger
+triggerCondition: WHEN searchCondition?;
+
+// SELECT raise(abort, '…') WHERE new.a IS NULL: a condition without FROM. A rule of its own, because not every database takes it
+selectCondition: whereClause orderByClause? limitClause?;

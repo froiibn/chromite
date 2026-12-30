@@ -355,7 +355,7 @@ Oracle 블록에서는 블록 안의 완성이 모두 깨져 있었다(앱 변�
   `END` 없는 블록, 한 줄에 쓴 두 문장, 블록 안 빈 줄, 패키지 본문은 작업 429에서 된다("PL/SQL 블록의 문장과 선언부"). 남은 것:
   - 문법은 여전히 `CONSTANT`·`NOT NULL`·`SUBTYPE`·`PRAGMA`와 `CREATE PACKAGE BODY`를 읽지 못한다. 작업 429는 그런 블록을 선언을 지운 글로
     다시 읽을 뿐이라 그 선언의 이름은 쓰이지 않는다. 루틴 매개변수의 `%TYPE`(`routineArgument`)도 그대로다.
-  - 복합 트리거(`COMPOUND TRIGGER`)의 시점 구역, 트리거 본문의 `:NEW.|`·`:OLD.|`(기준 빌드도 목록 없음), 패키지 명세의 선언 자리.
+  - 복합 트리거(`COMPOUND TRIGGER`)의 시점 구역, 패키지 명세의 선언 자리. 트리거 본문의 `:NEW.|`·`:OLD.|`은 작업 1363에서 된다("트리거의 NEW와 OLD").
   - 블록 안 `INTO` 없는 `SELECT t.| FROM …`은 선언과 관계없이 목록이 비어 있다(`t.` 뒤가 문장 조각으로 읽힘, 기준 빌드도 같음).
   - 선언한 지역 변수는 블록 문장 맨 앞에 제안하지 않는다.
 - 테이블 자리(`SELECT * FROM sch.`)의 같은 분기(`ROWSET`)도 `prepareProceduresCompletions`의 결과를 버린다. 이름 없는 FROM 뒤는 일부러
@@ -720,7 +720,7 @@ T-SQL에서 `BEGIN` 없이 `IF 조건`이나 `WHILE 조건` 바로 뒤에 쓴 �
 - `ALTER TABLE t DROP COLUMN |`과 `DROP COLUMN IF EXISTS |`에 `t`의 열이 나온다. 전에는 첫 글자를 친 뒤에만 나왔고, `IF EXISTS` 뒤에는 친 뒤에도 나오지 않았다.
 - 26.6.0까지 문법은 `DROP COLUMN` 뒤에 `CASCADE`나 `RESTRICT`가 꼭 있어야 했다. 그래서 그것이 없는 `ALTER TABLE t DROP COLUMN c`를 객체를 바꾸는 문장으로 알아보지 못해, 실행한 뒤 테이블의 열을 다시 읽지 않았다. 이제 다른 `ALTER TABLE`처럼 다시 읽는다. 읽기 전용 판단은 전부터 이 문장을 쓰기로 보았고 그대로다.
 - `SET (id, nm) = (|, 1) FROM u`, `SET (id, nm) = (1, |)`, `SET nm = (|)`처럼 괄호 안의 값이 비어 있어도 읽어, `FROM`의 테이블까지 보인다.
-- 남은 것: 트리거의 `NEW.|`과 `OLD.|`, `REFERENCES u (|)`, `CREATE INDEX i ON t (|)`, `MERGE INTO |` 앞에 `WITH`가 온 글.
+- 남은 것: `REFERENCES u (|)`, `CREATE INDEX i ON t (|)`, `MERGE INTO |` 앞에 `WITH`가 온 글.
 
 ### 블록 안의 JOIN
 
@@ -738,6 +738,17 @@ T-SQL에서 `BEGIN` 없이 `IF 조건`이나 `WHILE 조건` 바로 뒤에 쓴 �
 - **보이는 이름.** 바꾸는 테이블의 열이 나오고, `UPDATE … FROM`과 `DELETE … USING`에서는 그 테이블의 열도 나온다. `RETURNING … INTO`도 읽는다.
 - **괄호로 묶은 쿼리.** `insertBracketQuery`가 읽는다. `(WITH …)`와 `((SELECT …))`도 읽는다. `INSERT INTO t (|)`에는 전처럼 열만 나온다.
 - 남은 것: `WITH d AS (DELETE … RETURNING …) SELECT …`처럼 `WITH` 안에서 행을 바꾸는 문장은 읽지 않는다.
+
+### 트리거의 NEW와 OLD
+
+`CREATE TRIGGER … ON t` 안의 `NEW.|`과 `OLD.|`(SQLite, PostgreSQL의 `WHEN`), `:new.|`과 `:old.|`(Oracle). 26.6.0까지 목록이 비어 있었다. 본문의 문장은 읽었지만 까닭이 셋 겹쳤다.
+
+- **이름의 대소문자.** 행을 가리키는 이름을 저장된 대소문자 그대로 견주어, SQLite처럼 대소문자를 구별하지 않고 쓴 그대로 두는 DB에서 `new`가 `NEW`와 달랐다. 이제 그런 DB에서는 대소문자를 보지 않고 찾는다(`SQLQueryLocalVariablesContext.key`).
+- **`WHEN`의 조건.** 문법이 트리거의 머리에 있는 `WHEN`을 모르는 낱말로 읽었다. `triggerCondition`이 읽고, 그 조건에서도 두 행이 보인다.
+- **Oracle의 `:`.** `:new`는 바인드 변수처럼 읽혔다. `KeywordNameTokenSource`가 트리거 안에서 `:`가 이름에 바로 붙고 그 뒤에 점이 올 때만 `:`를 파서에게 보이지 않는다. 글과 자리는 그대로다. `REFERENCING NEW AS n`의 `:n.|`도 같다.
+- `SELECT RAISE(ABORT, '…') WHERE NEW.|`처럼 `FROM` 없는 `SELECT`의 `WHERE`도 읽는다(`selectCondition`). `INSERT INTO t (id) SELECT 1 WHERE NOT EXISTS (…)`에도 쓰인다.
+- 두 행의 이름 자체(`NEW`, `OLD`)는 제안하지 않는다.
+- 남은 것: PL/SQL의 `IF :new.|`, `:new.| := …`, `x := :new.|`. 문법은 SQL 문장 밖의 식을 읽지 않는다. SQL Server에서 `BEGIN` 없이 쓴 트리거 본문도 읽지 않는다.
 
 ### 이 문법을 읽는 곳
 
@@ -774,6 +785,7 @@ T-SQL에서 `BEGIN` 없이 `IF 조건`이나 `WHILE 조건` 바로 뒤에 쓴 �
 | `ON CONFLICT`, `ON DUPLICATE KEY UPDATE`, `DROP COLUMN`, 괄호로 묶은 `SET`의 값 | 새로 고른 자리 209곳과 거기에 글자를 친 836곳(로컬 SQLite 파일). 빈 자리 166곳과 글자를 친 574곳의 목록이 바뀜. 이미 있는 행의 열이 나오고, 그 자리에 올 수 없는 테이블, `SELECT`의 이름, 낱말이 빠짐. 앞의 자리 약 6,600곳은 같은 모양의 글 9곳 말고는 같음 | DB마다 6개, 모두 이 모양의 글이고 오류는 늘지 않음. 나머지 약 3,000개는 같음 | 읽기 전용·`DROP` 판단과 문장 나누기는 글 1,444개와 저장소·시험의 글 2,902개에서 같음. `ALTER TABLE … DROP COLUMN`을 DDL 작업으로 알아봄. Outline에 충돌 절이 나옴. 2,000줄 본문을 읽는 시간은 같음 |
 | 블록 안의 `JOIN` | 블록 안에 `JOIN`을 쓴 자리 161곳 중 문장만 쓴 것과 이름이 다른 곳이 70곳에서 16곳으로 줄어듦 | DB마다 1개. 괄호 뒤에 조인이 이어진 글이고 오류는 그대로 | 읽는 이름, 별칭 목록, Outline에 조인한 테이블이 더 나옴. 문장 나누기, 읽기 전용·`DROP` 판단, DDL 작업은 글 730개와 저장소·시험의 글 2,902개에서 같음 |
 | `RETURNING`, 괄호로 묶은 `INSERT`의 쿼리 | 비어 있거나 틀린 목록이던 자리에 열이 나옴. 이전에 잰 자리 약 8,700곳은 `INSERT … RETURNING \|` 하나 말고는 같음 | 위의 것 말고는 없음 | `UPDATE … RETURNING`의 Outline이 바꾸는 열만 보임. 나머지 답은 위와 같은 글에서 같음. 2,000줄 본문을 읽는 시간은 같음 |
+| 트리거의 `NEW`와 `OLD` | 트리거의 빈 자리 32곳과 글자를 친 45곳(로컬 SQLite 파일), PostgreSQL 3곳, Oracle 13곳. `NEW.`과 `OLD.` 뒤의 자리에 트리거를 건 테이블의 열이 나옴. Oracle은 위의 남은 것 말고 모두 나옴. 트리거가 아닌 자리는 같음 | 트리거의 머리에 `WHEN`이 있는 글, `FROM` 없는 `SELECT`에 `WHERE`가 있는 글. 오류는 늘지 않음 | 읽기 전용·`DROP` 판단, 문장 나누기, DDL 작업은 글 731개(SQLite·SQL Server·PostgreSQL·Oracle 방언)와 저장소·시험의 글 2,903개에서 같음. 읽는 이름과 Outline은 트리거의 조건과 두 행에서 늘어남 |
 
 회귀 테스트는 실행하지 않았다.
 
@@ -826,3 +838,4 @@ T-SQL에서 `BEGIN` 없이 `IF 조건`이나 `WHILE 조건` 바로 뒤에 쓴 �
 - 2026-12-30 `INSERT`의 `ON CONFLICT`와 `ON DUPLICATE KEY UPDATE`, `ALTER TABLE … DROP COLUMN`, 괄호로 묶은 `SET`의 빈 값에 열이 나오고 이름을 찾음(작업 1348, `chromite/task-1348-completion-rest`, 위 "이미 있는 행을 만난 INSERT", "DROP COLUMN과 괄호로 묶은 SET의 값"). 영향받을 수 있는 기능: 위 "이 문법을 읽는 곳"의 자동 완성, 이름 이동, Outline과 `ALTER TABLE … DROP COLUMN`을 실행한 뒤의 메타데이터 새로고침. 전체 테스트(`mvn verify`) 2,565개 실행, 실패 0, 건너뜀 25
 - 2026-12-30 블록 안의 `JOIN`에서 조인한 테이블을 읽음(작업 1364, `chromite/task-1364-block-join`, 위 "블록 안의 JOIN"). 영향받을 수 있는 기능: 위 "이 문법을 읽는 곳"의 자동 완성, 이름 이동, 별칭 목록, Outline. 회귀 테스트는 실행하지 않았다
 - 2026-12-30 `INSERT`, `UPDATE`, `DELETE`의 `RETURNING`과 괄호로 묶은 `INSERT`의 쿼리를 읽음(작업 1364, `chromite/task-1364-block-join`, 위 "RETURNING과 괄호로 묶은 INSERT의 쿼리"). 영향받을 수 있는 기능: 위 "이 문법을 읽는 곳"의 자동 완성, 이름 이동, 별칭 목록, Outline. 회귀 테스트는 실행하지 않았다
+- 2026-12-30 트리거의 `NEW.`, `OLD.`, `:new.`, `:old.` 뒤에 열이 나오고 `WHEN`의 조건을 읽음(작업 1363, `chromite/task-1363-trigger-rows`, 위 "트리거의 NEW와 OLD"). 영향받을 수 있는 기능: 위 "이 문법을 읽는 곳"의 자동 완성, 이름 이동, Outline. 회귀 테스트는 실행하지 않았다

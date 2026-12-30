@@ -32,9 +32,9 @@ public final class SQLQueryTriggerCreateModel extends SQLQueryTriggerStatementMo
     SQLQueryTriggerCreateModel(
         @NotNull STMTreeNode node, @Nullable SQLQueryComplexName name,
         @Nullable SQLQueryRowsTableDataModel table, @NotNull List<TransitionAlias> aliases,
-        @Nullable SQLQueryStatementModel body
+        @Nullable Condition condition, @Nullable SQLQueryStatementModel body
     ) {
-        super(node, name, null, table, aliases, body);
+        super(node, name, null, table, aliases, condition, body);
     }
 
     @Nullable

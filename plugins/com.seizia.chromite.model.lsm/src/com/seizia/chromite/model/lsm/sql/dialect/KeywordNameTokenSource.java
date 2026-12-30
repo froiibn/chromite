@@ -38,6 +38,7 @@ import java.util.Set;
  * And the other way round: the words of a {@code MERGE} statement that the lexer reads as names ({@code MERGE},
  * {@code MATCHED}, {@code OUTPUT}) as keywords there. The {@code ON} of {@code ON CONFLICT} and the one of
  * {@code ON DUPLICATE KEY} get tokens of their own, and so does the {@code RETURNING} of a statement that changes rows.
+ * The parser does not see the colon of {@code :new.a} in an Oracle trigger, so that it reads the row like the one of other databases.
  * <p>
  * 설계: 문법은 {@code ;} 없이 이어진 문장을 {@code END}, {@code INSERT}, {@code SELECT} 같은 낱말에서 끊는다. 이 낱말은 이름이기도 한데 문법은
  * 앞뒤를 보고 고르지 못한다. 미리 읽는 동안에는 술어를 계산하지 않아, 끝까지 읽어 보고 나서 고르기 때문이다. 그래서 파서에 주기 전에
@@ -47,6 +48,7 @@ import java.util.Set;
  * 이름인 문장은 전과 같이 읽혀야 하고, 조인 힌트({@code INNER MERGE JOIN})로도 쓰이기 때문이다.
  * <p>
  * 변경 이력:
+ * - 2026-12-30 Oracle 트리거의 {@code :new}와 {@code :old} (작업 1363, docs/chromite/swing-sql-completion.md "트리거의 NEW와 OLD")
  * - 2026-12-30 {@code INSERT}, {@code UPDATE}, {@code DELETE}의 {@code RETURNING} (작업 1364, docs/chromite/swing-sql-completion.md
  *   "RETURNING과 괄호로 묶은 INSERT의 쿼리")
  * - 2026-12-30 {@code INSERT}의 {@code ON CONFLICT}와 {@code ON DUPLICATE KEY} (작업 1348, docs/chromite/swing-sql-completion.md
@@ -139,6 +141,11 @@ class KeywordNameTokenSource implements TokenSource {
         SQLStandardLexer.COUNT, SQLStandardLexer.NULL
     );
 
+    // What a trigger calls the row before and after the change, or the names that REFERENCING gives them
+    private static final Set<Integer> TRIGGER_ROWS = Set.of(
+        SQLStandardLexer.NEW, SQLStandardLexer.OLD, SQLStandardLexer.Identifier, SQLStandardLexer.DelimitedIdentifier
+    );
+
     private final Lexer lexer;
     private final Deque<Token> readAhead = new ArrayDeque<>();
     @Nullable
@@ -152,6 +159,7 @@ class KeywordNameTokenSource implements TokenSource {
     private boolean afterMatched;
     private boolean inInsert;
     private boolean inChange; // INSERT, UPDATE or DELETE
+    private boolean inTrigger;
     private boolean inDuplicate; // behind the ON DUPLICATE KEY of an INSERT
 
     KeywordNameTokenSource(@NotNull Lexer lexer) {
@@ -217,6 +225,13 @@ class KeywordNameTokenSource implements TokenSource {
             case SQLStandardLexer.CASE -> {
                 if (!afterPeriod && (this.previous == null || this.previous.getType() != SQLStandardLexer.END)) {
                     this.openCases++;
+                }
+            }
+            case SQLStandardLexer.TRIGGER -> this.inTrigger = true;
+            case SQLStandardLexer.Colon -> {
+                if (this.inTrigger && isTriggerRow(token)) {
+                    ((WritableToken) token).setChannel(Token.HIDDEN_CHANNEL);
+                    return token;
                 }
             }
             case SQLStandardLexer.LeftParen -> this.openParentheses++;
@@ -309,6 +324,16 @@ class KeywordNameTokenSource implements TokenSource {
             }
         }
         return false;
+    }
+
+    /**
+     * Whether the colon belongs to the {@code :new.a} of an Oracle trigger.
+     */
+    private boolean isTriggerRow(@NotNull Token colon) {
+        Token name = peek();
+        Token period = peek(1);
+        return TRIGGER_ROWS.contains(name.getType()) && period.getType() == SQLStandardLexer.Period
+            && colon.getStopIndex() + 1 == name.getStartIndex() && name.getStopIndex() + 1 == period.getStartIndex();
     }
 
     /**
