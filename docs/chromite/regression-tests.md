@@ -365,3 +365,5 @@ Docker 시험 DB가 필요한 테스트는 없다.
 - 2026-12-29 `KeyColumnOrderTest`(작업 1186, `chromite/task-1186-key-order-tests`): 여러 열 키의 순서(작업 1153)
 - 2026-12-29 `AIChatSessionSaveTest`의 기다리는 한도를 5초(한 곳은 2초)에서 60초로(작업 1189). 다른 빌드와 함께 돌 때 `serializesSettingsSaveWithCompletionContextSave`가 가끔 실패했다. 그 시험이 기다리는 1.18초 가운데
   1.15초가 `DBWorkbench`의 정적 흉내 객체를 만드는 시간이고, 그동안 도는 스레드는 그것 하나라 저장의 경쟁이 아니다. 오지 않아야 하는 것을 기다리는 1초는 그대로다
+- 2026-12-30 `KeyColumnOrderTest`가 가끔 `DBPPreferenceStore`를 `Boolean`으로 바꾸지 못해 실패하던 것을 고침(작업 1374, `chromite/task-1374-flaky-key-test`). 다른 스레드도 부르는 플랫폼에 Mockito의 깊은 흉내를 써서
+  두 스레드의 호출이 섞였다. 같은 플랫폼을 쓰는 `H2ConnectionValidationTest`와 `SQLiteConnectionPropertiesTest`도 `ThreadSafeDeepStubs`로 바꿨다. 시험의 수는 그대로다

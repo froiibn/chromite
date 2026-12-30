@@ -30,6 +30,7 @@ import com.seizia.chromite.ext.generic.model.GenericUniqueKey;
 import com.seizia.chromite.ext.generic.model.meta.GenericMetaModel;
 import com.seizia.chromite.ext.h2.model.H2MetaModel;
 import com.seizia.chromite.junit.StaticFieldOverride;
+import com.seizia.chromite.junit.ThreadSafeDeepStubs;
 import com.seizia.chromite.model.DBPDataSourceContainer;
 import com.seizia.chromite.model.DBPDataSourceInfo;
 import com.seizia.chromite.model.DBPNamedObject;
@@ -66,10 +67,11 @@ import java.util.regex.Pattern;
  * 설계: 여러 열의 키가 적힌 순서로 읽히는지를 앱의 읽는 길({@code GenericTableBase.getConstraints}, 키 캐시, 메타 모델) 전체로 확인한다.
  * H2와 Derby의 드라이버는 시험 환경에 없고 내려받아야 하므로 결과 집합만 흉내 낸다. H2 2.x의 순서는 조회문이 어느 보기에서 읽느냐에 달려
  * 있어, 흉내 낸 서버는 받은 조회문을 보고 답한다({@link #readH2Keys}): 순서가 있는 보기에서 {@code KEY_SEQ}를 읽지 않으면 그 열을 주지 않는다.
- * 키 캐시는 단위 시험 플랫폼에서 읽기를 건너뛰므로 플랫폼도 흉내 낸다.
+ * 키 캐시는 단위 시험 플랫폼에서 읽기를 건너뛰므로 플랫폼도 흉내 낸다. 다른 스레드도 그 플랫폼을 부른다({@link ThreadSafeDeepStubs}).
  *
  * 변경 이력:
  * - 2026-12-29 만듦 (작업 1186: 1153의 회귀 테스트, docs/chromite/generic-keys.md "키 열의 순서")
+ * - 2026-12-30 가끔 {@code isUnitTestMode}에서 ClassCastException으로 실패하던 것을 고침 (작업 1374)
  */
 @Isolated
 public class KeyColumnOrderTest {
@@ -85,7 +87,7 @@ public class KeyColumnOrderTest {
 
     @BeforeEach
     public void setUp() throws Exception {
-        workbench = new StaticFieldOverride(DBWorkbench.class, "platform", Mockito.mock(DBPPlatform.class, Mockito.RETURNS_DEEP_STUBS));
+        workbench = new StaticFieldOverride(DBWorkbench.class, "platform", Mockito.mock(DBPPlatform.class, new ThreadSafeDeepStubs()));
 
         DBPDataSourceInfo info = Mockito.mock(DBPDataSourceInfo.class);
         Mockito.when(info.supportsReferentialIntegrity()).thenReturn(true);

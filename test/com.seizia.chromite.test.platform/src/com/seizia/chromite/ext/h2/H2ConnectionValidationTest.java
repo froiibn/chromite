@@ -31,6 +31,7 @@ import com.seizia.chromite.runtime.DBWorkbench;
 import com.seizia.chromite.runtime.ServiceRegistry;
 import com.seizia.chromite.runtime.ui.UIServiceConnectionInit;
 import com.seizia.chromite.junit.StaticFieldOverride;
+import com.seizia.chromite.junit.ThreadSafeDeepStubs;
 import org.junit.jupiter.api.AfterEach;
 import org.junit.jupiter.api.Assertions;
 import org.junit.jupiter.api.BeforeEach;
@@ -44,18 +45,23 @@ import java.util.concurrent.atomic.AtomicReference;
 
 @Isolated
 public class H2ConnectionValidationTest {
-    private final DBPPlatform platform = Mockito.mock(DBPPlatform.class, Mockito.RETURNS_DEEP_STUBS);
+    private final DBPPlatform platform = Mockito.mock(DBPPlatform.class, new ThreadSafeDeepStubs());
     private final ServiceRegistry services = Mockito.mock(ServiceRegistry.class);
     private final UIServiceConnectionInit confirmation = Mockito.mock(UIServiceConnectionInit.class);
     private final DBPDataSourceContainer container = Mockito.mock(DBPDataSourceContainer.class);
     private final TestDataSource dataSource = Mockito.mock(TestDataSource.class, Mockito.CALLS_REAL_METHODS);
     private final VoidProgressMonitor monitor = new VoidProgressMonitor();
     private final DBPConnectionConfiguration configuration = new DBPConnectionConfiguration();
+    private volatile boolean multiuser;
+    private volatile boolean headless;
     private StaticFieldOverride workbench;
     private StaticFieldOverride registry;
 
     @BeforeEach
     public void setUp() throws ReflectiveOperationException {
+        // Before other threads see the platform
+        Mockito.when(platform.getApplication().isMultiuser()).thenAnswer(invocation -> multiuser);
+        Mockito.when(platform.getApplication().isHeadlessMode()).thenAnswer(invocation -> headless);
         workbench = new StaticFieldOverride(DBWorkbench.class, "platform", platform);
         registry = new StaticFieldOverride(ServiceRegistry.class, "instance", services);
         Mockito.doReturn(container).when(dataSource).getContainer();
@@ -94,7 +100,7 @@ public class H2ConnectionValidationTest {
 
     @Test
     public void rejectsInitInMultiuserApplicationEvenWithApprovingService() {
-        Mockito.when(platform.getApplication().isMultiuser()).thenReturn(true);
+        multiuser = true;
         Mockito.when(confirmation.confirmInitScript(Mockito.any(), Mockito.anyString(), Mockito.anyString())).thenReturn(true);
 
         Assertions.assertThrows(DBCException.class, () ->
@@ -105,7 +111,7 @@ public class H2ConnectionValidationTest {
 
     @Test
     public void acceptsInitFromHeadlessServiceAndAsksAgainWhenScriptChanges() throws DBCException {
-        Mockito.when(platform.getApplication().isHeadlessMode()).thenReturn(true);
+        headless = true;
         Mockito.when(confirmation.confirmInitScript(Mockito.any(), Mockito.anyString(), Mockito.anyString())).thenReturn(true);
         Properties properties = new Properties();
         properties.setProperty("INIT", "CALL 1");
@@ -142,7 +148,7 @@ public class H2ConnectionValidationTest {
 
         Mockito.when(services.getService(UIServiceConnectionInit.class)).thenReturn(confirmation);
         Mockito.when(confirmation.confirmInitScript(Mockito.any(), Mockito.anyString(), Mockito.anyString())).thenReturn(true);
-        Mockito.when(platform.getApplication().isMultiuser()).thenReturn(true);
+        multiuser = true;
         Assertions.assertThrows(DBCException.class, () ->
             dataSource.validateConnectionParameters(monitor, "jdbc:h2:mem:test", new Properties()));
         Mockito.verifyNoInteractions(confirmation);
