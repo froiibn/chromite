@@ -32,7 +32,6 @@ import com.seizia.chromite.ext.mssql.SQLServerConstants;
 import com.seizia.chromite.ext.mssql.model.SQLServerDataSource;
 import com.seizia.chromite.ext.mssql.model.data.SQLServerDateTimeOffsetHandler;
 import com.seizia.chromite.ext.mssql.model.data.SQLServerDateTimeValueHandler;
-import com.seizia.chromite.ext.mssql.model.data.SQLServerSpatialValueHandler;
 import com.seizia.chromite.ext.mysql.MySQLConstants;
 import com.seizia.chromite.ext.mysql.MySQLUtils;
 import com.seizia.chromite.ext.postgresql.PostgreConstants;
@@ -46,24 +45,18 @@ import com.seizia.chromite.model.ai.AITextUtils;
 import com.seizia.chromite.model.ai.agent.AIToolArgumentException;
 import com.seizia.chromite.model.data.DBDUncertainTime;
 import com.seizia.chromite.model.exec.DBCException;
-import com.seizia.chromite.model.gis.DBGeometry;
 import com.seizia.chromite.model.impl.data.InstantReader;
 import com.seizia.chromite.model.impl.data.formatters.DateTimeDataFormatter;
 import com.seizia.chromite.model.runtime.VoidProgressMonitor;
 import com.seizia.chromite.model.sql.SQLDialect;
 import com.seizia.chromite.model.struct.DBSAttributeValueGuard;
 import org.jkiss.utils.CommonUtils;
-import org.locationtech.jts.io.ParseException;
-import org.locationtech.jts.io.WKBReader;
 
 import java.io.IOException;
 import java.io.StringReader;
 import java.math.BigDecimal;
 import java.math.BigInteger;
 import java.math.RoundingMode;
-import java.nio.BufferUnderflowException;
-import java.nio.ByteBuffer;
-import java.nio.ByteOrder;
 import java.nio.charset.StandardCharsets;
 import java.sql.Connection;
 import java.sql.DatabaseMetaData;
@@ -87,7 +80,6 @@ import java.time.temporal.ChronoField;
 import java.time.temporal.Temporal;
 import java.time.temporal.TemporalAccessor;
 import java.util.ArrayList;
-import java.util.Arrays;
 import java.util.Calendar;
 import java.util.Collection;
 import java.util.HashMap;
@@ -164,8 +156,8 @@ import java.util.regex.Pattern;
  *   PostgreSQL과 SQL Server는 거절했다. 수도 그 숫자 글의 바이트로 넣음 (작업 1012, docs/chromite/ai-agent.md "복사하고 내보내는 값")
  * - 2026-12-28 열보다 긴 글을 보내기 전에 거절함({@link #checkText}): 서버는 끝의 빈칸을 말없이 자른다. PostgreSQL의 {@code name}과
  *   {@code "char"}는 어떤 글이든 자른다 (작업 1067, docs/chromite/ai-agent.md "서버가 바꿔 저장한 값")
- * - 2026-12-28 SQL Server의 {@code geometry}와 {@code geography} 열에 NULL과 바이트를 넣음. MySQL과 MariaDB의 기하는 글로 바꾸고 SRID가 바뀌면
- *   거절함({@link #getSpatialText}). {@code hierarchyid} 열의 빈 글은 루트({@code /})로 저장되지 않고 서버가 거절함 (작업 1108, docs/chromite/ai-agent.md
+ * - 2026-12-28 SQL Server의 {@code geometry}와 {@code geography} 열에 NULL과 바이트를 넣음. MySQL과 MariaDB의 기하도 받음(지금은
+ *   {@link CopiedObjects}). {@code hierarchyid} 열의 빈 글은 루트({@code /})로 저장되지 않고 서버가 거절함 (작업 1108, docs/chromite/ai-agent.md
  *   "SQL Server의 기하 열")
  * - 2026-12-28 MySQL·MariaDB의 0이 든 날짜와 그 달에 없는 날을 글 그대로 보냄: 읽은 값을 키로 돌려줄 수 있어야 한다. 서버가 다른 날짜로 저장하면
  *   {@link MySQLWriteCheck}가 거절한다 (작업 1113, docs/chromite/mysql-zero-dates.md)
@@ -239,7 +231,6 @@ final class AgentValues {
      * @param sqlServer  a column of SQL Server, whose driver rounds a time
      * @param ownText    whether the name of the type is no binary one. If the driver calls it binary, the server may read texts of
      *                   its own for it, such as /1/ for a hierarchyid of SQL Server
-     * @param spatial    geometry or geography for a column of these types of SQL Server, else null
      * @param wholeNumber whether the server rounds a fraction for this DECIMAL column (10,0)
      * @param geometry   how a geometry column of SQLite holds its values, null for every other column
      * @param array      how an array column of PostgreSQL or H2 takes its values, null for every other column
@@ -257,7 +248,6 @@ final class AgentValues {
         boolean postgresql,
         boolean sqlServer,
         boolean ownText,
-        @Nullable String spatial,
         boolean wholeNumber,
         @Nullable GeometryForm geometry,
         @Nullable ArrayForm array,
@@ -274,7 +264,7 @@ final class AgentValues {
 
         @NotNull
         ColumnType withShown(boolean shown) {
-            return sqliteType == null ? this : new ColumnType(jdbcType, precision, mysqlType, sqliteType, driverDate, shown, oracle, postgresql, sqlServer, ownText, spatial, wholeNumber, geometry, array, limit, characters);
+            return sqliteType == null ? this : new ColumnType(jdbcType, precision, mysqlType, sqliteType, driverDate, shown, oracle, postgresql, sqlServer, ownText, wholeNumber, geometry, array, limit, characters);
         }
     }
 
@@ -359,7 +349,7 @@ final class AgentValues {
 
         @NotNull
         ColumnType type(@NotNull String column) {
-            return types.getOrDefault(column, new ColumnType(Types.VARCHAR, 0, null, null, false, false, false, false, false, false, null, false, null, null, null, null));
+            return types.getOrDefault(column, new ColumnType(Types.VARCHAR, 0, null, null, false, false, false, false, false, false, false, null, null, null, null));
         }
     }
 
@@ -397,12 +387,11 @@ final class AgentValues {
              ResultSet rs = statement.executeQuery("SELECT * FROM " + quotedTable + " WHERE 1 = 0")) { //$NON-NLS-1$ //$NON-NLS-2$
             ResultSetMetaData meta = rs.getMetaData();
             for (int i = 1; i <= meta.getColumnCount(); i++) {
-                String spatial = sqlServer && isSpatial(meta.getColumnTypeName(i)) ? meta.getColumnTypeName(i) : null;
                 String sqliteType = !sqlite ? null
                     : "".equals(declared.get(meta.getColumnName(i))) ? "" : CommonUtils.notEmpty(meta.getColumnTypeName(i));
                 types.put(meta.getColumnName(i), new ColumnType(
                     // The driver takes neither a NULL nor bytes for the numbers it has for these types
-                    spatial != null ? Types.VARBINARY :
+                    sqlServer && isSpatial(meta.getColumnTypeName(i)) ? Types.VARBINARY :
                         postgresql ? getPostgreType(meta, i) : mysql ? getMySQLType(meta, i) : meta.getColumnType(i),
                     meta.getPrecision(i),
                     mysql ? meta.getColumnTypeName(i) : null,
@@ -414,7 +403,6 @@ final class AgentValues {
                     postgresql,
                     sqlServer,
                     !BINARY_NAME.matcher(CommonUtils.notEmpty(meta.getColumnTypeName(i))).find(),
-                    spatial,
                     !sqlite && isRoundedDecimal(meta, i),
                     sqlite ? getGeometryForm(connection, dataSource, table, quotedTable, meta.getColumnName(i), sqliteType) : null,
                     getArrayForm(meta, i, postgresql),
@@ -507,30 +495,6 @@ final class AgentValues {
 
     private static boolean isSpatial(@Nullable String typeName) {
         return SQLServerConstants.TYPE_GEOMETRY.equals(typeName) || SQLServerConstants.TYPE_GEOGRAPHY.equals(typeName);
-    }
-
-    /**
-     * The WKT of a geometry of MySQL or MariaDB for a spatial column of SQL Server, which can't read the bytes of the others:
-     * the SRID, least significant byte first, and the WKB.
-     *
-     * @throws AIToolArgumentException the server would give the value another SRID
-     */
-    @NotNull
-    static String getSpatialText(@NotNull byte[] bytes, @NotNull String column, @NotNull String spatial, int row) throws DBException {
-        DBGeometry geometry;
-        try {
-            ByteBuffer buffer = ByteBuffer.wrap(bytes).order(ByteOrder.LITTLE_ENDIAN);
-            int srid = buffer.getInt();
-            geometry = new DBGeometry(new WKBReader().read(Arrays.copyOfRange(bytes, buffer.position(), bytes.length)), srid);
-        } catch (BufferUnderflowException | ParseException e) {
-            throw new DBException("Can't read the geometry of row " + row + ", column " + column, e);
-        }
-        try {
-            SQLServerSpatialValueHandler.checkSRID(geometry, spatial, "column '" + column + "' (" + spatial + ")");
-        } catch (DBCException e) {
-            throw new AIToolArgumentException("Row " + row + ": " + e.getMessage() + ". No row was written.");
-        }
-        return geometry.toString();
     }
 
     /**
@@ -966,7 +930,7 @@ final class AgentValues {
     }
 
     // SQLite: by the name, as its driver tells no type for LONGBLOB. A column without a type keeps any text
-    private static boolean holdsBytes(@NotNull ColumnType type) {
+    static boolean holdsBytes(@NotNull ColumnType type) {
         if (type.sqliteType() != null) {
             return SQLITE_BINARY.matcher(type.sqliteType()).find();
         }

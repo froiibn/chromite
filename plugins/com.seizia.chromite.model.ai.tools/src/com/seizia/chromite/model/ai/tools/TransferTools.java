@@ -28,7 +28,6 @@ import org.jkiss.code.Nullable;
 import org.jkiss.dbeaver.DBException;
 import com.seizia.chromite.ext.mssql.SQLServerUtils;
 import com.seizia.chromite.ext.mysql.MySQLConstants;
-import com.seizia.chromite.ext.mysql.MySQLUtils;
 import com.seizia.chromite.ext.oracle.model.OracleConstants;
 import com.seizia.chromite.ext.oracle.model.OracleTableColumn;
 import com.seizia.chromite.ext.postgresql.PostgreConstants;
@@ -50,7 +49,10 @@ import com.seizia.chromite.model.ai.agent.AIToolPreviewProvider;
 import com.seizia.chromite.model.ai.agent.AIToolTransactionGuard;
 import com.seizia.chromite.model.ai.agent.AIToolWrites;
 import com.seizia.chromite.model.ai.agent.AIToolWritesClassifier;
+import com.seizia.chromite.model.exec.DBCException;
 import com.seizia.chromite.model.exec.DBExecUtils;
+import com.seizia.chromite.model.exec.jdbc.JDBCPreparedStatement;
+import com.seizia.chromite.model.exec.jdbc.JDBCSession;
 import com.seizia.chromite.model.impl.SimpleTypedObject;
 import com.seizia.chromite.model.struct.DBStructUtils;
 import com.seizia.chromite.tools.transfer.stream.ExportFile;
@@ -85,6 +87,7 @@ import java.util.List;
 import java.util.Locale;
 import java.util.Map;
 import java.util.Set;
+import java.util.StringJoiner;
 
 /**
  * Transfer tools: export a query or table to CSV/JSON/XLSX, import a CSV into a table, copy a table between connections.
@@ -177,6 +180,8 @@ import java.util.Set;
  * - 2026-12-29 H2의 배열을 드라이버 객체의 글({@code ar3: ARRAY [1, 2]}) 대신 JSON 배열로 옮기고 내보냄 (작업 1306)
  * - 2026-12-29 importCsv와 copyTable의 답이 넣은 번호보다 뒤처진 카운터를 알림({@link WrittenNumbers}) (작업 1298)
  * - 2026-12-29 importCsv와 copyTable이 한 열로 가는 두 열을 거절함: SQLite는 값 하나를 말없이 버렸다 (작업 1282)
+ * - 2026-12-30 copyTable이 기하와 드라이버의 객체를 원본 열과 대상 열의 값 처리기로 옮김({@link CopiedObjects}). Oracle의 기하가 글자 열에
+ *   {@code oracle.sql.STRUCT@…}로 저장되고 SDO_GEOMETRY 열에는 들어가지 않았다 (작업 1329, docs/chromite/ai-agent.md "copyTable의 기하와 객체")
  */
 public class TransferTools extends AgentTool
     implements AIToolAccessClassifier, AIToolOtherConnections, AIToolPreviewProvider, AIToolTransactionGuard,
@@ -652,7 +657,7 @@ public class TransferTools extends AgentTool
         @NotNull Set<Integer> paddedColumns,
         boolean csv,
         @NotNull WrittenNumbers numbers
-    ) throws SQLException, AIToolArgumentException {
+    ) throws SQLException, DBException {
         for (int r = 0; r < rows.size(); r++) {
             List<?> row = rows.get(r);
             for (int i = 0; i < Math.min(targetColumns.size(), row.size()); i++) {
@@ -666,21 +671,56 @@ public class TransferTools extends AgentTool
         for (int i = 0; i < targetColumns.size(); i++) {
             sql.append(i > 0 ? ", " : "").append(dataSource.getSQLDialect().getQuotedObjectName(targetColumns.get(i)));
         }
-        String rowValues = "(" + "?, ".repeat(targetColumns.size() - 1) + "?)";
-        sql.append(") VALUES ").append(rowValues);
+        sql.append(") VALUES ");
         // The server rounds a decimal, and cuts the padding of a source column, with a note
         int noteColumns = paddedColumns.size() + (int) targetColumns.stream()
             .filter(column -> columns.type(column).jdbcType() == Types.DECIMAL).count();
         try (MySQLWriteCheck check = MySQLWriteCheck.begin(connection, runner, dataSource, table, columns, noteColumns)) {
             if (check != null) {
-                return insertChecked(connection, runner, check, sql.toString(), rowValues, columns, targetColumns, rows, csv);
+                return insertChecked(connection, runner, check, sql.toString(), columns, targetColumns, rows, csv);
             }
         }
+        int inserted = 0;
+        int first = 0;
+        while (first < rows.size()) {
+            // The value handlers of some geometry columns put a value into an expression
+            String rowValues = getRowValues(rows.get(first), targetColumns.size());
+            int end = first + 1;
+            while (end < rows.size() && getRowValues(rows.get(end), targetColumns.size()).equals(rowValues)) {
+                end++;
+            }
+            inserted += insertRows(connection, runner, dataSource, sql + rowValues, columns, targetColumns, rows.subList(first, end), csv);
+            first = end;
+        }
+        return inserted;
+    }
+
+    @NotNull
+    private static String getRowValues(@NotNull List<?> row, int columnCount) throws DBCException {
+        StringJoiner values = new StringJoiner(", ", "(", ")");
+        for (int i = 0; i < columnCount; i++) {
+            values.add(i < row.size() && row.get(i) instanceof CopiedObjects.TargetValue value ? value.getParameterText() : "?");
+        }
+        return values.toString();
+    }
+
+    private static int insertRows(
+        @NotNull Connection connection,
+        @NotNull AgentSql.Runner runner,
+        @NotNull DBPDataSource dataSource,
+        @NotNull String sql,
+        @NotNull AgentValues.TableColumns columns,
+        @NotNull List<String> targetColumns,
+        @NotNull List<? extends List<?>> rows,
+        boolean csv
+    ) throws SQLException, DBException {
         int inserted = 0;
         // The driver can't read a batch whose trigger returns result sets, and one statement for each row takes far longer than a
         // batch. So the first row goes alone and shows whether a trigger returns one
         boolean single = SQLServerUtils.isDriverSqlServer(dataSource.getContainer().getDriver());
-        try (PreparedStatement statement = connection.prepareStatement(sql.toString())) {
+        try (PreparedStatement statement = connection.prepareStatement(sql);
+             JDBCPreparedStatement handled = getHandledStatement(runner, statement, sql, rows)
+        ) {
             runner.track(statement, true);
             try {
                 int pending = 0;
@@ -688,7 +728,7 @@ public class TransferTools extends AgentTool
                     if (runner.getMonitor().isCanceled()) {
                         throw new SQLException("Canceled");
                     }
-                    bindRow(statement, 0, row, columns, targetColumns, csv);
+                    bindRow(runner, statement, handled, 0, row, columns, targetColumns, csv);
                     if (single) {
                         DataTools.RowChange change = DataTools.executeRowChange(dataSource, statement);
                         inserted += change.count();
@@ -712,19 +752,38 @@ public class TransferTools extends AgentTool
     }
 
     /**
+     * The statement as the value handlers know one. They only bind to it.
+     *
+     * @return null if no value has a handler
+     */
+    @Nullable
+    private static JDBCPreparedStatement getHandledStatement(
+        @NotNull AgentSql.Runner runner,
+        @NotNull PreparedStatement statement,
+        @NotNull String sql,
+        @NotNull List<? extends List<?>> rows
+    ) throws SQLException {
+        if (rows.stream().noneMatch(row -> row.stream().anyMatch(CopiedObjects.TargetValue.class::isInstance))) {
+            return null;
+        }
+        JDBCSession session = runner.getSession();
+        return session.getDataSource().getJdbcFactory().createPreparedStatement(session, () -> statement, sql, true);
+    }
+
+    /**
      * Several rows in each INSERT, so that all their warnings can be read ({@link MySQLWriteCheck}).
      */
     private static int insertChecked(
         @NotNull Connection connection,
         @NotNull AgentSql.Runner runner,
         @NotNull MySQLWriteCheck check,
-        @NotNull String insertOne,
-        @NotNull String rowValues,
+        @NotNull String insert,
         @NotNull AgentValues.TableColumns columns,
         @NotNull List<String> targetColumns,
         @NotNull List<? extends List<?>> rows,
         boolean csv
-    ) throws SQLException {
+    ) throws SQLException, DBException {
+        String rowValues = "(" + "?, ".repeat(targetColumns.size() - 1) + "?)";
         int inserted = 0;
         int rowsPerStatement = check.getRowsPerStatement(targetColumns.size());
         int first = 0;
@@ -739,9 +798,12 @@ public class TransferTools extends AgentTool
             ) {
                 end++;
             }
-            try (PreparedStatement statement = connection.prepareStatement(insertOne + (", " + rowValues).repeat(end - first - 1))) {
+            String sql = insert + rowValues + (", " + rowValues).repeat(end - first - 1);
+            try (PreparedStatement statement = connection.prepareStatement(sql);
+                 JDBCPreparedStatement handled = getHandledStatement(runner, statement, sql, rows.subList(first, end))
+            ) {
                 for (int r = first; r < end; r++) {
-                    bindRow(statement, (r - first) * targetColumns.size(), rows.get(r), columns, targetColumns, csv);
+                    bindRow(runner, statement, handled, (r - first) * targetColumns.size(), rows.get(r), columns, targetColumns, csv);
                 }
                 runner.track(statement, true);
                 try {
@@ -762,21 +824,32 @@ public class TransferTools extends AgentTool
     private static long getSize(@NotNull List<?> row) {
         long size = 0;
         for (Object value : row) {
-            size += VALUE_SIZE + (value instanceof byte[] bytes ? 2L * bytes.length : value instanceof String text ? 4L * text.length() : 0);
+            size += VALUE_SIZE + switch (value) {
+                case byte[] bytes -> 2L * bytes.length;
+                case String text -> 4L * text.length();
+                case CopiedObjects.TargetValue object -> object.getSize();
+                case null, default -> 0;
+            };
         }
         return size;
     }
 
     private static void bindRow(
+        @NotNull AgentSql.Runner runner,
         @NotNull PreparedStatement statement,
+        @Nullable JDBCPreparedStatement handled,
         int offset,
         @NotNull List<?> row,
         @NotNull AgentValues.TableColumns columns,
         @NotNull List<String> targetColumns,
         boolean csv
-    ) throws SQLException {
+    ) throws SQLException, DBException {
         for (int i = 0; i < targetColumns.size(); i++) {
             Object value = i < row.size() ? row.get(i) : null;
+            if (handled != null && value instanceof CopiedObjects.TargetValue object) {
+                object.bind(runner.getSession(), handled, offset + i);
+                continue;
+            }
             AgentValues.ColumnType type = columns.type(targetColumns.get(i));
             if (value instanceof String s && s.isEmpty() && (csv || !AgentValues.takesEmptyText(type))) {
                 value = null;
@@ -823,8 +896,7 @@ public class TransferTools extends AgentTool
         List<List<Object>> rows = new ArrayList<>();
         // The columns whose texts the source fills up with spaces
         Set<Integer> paddedColumns = new HashSet<>();
-        // The geometries of MySQL and MariaDB
-        Set<Integer> spatialColumns = new HashSet<>();
+        CopiedObjects objects = new CopiedObjects();
         // The columns whose texts are bits: only the source tells them from digits
         Set<Integer> bitColumns = new HashSet<>();
         boolean[] truncated = new boolean[1];
@@ -847,10 +919,7 @@ public class TransferTools extends AgentTool
                         if ((type == Types.CHAR || type == Types.NCHAR) && !(sourceDs instanceof SQLiteDataSource)) {
                             paddedColumns.add(i - 1);
                         }
-                        if ((sourceFamily == DbFamily.MYSQL || sourceFamily == DbFamily.MARIADB)
-                            && MySQLUtils.isSpatialDataType(CommonUtils.notEmpty(meta.getColumnTypeName(i)))) {
-                            spatialColumns.add(i - 1);
-                        }
+                        objects.addSourceColumn(sourceDs, meta, i - 1);
                         if (AgentValues.isBitString(meta, i, sourceFamily)) {
                             bitColumns.add(i - 1);
                         }
@@ -871,6 +940,11 @@ public class TransferTools extends AgentTool
                         List<Object> row = new ArrayList<>(columnNames.size());
                         for (int i = 1; i <= columnNames.size(); i++) {
                             Object value = AgentJson.readObject(rs, i, meta.getColumnType(i));
+                            Object object = objects.getSourceValue(runner.getSession(), i - 1, value);
+                            if (object != null) {
+                                row.add(object);
+                                continue;
+                            }
                             boolean plain = value == null || value instanceof Number || value instanceof Boolean || value instanceof byte[];
                             // SQLite keeps the text of a time as it was written
                             boolean time = value instanceof Timestamp ||
@@ -934,15 +1008,7 @@ public class TransferTools extends AgentTool
                     columns = AgentValues.asShown(columns);
                 }
                 List<String> targetColumns = columns.columns(columnNames);
-                for (int i : spatialColumns) {
-                    String column = targetColumns.get(i);
-                    String spatial = columns.type(column).spatial();
-                    for (int r = 0; spatial != null && r < rows.size(); r++) {
-                        if (rows.get(r).get(i) instanceof byte[] bytes) {
-                            rows.get(r).set(i, AgentValues.getSpatialText(bytes, column, spatial, r + 1));
-                        }
-                    }
-                }
+                objects.convert(connection, runner, targetDs, name, !createTarget, columns, targetColumns, rows);
                 for (int column : bitColumns) {
                     if (AgentValues.isNumber(columns.type(targetColumns.get(column)).jdbcType())) {
                         rows.forEach(row -> row.set(column, AgentValues.getNumberOfBits(row.get(column))));

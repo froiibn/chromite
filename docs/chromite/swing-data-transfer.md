@@ -1866,7 +1866,7 @@ SQLite의 기하 열은 글자(WKT)나 GeoPackage의 이진 값(머리말, 좌�
     글자로 쓰기. MySQL의 위도와 경도도 그대로다. 테이블의 UPDATE와 그 스크립트.
 - 남은 것
   - `POINT M (1 2 3)`처럼 M만 있는 WKT는 서버가 거절한다(24142).
-  - Chromite Agent의 `copyTable`은 자기 바인딩을 써서 SRID가 바뀔 값을 지금도 거절한다(작업 1108, [ai-agent.md](ai-agent.md) "SQL Server의 기하 열").
+  - Chromite Agent의 `copyTable`도 이 처리기를 쓴다(작업 1329, [ai-agent.md](ai-agent.md) "copyTable의 기하와 객체").
   - 확인하지 못한 것: PostGIS(시험 서버에 확장이 없다), SQL Server 2025의 `json`과 `vector`, 사용자 CLR 형식.
 
 ## 트리거가 결과를 내는 테이블 (2026-12-28, 작업 959)
