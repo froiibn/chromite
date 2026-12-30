@@ -21,6 +21,7 @@ import org.jkiss.code.NotNull;
 import org.jkiss.code.Nullable;
 import com.seizia.chromite.Log;
 import com.seizia.chromite.model.DBPEvaluationContext;
+import com.seizia.chromite.model.DBPHiddenObject;
 import com.seizia.chromite.model.DBUtils;
 import com.seizia.chromite.model.impl.jdbc.JDBCUtils;
 import com.seizia.chromite.model.meta.Property;
@@ -41,8 +42,10 @@ import java.util.List;
  *   "키가 한 행을 가리키지 않을 때")
  * - 2026-12-29 Chromite: CHECK의 상태를 선언의 글로 줌({@link #getCheckState}): Schema Compare가 꺼진 CHECK를 켜진 것으로 만들지 않게 함
  *   (작업 1154, docs/chromite/schema-compare.md "CHECK 제약 조건")
+ * - 2026-12-30 Chromite: 중첩 테이블의 열에 Oracle이 만든 고유 키를 숨김({@link #isHidden}) (작업 1066,
+ *   docs/chromite/schema-compare.md "Oracle의 중첩 테이블")
  */
-public class OracleTableConstraint extends OracleTableConstraintBase {
+public class OracleTableConstraint extends OracleTableConstraintBase implements DBPHiddenObject {
 
     private static final Log log = Log.getLog(OracleTableConstraint.class);
 
@@ -118,6 +121,17 @@ public class OracleTableConstraint extends OracleTableConstraintBase {
 
     public void setSearchCondition(String searchCondition) {
         this.searchCondition = searchCondition;
+    }
+
+    /**
+     * The unique key that Oracle makes for a nested table column is on a column that Oracle made too, hidden and with a name that no
+     * statement can use. A column that the user made invisible is an ordinary one.
+     */
+    @Override
+    public boolean isHidden() {
+        return isPersisted() && getConstraintType() == DBSEntityConstraintType.UNIQUE_KEY && getAttributeReferences(null).stream()
+            .map(OracleTableConstraintColumn::getAttribute)
+            .anyMatch(column -> column.isHidden() && !column.isInvisible());
     }
 
     @Override

@@ -440,7 +440,7 @@ public final class SchemaComparer {
     static final String CLAUSE_ROW_GUID_COL = "ROWGUIDCOL"; //$NON-NLS-1$
     static final String CLAUSE_SYSTEM_VERSIONING = "SYSTEM_VERSIONING"; //$NON-NLS-1$
     /**
-     * Hidden table property of the drivers that says a table is an internal one of another table (SQLite).
+     * Hidden table property of the drivers that says a table is an internal one of another table (SQLite, Oracle).
      */
     private static final String PROP_SHADOW_TABLE = "shadowTable"; //$NON-NLS-1$
     /**
@@ -889,7 +889,7 @@ public final class SchemaComparer {
         @NotNull Set<DBSObject> seen
     ) throws DBException {
         SchemaCompareItem.Kind kind = classify(object);
-        // The internal tables of a virtual table (SQLite) are made and dropped with it: dropping one alone breaks it
+        // The internal tables of another one (of a virtual table of SQLite, a nested table of Oracle) are made and dropped with it
         if (kind == SchemaCompareItem.Kind.TABLE && Boolean.TRUE.equals(readHiddenProperty(object, PROP_SHADOW_TABLE))) {
             return false;
         }
@@ -2756,7 +2756,7 @@ public final class SchemaComparer {
     }
 
     /**
-     * Whether a table is an internal one of a virtual table (SQLite), which the compare leaves out.
+     * Whether a table is an internal one of another table (SQLite, Oracle), which the compare leaves out.
      */
     static boolean isShadowTable(@NotNull DBRProgressMonitor monitor, @NotNull DBSObject table) throws DBException {
         ObjectPropertyDescriptor property = findHiddenProperty(null, table, PROP_SHADOW_TABLE);
