@@ -233,6 +233,8 @@ import java.util.regex.Pattern;
  *   (작업 1322, docs/chromite/swing-data-transfer.md "드라이버 객체의 글")
  * - 2026-12-30 읽지 못하거나 대상의 값으로 바꾸지 못한 값, 식의 오류도 넣을 때 거절함({@link #refuseValue}). 행을 읽다가 오류를 내어 건너뛰기를 묻지 않고
  *   옮기기가 끝났다 (작업 1264, docs/chromite/swing-data-transfer.md "행을 읽을 때 거절하는 값")
+ * - 2026-12-30 바이트가 글이 아닌 형식(hierarchyid, rowversion, 기하, VECTOR)의 값을 글자 열에 넣지 않음({@link #getBinaryForm}). 바이트가 우연히
+ *   UTF-8 글이면 {@code /1/2/}가 {@code [@}로 저장되었다 (작업 1328, docs/chromite/swing-data-transfer.md "글자 열에 넣는 이진 값")
  */
 @DBSerializable(DatabaseTransferConsumer.NODE_ID)
 public class DatabaseTransferConsumer implements IDataTransferConsumer<DatabaseConsumerSettings, IDataTransferProcessor>,
@@ -250,6 +252,9 @@ public class DatabaseTransferConsumer implements IDataTransferConsumer<DatabaseC
     private static final int MAX_REFUSED_TEXT_LENGTH = 100;
     // Binary types of SQL Server whose bytes have a form of their own. It stores other bytes in a hierarchyid and can't read them
     private static final Set<String> FORMED_BINARY_TYPES = Set.of("hierarchyid", "geography", "geometry");
+    // The counter of SQL Server. Other databases have a time by the name timestamp
+    private static final Set<String> ROW_VERSION_TYPES = Set.of("timestamp", "rowversion");
+    private static final String VECTOR_TYPE = "vector";
     // Well above the longest number a column can be declared for (PostgreSQL's numeric: 1000 digits). Drivers and servers
     // put the whole text into their error
     private static final int MAX_LONG_TEXT_LENGTH = 2000;
@@ -764,7 +769,7 @@ public class DatabaseTransferConsumer implements IDataTransferConsumer<DatabaseC
                     if (attrValue instanceof DBDContent content && targetValue == attrValue) {
                         targetValue = getBytesText(column, targetType, content);
                     }
-                    if (isDamagedText(attrValue, targetValue)) {
+                    if (isDamagedText(column, targetType, attrValue, targetValue)) {
                         targetValue = refuseDamagedText(column, targetType);
                     }
                 } catch (DBCException | RuntimeException e) {
@@ -1041,6 +1046,32 @@ public class DatabaseTransferConsumer implements IDataTransferConsumer<DatabaseC
         return value;
     }
 
+    /**
+     * The driver of MariaDB does not name the type VECTOR in a result, only the column of the source table does.
+     *
+     * @return the name of the source type if its bytes are never a text, and the target is no column of such a type itself
+     */
+    @Nullable
+    private static String getBinaryForm(@NotNull ColumnMapping column, @NotNull DBSTypedObject targetType) {
+        if (isBinaryForm(targetType)) {
+            return null;
+        }
+        if (isBinaryForm(column.sourceAttr)) {
+            return column.sourceAttr.getTypeName();
+        }
+        DBSAttributeBase source = column.targetAttr.getSource();
+        return source != null && isBinaryForm(source) ? source.getTypeName() : null;
+    }
+
+    /**
+     * Whether the bytes of a type are a form of the server's own: a path, a shape, a counter or numbers. The columns of all other
+     * binary types can hold the bytes of a text.
+     */
+    private static boolean isBinaryForm(@NotNull DBSTypedObject type) {
+        String name = CommonUtils.notEmpty(type.getTypeName()).toLowerCase(Locale.ENGLISH);
+        return FORMED_BINARY_TYPES.contains(name) || name.equals(VECTOR_TYPE) || ROW_VERSION_TYPES.contains(name) && isBinary(type);
+    }
+
     private static boolean isBinaryValue(@Nullable Object value) {
         return value instanceof byte[]
             || value instanceof DBDContent content && !content.isNull() && !ContentUtils.isTextContent(content);
@@ -1049,12 +1080,21 @@ public class DatabaseTransferConsumer implements IDataTransferConsumer<DatabaseC
     /**
      * Whether a binary value became a text that doesn't have its bytes. The value handlers read the bytes as text and put U+FFFD in
      * place of those that are none, without an error. A text that has this character is compared: it can be in the bytes too.
+     * The bytes of some types are never a text, even if they can be read as one.
      */
-    private boolean isDamagedText(@Nullable Object source, @Nullable Object target) throws DBCException {
+    private boolean isDamagedText(
+        @NotNull ColumnMapping column,
+        @NotNull DBSTypedObject targetType,
+        @Nullable Object source,
+        @Nullable Object target
+    ) throws DBCException {
         if (!isBinaryValue(source) || !(target instanceof String || target instanceof DBDContent content
             && !content.isNull() && ContentUtils.isTextContent(content))
         ) {
             return false;
+        }
+        if (getBinaryForm(column, targetType) != null) {
+            return true;
         }
         try {
             try (Reader text = openText(target)) {
@@ -1116,8 +1156,12 @@ public class DatabaseTransferConsumer implements IDataTransferConsumer<DatabaseC
         @NotNull ColumnMapping column,
         @NotNull DBSTypedObject targetType
     ) throws DBCException {
-        DBCException error = new DBCException(NLS.bind(DTMessages.database_transfer_consumer_bytes_not_text, new Object[]{
-            String.valueOf(rowsExported + 1), column.targetAttr.getTargetName(), targetType.getFullTypeName()}));
+        String binaryForm = getBinaryForm(column, targetType);
+        DBCException error = new DBCException(NLS.bind(
+            binaryForm == null
+                ? DTMessages.database_transfer_consumer_bytes_not_text
+                : DTMessages.database_transfer_consumer_type_not_text,
+            new Object[]{String.valueOf(rowsExported + 1), column.targetAttr.getTargetName(), targetType.getFullTypeName(), binaryForm}));
         if (bulkLoadManager != null) {
             // A bulk load binds nothing
             throw error;

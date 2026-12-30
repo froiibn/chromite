@@ -71,6 +71,7 @@ import org.eclipse.osgi.util.NLS;
  *   (작업 1269, docs/chromite/swing-data-transfer.md "모든 열을 건너뛴 테이블")
  * - 2026-12-29 두 열이 대상의 한 열로 가는 옮기기의 거절 문구(database_transfer_consumer_same_column) 추가
  *   (작업 979, docs/chromite/generic-keys.md "이름이 따옴표째인 열")
+ * - 2026-12-30 글자 열에 넣지 않는 형식의 오류(database_transfer_consumer_type_not_text) 추가 (작업 1328)
  */
 public class DTMessages extends NLS {
     static final String BUNDLE_NAME = "com.seizia.chromite.tools.transfer.internal.DTMessages"; //$NON-NLS-1$
@@ -221,6 +222,7 @@ public class DTMessages extends NLS {
     public static String database_transfer_consumer_binary_text_refused;
     public static String database_transfer_consumer_binary_text_unmarked;
     public static String database_transfer_consumer_bytes_not_text;
+    public static String database_transfer_consumer_type_not_text;
     public static String database_transfer_consumer_columns_missing;
     public static String database_transfer_consumer_first_row_type;
     public static String database_transfer_consumer_number_not_held;

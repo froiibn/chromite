@@ -2773,6 +2773,19 @@ strict 모드의 서버에는 전과 똑같이 보낸다.
 
 - **같은 연결 안의 Oracle `BLOB` → `CLOB`:** 앱은 바이트를 그대로 보냈고 서버가 U+FFFD로 바꾸었다. 이제 다른 연결로 옮길 때처럼 앱이 글로 바꿔 넣으므로 같은 규칙을 따른다(`getBytesText`). H2와 SQL Server
   `varbinary(max)`의 같은 연결 복사도 이 길로 간다.
+- **바이트가 글일 수 없는 형식 (2026-12-30, 작업 1328):** SQL Server `hierarchyid`, `rowversion`, `geometry`, `geography`와 MariaDB `VECTOR`의 바이트는 서버만 아는 모양이다. 우연히 UTF-8로
+  읽히면 위의 규칙을 지나 틀린 글이 저장되었다. 이제 글자 열로 가는 이 형식의 값을 언제나 거절하고 형식의 이름을 말한다(`getBinaryForm`).
+
+  | 원본 값 → 글자 열 | 26.5.1까지 | 지금 |
+  |---|---|---|
+  | `hierarchyid` `/1/2/`, `/1/`, `/` | `[@`, `X`, 빈 글 | 거절 |
+  | `geometry` `POINT(0 0)`, SRID 0 | 제어 문자 22개 | 거절 |
+  | `rowversion` `0x0000000000247F1E` | 제어 문자가 든 글 | 거절 |
+  | MariaDB `VECTOR` `[0,2]` | 제어 문자 7개와 `@` | 거절 |
+
+  - 글로 옮기려면 원본 쿼리에서 바꾼다: `h.ToString()`, `g.ToString()`, `CONVERT(varchar(18), CAST(r AS binary(8)), 1)`, `VEC_ToText(v)`.
+  - 이진 열과 같은 형식의 열로 가는 값, SQLite 대상(바이트 그대로)은 전과 같다. `binary`, `varbinary`, `image`, `BLOB`에는 글의 바이트가 들 수 있어 위의 규칙 그대로다.
+  - 한계: MariaDB의 드라이버는 결과에서 `VECTOR`를 다른 이름으로 알린다. 테이블이 아니라 쿼리가 원본이면 앱이 이 형식을 알지 못해 위의 규칙만 쓴다.
 - **다른 인코딩의 글:** `BLOB`에 든 EUC-KR이나 UTF-16 글도 거절한다. 바이트만으로는 어느 인코딩인지 알 수 없다. 원본 쿼리에서 글로 바꾸거나(MySQL `CONVERT(열 USING euckr)`, PostgreSQL `convert_from(열, 'EUC_KR')`) 이진 열로 옮긴다.
 - **저장된 전송 작업:** 지금까지 끝까지 가던 작업이 이런 값에서 멈출 수 있다. 그 전에 저장한 값은 이미 바뀌어 있으므로 다시 옮겨야 한다.
 - 원본 연결의 `content.hex.encoding`(Options > Binary and LOB)을 바꾸면 다른 연결의 `BLOB`은 그 인코딩의 글로 읽는다. 이 설정으로 옮기는 것은 앱에서 확인하지 않았다.
@@ -3886,3 +3899,5 @@ MySQL, MariaDB, Oracle은 사용자가 `INVISIBLE`로 선언한 열을 `SELECT *
   영향받을 수 있는 기능: H2의 기하 열과 기하 배열이 든 결과 표, 복사, 파일 내보내기, 칸 편집.
 - 2026-12-30 드라이버의 객체를 글자 열에 넣을 때 원본 처리기의 글을 씀(작업 1322, `chromite/task-1322-text-target`, 위 "드라이버 객체의 글"). 회귀 테스트는 실행하지 않았다.
   영향받을 수 있는 기능: H2의 기하 열을 글자, 이진, SQL Server 기하 열로 옮기는 데이터 전송.
+- 2026-12-30 바이트가 글일 수 없는 형식(`hierarchyid`, `rowversion`, `geometry`, `geography`, MariaDB `VECTOR`)의 값을 글자 열에 넣지 않고 거절함(작업 1328, `chromite/task-1328-formed-bytes`, 위
+  "글자 열에 넣는 이진 값"). `/1/2/`가 `[@`로 저장되었다. 회귀 테스트는 실행하지 않았다. 영향받을 수 있는 기능: 이 형식의 열을 글자 열로 옮기는 테이블·쿼리 복사와 저장된 전송 작업.
