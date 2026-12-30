@@ -42,6 +42,7 @@ import java.time.Year;
 import java.time.ZoneId;
 import java.time.ZoneOffset;
 import java.time.ZonedDateTime;
+import java.time.format.DateTimeFormatter;
 import java.time.format.DateTimeParseException;
 import java.time.temporal.ChronoField;
 import java.time.temporal.TemporalAccessor;
@@ -55,7 +56,7 @@ import java.util.regex.Pattern;
  * 설계: 드라이버의 시각 객체를 값으로 바꾼다. 드라이버는 이 번들의 의존성이 아니라 이름으로 부른다.
  * TIMESTAMP WITH LOCAL TIME ZONE은 데이터베이스 시간대로 저장되고, 서버는 세션 시간대의 시각으로 보이고 받는다. 그런데 드라이버의 읽기는 모두
  * JVM 시간대의 시각을 주고, {@code setTimestamp}로 넣은 시각은 서버가 세션 시간대로 읽는다. 세션 시간대의 시각이 두 시간대에서 같은 순간
- * 하나를 뜻하면 {@link Timestamp}, 아니면(ALTER SESSION SET TIME_ZONE, 서머타임이 끝날 때 두 번 오는 한 시간) 세션 시간대의
+ * 하나를 뜻하면 {@link Timestamp}, 아니면(ALTER SESSION SET TIME_ZONE, 서머타임이 끝날 때 두 번 오는 한 시간, 지방 평균시) 세션 시간대의
  * {@link ZonedDateTime}으로 준다: 서버와 같은 시각을 보이면서 다른 데이터베이스로 옮겨도 같은 순간이다. 세션의 시간대를 모르면(Java에 없는
  * 지역) JVM 시간대의 {@link OffsetDateTime}으로 준다: 세션의 시각이 아니므로 오프셋을 함께 보인다.
  * 기원전 날짜의 글은 리터럴이 읽는 형태(기원전 44년은 -0044)로 쓴다. 드라이버의 글은 DATE와 시간대가 있는 형식에서 시대를 잃고(0044),
@@ -75,6 +76,8 @@ import java.util.regex.Pattern;
  *   드라이버가 다른 날로 보내는 값은 키로도 거절함({@link #checkSentValue})
  * - 2026-12-29 시간대가 있는 두 형식의 NULL을 TIMESTAMP로 보냄({@link #bindNull}, 작업 1202, docs/chromite/model-fixes.md
  *   "Oracle이 받지 않던 NULL")
+ * - 2026-12-30 지방 평균시(1908년 전의 서울)의 WITH LOCAL TIME ZONE을 순간으로 줌({@link #isToldByTimestamp}). java.util.Date와 서버의 오프셋이
+ *   java.time과 달라, 복사하거나 SQL로 내보내면 32분이나 52초가 밀리고 키로 행을 찾지 못했다 (작업 1356, docs/chromite/offset-seconds.md "Oracle의 지방 평균시")
  */
 public class OracleTimestampConverter {
     // See  https://docs.oracle.com/en/database/oracle/oracle-database/12.2/jajdb/oracle/sql/TIMESTAMP.html#timestampValue--
@@ -94,6 +97,7 @@ public class OracleTimestampConverter {
     private static final Instant SAME_CALENDAR = Instant.parse("1582-10-16T00:00:00Z");
     private static final Pattern SKIPPED_DAY_TEXT = Pattern.compile("\\s*1582-10-(0[5-9]|1[0-4])");
     private static final Pattern YEAR = Pattern.compile("^(-?\\d+)(?=-)");
+    private static final DateTimeFormatter OFFSET_TEXT = DateTimeFormatter.ofPattern("uuuu-MM-dd HH:mm:ss.SSSSSSSSS xxx");
     // The driver writes +09:00 as GMT+9:00 and -03:30 as GMT-3:0-30
     private static final Pattern OFFSET = Pattern.compile("(?:GMT)?([+-]?\\d{1,2}):0?([+-]?\\d{1,2})");
 
@@ -151,7 +155,26 @@ public class OracleTimestampConverter {
         LocalDateTime dateTime = value.toLocalDateTime();
         List<ZoneOffset> offset = List.of(value.getOffset());
         return offset.equals(sessionZone.getRules().getValidOffsets(dateTime)) && offset.equals(localZone.getRules().getValidOffsets(dateTime))
-            ? Timestamp.valueOf(dateTime) : value;
+            && isToldByTimestamp(value) ? Timestamp.valueOf(dateTime) : value;
+    }
+
+    /**
+     * Whether java.util.Date and the server take the wall time for the same instant as java.time. In a local mean time they don't:
+     * java.util.Date has the later standard offset before 1900, and the offsets of the server have no seconds.
+     */
+    private static boolean isToldByTimestamp(@NotNull ZonedDateTime value) {
+        return value.toInstant().isBefore(SAME_CALENDAR) || value.getOffset().getTotalSeconds() % 60 == 0
+            && Timestamp.valueOf(value.toLocalDateTime()).toInstant().equals(value.toInstant());
+    }
+
+    /**
+     * The driver's text of a TIMESTAMP WITH LOCAL TIME ZONE, for a literal. It is the time of java.util.Date with the name of the
+     * zone, for which the server has another offset in a local mean time.
+     */
+    @NotNull
+    static String toLocalZoneText(@NotNull String text, @NotNull ZonedDateTime value) {
+        return !isToldByTimestamp(value)
+            ? OFFSET_TEXT.format(DateTimeDataFormatter.toWholeMinuteOffset(value.toOffsetDateTime())) : text;
     }
 
     /**

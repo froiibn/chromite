@@ -88,6 +88,8 @@ import java.util.regex.Pattern;
  *   열에 넣을 때는 앱이 읽음({@link #readInstantText}) (작업 1327, docs/chromite/exact-times.md "글자 열로 복사하는 순간")
  * - 2026-12-30 파일에 쓸 WITH LOCAL TIME ZONE의 순간({@link #getInstant}). 파일의 오프셋(+0900)도 읽음: 서버가 거절해 가져오기가 멈췄다
  *   (작업 1362, 같은 문서 "파일로 내보내는 순간")
+ * - 2026-12-30 SQL로 내보내는 WITH LOCAL TIME ZONE의 지방 평균시를 오프셋과 함께 씀 (작업 1356, docs/chromite/offset-seconds.md
+ *   "Oracle의 지방 평균시")
  */
 public class OracleTimestampValueHandler extends JDBCDateTimeValueHandler {
 
@@ -137,6 +139,9 @@ public class OracleTimestampValueHandler extends JDBCDateTimeValueHandler {
         Object value = super.fetchValueObject(session, resultSet, type, index);
         if (value instanceof String text && resultSet instanceof JDBCResultSet dbResults) {
             try {
+                if (isInstant(type) && getValueFromObject(session, type, dbResults.getObject(index + 1), false, false) instanceof ZonedDateTime zoned) {
+                    text = OracleTimestampConverter.toLocalZoneText(text, zoned);
+                }
                 return OracleTimestampConverter.toServerText(text, dbResults, index + 1);
             } catch (SQLException e) {
                 log.debug("Can't read the era of a date", e);
