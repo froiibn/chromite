@@ -31,11 +31,15 @@ import java.sql.SQLException;
 
 /**
  * PostgreCollation
+ *
+ * 변경 이력:
+ * - 2026-12-30 Chromite: {@link #getSchemaPrefixInSQL(DBRProgressMonitor)} (작업 1343, docs/chromite/quoted-names.md)
  */
 public class PostgreCollation extends PostgreInformation {
 
     private PostgreDatabase database;
     private PostgreSchema schema;
+    private long schemaId;
     private long oid;
     private String name;
     private long ownerId;
@@ -55,7 +59,8 @@ public class PostgreCollation extends PostgreInformation {
         throws SQLException, DBException {
         this.oid = JDBCUtils.safeGetLong(dbResult, "oid");
         this.name = JDBCUtils.safeGetString(dbResult, "collname");
-        this.schema = database.getSchema(monitor, JDBCUtils.safeGetLong(dbResult, "collnamespace"));
+        this.schemaId = JDBCUtils.safeGetLong(dbResult, "collnamespace");
+        this.schema = database.getSchema(monitor, schemaId);
         this.ownerId = JDBCUtils.safeGetLong(dbResult, "collowner");
         if (getDataSource().isServerVersionAtLeast(10, 0)) {
             this.provider = JDBCUtils.safeGetString(dbResult, "collprovider");
@@ -76,6 +81,14 @@ public class PostgreCollation extends PostgreInformation {
      */
     public boolean isInCatalogSchema() {
         return schema == null || PostgreConstants.CATALOG_SCHEMA_NAME.equals(schema.getName());
+    }
+
+    /**
+     * The schema and the dot before its name in a statement, empty for pg_catalog.
+     */
+    @NotNull
+    public String getSchemaPrefixInSQL(@NotNull DBRProgressMonitor monitor) throws DBException {
+        return getSchemaPrefixInSQL(monitor, schemaId);
     }
 
     @NotNull

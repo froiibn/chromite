@@ -30,6 +30,9 @@ import java.sql.SQLException;
 
 /**
  * PostgreOperatorClass
+ *
+ * 변경 이력:
+ * - 2026-12-30 Chromite: {@link #getSchemaPrefixInSQL(DBRProgressMonitor)} (작업 1343, docs/chromite/quoted-names.md)
  */
 public class PostgreOperatorClass extends PostgreInformation {
 
@@ -81,6 +84,14 @@ public class PostgreOperatorClass extends PostgreInformation {
     @Property(viewable = true, order = 3)
     public PostgreSchema getNamespace(DBRProgressMonitor monitor) throws DBException {
         return accessMethod.getDatabase().getSchema(monitor, namespaceId);
+    }
+
+    /**
+     * The schema and the dot before its name in a statement, empty for pg_catalog.
+     */
+    @NotNull
+    public String getSchemaPrefixInSQL(@NotNull DBRProgressMonitor monitor) throws DBException {
+        return getSchemaPrefixInSQL(monitor, namespaceId);
     }
 
     @Property(viewable = true, order = 4)

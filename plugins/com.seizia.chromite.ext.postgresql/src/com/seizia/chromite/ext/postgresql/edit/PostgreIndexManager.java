@@ -62,6 +62,8 @@ import java.util.Map;
  *   docs/chromite/model-fixes.md "따옴표로 싸인 것처럼 보이는 이름")
  * - 2026-12-30 Chromite: 연산자 클래스의 이름을 필요하면 따옴표로 쌈 (작업 1334,
  *   docs/chromite/quoted-names.md)
+ * - 2026-12-30 Chromite: pg_catalog 밖의 연산자 클래스는 스키마와 함께 씀. 같은 이름의 기본 연산자 클래스로 만들어졌다 (작업 1343,
+ *   docs/chromite/quoted-names.md)
  */
 public class PostgreIndexManager extends SQLIndexManager<PostgreIndex, PostgreTableBase> implements DBEObjectRenamer<PostgreIndex> {
 
@@ -105,7 +107,7 @@ public class PostgreIndexManager extends SQLIndexManager<PostgreIndex, PostgreTa
         try {
             final PostgreOperatorClass operatorClass = ((PostgreIndexColumn) indexColumn).getOperatorClass(monitor);
             if (operatorClass != null) {
-                decl.append(" ").append(DBUtils.getQuotedIdentifier(operatorClass));
+                decl.append(" ").append(operatorClass.getSchemaPrefixInSQL(monitor)).append(DBUtils.getQuotedIdentifier(operatorClass));
             }
         } catch (DBException e) {
             log.warn(e);

@@ -103,6 +103,8 @@ import java.util.*;
  *   docs/chromite/script-comments.md)
  * - 2026-12-30 Chromite: the constraint names of a domain are quoted where they need it (task 1334,
  *   docs/chromite/quoted-names.md)
+ * - 2026-12-30 Chromite: a domain's DDL has NOT NULL also on a server that keeps it only with the type, not as a constraint
+ *   (before 17), and the schema of a collation outside pg_catalog (task 1343, docs/chromite/postgresql-schema-ddl.md)
  */
 public class PostgreDataType extends JDBCDataType<PostgreSchema> 
     implements PostgreClass, DBSDataTypeSerial, PostgreScriptObject, DBPQualifiedObject, DBPImageProvider, DBSBindableDataType, DBPNamedObject2,
@@ -182,6 +184,8 @@ public class PostgreDataType extends JDBCDataType<PostgreSchema>
     private boolean defaultIsExpression;
     private String canonicalName;
     private List<String> constraintsText;
+    // Whether constraintsText has the NOT NULL of a domain
+    private boolean notNullConstraint;
     private String description;
     private boolean extraDataType;
     // pg_class.relkind of the relation of a composite type (typrelid): 'c' for a standalone composite type, the relation's kind
@@ -650,12 +654,19 @@ public class PostgreDataType extends JDBCDataType<PostgreSchema>
             return constraintsText;
         }
         try (JDBCSession session = DBUtils.openMetaSession(monitor, this, "Read domain constraint value")) {
-            try {
-                this.constraintsText = JDBCUtils.queryStrings(
-                    session, 
-                    "SELECT concat(pg_catalog.quote_ident(c.conname), ' ', pg_catalog.pg_get_constraintdef(oid, true))\r\n"
+            try (JDBCPreparedStatement dbStat = session.prepareStatement(
+                "SELECT concat(pg_catalog.quote_ident(c.conname), ' ', pg_catalog.pg_get_constraintdef(oid, true)), c.contype\r\n"
                     + "FROM pg_catalog.pg_constraint c\r\n"
                     + "WHERE contypid = " + getObjectId());
+                 JDBCResultSet dbResult = dbStat.executeQuery()) {
+                List<String> definitions = new ArrayList<>();
+                boolean notNull = false;
+                while (dbResult.next()) {
+                    definitions.add(dbResult.getString(1));
+                    notNull |= "n".equals(dbResult.getString(2));
+                }
+                this.notNullConstraint = notNull;
+                this.constraintsText = definitions;
             } catch (SQLException e) {
                 throw new DBCException("Error reading domain constraint value", e, session.getExecutionContext());
             }
@@ -1009,12 +1020,16 @@ public class PostgreDataType extends JDBCDataType<PostgreSchema>
                 }
                 PostgreCollation collation = getCollationId(monitor);
                 if (collation != null) {
-                    sql.append("\n\tCOLLATE ").append(DBUtils.getQuotedIdentifier(collation)); //$NON-NLS-1$
+                    sql.append("\n\tCOLLATE "); //$NON-NLS-1$
+                    sql.append(collation.getSchemaPrefixInSQL(monitor)).append(DBUtils.getQuotedIdentifier(collation));
                 }
                 if (!CommonUtils.isEmpty(defaultValue)) {
                     sql.append("\n\tDEFAULT ").append(getDefaultValueInSQL()); //$NON-NLS-1$
                 }
                 List<String> constraints = getConstraintsDefinition(monitor);
+                if (isNotNull && !notNullConstraint) {
+                    sql.append("\n\tNOT NULL"); //$NON-NLS-1$
+                }
                 for (String constraint : constraints) {
                     if (!CommonUtils.isEmpty(constraint)) {
                         sql.append("\n\tCONSTRAINT ").append(constraint); //$NON-NLS-1$

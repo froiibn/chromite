@@ -16,8 +16,8 @@
 | `ext.postgresql` | `PostgreDataType.getConstraintsDefinition` | 도메인의 제약조건. 서버의 `quote_ident`로 싼다 |
 | `ext.postgresql` | `PostgreExtension.getObjectDefinitionText`, `PostgreExtensionManager` | 확장, 확장의 스키마 |
 | `ext.postgresql` | `PostgreServerExtensionBase.getTableModifiers`, `PostgreTableManager`, `PostgreMViewManager` | 테이블스페이스 |
-| `ext.postgresql` | `PostgreIndexManager` | 연산자 클래스 |
-| `ext.postgresql` | `PostgreTableColumnManager` | 정렬 규칙 |
+| `ext.postgresql` | `PostgreIndexManager` | 연산자 클래스(스키마와 함께) |
+| `ext.postgresql` | `PostgreTableColumnManager`, `PostgreDataType`(도메인 DDL) | 정렬 규칙(스키마와 함께) |
 | `ext.postgresql` | `PostgreProcedure.generateFunctionDeclaration` | 언어, `SET` 절의 설정 매개변수 |
 | `ext.postgresql` | `PostgreMetaModel.createSequenceImpl`(일반 드라이버, PostgreSQL 10 전) | 시퀀스와 스키마 |
 | `ext.oracle` | `OracleInsertReplaceMethodIgnore` | 힌트 `IGNORE_ROW_ON_DUPKEY_INDEX`의 테이블과 인덱스 |
@@ -29,6 +29,8 @@
 - **보통 이름의 글은 바뀌지 않는다.** 방언은 필요한 이름만 싼다. 전부터 늘 따옴표를 쓰던 절(확장 DDL의 `SCHEMA`, 열의 `COLLATE`)은
   `PostgreUtils.getAlwaysQuotedName`으로 계속 싸고, 이름 안의 따옴표를 두 번 쓴다.
 - **확장의 버전은 문자열로 쓴다.** 따옴표 없는 버전 번호는 서버가 문법 오류로 거절하므로, 확장의 DDL은 보통 이름에서도 실행되지 않았다.
+- **PostgreSQL의 정렬 규칙과 연산자 클래스는 `pg_catalog` 밖에 있으면 스키마를 붙인다**(`PostgreInformation.getSchemaPrefixInSQL`). 이름만 쓰면 서버가
+  찾지 못하거나, `pg_catalog`에 있는 같은 이름의 것을 말없이 쓴다. 필터가 가린 스키마처럼 목록에 없는 스키마도 서버에서 읽어 붙인다.
 - **Oracle의 힌트는 따옴표로 싼 이름을 받는다.** 중복 키를 넣어 잰 결과다. 싸지 않은 이름이 맞지 않으면 서버는 힌트를 오류 없이 버리고, INSERT는
   중복 키에서 ORA-00001로 실패한다. 이름에 `*/`가 있으면 넣지 않는다([script-comments.md](script-comments.md)).
 - **설정 매개변수의 점은 이름의 일부다.** 확장의 매개변수는 스키마와 이름으로 나뉘지 않으므로, 싸야 하면 전체를 한 이름으로 싼다. PostgreSQL 14부터는
@@ -40,3 +42,5 @@
   테이블·구체화된 뷰·인덱스·함수 DDL과 저장, Oracle의 INSERT 변형, 테이블·인덱스 만들기와 테이블스페이스 옮기기, 루틴·트리거 저장.
 - 2026-12-30 작업 1342(`chromite/task-1342-dupkey-index`): Oracle 힌트의 이름이 제약조건이 아니라 인덱스의 이름이고, 쓸 수 없는 이름이면 넣지 않음. 회귀 테스트는
   실행하지 않았다.
+- 2026-12-30 작업 1343(`chromite/task-1343-domain-ddl`): PostgreSQL의 새 인덱스의 연산자 클래스와 도메인의 정렬 규칙을 스키마와 함께 씀. 목록에 없는 스키마의
+  정렬 규칙을 쓰는 열도 같다. 회귀 테스트는 실행하지 않았다. 영향받을 수 있는 기능: 인덱스 만들기, 도메인 DDL, 테이블 만들기와 열 형식 바꾸기.
