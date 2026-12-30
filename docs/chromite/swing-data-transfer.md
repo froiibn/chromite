@@ -2697,6 +2697,7 @@ strict 모드의 서버에는 전과 똑같이 보낸다.
 | `binary`, `char`, `varchar` | `varbinary`, `nvarchar`. 값은 같음 |
 | `uniqueidentifier` | `nvarchar`. 전과 같음 |
 
+- 위 표의 `bit`는 `sql_variant`에 든 값이다. `bit` 열의 값은 `smallint`가 된다: 앱은 그 열을 수(`Byte`)로 읽고, 대상의 처리기는 원본 열의 형식을 모른다.
 - 표의 아래쪽은 드라이버가 저장된 형식의 이름을 알려 주지 않기 때문이다. Java 형식이 같으면 구별할 수 없다. 그 형식을 지켜야 하면 서버 안에서 `INSERT … SELECT`로 옮긴다.
 - 1582년 10월 5일부터 14일까지의 날짜는 드라이버가 `sql_variant`에서 10일 뒤로 읽는다. 고치지 못한다. 다른 열에서 온 그 날짜는 맞게 저장한다.
 - 다른 DB의 값도 형식대로 저장한다(수, 이진 값, 날짜, 시각, UUID, 참·거짓). 정수 열의 값은 `bigint`가 된다. 38자리가 넘는 소수, `NaN`, 무한대는 이 서버에 없으므로 글로 둔다. CSV의 글은 전처럼 `nvarchar`다.
@@ -2728,6 +2729,12 @@ strict 모드의 서버에는 전과 똑같이 보낸다.
 - **`CAST(? AS sql_variant)`:** 여러 행의 VALUES에서 서버는 한 열의 값들을 한 형식으로 맞춘다. 그대로 쓰면 수와 글이 섞인 문장을 서버가 거절한다. 매개 변수와 리터럴마다 `sql_variant`로 바꾸면 맞추지 않는다. SQL 만들기와 SQL 내보내기의 글도 그렇다.
   전에는 날짜와 참·거짓이 실행되지 않는 글이었고, 날짜만 있는 값(`2026-01-02`)은 뺄셈으로 계산되었다.
 - **시각:** 드라이버는 시각을 `datetime`으로 보낸다([exact-times.md](exact-times.md)). 글로 묶고 문장에서 `CAST(? AS time)`으로 형식을 정한다. `real`도 드라이버가 `float`로 보내므로 같게 한다. 소수 초는 드라이버의 `java.sql.Time`에 없어서 `LocalTime`으로 다시 읽는다.
+- **`datetimeoffset`**(작업 1361): 드라이버의 객체(`microsoft.sql.DateTimeOffset`)를 읽자마자 `OffsetDateTime`으로 바꾼다. 26.6.0까지는 객체 그대로여서 데이터 전송에서 `datetime2`,
+  PostgreSQL·MySQL·Oracle의 날짜와 시각 열이 `can't be read as a value of column`으로 거절했다. 지금은 `datetimeoffset` 열과 같은 규칙이다: 시간대가 없는 열에는 앱의 시간대의 시각, 시간대가 있는 열에는 그 순간이 들어가고,
+  `date`와 `time` 열은 거절한다. 글자 열에는 전과 같은 글(`2026-07-01 10:20:30.1234567 +05:30`)이 들어간다. `datetimeoffset` 열의 글(`2026-07-01T10:20:30.123456700+05:30`)은 SQL Server가 다시 읽지 못해 따르지 않았다.
+  - 드라이버가 `sql_variant`에 보내는 1582년 전의 값은 며칠 옮겨졌다: `1500-03-01`이 `1500-02-20`이 되었다. 다른 DB의 시간대 있는 시각도 그랬다. 이런 값만 글로 묶고 `CAST(? AS datetimeoffset)`으로 형식을 정한다.
+    다른 값은 드라이버가 그대로 보낸다: 행을 고칠 때의 조건에는 `CAST`가 없어서 글이면 행을 찾지 못한다. 1582년 전의 값이 든 `sql_variant`가 키인 행은 전처럼 찾지 못한다.
+  - Oracle `TIMESTAMP WITH TIME ZONE`은 `nvarchar`가 되었고 이제 `datetimeoffset`이다.
 - **NULL:** NULL의 글이 값의 글과 다르면 행마다 문장을 새로 준비하므로 `DBDValueBinder.makeNullBind`를 두었다. NULL은 글 형식으로 묶는다. 글과 NULL이 번갈아 나오는 4,000행이 약 43초에서 1초가 되었다.
 - **속도:** 한 묶음 안에서 형식이 바뀔 때마다 드라이버가 요청을 따로 보낸다. 형식이 행마다 다른 4,000행은 왕복 11ms인 연결에서 45초, "여러 행 INSERT 문 사용"을 켜면 1.6초다.
 - 표에서 행을 지우거나 고칠 때 `sql_variant` 열이 조건에 들어가도 행을 찾는다. 전에는 글이 아닌 값은 찾지 못했다. `datetime`, `time`, `uniqueidentifier`는 지금도 찾지 못한다.
@@ -4054,6 +4061,8 @@ MySQL, MariaDB, Oracle은 사용자가 `INVISIBLE`로 선언한 열을 `SELECT *
   영향받을 수 있는 기능: 그 열의 셀 편집, 붙여넣기, 찾아 바꾸기, 그리고 `time` 값의 표시, 복사, 파일 내보내기.
 - 2026-12-29 작업 1254의 셋째 커밋(`chromite/task-1254-variant-editor`): `sql_variant`의 이진 값을 고치는 편집기가 `0x…`로 시작함(위 "sql_variant의 값"). 회귀 테스트는 실행하지 않았다.
   영향받을 수 있는 기능: 그 열의 칸 편집기와 레코드 보기.
+- 2026-12-30 작업 1361(`chromite/task-1361-variant-values`): `sql_variant`에 든 `datetimeoffset`을 날짜와 시각 열로 옮기고, `sql_variant`에 넣는 1582년 전의 순간과 Oracle의 시간대 있는 시각을 지킴(위 "sql_variant의 값").
+  26.6.0까지 있던 결함이다. 전체 빌드 성공. 다섯 순간을 15가지 열로 옮긴 결과가 `datetimeoffset` 열과 같고, `sql_variant` 키로 행을 고칠 수 있다. 회귀 테스트는 실행하지 않았다. 영향받을 수 있는 기능: `sql_variant` 열이 원본이나 대상인 데이터 전송과 Agent의 `copyTable`, 그 열의 표 편집과 내보내기.
 - 2026-12-29 H2 `ROW` 열이 있는 결과 표의 "가져온 행 내보내기"가 멈추던 것(작업 1082, `chromite/task-904-agent-copy-types`, 위 "H2의 JSON과 ROW"). 회귀 테스트는 실행하지 않았다.
   영향받을 수 있는 기능: H2 `ROW` 열을 보이는 표와 내보내기.
 - 2026-12-29 넣은 번호에 뒤처진 카운터를 결과와 로그에 알림(작업 1275, `chromite/task-1275-counter`, 위 "번호를 매기는 카운터"). 26.5.1까지 말이 없었다. 회귀 테스트는 실행하지 않았다.

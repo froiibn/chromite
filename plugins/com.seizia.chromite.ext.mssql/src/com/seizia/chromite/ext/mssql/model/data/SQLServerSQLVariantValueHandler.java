@@ -24,12 +24,15 @@ import com.seizia.chromite.model.DBValueFormatting;
 import com.seizia.chromite.model.data.DBDContent;
 import com.seizia.chromite.model.data.DBDDisplayFormat;
 import com.seizia.chromite.model.data.DBDExactTime;
+import com.seizia.chromite.model.data.DBDInstantValueHandler;
 import com.seizia.chromite.model.data.DBDValueBinder;
 import com.seizia.chromite.model.exec.DBCException;
 import com.seizia.chromite.model.exec.DBCSession;
 import com.seizia.chromite.model.exec.jdbc.JDBCPreparedStatement;
 import com.seizia.chromite.model.exec.jdbc.JDBCResultSet;
 import com.seizia.chromite.model.exec.jdbc.JDBCSession;
+import com.seizia.chromite.model.impl.data.InstantReader;
+import com.seizia.chromite.model.impl.data.formatters.DateTimeDataFormatter;
 import com.seizia.chromite.model.impl.jdbc.data.handlers.JDBCStringValueHandler;
 import com.seizia.chromite.model.struct.DBSAttributeBase;
 import com.seizia.chromite.model.struct.DBSTypedObject;
@@ -48,7 +51,9 @@ import java.time.LocalDate;
 import java.time.LocalDateTime;
 import java.time.LocalTime;
 import java.time.OffsetDateTime;
+import java.time.ZoneId;
 import java.time.ZoneOffset;
+import java.time.ZonedDateTime;
 import java.time.format.DateTimeFormatter;
 import java.time.format.DateTimeFormatterBuilder;
 import java.time.format.DateTimeParseException;
@@ -65,15 +70,18 @@ import java.util.UUID;
  * 설계: 서버는 값을 보낸 형식을 값과 함께 저장한다. 그래서 값을 글로 바꾸지 않고 드라이버가 준 Java 형식 그대로 보낸다. 드라이버는 저장된 형식의 이름을 알려
  * 주지 않으므로 Java 형식이 같은 것({@code money}와 {@code decimal}, {@code datetime}과 {@code datetime2}, {@code uniqueidentifier}와 글)은
  * 구별하지 못한다. 매개 변수와 리터럴을 {@code sql_variant}로 바꾸는 까닭은 여러 행의 VALUES에서 서버가 한 열의 값들을 한 형식으로 맞추기 때문이다.
- * 시각은 드라이버가 {@code datetime}으로 보내므로 글로 묶고 문장에서 형식을 정한다. Microsoft 드라이버에서만 쓴다.
+ * 시각은 드라이버가 {@code datetime}으로 보내고, 1582년 전의 {@code datetimeoffset}은 다른 날로 보내므로 글로 묶고 문장에서 형식을 정한다.
+ * Microsoft 드라이버에서만 쓴다.
  *
  * 변경 이력:
  * - 2026-12-29 값의 형식을 지킴. 쓰이지 않던 처리기라 모든 값이 nvarchar로 저장되었다 (작업 1259, docs/chromite/swing-data-transfer.md
  *   "sql_variant의 값")
  * - 2026-12-29 값이 든 칸에 친 글을 그 값의 종류로 읽음({@link #getValueOfKind}). 표에서 고친 값이 모두 nvarchar가 되었다. {@code time}의 소수 초를
  *   보임: 보이는 글을 복사하면 잘렸다 (작업 1254, 같은 문서)
+ * - 2026-12-30 {@code datetimeoffset}을 드라이버의 객체가 아니라 OffsetDateTime으로 읽음: 데이터 전송에서 다른 열이 거절했다. 1582년 전의 값은 며칠
+ *   옮겨져 저장되었고 Oracle의 시간대 있는 시각은 글이 되었다 (작업 1361, 같은 문서)
  */
-public class SQLServerSQLVariantValueHandler extends JDBCStringValueHandler implements DBDValueBinder {
+public class SQLServerSQLVariantValueHandler extends JDBCStringValueHandler implements DBDValueBinder, DBDInstantValueHandler {
 
     public static final SQLServerSQLVariantValueHandler INSTANCE = new SQLServerSQLVariantValueHandler();
 
@@ -106,7 +114,41 @@ public class SQLServerSQLVariantValueHandler extends JDBCStringValueHandler impl
             LocalTime time = resultSet.getObject(index, LocalTime.class);
             return time == null ? value : new DBDExactTime(time);
         }
-        return value;
+        // Other handlers and the exports don't know the driver's class
+        OffsetDateTime dateTime = SQLServerDateTimeOffsetHandler.toOffsetDateTime(value);
+        return dateTime != null ? dateTime : value;
+    }
+
+    /**
+     * Null: the server keeps a text as the text that it is.
+     */
+    @Nullable
+    @Override
+    public ZoneId getTextZone(@NotNull DBSTypedObject type, @Nullable ZoneId fileZone) {
+        return null;
+    }
+
+    @Nullable
+    @Override
+    public OffsetDateTime toInstant(@NotNull LocalDateTime wallTime, @NotNull ZoneId zone) {
+        return InstantReader.toInstant(wallTime, zone);
+    }
+
+    /**
+     * The column doesn't follow the formats of the options, so that no text of it is changed.
+     */
+    @Override
+    public boolean isDefaultFormat(@NotNull DBSTypedObject type) {
+        return false;
+    }
+
+    /**
+     * As the grid shows it. SQL Server doesn't read the text of the Java value, which may have more digits than its types.
+     */
+    @Nullable
+    @Override
+    public String getInstantText(@NotNull DBSTypedObject type, @NotNull Object value) {
+        return value instanceof OffsetDateTime ? getValueDisplayString(type, value, DBDDisplayFormat.EDIT) : null;
     }
 
     @Nullable
@@ -263,6 +305,7 @@ public class SQLServerSQLVariantValueHandler extends JDBCStringValueHandler impl
             case LocalDate date -> date;
             case LocalDateTime dateTime -> dateTime;
             case OffsetDateTime dateTime -> dateTime;
+            case ZonedDateTime dateTime -> dateTime.toOffsetDateTime();
             case UUID uuid -> uuid;
             default -> SQLServerDateTimeOffsetHandler.toOffsetDateTime(value);
         };
@@ -294,6 +337,14 @@ public class SQLServerSQLVariantValueHandler extends JDBCStringValueHandler impl
             statement.setString(paramIndex, SQLServerTimeValueHandler.toServerText(time));
         } else if (typed instanceof LocalDate || typed instanceof LocalDateTime) {
             SQLServerDateTimeValueHandler.bindWallTime(statement, paramIndex, (Temporal) typed);
+        } else if (typed instanceof OffsetDateTime dateTime) {
+            String text = toServerText(dateTime);
+            if (SQLServerDateTimeOffsetHandler.isOtherDay(text)) {
+                statement.setString(paramIndex, text);
+            } else {
+                // A condition has no cast, and there a text is not equal to the value
+                statement.setObject(paramIndex, DateTimeDataFormatter.toWholeMinuteOffset(dateTime));
+            }
         } else {
             statement.setObject(paramIndex, typed);
         }
@@ -309,6 +360,7 @@ public class SQLServerSQLVariantValueHandler extends JDBCStringValueHandler impl
             case Time time -> cast("?", SQLServerConstants.TYPE_TIME);
             case LocalDate date -> cast("?", SQLServerConstants.TYPE_DATE);
             case LocalDateTime dateTime -> cast("?", SQLServerConstants.TYPE_DATETIME2);
+            case OffsetDateTime dateTime -> cast("?", SQLServerConstants.TYPE_DATETIMEOFFSET);
             case null, default -> "?";
         });
     }
@@ -339,13 +391,21 @@ public class SQLServerSQLVariantValueHandler extends JDBCStringValueHandler impl
             case Timestamp timestamp -> castDateTime(timestamp.toLocalDateTime());
             case Date date -> castDateTime(new Timestamp(date.getTime()).toLocalDateTime());
             case LocalDateTime dateTime -> castDateTime(dateTime);
-            case OffsetDateTime dateTime -> cast(
-                "'" + SQLServerDateTimeOffsetHandler.toServerText(dateTime) + "'", SQLServerConstants.TYPE_DATETIMEOFFSET);
+            case OffsetDateTime dateTime -> cast("'" + toServerText(dateTime) + "'", SQLServerConstants.TYPE_DATETIMEOFFSET);
             case UUID uuid -> cast("'" + uuid + "'", "uniqueidentifier");
             // Bytes are the literal of the dialect
             case null, default -> null;
         };
         return literal == null ? null : castToVariant(literal);
+    }
+
+    /**
+     * With the digits and the whole minutes of the offset that datetimeoffset has.
+     */
+    @NotNull
+    private static String toServerText(@NotNull OffsetDateTime dateTime) {
+        OffsetDateTime value = DateTimeDataFormatter.toWholeMinuteOffset(dateTime);
+        return SQLServerDateTimeValueHandler.TEXT_FORMAT.format(value) + value.getOffset();
     }
 
     /**
