@@ -23,6 +23,7 @@ import com.seizia.chromite.DBDatabaseException;
 import org.jkiss.dbeaver.DBException;
 import com.seizia.chromite.Log;
 import com.seizia.chromite.ext.mysql.MySQLConstants;
+import com.seizia.chromite.ext.mysql.MySQLMessages;
 import com.seizia.chromite.model.*;
 import com.seizia.chromite.model.exec.DBCException;
 import com.seizia.chromite.model.exec.jdbc.*;
@@ -64,6 +65,9 @@ import java.util.*;
  * - 2026-12-29 외래 키의 열이 목록에 없으면 새 열을 한 번 읽고, 그래도 없으면 테이블에 적음 (작업 1083, docs/chromite/unread-table-parts.md)
  * - 2026-12-29 {@link #getDescription(DBRProgressMonitor)}: 설명은 테이블의 상태와 함께 나중에 읽으므로, 필요한 곳이 읽게 할 수 있음. 데이터 전송이
  *   아직 보지 않은 테이블의 주석을 잃었다 (작업 1258, docs/chromite/swing-data-transfer.md "새 테이블의 주석")
+ * - 2026-12-30 로그인의 권한으로는 보이지 않을 수 있는 열({@link #noteHiddenColumns})과 CHECK({@link #isCheckConstraintsHidden}). Schema Compare가
+ *   대상의 것을 지웠다 (작업 1370, docs/chromite/unread-table-parts.md
+ *   "권한으로 가려진 열과 CHECK")
  */
 public class MySQLTable extends MySQLTableBase
     implements DBPObjectStatistics, DBPReferentialIntegrityController, DBSPartitionContainer, DBSEntityConstrainable, DBSDescriptionEditable,
@@ -384,11 +388,42 @@ public class MySQLTable extends MySQLTableBase
         throws DBException
     {
         if (!foreignKeys.isFullyCached() && getDataSource().getInfo().supportsReferentialIntegrity() && !monitor.isForceCacheUsage()) {
+            noteHiddenColumns(monitor);
             clearUnreadParts(foreignKeys);
             List<MySQLTableForeignKey> fkList = loadForeignKeys(monitor, false);
             foreignKeys.setCache(fkList);
         }
         return foreignKeys.getCachedObjects();
+    }
+
+    /**
+     * Notes that columns can be missing, with the keys and indexes on them, when the login doesn't have a privilege on all of them. Here
+     * and not where the columns are read, since only those who need all parts of the table ask for its foreign keys.
+     */
+    private void noteHiddenColumns(@NotNull DBRProgressMonitor monitor) throws DBException {
+        clearUnreadParts(MySQLLoginGrants.class);
+        if (isPersisted() && !getContainer().isSystem() && getLoginAccess(monitor) == MySQLLoginGrants.Access.UNKNOWN) {
+            // MariaDB leaves out a key or an index as a whole when it has such a column
+            for (Part part : List.of(Part.COLUMN, Part.CONSTRAINT, Part.INDEX, Part.FOREIGN_KEY)) {
+                addUnreadPart(MySQLLoginGrants.class, new UnreadPart(part, MySQLMessages.columns_hidden, "the login may not see all of them"));
+            }
+        }
+    }
+
+    @NotNull
+    private MySQLLoginGrants.Access getLoginAccess(@NotNull DBRProgressMonitor monitor) throws DBException {
+        return getDataSource().getLoginGrants(monitor).getAccess(getContainer().getName(), getName(),
+            getDataSource().getLowerCaseTableNames() != 0);
+    }
+
+    /**
+     * Whether the table can have CHECK constraints that the login doesn't see: MariaDB lists none for a login whose privilege is on the
+     * table and not on its database.
+     */
+    @Property(hidden = true)
+    public boolean isCheckConstraintsHidden(@NotNull DBRProgressMonitor monitor) throws DBException {
+        return isPersisted() && getDataSource().supportsCheckConstraints() && getDataSource().isMariaDBServer()
+            && getLoginAccess(monitor) != MySQLLoginGrants.Access.DATABASE && CommonUtils.isEmpty(getCheckConstraints(monitor));
     }
 
     @Nullable
@@ -888,6 +923,7 @@ public class MySQLTable extends MySQLTableBase
         getContainer().indexCache.clearObjectCache(this);
         getContainer().triggerCache.clearChildrenOf(this);
         getContainer().resetStatistics();
+        getDataSource().resetLoginGrants();
         this.referenceCache = null;
 
         return super.refreshObject(monitor);
