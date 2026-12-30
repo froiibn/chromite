@@ -19,6 +19,8 @@ package com.seizia.chromite.model.impl.data.formatters;
 
 import org.jkiss.code.NotNull;
 import org.jkiss.code.Nullable;
+import com.seizia.chromite.model.DBConstants;
+import com.seizia.chromite.model.DBValueFormatting;
 import com.seizia.chromite.model.data.DBDDataFormatter;
 import com.seizia.chromite.model.data.DBDDataFormatterProfile;
 import com.seizia.chromite.model.data.DBDExactTime;
@@ -87,6 +89,8 @@ import java.util.regex.Pattern;
  *   docs/chromite/exact-times.md "CSV와 XML").
  * - 2026-12-30 Chromite: {@link #toText} writes all digits of a time of day. A copy into a column of texts cut them (task 1326,
  *   docs/chromite/exact-times.md "글자 열로 복사").
+ * - 2026-12-30 Chromite: {@link #toText} writes the era of a date BC and all digits of a year after 9999. 44 BC became AD 44 and
+ *   the day 12026-06-01 became 2026-06-01 (task 1331, docs/chromite/bc-dates.md "글자 열로 복사").
  */
 public class DateTimeDataFormatter implements DBDDataFormatter {
 
@@ -277,9 +281,21 @@ public class DateTimeDataFormatter implements DBDDataFormatter {
     /**
      * The text of a value for a column of texts. A java.sql.Time has no fraction in its own text. A wall time that java.util.Date
      * does not have gets the form of a Timestamp, as the other times of its column have it.
+     * <p>
+     * A date BC has the text of the default formats: java.sql leaves the era out, java.time writes another year, and the app reads
+     * no other form of it for the columns of every database. A java.sql.Date writes only the last four digits of its year.
      */
     @NotNull
     public static String toText(@NotNull Object value) {
+        boolean longYear = isAfterYear9999(value);
+        if (isBC(value) || longYear && value instanceof java.sql.Date) {
+            return toDefaultText(value);
+        }
+        if (longYear && value instanceof TemporalAccessor) {
+            // Servers don't read the sign of java.time
+            String text = value.toString();
+            return text.startsWith("+") ? text.substring(1) : text;
+        }
         if (value instanceof Time time) {
             return DateTimeFormatter.ISO_LOCAL_TIME.format(DBDExactTime.toLocalTime(time));
         }
@@ -290,6 +306,31 @@ public class DateTimeDataFormatter implements DBDDataFormatter {
         String text = sameFraction.toString();
         return dateTime.toLocalDate() + " " + dateTime.toLocalTime().truncatedTo(ChronoUnit.SECONDS)
             .format(DateTimeFormatter.ISO_LOCAL_TIME) + text.substring(text.lastIndexOf('.'));
+    }
+
+    @NotNull
+    private static String toDefaultText(@NotNull Object value) {
+        String pattern = switch (value) {
+            case java.sql.Date date -> DBConstants.DEFAULT_DATE_FORMAT;
+            case LocalDate date -> DBConstants.DEFAULT_DATE_FORMAT;
+            case OffsetDateTime dateTime -> DBConstants.DEFAULT_TIMESTAMP_TZ_FORMAT;
+            case ZonedDateTime dateTime -> DBConstants.DEFAULT_TIMESTAMP_TZ_FORMAT;
+            default -> DBConstants.DEFAULT_TIMESTAMP_FORMAT;
+        };
+        DateTimeDataFormatter formatter = new DateTimeDataFormatter();
+        formatter.init(null, Locale.ENGLISH, Map.of(PROP_PATTERN, pattern));
+        Object shown = value;
+        if (value instanceof Timestamp timestamp) {
+            try {
+                // ExtendedDateFormat takes the year for four digits when it writes the fraction
+                shown = toLocalDateTime(timestamp);
+            } catch (DateTimeException e) {
+                // A leap day that only the Julian calendar has, of a server whose years BC end before 10000
+            }
+        }
+        String text = formatter.formatValue(shown);
+        // java.time writes a sign before a year of more than four digits
+        return DBValueFormatting.addFraction(text.startsWith("+") ? text.substring(1) : text, value);
     }
 
     /**
