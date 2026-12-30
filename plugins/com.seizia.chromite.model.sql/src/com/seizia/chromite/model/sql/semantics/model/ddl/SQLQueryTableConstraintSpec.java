@@ -32,6 +32,12 @@ import com.seizia.chromite.model.stm.STMTreeNode;
 
 import java.util.*;
 
+/**
+ * Describes a constraint in the definition of a table
+ * <p>
+ * 변경 이력:
+ * - 2026-12-30 Chromite: 괄호 안이 비어 있어도 열을 제안함 (작업 1363, docs/chromite/swing-sql-completion.md "비어 있는 값과 열 목록")
+ */
 public class SQLQueryTableConstraintSpec extends SQLQueryNodeModel {
 
     private static final Map<String, SQLQueryTableConstraintKind> constraintKindByNodeName = Map.of(
@@ -54,6 +60,10 @@ public class SQLQueryTableConstraintSpec extends SQLQueryNodeModel {
     private final List<SQLQuerySymbolEntry> referencedColumns;
     @Nullable
     private final SQLQueryValueExpression checkExpression;
+    @Nullable
+    private final SQLQueryLexicalScope columnsScope;
+    @Nullable
+    private final SQLQueryLexicalScope referencedColumnsScope;
 
 
     protected SQLQueryTableConstraintSpec(
@@ -63,7 +73,9 @@ public class SQLQueryTableConstraintSpec extends SQLQueryNodeModel {
         @Nullable List<SQLQuerySymbolEntry> tupleColumnsList,
         @Nullable SQLQueryRowsTableDataModel referencedTable,
         @Nullable List<SQLQuerySymbolEntry> referencedColumns,
-        @Nullable SQLQueryValueExpression checkExpression
+        @Nullable SQLQueryValueExpression checkExpression,
+        @Nullable SQLQueryLexicalScope columnsScope,
+        @Nullable SQLQueryLexicalScope referencedColumnsScope
     ) {
         super(syntaxNode.getRealInterval(), syntaxNode, checkExpression);
         this.constraintName = constraintName;
@@ -72,6 +84,14 @@ public class SQLQueryTableConstraintSpec extends SQLQueryNodeModel {
         this.referencedTable = referencedTable;
         this.referencedColumns = referencedColumns;
         this.checkExpression = checkExpression;
+        this.columnsScope = columnsScope;
+        this.referencedColumnsScope = referencedColumnsScope;
+        if (columnsScope != null) {
+            this.registerLexicalScope(columnsScope);
+        }
+        if (referencedColumnsScope != null) {
+            this.registerLexicalScope(referencedColumnsScope);
+        }
     }
 
     @Nullable
@@ -92,6 +112,9 @@ public class SQLQueryTableConstraintSpec extends SQLQueryNodeModel {
         @Nullable SQLQueryRowsDataContext tableContext,
         @NotNull SQLQueryRecognitionContext statistics
     ) {
+        if (tableContext != null && this.columnsScope != null) {
+            this.columnsScope.setSymbolsOrigin(new SQLQuerySymbolOrigin.ColumnNameFromRowsData(tableContext));
+        }
         List<SQLQueryResultColumn> referenceKey;
         if (this.tupleColumnsList != null && !this.tupleColumnsList.isEmpty() && tableContext != null) {
             SQLQuerySymbolOrigin columnNameOrigin = new SQLQuerySymbolOrigin.ColumnNameFromRowsData(tableContext);
@@ -116,6 +139,7 @@ public class SQLQueryTableConstraintSpec extends SQLQueryNodeModel {
             SQLQueryRowsDataContext referencedContext = SQLQueryColumnConstraintSpec.propagateForReferencedEntity(
                 this.referencedTable,
                 this.referencedColumns,
+                this.referencedColumnsScope,
                 sourceContext,
                 statistics
             );
@@ -155,6 +179,8 @@ public class SQLQueryTableConstraintSpec extends SQLQueryNodeModel {
         SQLQueryRowsTableDataModel referencedTable = null;
         List<SQLQuerySymbolEntry> referencedColumns = null;
         SQLQueryValueExpression checkExpression = null;
+        SQLQueryLexicalScope columnsScope = null;
+        SQLQueryLexicalScope referencedColumnsScope = null;
         if (constraintNode != null) {
             constraintKind = Optional.ofNullable(constraintKindByNodeName.get(constraintNode.getNodeName()))
                 .orElse(SQLQueryTableConstraintKind.UNKNOWN);
@@ -166,6 +192,10 @@ public class SQLQueryTableConstraintSpec extends SQLQueryNodeModel {
                 default -> null;
             };
 
+            if (constraintKind == SQLQueryTableConstraintKind.UNIQUE || constraintKind == SQLQueryTableConstraintKind.REFERENCES) {
+                columnsScope = SQLQueryColumnConstraintSpec.findColumnsPlace(constraintNode);
+            }
+
             switch (constraintKind) {
                 case CHECK -> checkExpression = recognizer.collectValueExpression(constraintNode, null);
                 case REFERENCES -> {
@@ -175,13 +205,17 @@ public class SQLQueryTableConstraintSpec extends SQLQueryNodeModel {
                     if (refNode != null) {
                         referencedTable = recognizer.collectTableReference(refNode, false); // TODO consider if FK to alias allowed
                         referencedColumns = recognizer.collectColumnNameList(refNode);
+                        referencedColumnsScope = SQLQueryColumnConstraintSpec.findColumnsPlace(refNode);
                     }
                 }
             }
         } else {
             constraintKind = SQLQueryTableConstraintKind.UNKNOWN;
         }
-        return new SQLQueryTableConstraintSpec(node, constraintName, constraintKind, tupleColumnsList, referencedTable, referencedColumns, checkExpression);
+        return new SQLQueryTableConstraintSpec(
+            node, constraintName, constraintKind, tupleColumnsList, referencedTable, referencedColumns, checkExpression,
+            columnsScope, referencedColumnsScope
+        );
     }
 
 }

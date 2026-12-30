@@ -88,6 +88,7 @@ public class LSMInspections {
         SQLStandardLexer.NotEqualsOperator,
         SQLStandardLexer.RightParen,
         SQLStandardLexer.LeftParen,
+        SQLStandardLexer.UNFINISHED_ROW,
         SQLStandardLexer.Comma,
         SQLStandardLexer.TypeCast,
         SQLStandardLexer.Colon,

@@ -17,9 +17,12 @@
  */
 package com.seizia.chromite.model.sql.semantics.model.ddl;
 
+import org.antlr.v4.runtime.Token;
+import org.antlr.v4.runtime.misc.Interval;
 import org.jkiss.code.NotNull;
 import org.jkiss.code.Nullable;
 import org.jkiss.dbeaver.DBException;
+import com.seizia.chromite.model.lsm.sql.impl.syntax.SQLStandardLexer;
 import com.seizia.chromite.model.sql.semantics.*;
 import com.seizia.chromite.model.sql.semantics.context.SQLQueryExprType;
 import com.seizia.chromite.model.sql.semantics.context.SQLQueryResultColumn;
@@ -35,6 +38,12 @@ import com.seizia.chromite.model.struct.*;
 import java.util.*;
 import java.util.stream.Collectors;
 
+/**
+ * Describes a constraint in the definition of a column
+ * <p>
+ * 변경 이력:
+ * - 2026-12-30 Chromite: 괄호 안이 비어 있어도 열을 제안함 (작업 1363, docs/chromite/swing-sql-completion.md "비어 있는 값과 열 목록")
+ */
 public class SQLQueryColumnConstraintSpec extends SQLQueryNodeModel {
     @Nullable
     private final SQLQueryComplexName constraintName;
@@ -47,6 +56,8 @@ public class SQLQueryColumnConstraintSpec extends SQLQueryNodeModel {
     private final List<SQLQuerySymbolEntry> referencedColumns;
     @Nullable
     private final SQLQueryValueExpression checkExpression;
+    @Nullable
+    private final SQLQueryLexicalScope referencedColumnsScope;
 
     public SQLQueryColumnConstraintSpec(
         @NotNull STMTreeNode syntaxNode,
@@ -54,7 +65,8 @@ public class SQLQueryColumnConstraintSpec extends SQLQueryNodeModel {
         @NotNull SQLQueryColumnConstraintKind kind,
         @Nullable SQLQueryRowsTableDataModel referencedTable,
         @Nullable List<SQLQuerySymbolEntry> referencedColumns,
-        @Nullable SQLQueryValueExpression checkExpression
+        @Nullable SQLQueryValueExpression checkExpression,
+        @Nullable SQLQueryLexicalScope referencedColumnsScope
     ) {
         super(syntaxNode.getRealInterval(), syntaxNode, checkExpression);
         this.constraintName = constraintName;
@@ -62,6 +74,32 @@ public class SQLQueryColumnConstraintSpec extends SQLQueryNodeModel {
         this.referencedTable = referencedTable;
         this.referencedColumns = referencedColumns;
         this.checkExpression = checkExpression;
+        this.referencedColumnsScope = referencedColumnsScope;
+        if (referencedColumnsScope != null) {
+            this.registerLexicalScope(referencedColumnsScope);
+        }
+    }
+
+    /**
+     * The place between the first brackets of the node, where the names of columns go
+     */
+    @Nullable
+    static SQLQueryLexicalScope findColumnsPlace(@NotNull STMTreeNode node) {
+        STMTreeNode open = findTerm(node, SQLStandardLexer.LeftParen);
+        if (open == null) {
+            return null;
+        }
+        STMTreeNode close = findTerm(node, SQLStandardLexer.RightParen);
+        SQLQueryLexicalScope scope = new SQLQueryLexicalScope();
+        scope.setInterval(Interval.of(open.getRealInterval().b + 1, close == null ? Integer.MAX_VALUE : close.getRealInterval().a));
+        return scope;
+    }
+
+    @Nullable
+    private static STMTreeNode findTerm(@NotNull STMTreeNode node, int tokenType) {
+        return node.findNonErrorChildren().stream()
+            .filter(child -> child.getPayload() instanceof Token token && token.getType() == tokenType)
+            .findFirst().orElse(null);
     }
 
     @Nullable
@@ -89,7 +127,8 @@ public class SQLQueryColumnConstraintSpec extends SQLQueryNodeModel {
     ) {
 
         if (this.referencedTable != null) {
-            SQLQueryRowsDataContext referencedContext = propagateForReferencedEntity(this.referencedTable, this.referencedColumns, rowsContext, statistics);
+            SQLQueryRowsDataContext referencedContext = propagateForReferencedEntity(
+                this.referencedTable, this.referencedColumns, this.referencedColumnsScope, rowsContext, statistics);
             if (referencedContext != null) {
                 if (referencedContext.getColumnsList().size() != 1) {
                     statistics.appendWarning(this.getSyntaxNode(), "Inconsistent foreign key tuple size");
@@ -106,11 +145,14 @@ public class SQLQueryColumnConstraintSpec extends SQLQueryNodeModel {
 
     /**
      * Propagate semantics context for referenced entity
+     *
+     * @param columnsPlace the brackets for the names of its columns
      */
     @Nullable
     public static SQLQueryRowsDataContext propagateForReferencedEntity(
         @NotNull SQLQueryRowsTableDataModel referencedTable,
         @Nullable List<SQLQuerySymbolEntry> referencedColumns,
+        @Nullable SQLQueryLexicalScope columnsPlace,
         @NotNull SQLQueryRowsSourceContext rowsContext,
         @NotNull SQLQueryRecognitionContext statistics
     ) {
@@ -126,6 +168,9 @@ public class SQLQueryColumnConstraintSpec extends SQLQueryNodeModel {
         SQLQueryRowsDataContext resultContext;
 
         SQLQuerySymbolOrigin referencedColumnNameOrigin = new SQLQuerySymbolOrigin.ColumnNameFromRowsData(referencedContext);
+        if (columnsPlace != null) {
+            columnsPlace.setSymbolsOrigin(referencedColumnNameOrigin);
+        }
         if (referencedColumns != null && !referencedColumns.isEmpty()) {
             List<SQLQueryResultColumn> resultColumns = new ArrayList<>(referencedColumns.size());
             if (realTable != null) {
