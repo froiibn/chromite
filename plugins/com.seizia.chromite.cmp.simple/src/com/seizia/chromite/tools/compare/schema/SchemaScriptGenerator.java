@@ -361,6 +361,8 @@ import java.util.regex.Pattern;
  * - 2026-12-30 정의에서 문자열과 이름 안의 공백, 줄 주석의 끝을 무시하지 않음({@link DefinitionText}): 하는 일이 다른 정의가 같다고 나왔다 (작업 1345,
  *   docs/chromite/schema-compare.md "정의의 공백")
  * - 2026-12-30 정의는 원본의 줄바꿈 그대로 두고, 드라이버가 만든 문장은 값 밖의 줄바꿈만 LF로 씀({@link #collect}) (작업 1357, 같은 문서 "줄바꿈")
+ * - 2026-12-30 SQL Server가 보여 주지 않는 기본값은 새 열에 주석을 쓰고, 식을 볼 수 없는 계산 열은 보통 열로 만들지 않음({@link #noteHiddenComputed},
+ *   {@link #keepHiddenDefaults}) (작업 1368, 같은 문서 "SQL Server의 숨은 기본값과 식")
  */
 public final class SchemaScriptGenerator {
 
@@ -819,6 +821,7 @@ public final class SchemaScriptGenerator {
         SchemaScriptGenerator generator = new SchemaScriptGenerator(monitor, result);
         try {
             generator.keepGeneratedColumns();
+            generator.keepHiddenDefaults();
             generator.keepStoredValues();
             generator.planColumnChanges();
             generator.addDependentForeignKeys();
@@ -1622,7 +1625,13 @@ public final class SchemaScriptGenerator {
                 return;
             }
         }
-        String unreadAttribute = getUnreadAttribute(SchemaComparer.getColumns(monitor, sourceTable, result.isSameDialect()));
+        List<DBSEntityAttribute> sourceColumns = SchemaComparer.getColumns(monitor, sourceTable, result.isSameDialect());
+        DBEPersistAction hiddenNote = noteHiddenComputed(getFullName(sourceTable), sourceColumns);
+        if (hiddenNote != null) {
+            createTables.add(hiddenNote);
+            return;
+        }
+        String unreadAttribute = getUnreadAttribute(sourceColumns);
         if (unreadAttribute != null) {
             createTables.add(noteRefused(sourceTable, unreadAttribute));
             return;
@@ -2143,6 +2152,11 @@ public final class SchemaScriptGenerator {
             columns.add(comment(NLS.bind(SchemaCompareMessages.script_cannot_create, getNoteName(sourceColumn))));
             return;
         }
+        DBEPersistAction hiddenNote = noteHiddenComputed(targetTable.getName() + "." + sourceColumn.getName(), List.of(sourceColumn)); //$NON-NLS-1$
+        if (hiddenNote != null) {
+            columns.add(hiddenNote);
+            return;
+        }
         String unreadAttribute = getUnreadAttribute(List.of(sourceColumn));
         if (unreadAttribute != null) {
             columns.add(noteRefused(sourceColumn, unreadAttribute));
@@ -2309,6 +2323,26 @@ public final class SchemaScriptGenerator {
         if (value != null) {
             notes.add(comment(NLS.bind(message, name, value)));
         }
+    }
+
+    /**
+     * The comment for computed columns whose expression SQL Server doesn't show to the login, or null: without it they would be made
+     * as ordinary columns. Another database type gets an ordinary column anyway ({@link #defineAutoGeneration}).
+     */
+    @Nullable
+    private DBEPersistAction noteHiddenComputed(@NotNull String name, @NotNull List<? extends DBSEntityAttribute> sourceColumns) throws DBException {
+        List<String> hidden = new ArrayList<>();
+        for (DBSEntityAttribute sourceColumn : sourceColumns) {
+            if (result.isSameDialect() && isComputedHidden(sourceColumn)) {
+                hidden.add(sourceColumn.getName());
+            }
+        }
+        return hidden.isEmpty() ? null
+            : comment(NLS.bind(SchemaCompareMessages.script_table_not_created_unread, name, String.join(", ", hidden))); //$NON-NLS-1$
+    }
+
+    private boolean isComputedHidden(@NotNull DBSEntityAttribute column) throws DBException {
+        return SchemaComparer.CLAUSE_COMPUTED.equals(SchemaComparer.getHiddenDefinition(monitor, column));
     }
 
     /**
@@ -2508,7 +2542,8 @@ public final class SchemaScriptGenerator {
         @NotNull List<DBEPersistAction> notes,
         @NotNull List<PendingGeneration> pending
     ) throws DBException {
-        String computed = result.isSameDialect() ? null : SchemaComparer.getComputedExpression(monitor, sourceColumn);
+        String computed = result.isSameDialect() ? null
+            : isComputedHidden(sourceColumn) ? SchemaCompareMessages.script_expression_unread : SchemaComparer.getComputedExpression(monitor, sourceColumn);
         if (computed != null) {
             // Not an identity, and the expression is in the source's SQL
             notes.add(noteComputed(table.getName() + "." + sourceColumn.getName(), computed)); //$NON-NLS-1$
@@ -3080,6 +3115,25 @@ public final class SchemaScriptGenerator {
             }
         }
         // The keys and indexes the script makes meet the type the column keeps
+        getColumnsOfChangedType().removeAll(keptColumns.keySet());
+    }
+
+    /**
+     * Leaves a SQL Server column as it is that would get another type while its default is hidden from the login: most such changes
+     * need the default dropped and made again.
+     */
+    private void keepHiddenDefaults() throws DBException {
+        for (SchemaCompareItem item : result.getItems()) {
+            for (SchemaCompareItem child : item.getChildren()) {
+                if (isScripted(item) && isScripted(child) && child.getKind() == SchemaCompareItem.Kind.COLUMN
+                    && child.getStatus() == SchemaCompareItem.Status.DIFFERENT && child.getTarget() instanceof DBSEntityAttribute targetColumn
+                    && child.getDifferences().stream().anyMatch(difference -> difference.property() == SchemaCompareItem.Property.TYPE)
+                    && CLAUSE_DEFAULT.equals(SchemaComparer.getHiddenDefinition(monitor, targetColumn))) {
+                    keptColumns.put(targetColumn, comment(NLS.bind(SchemaCompareMessages.script_default_hidden,
+                        targetColumn.getParentObject().getName() + "." + targetColumn.getName()))); //$NON-NLS-1$
+                }
+            }
+        }
         getColumnsOfChangedType().removeAll(keptColumns.keySet());
     }
 
@@ -3903,6 +3957,11 @@ public final class SchemaScriptGenerator {
         @NotNull List<DBEPersistAction> notes
     ) throws DBException {
         String value = sourceColumn.getDefaultValue();
+        if (CLAUSE_DEFAULT.equals(SchemaComparer.getHiddenDefinition(monitor, sourceColumn))) {
+            notes.add(comment(NLS.bind(SchemaCompareMessages.script_table_created_unread,
+                table.getName() + "." + sourceColumn.getName(), CLAUSE_DEFAULT))); //$NON-NLS-1$
+            return null;
+        }
         if (CommonUtils.isEmptyTrimmed(value) || isGeneratedCopy(sourceColumn)) {
             // Oracle has the expression of a virtual column as its default
             return null;
