@@ -37,6 +37,7 @@ import com.seizia.chromite.model.exec.jdbc.JDBCResultSet;
 import com.seizia.chromite.model.exec.jdbc.JDBCSession;
 import com.seizia.chromite.model.runtime.DBRProgressMonitor;
 import com.seizia.chromite.model.struct.DBStructUtils;
+import org.jkiss.utils.CommonUtils;
 
 import java.sql.SQLException;
 import java.util.Map;
@@ -50,6 +51,8 @@ import java.util.regex.Pattern;
  * - 2026-12-06 Chromite: {@link #insertCreateReplace}가 이름을 {@link OracleUtils#SOURCE_IDENTIFIER}로 알아봄(Oracle과 같은 원인:
  *   ASCII만 보는 {@code \w}라 한글로 시작하는 이름에 {@code CREATE OR REPLACE}가 붙지 않음). YashanDB 서버에서는 확인하지 못함
  *   (앱 변경 #283, docs/chromite/model-fixes.md "Oracle 원본 글의 이름 (앱 변경 283)")
+ * - 2026-12-30 Chromite: 소유자가 없다는 주석은 이름에 줄바꿈이 있어도 한 줄 (작업 1324,
+ *   docs/chromite/script-comments.md)
  */
 public class YashanDBUtils extends OracleUtils {
 
@@ -163,7 +166,7 @@ public class YashanDBUtils extends OracleUtils {
         if (sourceOwner == null) {
             String warnMsg = "No source owner for object '" + sourceObject.getName() + "'";
             log.warn(warnMsg);
-            return "-- " + warnMsg;
+            return "-- " + CommonUtils.getSingleLineString(warnMsg);
         }
         return null;
     }

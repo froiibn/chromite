@@ -37,6 +37,9 @@
 | `ext.postgresql` | 스키마·도메인·형식·시퀀스·루틴·역할·규칙·확장의 `DROP`, 지원하지 않는 형식 |
 | `ext.oracle` | 스키마·사용자의 `DROP`, 원본이 없는 Java 클래스 |
 | `ext.gaussdb`, `ext.kingbase` | 루틴의 `DROP` |
+| `ext.derby` | 메서드 이름을 보이는 원본 자리 |
+| `ext.yashandb` | 소유자를 모르는 개체의 원본 자리 |
+| `ext.altibase` | 카탈로그가 다 설명하지 않는 인덱스의 경고에 든 열 이름 |
 | `ui.swing` | 쿼리 기록과 쿼리 관리자 미리 보기의 오류 글과 매개변수 값, 데이터 복사의 DDL 탭에서 대상을 비운다는 주석, 실행 추적의 원본을 읽지 못한다는 주석 |
 
 ## 설계 결정
@@ -54,3 +57,5 @@
   스키마 비교, 저장 전에 보이는 문장.
 - 2026-12-30 작업 1324b(`chromite/task-1324b-comment-lines`): Oracle, GaussDB, KingbaseES와 화면이 쓰는 주석. 회귀 테스트는 실행하지 않았다.
   영향받을 수 있는 기능: Oracle 스키마·사용자 DDL, Oracle의 INSERT 변형, 쿼리 기록, 쿼리 관리자, 데이터 복사의 DDL 탭, 실행 추적.
+- 2026-12-30 작업 1324c(`chromite/task-1324c-comment-lines`): Derby, YashanDB, Altibase 계열의 주석. 회귀 테스트는 실행하지 않았다. 영향받을 수 있는
+  기능: 이 드라이버들의 루틴 원본과 인덱스 DDL.
