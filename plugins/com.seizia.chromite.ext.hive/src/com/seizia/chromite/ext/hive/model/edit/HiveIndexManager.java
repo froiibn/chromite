@@ -39,6 +39,8 @@ import java.util.Map;
 /**
  * 변경 이력:
  * - 2026-12-30 Chromite: 인덱스와 테이블의 이름을 필요하면 따옴표로 쌈 (작업 1344, docs/chromite/quoted-names.md)
+ * - 2026-12-30 Chromite: 테이블에 스키마를 씀: 현재 스키마의 같은 이름의 테이블에 인덱스를 만들 수 있었다. 종류가 정해지지 않은 새 인덱스는
+ *   이름처럼(createDatabaseObject) COMPACT다 (작업 1352, docs/chromite/quoted-names.md)
  */
 public class HiveIndexManager extends GenericIndexManager {
 
@@ -69,13 +71,13 @@ public class HiveIndexManager extends GenericIndexManager {
         DBSIndexType indexType = tableIndex.getIndexType();
         // The name the user typed. Hive ignores the case of names, so the case alone is no reason for quotes
         String indexName = DBUtils.getQuotedIdentifier(tableIndex.getDataSource(), tableIndex.getName(), false, false);
-        String tableName = DBUtils.getQuotedIdentifier(tableIndex.getTable());
+        String tableName = tableIndex.getTable().getFullyQualifiedName(DBPEvaluationContext.DDL);
         String hiveIndexType;
         List<GenericTableIndexColumn> indexColumns = tableIndex.getAttributeReferences(monitor);
-        if (indexType.getId().equals("COMPACT")) {
-            hiveIndexType = "\'COMPACT\'";
-        } else {
+        if (indexType.getId().equals("BITMAP")) {
             hiveIndexType = "\'BITMAP\'";
+        } else {
+            hiveIndexType = "\'COMPACT\'";
         }
         StringBuilder ddl = new StringBuilder();
         ddl.append("CREATE INDEX ").append(indexName).append(" ON TABLE ").append(tableName).append(" (");
