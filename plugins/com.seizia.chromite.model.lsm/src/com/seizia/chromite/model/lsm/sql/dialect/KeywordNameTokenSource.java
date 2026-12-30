@@ -29,13 +29,15 @@ import org.jkiss.code.Nullable;
 import java.util.ArrayDeque;
 import java.util.Deque;
 import java.util.Locale;
+import java.util.Map;
 import java.util.Set;
 
 /**
  * Gives the parser the words that end or start a statement as identifiers where they are names: {@code END} and
  * {@code INSERT} of a column ({@code SELECT start, end FROM t}, {@code t.end}) and the privileges of a {@code GRANT}.
  * And the other way round: the words of a {@code MERGE} statement that the lexer reads as names ({@code MERGE},
- * {@code MATCHED}, {@code OUTPUT}) as keywords there.
+ * {@code MATCHED}, {@code OUTPUT}) as keywords there. The {@code ON} of {@code ON CONFLICT} and the one of
+ * {@code ON DUPLICATE KEY} get tokens of their own.
  * <p>
  * 설계: 문법은 {@code ;} 없이 이어진 문장을 {@code END}, {@code INSERT}, {@code SELECT} 같은 낱말에서 끊는다. 이 낱말은 이름이기도 한데 문법은
  * 앞뒤를 보고 고르지 못한다. 미리 읽는 동안에는 술어를 계산하지 않아, 끝까지 읽어 보고 나서 고르기 때문이다. 그래서 파서에 주기 전에
@@ -45,6 +47,8 @@ import java.util.Set;
  * 이름인 문장은 전과 같이 읽혀야 하고, 조인 힌트({@code INNER MERGE JOIN})로도 쓰이기 때문이다.
  * <p>
  * 변경 이력:
+ * - 2026-12-30 {@code INSERT}의 {@code ON CONFLICT}와 {@code ON DUPLICATE KEY} (작업 1348, docs/chromite/swing-sql-completion.md
+ *   "이미 있는 행을 만난 INSERT")
  * - 2026-12-30 {@code MERGE} 문장의 낱말 (작업 1277, docs/chromite/swing-sql-completion.md "MERGE 문장")
  * - 2026-12-29 새로 만듦 (작업 1250, docs/chromite/swing-sql-completion.md "세미콜론 없이 이어진 문장")
  */
@@ -111,6 +115,17 @@ class KeywordNameTokenSource implements TokenSource {
     // The table, its alias and its hints. Keeps a word that is a name from reading on to the end of the text
     private static final int MAX_WORDS_BEFORE_USING = 60;
 
+    // The word behind the ON of an INSERT and what can follow it. A joined table can also have the name conflict
+    private static final Map<String, Set<Integer>> CONFLICT_WORDS = Map.of(
+        "CONFLICT", Set.of(SQLStandardLexer.LeftParen, SQLStandardLexer.DO, SQLStandardLexer.ON),
+        "DUPLICATE", Set.of(SQLStandardLexer.KEY)
+    );
+
+    // An INSERT statement, not the event of a trigger or a privilege
+    private static final Set<Integer> NOT_AFTER_INSERT = Set.of(
+        Token.EOF, SQLStandardLexer.ON, SQLStandardLexer.OR, SQLStandardLexer.Comma, SQLStandardLexer.AS, SQLStandardLexer.Semicolon
+    );
+
     private final Lexer lexer;
     private final Deque<Token> readAhead = new ArrayDeque<>();
     @Nullable
@@ -122,6 +137,8 @@ class KeywordNameTokenSource implements TokenSource {
     private int mergeParentheses; // open before the MERGE
     private boolean afterWhen; // WHEN or WHEN NOT of a MERGE
     private boolean afterMatched;
+    private boolean inInsert;
+    private boolean inDuplicate; // behind the ON DUPLICATE KEY of an INSERT
 
     KeywordNameTokenSource(@NotNull Lexer lexer) {
         this.lexer = lexer;
@@ -139,6 +156,9 @@ class KeywordNameTokenSource implements TokenSource {
             case SQLStandardLexer.INSERT -> {
                 if (afterPeriod || isPrivilege()) {
                     makeName(token);
+                } else {
+                    this.inInsert = !NOT_AFTER_INSERT.contains(peek().getType());
+                    this.inDuplicate = false;
                 }
             }
             case SQLStandardLexer.SELECT, SQLStandardLexer.UPDATE, SQLStandardLexer.DELETE -> {
@@ -146,7 +166,18 @@ class KeywordNameTokenSource implements TokenSource {
                     makeName(token);
                 }
             }
-            case SQLStandardLexer.ON -> this.inPrivileges = false;
+            case SQLStandardLexer.ON -> {
+                this.inPrivileges = false;
+                if (this.inInsert) {
+                    readConflict(token);
+                }
+            }
+            case SQLStandardLexer.VALUES -> {
+                // VALUES(c) is a function there
+                if (this.inDuplicate && peek().getType() == SQLStandardLexer.LeftParen) {
+                    makeName(token);
+                }
+            }
             case SQLStandardLexer.Identifier, SQLStandardLexer.OPTION -> {
                 if (!afterPeriod) {
                     readWord(token);
@@ -173,6 +204,8 @@ class KeywordNameTokenSource implements TokenSource {
                 this.openParentheses = 0;
                 this.inPrivileges = false;
                 this.inMerge = false;
+                this.inInsert = false;
+                this.inDuplicate = false;
             }
             default -> {
             }
@@ -181,6 +214,21 @@ class KeywordNameTokenSource implements TokenSource {
             || this.afterWhen && token.getType() == SQLStandardLexer.NOT);
         this.previous = token;
         return token;
+    }
+
+    private void readConflict(@NotNull Token on) {
+        Token word = peek();
+        Set<Integer> following = word.getType() == SQLStandardLexer.Identifier
+            ? CONFLICT_WORDS.get(word.getText().toUpperCase(Locale.ROOT)) : null;
+        if (following != null) {
+            int next = peek(1).getType();
+            if (next == Token.EOF || next == SQLStandardLexer.Semicolon || following.contains(next)) {
+                boolean duplicate = following.contains(SQLStandardLexer.KEY);
+                ((WritableToken) on).setType(duplicate ? SQLStandardLexer.INSERT_DUPLICATE : SQLStandardLexer.INSERT_CONFLICT);
+                this.inInsert = false;
+                this.inDuplicate = duplicate;
+            }
+        }
     }
 
     private void readWord(@NotNull Token token) {

@@ -205,6 +205,12 @@ public interface SQLQueryNodeModelVisitor<T, R> {
     R visitTableStatementInsert(@NotNull SQLQueryInsertModel insertStatement, T arg);
 
     /**
+     * Visit ON CONFLICT or ON DUPLICATE KEY UPDATE of an INSERT statement
+     */
+    @Nullable
+    R visitTableStatementInsertConflict(@NotNull SQLQueryInsertConflictModel conflict, T arg);
+
+    /**
      * Visit UPDATE statement
      */
     @Nullable

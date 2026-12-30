@@ -564,7 +564,7 @@ alterColumnDefinition: ALTER (COLUMN)? columnName alterColumnAction;
 alterColumnAction: (setColumnDefaultClause|dropColumnDefaultClause);
 setColumnDefaultClause: SET defaultClause;
 dropColumnDefaultClause: DROP DEFAULT;
-dropColumnDefinition: DROP (COLUMN)? columnName dropBehaviour;
+dropColumnDefinition: DROP (COLUMN ifExistsSpec? columnName?|columnName) dropBehaviour?;
 addTableConstraintDefinition: ADD tableConstraintDefinition;
 dropTableConstraintDefinition: DROP CONSTRAINT constraintName dropBehaviour;
 dropTableStatement: DROP TABLE ifExistsSpec? (tableName (Comma tableName)*)? dropBehaviour?;
@@ -579,7 +579,8 @@ selectIntoClause: INTO selectTargetList;
 selectTargetList: selectTargetItem (Comma selectTargetItem)* Comma*;
 selectTargetItem: parameterSpecification|tableName|anyUnexpected??;
 deleteStatement: DELETE ((deleteTargets? FROM (deleteJoin|tableName? ((AS)? correlationName)?)|deleteTable) deleteSources? whereClause?|unfinishedStatement);
-insertStatement: INSERT (INTO (tableName insertHints? insertColumnsAndSource?)?|insertTable insertHints? insertColumnsAndSource?|unfinishedStatement);
+insertStatement: INSERT (INTO (tableName insertHints? insertColumnsAndSource? insertConflict?)?
+    |insertTable insertHints? insertColumnsAndSource? insertConflict?|unfinishedStatement);
 insertColumnsAndSource: LeftParen (insertColumnList | Asterisk)? (RightParen (queryExpression | insertWithQuery | DEFAULT VALUES)?)? | insertQuery;
 insertColumnList: columnNameList;
 topExpression: TOP anyValue PERCENT? (WITH TIES)?;
@@ -590,7 +591,7 @@ setClauseList: setClause (Comma setClause)*;
 setClause: ((setTarget | setTargetList) (EqualsOperator updateSource?)?)|anyUnexpected??;
 setTarget: columnName|qualifiedName;
 setTargetList: LeftParen (setTarget (Comma setTarget?)*)? RightParen?;
-updateSource: updateValue | (LeftParen updateValue (Comma updateValue)* RightParen?);
+updateSource: updateValue | (LeftParen updateValue? (Comma updateValue?)* RightParen?);
 updateValue: valueExpression|DEFAULT;
 
 // transactions
@@ -638,7 +639,7 @@ MATCH path = (a:RuleEnd)-[r:BeginAlternative|EndAlternativeBranch|EnterRule|Exit
 WHERE f.payload in ['naturalJoinTerm','searchCondition','selectSublist','tableReference'] return distinct t.payload
 */
 anyUnexpected: ((~(LeftParen|RightParen|Period|Semicolon|Comma|
-THEN|GROUP|HAVING|UNION|EXCEPT|WITH|INTERSECT|ORDER|ON|USING|WHERE|INTO|FROM|END|INSERT|LooseControlWord|MERGE
+THEN|GROUP|HAVING|UNION|EXCEPT|WITH|INTERSECT|ORDER|ON|USING|WHERE|INTO|FROM|END|INSERT|LooseControlWord|MERGE|INSERT_CONFLICT|INSERT_DUPLICATE
 ))|unexpectedCase|(identifier Period)|(LeftParen anyUnexpected* RightParen))+;
 
 tableHintKeywords: WITH | UPDATE | IN | KEY | JOIN | ORDER BY | GROUP BY;
@@ -841,3 +842,15 @@ insertQuery: insertWithQuery|simpleTable intersectTerm* (unionTerm|exceptTerm)*|
 insertWithQuery: withClause queryExpression;
 // INSERT INTO t WITH (TABLOCK) of T-SQL
 insertHints: WITH anyProperty;
+
+// What an INSERT does with a row that exists: ON CONFLICT of PostgreSQL and SQLite, ON DUPLICATE KEY UPDATE of MySQL. The ON has a
+// token of its own, because the ON of a join can stand in the same place
+insertConflict: INSERT_CONFLICT anyWord insertConflictTarget? (DO (insertConflictUpdate|insertConflictNothing)?)?
+    |INSERT_DUPLICATE anyWord (KEY insertDuplicateUpdate?)?;
+insertDuplicateUpdate: UPDATE (setClauseList insertReturning?)?;
+insertConflictTarget: LeftParen (insertConflictKey (Comma insertConflictKey?)*)? RightParen? whereClause?|ON CONSTRAINT constraintName?;
+insertConflictKey: valueExpression anyWordsWithProperty??;
+insertConflictNothing: anyWord;
+insertConflictUpdate: UPDATE (SET (setClauseList whereClause? insertReturning?)?)?;
+// Read here only to end the SET list before it
+insertReturning: anyWord selectList;

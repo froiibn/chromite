@@ -53,6 +53,7 @@ import com.seizia.chromite.model.sql.semantics.model.ddl.SQLQueryTableCreateMode
 import com.seizia.chromite.model.sql.semantics.model.ddl.SQLQueryTableDropModel;
 import com.seizia.chromite.model.sql.semantics.model.dml.SQLQueryCallModel;
 import com.seizia.chromite.model.sql.semantics.model.dml.SQLQueryDeleteModel;
+import com.seizia.chromite.model.sql.semantics.model.dml.SQLQueryInsertConflictModel;
 import com.seizia.chromite.model.sql.semantics.model.dml.SQLQueryInsertModel;
 import com.seizia.chromite.model.sql.semantics.model.dml.SQLQueryMergeBranchModel;
 import com.seizia.chromite.model.sql.semantics.model.dml.SQLQueryMergeModel;
@@ -135,6 +136,7 @@ import java.util.stream.Stream;
  * {@link #analyze}는 작업 스레드에서 부른다.
  *
  * 변경 이력:
+ * - 2026-12-30 INSERT의 {@code ON CONFLICT}와 {@code ON DUPLICATE KEY UPDATE}를 노드로 보임 (작업 1348, docs/chromite/swing-sql-completion.md "이미 있는 행을 만난 INSERT")
  * - 2026-12-15 최초 작성: Outline의 문장 안 구조(앱 변경 410, P24, docs/chromite/swing-sql-editor-ergonomics.md "Outline (S28)")
  * - 2026-12-15 FROM 없는 쿼리(SELECT 1, WAITFOR 뒤 SELECT 42)에 모델이 쿼리 전체에 만드는 빈 행 원본을 FROM으로 보이지 않음
  * - 2026-12-30 INSERT, UPDATE, DELETE, MERGE 앞의 WITH(작업 1340, docs/chromite/swing-sql-completion.md "INSERT, UPDATE, DELETE, MERGE 앞의 WITH")
@@ -783,6 +785,9 @@ final class SqlOutlineBuilder {
                 if (insertStatement.getValuesRows() != null) {
                     insertStatement.getValuesRows().apply(this, node);
                 }
+                if (insertStatement.getConflict() != null) {
+                    insertStatement.getConflict().apply(this, node);
+                }
             } else {
                 String tableName = insertStatement.getTableModel() == null || insertStatement.getTableModel().getName() == null
                     ? SQLConstants.QUESTION : insertStatement.getTableModel().getName().getNameString();
@@ -793,6 +798,15 @@ final class SqlOutlineBuilder {
                     SQLConstants.KEYWORD_INSERT + " " + SQLConstants.KEYWORD_INTO + " " + tableName + columns, null, "plan-insert", //$NON-NLS-1$ //$NON-NLS-2$ //$NON-NLS-3$
                     insertStatement.getTableModel(), insertStatement);
             }
+            return null;
+        }
+
+        @Nullable
+        @Override
+        public Object visitTableStatementInsertConflict(@NotNull SQLQueryInsertConflictModel conflict, @NotNull Node node) {
+            makeNode(node, conflict, conflict.getTitle(), "folder", Stream.of( //$NON-NLS-1$
+                conflict.getKeys(), conflict.getSetClauses(), conflict.getConditions()
+            ).flatMap(List::stream).toArray(SQLQueryNodeModel[]::new));
             return null;
         }
 

@@ -17,6 +17,7 @@
  */
 package com.seizia.chromite.model.sql.semantics.model.ddl;
 
+import org.antlr.v4.runtime.misc.Interval;
 import org.jkiss.code.NotNull;
 import org.jkiss.code.Nullable;
 import com.seizia.chromite.model.sql.semantics.*;
@@ -30,6 +31,13 @@ import com.seizia.chromite.model.stm.STMTreeNode;
 
 import java.util.*;
 
+/**
+ * Describes ALTER TABLE
+ * <p>
+ * 변경 이력:
+ * - 2026-12-30 Chromite: DROP COLUMN 뒤의 아직 쓰지 않은 이름의 자리 (작업 1348, docs/chromite/swing-sql-completion.md
+ *   "DROP COLUMN과 괄호로 묶은 SET의 값")
+ */
 public class SQLQueryTableAlterModel extends SQLQueryModelContent {
 
     private static final Map<String, SQLQueryTableAlterActionKind> alterActionKindByNodeName = Map.of(
@@ -141,12 +149,30 @@ public class SQLQueryTableAlterModel extends SQLQueryModelContent {
                     }
 
                     alterActions.addLast(new SQLQueryTableAlterActionSpec(
-                        actionNode, actionKind, columnSpec, columnName, tableConstraintSpec, tableConstraintName
+                        actionNode, actionKind, columnSpec, columnName, tableConstraintSpec, tableConstraintName,
+                        actionKind == SQLQueryTableAlterActionKind.DROP_COLUMN ? findColumnNamePlace(actionNode) : null
                     ));
                 }
             }
         }
 
         return new SQLQueryTableAlterModel(node, targetTable, alterActions);
+    }
+
+    /**
+     * The place behind DROP COLUMN, where no name is written yet
+     */
+    @Nullable
+    private static SQLQueryLexicalScope findColumnNamePlace(@NotNull STMTreeNode dropColumnNode) {
+        if (dropColumnNode.findFirstChildOfName(STMKnownRuleNames.columnName) != null) {
+            return null;
+        }
+        SQLQueryLexicalScope scope = new SQLQueryLexicalScope();
+        STMTreeNode behaviourNode = dropColumnNode.findFirstChildOfName(STMKnownRuleNames.dropBehaviour);
+        scope.setInterval(Interval.of(
+            (behaviourNode == null ? dropColumnNode.findLastNonErrorChild() : dropColumnNode.findFirstNonErrorChild()).getRealInterval().b + 1,
+            behaviourNode == null ? Integer.MAX_VALUE : behaviourNode.getRealInterval().a
+        ));
+        return scope;
     }
 }
