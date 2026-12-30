@@ -480,7 +480,7 @@ referentialConstraintDefinition: FOREIGN KEY LeftParen referencingColumns RightP
 referencingColumns: referenceColumnList;
 
 // order by
-orderByClause: ORDER BY sortSpecificationList;
+orderByClause: ORDER BY sortSpecificationList?;
 limitClause: LIMIT valueExpression (OFFSET valueExpression)? (Comma valueExpression)?;
 sortSpecificationList: sortSpecification (Comma sortSpecification)* anyWordsWithProperty??;
 sortSpecification: sortKey (orderingSpecification)?;
@@ -579,8 +579,8 @@ selectIntoClause: INTO selectTargetList;
 selectTargetList: selectTargetItem (Comma selectTargetItem)* Comma*;
 selectTargetItem: parameterSpecification|tableName|anyUnexpected??;
 deleteStatement: DELETE ((deleteTargets? FROM (deleteJoin|tableName? ((AS)? correlationName)?)|deleteTable) deleteSources? whereClause?|unfinishedStatement);
-insertStatement: INSERT (INTO (tableName insertColumnsAndSource?)?|insertTable insertColumnsAndSource?|unfinishedStatement);
-insertColumnsAndSource: LeftParen (insertColumnList | Asterisk)? (RightParen (queryExpression | DEFAULT VALUES)?)?;
+insertStatement: INSERT (INTO (tableName insertHints? insertColumnsAndSource?)?|insertTable insertHints? insertColumnsAndSource?|unfinishedStatement);
+insertColumnsAndSource: LeftParen (insertColumnList | Asterisk)? (RightParen (queryExpression | insertWithQuery | DEFAULT VALUES)?)? | insertQuery;
 insertColumnList: columnNameList;
 topExpression: TOP anyValue PERCENT? (WITH TIES)?;
 
@@ -834,3 +834,10 @@ mergeTail: MERGE_TAIL (mergeOptions|selectList)? mergeTailTarget?;
 mergeOptions: LeftParen (~(LeftParen|RightParen|Semicolon)|mergeOptions)* RightParen;
 mergeTailTarget: INTO (~(LeftParen|RightParen|Semicolon|MERGE_TAIL|MERGE|SELECT|INSERT|UPDATE|DELETE|BEGIN|END|ELSE|ELSEIF|ELSIF|IF|WHILE|DECLARE|EXCEPTION)
     |mergeOptions)*;
+
+// The rows of an INSERT without a list of columns. Unlike queryExpression it does not start with a table or a bracket, so that no
+// tables are proposed behind the table to insert into
+insertQuery: insertWithQuery|simpleTable intersectTerm* (unionTerm|exceptTerm)*|DEFAULT VALUES;
+insertWithQuery: withClause queryExpression;
+// INSERT INTO t WITH (TABLOCK) of T-SQL
+insertHints: WITH anyProperty;

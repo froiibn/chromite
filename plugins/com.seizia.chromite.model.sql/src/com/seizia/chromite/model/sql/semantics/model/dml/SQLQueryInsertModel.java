@@ -26,6 +26,7 @@ import com.seizia.chromite.model.sql.semantics.context.SQLQueryRowsDataContext;
 import com.seizia.chromite.model.sql.semantics.context.SQLQueryRowsSourceContext;
 import com.seizia.chromite.model.sql.semantics.model.SQLQueryModelContent;
 import com.seizia.chromite.model.sql.semantics.model.SQLQueryNodeModelVisitor;
+import com.seizia.chromite.model.sql.semantics.model.select.SQLQueryRowsCteModel;
 import com.seizia.chromite.model.sql.semantics.model.select.SQLQueryRowsSourceModel;
 import com.seizia.chromite.model.sql.semantics.model.select.SQLQueryRowsTableDataModel;
 import com.seizia.chromite.model.stm.STMKnownRuleNames;
@@ -38,6 +39,8 @@ import java.util.List;
  * Describes INSERT statement
  * <p>
  * 변경 이력:
+ * - 2026-12-30 Chromite: 열 목록 없이 쓴 쿼리와 WITH가 앞에 온 쿼리를 읽음
+ *   (작업 1348, docs/chromite/swing-sql-completion.md "열 목록 없는 INSERT와 그 뒤의 WITH")
  * - 2026-12-30 Chromite: 넣을 행의 쿼리를 하위 노드로 등록함
  *   (작업 1347, docs/chromite/swing-sql-completion.md "INSERT, UPDATE, DELETE 안의 쿼리")
  * - 2026-12-29 Chromite: INTO 없이 쓴 테이블을 읽음 (작업 1250, docs/chromite/swing-sql-completion.md "세미콜론 없이 이어진 문장")
@@ -65,14 +68,19 @@ public class SQLQueryInsertModel extends SQLQueryDMLStatementModel {
             STMTreeNode insertColumnList = insertColumnsAndSource.findFirstChildOfName(STMKnownRuleNames.insertColumnList);
             columnNames = insertColumnList == null ? null : recognizer.collectColumnNameList(insertColumnList);
 
-            STMTreeNode valuesNode = insertColumnsAndSource.findFirstChildOfName(STMKnownRuleNames.queryExpression);
-            valuesRows = valuesNode == null ? null : recognizer.collectQueryExpression(valuesNode);
+            STMTreeNode bareQueryNode = insertColumnsAndSource.findFirstChildOfName(STMKnownRuleNames.insertQuery); // no list of columns
+            STMTreeNode valuesNode = findQuery(bareQueryNode != null ? bareQueryNode : insertColumnsAndSource);
+            valuesRows = valuesNode == null ? null : collectRows(recognizer, valuesNode);
 
-            int columnsScopeFrom = insertColumnsAndSource.getRealInterval().a;
-            int columnsScopeTo = valuesNode == null ? insertColumnsAndSource.getRealInterval().b : valuesNode.getRealInterval().a;
+            if (bareQueryNode != null) {
+                insertColumnsScope = null;
+            } else {
+                int columnsScopeFrom = insertColumnsAndSource.getRealInterval().a;
+                int columnsScopeTo = valuesNode == null ? insertColumnsAndSource.getRealInterval().b : valuesNode.getRealInterval().a;
 
-            insertColumnsScope = new SQLQueryLexicalScope();
-            insertColumnsScope.setInterval(Interval.of(columnsScopeFrom, columnsScopeTo));
+                insertColumnsScope = new SQLQueryLexicalScope();
+                insertColumnsScope.setInterval(Interval.of(columnsScopeFrom, columnsScopeTo));
+            }
         } else {
             columnNames = Collections.emptyList();
             valuesRows = null; // use default table?
@@ -80,6 +88,34 @@ public class SQLQueryInsertModel extends SQLQueryDMLStatementModel {
         }
 
         return new SQLQueryInsertModel(node, tableModel, columnNames, valuesRows, insertColumnsScope);
+    }
+
+    /**
+     * @param node {@code insertColumnsAndSource} or {@code insertQuery}
+     * @return null for DEFAULT VALUES and when nothing is written yet
+     */
+    @Nullable
+    private static STMTreeNode findQuery(@NotNull STMTreeNode node) {
+        STMTreeNode withQueryNode = node.findFirstChildOfName(STMKnownRuleNames.insertWithQuery);
+        if (withQueryNode != null) {
+            return withQueryNode;
+        }
+        return node.findFirstChildOfName(STMKnownRuleNames.simpleTable) != null
+            ? node : node.findFirstChildOfName(STMKnownRuleNames.queryExpression);
+    }
+
+    @NotNull
+    private static SQLQueryRowsSourceModel collectRows(@NotNull SQLQueryModelRecognizer recognizer, @NotNull STMTreeNode node) {
+        STMTreeNode withNode = node.findFirstChildOfName(STMKnownRuleNames.withClause);
+        if (withNode == null) {
+            return recognizer.collectQueryExpression(node);
+        }
+        STMTreeNode queryNode = node.findFirstChildOfName(STMKnownRuleNames.queryExpression);
+        return new SQLQueryRowsCteModel(
+            node,
+            recognizer.collectCteSubqueries(withNode),
+            queryNode == null ? SQLQueryExpressionMapper.makeEmptyRowsModel(node) : recognizer.collectQueryExpression(queryNode)
+        );
     }
 
     private SQLQueryInsertModel(

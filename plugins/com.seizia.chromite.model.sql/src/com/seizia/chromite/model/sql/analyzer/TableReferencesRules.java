@@ -25,6 +25,7 @@ import java.util.Set;
  * Represents internal rules
  * <p>
  * 변경 이력:
+ * - 2026-12-30 Chromite: INSERT의 열 목록 없는 쿼리와 WITH가 앞에 온 쿼리 (작업 1348, docs/chromite/swing-sql-completion.md)
  * - 2026-12-30 Chromite: MERGE의 대상과 원본. 대상은 별칭이 테이블 참조 밖에 올 수 있어({@code t WITH (HOLDLOCK) AS c}) 통째로 꺼냄 (작업 1277)
  * - 2026-12-29 Chromite: INTO 없는 INSERT의 테이블({@code insertTable}) (작업 1250, docs/chromite/swing-sql-completion.md)
  */
@@ -41,6 +42,8 @@ public class TableReferencesRules {
         STMKnownRuleNames.mergeStatement,
         STMKnownRuleNames.mergeSource,
         STMKnownRuleNames.insertColumnsAndSource,
+        STMKnownRuleNames.insertQuery,
+        STMKnownRuleNames.insertWithQuery,
         STMKnownRuleNames.queryExpression,
         STMKnownRuleNames.nonJoinQueryTerm,
         STMKnownRuleNames.queryPrimary,
