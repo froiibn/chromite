@@ -52,6 +52,7 @@ import java.util.regex.Matcher;
  *   (작업 871, docs/chromite/model-fixes.md "MySQL·MariaDB의 작은따옴표가 든 사용자 이름")
  * - 2026-12-29 Chromite: 서버의 이름은 따옴표로 싸인 것처럼 보여도 다시 쌈. 다른 객체를 가리켰다 (작업 869 PR 2,
  *   docs/chromite/model-fixes.md "따옴표로 싸인 것처럼 보이는 이름")
+ * - 2026-12-30 Chromite: 읽지 못한 권한 행의 글을 로그에 쓰지 않음 (작업 1377, docs/chromite/model-fixes.md "읽지 못한 권한 행의 로그")
  */
 public class MySQLUser implements DBAUser, DBARole, DBPRefreshableObject, DBPSaveableObject, DBPQualifiedObject
 {
@@ -207,7 +208,8 @@ public class MySQLUser implements DBAUser, DBARole, DBPRefreshableObject, DBPSav
                             if (matcher.find()) {
                                 privString = matcher.group(1);
                             } else {
-                                log.warn("Can't parse GRANT string: " + grantString);
+                                // Not its text: a row can contain more than the privileges
+                                log.warn("Can't read a grant row");
                                 continue;
                             }
                         }
@@ -220,7 +222,7 @@ public class MySQLUser implements DBAUser, DBARole, DBPRefreshableObject, DBPSav
                             }
                             MySQLPrivilege priv = getDataSource().getPrivilege(monitor, privName);
                             if (priv == null) {
-                                log.warn("Can't find privilege '" + privName + "'");
+                                log.warn("Can't find a privilege of a grant row");
                             } else {
                                 privileges.add(priv);
                             }
