@@ -29,6 +29,7 @@ import com.seizia.chromite.model.data.DBDAttributeBinding;
 import com.seizia.chromite.model.data.DBDContent;
 import com.seizia.chromite.model.exec.DBCException;
 import com.seizia.chromite.model.exec.DBCSession;
+import com.seizia.chromite.model.exec.jdbc.JDBCResultSet;
 import com.seizia.chromite.model.gis.DBGeometry;
 import com.seizia.chromite.model.impl.jdbc.data.JDBCContentBytes;
 import com.seizia.chromite.model.struct.DBSTypedObject;
@@ -43,6 +44,7 @@ import org.locationtech.jts.io.WKBReader;
 import java.nio.BufferUnderflowException;
 import java.nio.ByteBuffer;
 import java.nio.ByteOrder;
+import java.sql.SQLException;
 
 /**
  * MySQLGeometryValueHandler
@@ -58,6 +60,8 @@ import java.nio.ByteOrder;
  *   리터럴({@link #getValueLiteral})로 옮김: 서버의 종류와 버전을 알아야 함 (작업 995, docs/chromite/swing-result-generate-sql.md)
  * - 2026-12-30 Chromite: SRID가 앞에 없는 WKB, 큰 값(BLOB, CLOB), 글만 가진 SQLite의 기하를 받음. 새로 받는 값에 Z나 M이 있으면 거절함
  *   (작업 1330, docs/chromite/swing-data-transfer.md "MySQL과 MariaDB의 기하 열")
+ * - 2026-12-30 Chromite: 어디서 온 값이든 Z나 M이 있으면 거절함({@link #checkFlat}). 글자 열, CSV, 다른 DB의 기하에서는 말없이 빠졌다.
+ *   서버의 값은 따로 읽어 거절하지 않음({@link #fetchColumnValue}) (작업 1335, 같은 문서의 같은 곳)
  */
 public class MySQLGeometryValueHandler extends GISGeometryValueHandler {
 
@@ -75,14 +79,37 @@ public class MySQLGeometryValueHandler extends GISGeometryValueHandler {
         setLeadingSRID(true);
     }
 
+    /**
+     * The server's own value: always in its own form, and never refused.
+     */
+    @Nullable
+    @Override
+    protected Object fetchColumnValue(
+        @NotNull DBCSession session,
+        @NotNull JDBCResultSet resultSet,
+        @NotNull DBSTypedObject type,
+        int index
+    ) throws DBCException, SQLException {
+        return readValue(session, type, fetchBytes(resultSet, index), false, isFlipCoordinates());
+    }
+
     @Nullable
     @Override
     public DBGeometry getValueFromObject(@NotNull DBCSession session, @NotNull DBSTypedObject type, @Nullable Object object, boolean copy, boolean validateValue) throws DBCException {
-        final Object value = readForeignValue(session, object);
+        final DBGeometry geometry = readValue(session, type, readForeignValue(session, object), copy, validateValue);
+        checkFlat(geometry);
+        return geometry;
+    }
+
+    @NotNull
+    private DBGeometry readValue(
+        @NotNull DBCSession session,
+        @NotNull DBSTypedObject type,
+        @Nullable Object value,
+        boolean copy,
+        boolean validateValue
+    ) throws DBCException {
         final DBGeometry geometry = super.getValueFromObject(session, type, value, copy, validateValue);
-        if (value != object) {
-            checkFlat(geometry);
-        }
         if (geometry.getSRID() == 0) {
             if (type instanceof DBDAttributeBinding binding) {
                 type = binding.getEntityAttribute();
