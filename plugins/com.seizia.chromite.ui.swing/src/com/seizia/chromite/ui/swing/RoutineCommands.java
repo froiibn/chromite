@@ -72,6 +72,8 @@ import java.util.regex.Pattern;
  *   (docs/chromite/swing-sql-editor-session-ui.md "주 세션을 옮기던 명령: 개체의 DB/스키마에서 여는 창")
  * - 2026-12-19 Execute Procedure 창 제목의 이름에 오버로드된 루틴의 인자 목록을 붙임({@link ObjectExplorerPanel#getObjectFullName})
  *   (결함 494, docs/chromite/swing-explorer-object-actions.md "오버로드된 루틴의 이름")
+ * - 2026-12-30 Modify 글이 서버의 줄바꿈을 가지므로 오류 줄과 루틴의 자리를 편집기의 글({@link SqlFileContent#editorText})에서 찾음
+ *   (작업 1325, docs/chromite/swing-sql-editor-plus.md "줄바꿈")
  */
 final class RoutineCommands {
 
@@ -155,11 +157,11 @@ final class RoutineCommands {
         if (packageNode == null || !SourceScripts.canModify(oraclePackage)) {
             return;
         }
-        String script = run(RoutineMessages.routine_go_to_source, monitor -> SourceScripts.generateAlter(monitor, oraclePackage, true));
+        SqlFileContent script = run(RoutineMessages.routine_go_to_source, monitor -> SourceScripts.generateAlter(monitor, oraclePackage, true));
         if (script == null) {
             return;
         }
-        int[] header = findRoutineHeader(script, oraclePackage.getName(), procedure);
+        int[] header = findRoutineHeader(script.editorText(), oraclePackage.getName(), procedure);
         SqlEditorPanel.SourcePosition position = header == null ? null : new SqlEditorPanel.SourcePosition(header[0], header[1], List.of());
         queryWindows.openSourceScript(packageNode.getDataSourceContainer(), oraclePackage, script, packageNode, position);
     }
@@ -230,10 +232,12 @@ final class RoutineCommands {
         if (object == null || !SourceScripts.canModify(object)) {
             return;
         }
-        String script = run(RoutineMessages.routine_compile_go_to_error, monitor -> SourceScripts.generateAlter(monitor, object, true));
-        if (script == null) {
+        SqlFileContent content = run(RoutineMessages.routine_compile_go_to_error, monitor -> SourceScripts.generateAlter(monitor, object, true));
+        if (content == null) {
             return;
         }
+        // The positions are places in the editor
+        String script = content.editorText();
         List<Integer> lines = new ArrayList<>();
         int caret = 0;
         int caretEnd = 0;
@@ -253,7 +257,7 @@ final class RoutineCommands {
                 caretEnd = lineEnd < 0 ? script.length() : lineEnd;
             }
         }
-        queryWindows.openSourceScript(node.getDataSourceContainer(), object, script, node, new SqlEditorPanel.SourcePosition(caret, caretEnd, lines));
+        queryWindows.openSourceScript(node.getDataSourceContainer(), object, content, node, new SqlEditorPanel.SourcePosition(caret, caretEnd, lines));
     }
 
     /**

@@ -221,6 +221,8 @@ MariaDB의 패키지(`CREATE PACKAGE` / `CREATE PACKAGE BODY`)는 Oracle 모드(
   JDBC 연결의 기본값이 둘 다 ON이라 실행 결과는 같다). SSMS 템플릿의 `<매개 변수, 형식, 값>` 자리표시자(Ctrl+Shift+M)는 없고 바로 실행되는 이름·본문을 넣었다.
 - **취소와 권한 오류(2026-11-22, 앱 변경 #159):** 정의 읽기를 취소하면 모델은 읽은 데까지 돌려주므로 `SourceScripts.generateAlter`는 취소된 모니터면
   스크립트를 만들지 않는다. 권한 오류면 오류 창 첫 줄이 "권한이 없어 개체 정의를 읽을 수 없습니다."다([swing-routines.md](swing-routines.md) "DDL 권한과 취소").
+- **줄바꿈(2026-12-30, 작업 1325):** 글은 서버가 준 정의의 줄바꿈 그대로다. 고치지 않고 실행하면 같은 정의가 저장된다. 앱이 더하는 줄과 창에 입력하는 줄은 정의의 줄바꿈을 따른다
+  ([swing-sql-editor-plus.md](swing-sql-editor-plus.md) "줄바꿈"). 전에는 CRLF 정의가 LF로 저장됐다. New… 템플릿은 앱이 쓴 글이라 LF다.
 - **읽을 수 없는 정의(2026-12-11, 앱 변경 322):** 서버가 정의를 주지 않으면(SQL Server `WITH ENCRYPTION` 모듈, VIEW DEFINITION 권한 없음) 드라이버는 정의 자리에
   까닭을 적은 주석 한 줄을 둔다(`-- <개체>의 원본을 읽을 수 없습니다(암호화되었습니다).`, 지운 개체는 오류, [schema-compare.md](schema-compare.md) "읽을 수 없는 정의").
   DDL 보기와 SQL 생성 ▸ DDL은 이 주석을 보여 준다. 수정·ALTER 대상은 읽은 정의가 비었거나 주석뿐이면 스크립트를 만들지 않고 오류 창
@@ -373,3 +375,5 @@ Oracle 23.26, 시험용 스키마에 `INSTEAD OF` 트리거·권한·뷰 주석�
 - 2026-12-20 Oracle 뷰의 Modify 글: 글에 `COMMENT ON` 문장이 없으면 모델의 뷰·열 주석을 더함. DDL 형식 COMPACT에서 트리거가 있는 뷰의 Modify가 뷰·열
   주석을 알리지 않고 잃었다. 뷰 주석 값의 따옴표를 겹쳐 씀(위 "Oracle 뷰의 Modify와 주석", 결함 604, `chromite/defect-604-oracle-view-replace-followups`).
   회귀 테스트는 실행하지 않았다. 영향받을 수 있는 기능: Oracle·YashanDB 뷰의 Modify·ALTER 대상 글, 속성 창에서 Oracle 뷰의 설명 바꾸기.
+- 2026-12-30 수정과 ALTER 대상이 정의의 줄바꿈을 지킴(작업 1325, `chromite/task-1325c-line-ends-modify`), "설계 결정과 이유"의 줄바꿈. 회귀 테스트는 실행하지 않았다. 영향받을 수 있는 기능: 수정, ALTER 대상, New… 템플릿,
+  스키마 비교의 스크립트.

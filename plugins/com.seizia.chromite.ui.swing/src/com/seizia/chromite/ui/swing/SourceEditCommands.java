@@ -56,6 +56,7 @@ import java.util.function.Supplier;
  * - 2026-11-29 Modify 글은 자기 세션 창이면 끝의 돌아가기 문장을 뺌, ALTER 대상 ▸ 클립보드는 둠({@link SourceScripts#generateAlter})
  * - 2026-11-29 위 질문을 지움: 명령이 주 세션을 옮기지 않고, 창이 개체(새 틀은 폴더의 개체)의 DB/스키마에서 열린다
  *   (docs/chromite/swing-sql-editor-session-ui.md "주 세션을 옮기던 명령: 개체의 DB/스키마에서 여는 창")
+ * - 2026-12-30 Modify·ALTER 대상 글이 서버의 줄바꿈을 가짐 (작업 1325, docs/chromite/swing-sql-editor-plus.md "줄바꿈")
  */
 final class SourceEditCommands {
 
@@ -148,12 +149,12 @@ final class SourceEditCommands {
         }
         DBPDataSourceContainer container = objectNode.getDataSourceContainer();
         String title = toClipboard ? SourceEditMessages.source_script_alter : SourceEditMessages.source_modify;
-        String script = generate(title, monitor -> SourceScripts.generateAlter(monitor, object, !toClipboard));
+        SqlFileContent script = generate(title, monitor -> SourceScripts.generateAlter(monitor, object, !toClipboard));
         if (script == null) {
             return;
         }
         if (toClipboard) {
-            DBWorkbench.getPlatformUI().copyTextToClipboard(script, false);
+            DBWorkbench.getPlatformUI().copyTextToClipboard(script.text(), false);
         } else {
             queryWindows.openSourceScript(container, object, script, objectNode, null);
         }
@@ -166,7 +167,7 @@ final class SourceEditCommands {
                 && folder.getValueObject() instanceof DBSObject container) {
                 String script = generate(title, monitor -> SourceScripts.generateNew(monitor, folder, kind));
                 if (script != null) {
-                    queryWindows.openSourceScript(folder.getDataSourceContainer(), container, script, folder, null);
+                    queryWindows.openSourceScript(folder.getDataSourceContainer(), container, SqlFileContent.newFile(script), folder, null);
                 }
             }
         });
@@ -179,7 +180,7 @@ final class SourceEditCommands {
      * failed or was canceled.
      */
     @Nullable
-    private static String generate(@NotNull String title, @NotNull DBRRunnableWithReturn<String> generator) {
+    private static <T> T generate(@NotNull String title, @NotNull DBRRunnableWithReturn<T> generator) {
         try {
             return ProgressDialog.runTask(title, generator);
         } catch (DBInterruptedException e) {

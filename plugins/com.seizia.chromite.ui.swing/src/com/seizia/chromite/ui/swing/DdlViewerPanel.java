@@ -44,6 +44,7 @@ import java.util.function.IntFunction;
  * - 2026-11-12 객체의 연결 접근자: 텍스트 비교가 창 목록과 머리글에 연결을 보임 (docs/chromite/text-compare.md)
  * - 2026-12-02 DDL의 줄바꿈을 {@code \n}으로 바꿔 넣음({@link SqlFileContent#toEditorText}, 앱 변경 #217): 모델이 만든 DDL의 {@code \r\n}이
  *   문서에 CR로 남았다 (docs/chromite/swing-sql-editor-plus.md "SQL 서식과 편집 명령")
+ * - 2026-12-30 받은 글을 그대로 돌려줌({@link #getDdl}): 쿼리 창에서 열 때 서버의 줄바꿈을 쓴다 (작업 1325, docs/chromite/swing-sql-editor-plus.md "줄바꿈")
  */
 final class DdlViewerPanel extends JPanel {
 
@@ -60,6 +61,7 @@ final class DdlViewerPanel extends JPanel {
     @Nullable
     private final DBPDataSourceContainer dataSource;
     private final SqlEditorPanel.SqlTextArea textArea = new SqlEditorPanel.SqlTextArea();
+    private String ddl;
 
     /**
      * @param dataSource connection of the object, for the keywords and functions of its SQL dialect
@@ -71,6 +73,7 @@ final class DdlViewerPanel extends JPanel {
         super(new BorderLayout());
         this.title = objectName + " [DDL]";
         this.dataSource = dataSource;
+        this.ddl = ddl;
         textArea.setDataSourceContainer(dataSource);
         // The DDL comes with the platform line separator (CRLF on Windows); the document holds "\n" only
         textArea.setText(SqlFileContent.toEditorText(ddl));
@@ -103,6 +106,7 @@ final class DdlViewerPanel extends JPanel {
                     return;
                 }
                 shown[0] = index;
+                this.ddl = formatted;
                 textArea.setText(SqlFileContent.toEditorText(formatted));
                 textArea.setCaretPosition(0);
                 textArea.discardAllEdits();
@@ -129,6 +133,14 @@ final class DdlViewerPanel extends JPanel {
     @Nullable
     DBPDataSourceContainer getDataSourceContainer() {
         return dataSource;
+    }
+
+    /**
+     * The definition shown, with its own line breaks.
+     */
+    @NotNull
+    String getDdl() {
+        return ddl;
     }
 
     /**

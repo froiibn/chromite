@@ -65,6 +65,7 @@ import java.nio.file.Path;
  * - 2026-12-29 {@link #write}: 디스크가 가득 차도 파일의 옛 내용이 남음 (작업 1213, docs/chromite/settings-files.md "사용자의 파일")
  * - 2026-12-30 글의 줄바꿈을 바꾸지 않음: 섞인 줄바꿈이 저장할 때 첫 줄바꿈 하나로 바뀌었고, 문자열 값 안의 CRLF가 LF로 실행됐다
  *   (작업 1325, docs/chromite/swing-sql-editor-plus.md "줄바꿈")
+ * - 2026-12-30 {@link #newFile(String, String)}: Modify 창의 새 줄이 정의의 줄바꿈을 받음 (작업 1325, docs/chromite/swing-sql-editor-plus.md "줄바꿈")
  */
 record SqlFileContent(@NotNull String text, @NotNull Charset charset, boolean bom, @Nullable String lineSeparator) {
 
@@ -100,7 +101,16 @@ record SqlFileContent(@NotNull String text, @NotNull Charset charset, boolean bo
      */
     @NotNull
     static SqlFileContent newFile(@NotNull String text) {
-        return new SqlFileContent(text, StandardCharsets.UTF_8, false, getLineSeparator(text));
+        return newFile(text, getLineSeparator(text));
+    }
+
+    /**
+     * As {@link #newFile(String)} for a text whose first line doesn't tell the line break of the new lines (an object's
+     * definition after a header that the server writes).
+     */
+    @NotNull
+    static SqlFileContent newFile(@NotNull String text, @Nullable String lineSeparator) {
+        return new SqlFileContent(text, StandardCharsets.UTF_8, false, lineSeparator);
     }
 
     /**

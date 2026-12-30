@@ -33,6 +33,7 @@ import com.seizia.chromite.model.sql.SQLScriptContext;
 import com.seizia.chromite.model.sql.SQLScriptElement;
 import com.seizia.chromite.model.sql.eval.ScriptVariablesResolver;
 import com.seizia.chromite.model.sql.exec.SQLScriptBatches;
+import com.seizia.chromite.model.sql.parser.SQLScriptParser;
 import com.seizia.chromite.utils.GeneralUtils;
 import org.jkiss.utils.CommonUtils;
 
@@ -60,13 +61,16 @@ import java.util.List;
  *     <li>포함 고리(자기 자신이나 바깥 파일을 다시 포함)는 거절한다. 스크립트 문맥의 부모를 따라 원본 파일과 같은 파일인지
  *     ({@link Files#isSameFile}, 상대·기호 링크·대소문자가 달라도 같은 파일) 본다. SWT는 경로 문자열을 비교해 {@code ./a.sql}과
  *     {@code a.sql}을 다른 파일로 보아 끝없이 포함할 수 있었다.</li>
- *     <li>문자 집합은 쿼리 창이 파일을 여는 규칙과 같다({@link SQLFileText}). 줄바꿈은 {@code \n}으로 맞춘다(오류 줄 번호).</li>
+ *     <li>문자 집합은 쿼리 창이 파일을 여는 규칙과 같다({@link SQLFileText}). 줄바꿈도 파일에 있는 그대로 보낸다: 문자열 값과 루틴
+ *     본문이 그 줄바꿈으로 저장된다. 코드의 홀로 있는 CR만 LF로 바꾼다({@link SQLScriptParser#fixLineFeeds(DBPDataSource, String)}).</li>
  * </ul>
  *
  * 변경 이력:
  * - 2026-11-08 모델 명령으로 다시 만듦(SWT {@code ui.editors.sql} 처리기는 SWT 프런트엔드와 함께 삭제됨, model.sql과 MySQL
  *   {@code mysql.source}에 등록) (docs/chromite/swing-query-commands.md "@include")
  * - 2026-12-29 읽는 규칙을 쿼리 창과 함께 쓰는 {@link SQLFileText}로 옮김 (작업 1079, docs/chromite/script-file-charset.md)
+ * - 2026-12-30 파일의 줄바꿈을 바꾸지 않음: CRLF 파일의 문자열 값과 루틴 본문이 LF로 저장되었다. 파일을 쿼리 창에서 열어 실행한 것과 같다
+ *   (작업 1325, docs/chromite/swing-sql-editor-plus.md "줄바꿈")
  */
 public class SQLCommandInclude implements SQLControlCommandHandler {
 
@@ -84,7 +88,7 @@ public class SQLCommandInclude implements SQLControlCommandHandler {
         DBPDataSource dataSource = executionContext.getDataSource();
         Path file = resolveFile(command.getParameter(), scriptContext, dataSource);
         checkNoLoop(file, scriptContext);
-        String text = readText(file);
+        String text = SQLScriptParser.fixLineFeeds(dataSource, readText(file));
         List<SQLScriptElement> elements = SQLScriptBatches.extractQueries(dataSource, text, 0, text.length());
         SQLScriptContext includedContext = new SQLScriptContext(
             scriptContext,
@@ -207,6 +211,6 @@ public class SQLCommandInclude implements SQLControlCommandHandler {
         } catch (IOException e) {
             throw new DBException("Can't read file '" + file + "': " + e.getMessage(), e);
         }
-        return decoded.text().replace("\r\n", "\n").replace('\r', '\n');
+        return decoded.text();
     }
 }
