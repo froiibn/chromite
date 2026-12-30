@@ -45,20 +45,26 @@ import java.sql.ResultSet;
 import java.sql.ResultSetMetaData;
 import java.sql.SQLException;
 import java.sql.Statement;
+import java.sql.Time;
 import java.sql.Types;
+import java.time.DateTimeException;
+import java.time.LocalTime;
+import java.util.ArrayList;
 import java.util.HashMap;
 import java.util.List;
 import java.util.Map;
 
 /**
- * The geometries and other objects of a driver that {@code copyTable} copies.
+ * The values that {@code copyTable} copies by the handlers of their columns or by the column's type, not as the row tools do.
  *
  * 설계: 도구의 바인딩({@link AgentValues})은 모델이 준 JSON과 CSV의 글을 위한 것이라 수, 글, 시각, 바이트만 안다. 드라이버의 객체는 글이 되어야 했고,
  * 그 글은 {@code oracle.sql.STRUCT@…}이거나 SRID가 빠진 것, H2의 JSON이면 16진수였다. 그래서 이런 값만 데이터 전송처럼 원본 열과 대상 열의 값 처리기에 맡긴다.
+ * {@code sql_variant} 열에 넣는 값도 그렇다: 서버는 보낸 형식을 값과 함께 저장하므로 글이 된 날짜는 {@code nvarchar}다. 시간대가 있는 시각은 글로도 맞지만, 시간대가 없는 열에서는 행마다 다른 시간대의 시각이 섞이므로 앱의 시간대로 맞춘다.
  * 도구는 여전히 드라이버의 문장을 직접 실행한다: 처리기는 값을 묶기만 한다. 나머지 값의 규칙은 행 도구와 같아야 하므로 바꾸지 않는다.
  *
  * 변경 이력:
  * - 2026-12-30 최초 작성 (작업 1329, docs/chromite/ai-agent.md "copyTable의 기하와 객체")
+ * - 2026-12-30 {@code sql_variant} 열에 넣는 값과 시간대가 있는 시각 (작업 1353, 같은 문서 "copyTable이 말없이 바꾸던 값")
  */
 final class CopiedObjects {
 
@@ -68,11 +74,14 @@ final class CopiedObjects {
     private static final long POINT_SIZE = 64;
 
     private final Map<Integer, SourceColumn> sourceColumns = new HashMap<>();
+    // The values of each sql_variant column with the types that they have there, in the order of the rows
+    private final Map<Integer, List<Object>> variantValues = new HashMap<>();
 
     /**
+     * @param typeId  the type of the driver: the model has numbers of its own for the types of SQL Server
      * @param objects whether every value of the column is an object, otherwise only one whose own text is not that of the handler
      */
-    private record SourceColumn(@NotNull JDBCColumnMetaData attribute, @NotNull DBDValueHandler handler, boolean objects) {
+    private record SourceColumn(@NotNull JDBCColumnMetaData attribute, @NotNull DBDValueHandler handler, int typeId, boolean objects) {
     }
 
     /**
@@ -117,19 +126,24 @@ final class CopiedObjects {
     void addSourceColumn(@NotNull DBPDataSource dataSource, @NotNull ResultSetMetaData meta, int column) throws SQLException {
         JDBCColumnMetaData attribute = new JDBCColumnMetaData(dataSource, meta, column);
         DBDValueHandler handler = DBUtils.findValueHandler(dataSource, attribute);
-        sourceColumns.put(column, new SourceColumn(attribute, handler, attribute.getDataKind() == DBPDataKind.STRUCT || isGeometry(attribute, handler)));
+        sourceColumns.put(column, new SourceColumn(
+            attribute, handler, meta.getColumnType(column + 1), attribute.getDataKind() == DBPDataKind.STRUCT || isGeometry(attribute, handler)));
     }
 
     /**
      * @param value the value as the tools read it
-     * @return null for a value that the tool copies by its own rules
+     * @return null for a value that the tool copies by its own rules, unless the target column needs another form ({@link #convert})
      */
     @Nullable
-    Object getSourceValue(@NotNull JDBCSession session, int column, @Nullable Object value) throws DBCException {
+    Object getSourceValue(@NotNull JDBCSession session, @NotNull ResultSet rs, int column, @Nullable Object value)
+        throws SQLException, DBCException {
+        SourceColumn source = sourceColumns.get(column);
+        if (source.typeId() == AgentValues.SQLSERVER_SQL_VARIANT) {
+            variantValues.computeIfAbsent(column, c -> new ArrayList<>()).add(readVariant(rs, column + 1));
+        }
         if (value == null) {
             return null;
         }
-        SourceColumn source = sourceColumns.get(column);
         // H2 gives its geometries as such objects, and its JSON as bytes
         boolean object = source.objects() || value instanceof Geometry
             || value instanceof byte[] && source.attribute().getDataKind() == DBPDataKind.OBJECT;
@@ -142,8 +156,29 @@ final class CopiedObjects {
         return DBUtils.isNullValue(handled) ? null : new SourceValue(value, handled);
     }
 
+    @Nullable
+    private static Object readVariant(@NotNull ResultSet rs, int index) throws SQLException {
+        Object value = rs.getObject(index);
+        // A java.sql.Time of the driver has no fraction
+        return value instanceof Time ? rs.getObject(index, LocalTime.class) : value;
+    }
+
     /**
-     * Replaces the read objects by what the target columns take.
+     * Whether the value can be an instant whose text has a zone. The driver of PostgreSQL gives those of a timestamptz in the zone of the
+     * app, without one.
+     */
+    private boolean mayHaveZone(int column, int row) {
+        return switch (sourceColumns.get(column).typeId()) {
+            // A datetimeoffset in it. The other dates have no zone and stay as they are, a text is no date
+            case AgentValues.SQLSERVER_SQL_VARIANT -> !(variantValues.get(column).get(row) instanceof String);
+            case Types.TIMESTAMP_WITH_TIMEZONE, AgentJson.SQL_SERVER_DATETIMEOFFSET, AgentJson.ORACLE_TIMESTAMPTZ,
+                AgentJson.ORACLE_TIMESTAMPLTZ -> true;
+            default -> false;
+        };
+    }
+
+    /**
+     * Replaces the read values by what the target columns take.
      *
      * @param modelTable whether the columns are looked up in the model, which knows more of a geometry column than the driver.
      *                   It doesn't have a table that the call just made
@@ -164,7 +199,19 @@ final class CopiedObjects {
             AgentValues.ColumnType type = columns.type(targetColumns.get(i));
             // The driver of Oracle takes even a NULL only with the name of the type
             boolean named = type.oracle() && (type.jdbcType() == Types.STRUCT || type.jdbcType() == Types.ARRAY);
-            if (!named && rows.stream().noneMatch(row -> row.get(column) instanceof SourceValue)) {
+            boolean variant = type.jdbcType() == AgentValues.SQLSERVER_SQL_VARIANT;
+            if (AgentValues.isWallTime(type)) {
+                for (int r = 0; r < rows.size(); r++) {
+                    if (rows.get(r).get(i) instanceof String time && mayHaveZone(i, r)) {
+                        try {
+                            rows.get(r).set(i, AgentValues.toAppTime(time));
+                        } catch (DateTimeException e) {
+                            throw new DBException(getPlace(r, targetColumns.get(i)) + ": " + e.getMessage(), e);
+                        }
+                    }
+                }
+            }
+            if (!named && !variant && rows.stream().noneMatch(row -> row.get(column) instanceof SourceValue)) {
                 continue;
             }
             if (attributes == null) {
@@ -174,8 +221,12 @@ final class CopiedObjects {
             DBDValueHandler handler = DBUtils.findValueHandler(dataSource, attribute);
             for (int r = 0; r < rows.size(); r++) {
                 Object value = rows.get(r).get(i);
-                if (named || value instanceof SourceValue) {
-                    String place = "Row " + (r + 1) + ", column " + targetColumns.get(i);
+                if (variant) {
+                    List<Object> values = variantValues.get(i);
+                    value = values != null ? values.get(r) : AgentValues.getTypedTime(value, sourceColumns.get(i).typeId());
+                }
+                if (named || variant || value instanceof SourceValue) {
+                    String place = getPlace(r, targetColumns.get(i));
                     try {
                         rows.get(r).set(i, getTargetValue(runner.getSession(), sourceColumns.get(i), attribute, handler, type, value, place));
                     } catch (DBException e) {
@@ -184,6 +235,11 @@ final class CopiedObjects {
                 }
             }
         }
+    }
+
+    @NotNull
+    private static String getPlace(int row, @NotNull String column) {
+        return "Row " + (row + 1) + ", column " + column;
     }
 
     @Nullable

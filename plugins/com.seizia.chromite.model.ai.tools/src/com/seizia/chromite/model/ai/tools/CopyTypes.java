@@ -49,6 +49,7 @@ import java.util.regex.Pattern;
  *
  * 변경 이력:
  * - 2026-12-29 최초 작성 (작업 904, docs/chromite/ai-agent.md "copyTable이 만드는 수와 시각의 열")
+ * - 2026-12-30 이미 있는 SQLite 열에도 같은 규칙을 씀({@link #isHeldBySQLite}) (작업 1353, 같은 문서 "copyTable이 말없이 바꾸던 값")
  */
 final class CopyTypes {
 
@@ -165,6 +166,14 @@ final class CopyTypes {
             }
         }
         return rounded == 0 ? null : "column '" + name + "' (" + type + "): " + rounded + " number(s) have more digits than the type keeps and were rounded";
+    }
+
+    /**
+     * Whether SQLite keeps enough of a number in a NUMERIC column, by the rule of the transfers.
+     */
+    static boolean isHeldBySQLite(@NotNull DBPDataSource dataSource, @NotNull BigDecimal number) {
+        return DBStructUtils.isNumberHeld(
+            new CreatedDecimal(dataSource, "NUMERIC", null, null, SQLiteTableColumn::getNumericScale), number);
     }
 
     /**
@@ -288,7 +297,7 @@ final class CopyTypes {
     }
 
     /**
-     * A column that does not exist yet, for the rule of the transfers.
+     * A column for the rule of the transfers: one that does not exist yet, or one of SQLite, whose type says nothing of its digits.
      */
     private static final class CreatedDecimal extends SourceType implements DBSLimitedDecimal {
         private final Function<BigDecimal, Integer> keptScale;

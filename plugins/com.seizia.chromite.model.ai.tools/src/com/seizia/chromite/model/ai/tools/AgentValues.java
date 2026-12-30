@@ -180,6 +180,8 @@ import java.util.regex.Pattern;
  * - 2026-12-29 GeoPackage의 기하 열에 WKT를 GeoPackage 값으로 넣고, 읽는 도구가 보인 16진수를 SQLite의 기하 열에 바이트로 넣음({@link #getGeometry}).
  *   둘 다 글로 저장되었다 (작업 1295, docs/chromite/ai-agent.md "SQLite의 기하 열에 넣는 값")
  * - 2026-12-29 두 이름이 한 열을 뜻하면 거절함({@link TableColumns#columns}): SQLite는 값 하나를 말없이 버렸다 (작업 1282)
+ * - 2026-12-30 SQLite가 다른 수로 저장할 수를 거절하고({@link #checkSQLiteNumber}), 복사하는 순간을 시간대 없는 열에 앱의 시간대로 넣음
+ *   ({@link #toAppTime}) (작업 1353, docs/chromite/ai-agent.md "copyTable이 말없이 바꾸던 값")
  */
 final class AgentValues {
 
@@ -828,6 +830,85 @@ final class AgentValues {
     @NotNull
     private static String getMisfit(@NotNull String text, int sqlType, @Nullable String reason) {
         return "Value '" + shorten(text) + "' does not fit column type " + sqlType + (reason == null ? "" : ": " + reason);
+    }
+
+    /**
+     * Refuses a new number that SQLite would store as another one without an error: a NUMERIC column and one without a type have
+     * integers of 64 bits and doubles. Digits that a double doesn't keep of a fraction are left out, as a data transfer does.
+     */
+    static void checkSQLiteNumber(
+        @NotNull DBPDataSource dataSource,
+        @Nullable Object value,
+        @NotNull String column,
+        @NotNull ColumnType type,
+        int row
+    ) throws AIToolArgumentException {
+        if (type.sqliteType() == null || type.jdbcType() != Types.NUMERIC && type.jdbcType() != Types.DECIMAL) {
+            return;
+        }
+        String text = value instanceof Number ? value.toString()
+            : value instanceof JsonPrimitive json && (json.isNumber() || json.isString() && !keepsAnyValue(type)) ? json.getAsString()
+            : value instanceof String string && !keepsAnyValue(type) ? string.trim() : null;
+        if (text == null) {
+            return;
+        }
+        BigDecimal number;
+        try {
+            number = new BigDecimal(text);
+        } catch (NumberFormatException e) {
+            // Not a number: bind tells what it is
+            return;
+        }
+        if (!CopyTypes.isHeldBySQLite(dataSource, number)) {
+            throw new AIToolArgumentException("Row " + row + ", column " + column + ": SQLite has no exact number for " + shorten(text) +
+                " and would store another one. A text column holds it. No row was written.");
+        }
+    }
+
+    /**
+     * Whether the column has dates or times without a zone. A TIMESTAMP of MySQL is an instant, and SQLite keeps the offset.
+     */
+    static boolean isWallTime(@NotNull ColumnType type) {
+        return type.sqliteType() == null && (type.jdbcType() == Types.DATE ||
+            type.jdbcType() == Types.TIMESTAMP && !MYSQL_TIMESTAMP.equalsIgnoreCase(type.mysqlType()));
+    }
+
+    /**
+     * The text of a time with a zone as a time in the zone of the app. All rows of a copy are then in one zone, the one in which the
+     * read tools show a PostgreSQL timestamptz and a data transfer writes every instant.
+     */
+    @NotNull
+    static String toAppTime(@NotNull String text) {
+        ZonedTime time = parseTime(text);
+        ZoneId appZone = ZoneId.systemDefault();
+        return DateTimeDataFormatter.toText(time.zone() == null || time.zone().equals(appZone)
+            ? time.local() : toOffsetDateTime(time).atZoneSameInstant(appZone).toLocalDateTime());
+    }
+
+    /**
+     * The copied text of a date or time as one of java.time, for a column that stores the type with the value.
+     *
+     * @param sourceType the type of the column that it was read from
+     * @return the value itself if it is no such text
+     */
+    @Nullable
+    static Object getTypedTime(@Nullable Object value, int sourceType) {
+        if (!(value instanceof String text)) {
+            return value;
+        }
+        try {
+            return switch (sourceType) {
+                case Types.DATE -> parseTime(text).local().toLocalDate();
+                case Types.TIME -> LocalTime.parse(text);
+                case Types.TIMESTAMP -> parseTime(text).local();
+                case Types.TIMESTAMP_WITH_TIMEZONE, AgentJson.SQL_SERVER_DATETIMEOFFSET, AgentJson.ORACLE_TIMESTAMPTZ,
+                    AgentJson.ORACLE_TIMESTAMPLTZ -> toOffsetDateTime(parseTime(text));
+                default -> value;
+            };
+        } catch (DateTimeException e) {
+            // Such as infinity or 0000-00-00
+            return value;
+        }
     }
 
     /**
