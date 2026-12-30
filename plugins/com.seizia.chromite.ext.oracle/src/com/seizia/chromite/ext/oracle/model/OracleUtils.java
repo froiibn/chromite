@@ -55,6 +55,7 @@ import java.io.StringWriter;
 import java.sql.Clob;
 import java.sql.SQLException;
 import java.util.ArrayList;
+import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
 import java.util.StringTokenizer;
@@ -125,6 +126,9 @@ import java.util.regex.Pattern;
  *   (결함 708, docs/chromite/swing-routines.md "DDL 권한과 취소")
  * - 2026-12-30 Chromite: {@link #addSchemaChangeActions(DBCExecutionContext, List, OracleSourceObject, Map)}: 스키마의 이름을 필요하면 따옴표로 쌈 (작업 1334,
  *   docs/chromite/quoted-names.md)
+ * - 2026-12-30 Chromite: {@code DBMS_METADATA}가 LF로 쓴 줄바꿈을 사전의 글로 되돌림: 뷰와 구체화된 뷰의 질의({@link #restoreLineBreaks}, {@code OracleView}에서
+ *   옮김), DDL에 딸린 트리거({@link #restoreTriggerLineBreaks}). 고치지 않은 Modify가 INSTEAD OF 트리거를 LF로 만들었다 (작업 1357,
+ *   docs/chromite/swing-sql-editor-plus.md "줄바꿈")
  */
 public class OracleUtils {
 
@@ -137,6 +141,9 @@ public class OracleUtils {
      * letter (or a space, {@code $}, {@code #} at the start of a quoted name). YashanDB (Oracle syntax) uses it too.
      */
     public static final String SOURCE_IDENTIFIER = "(?:\"[^\"]+\"|[\\p{L}\\p{M}\\p{N}_$#]+)";
+
+    private static final Pattern TRIGGER_NAME = Pattern.compile(
+        "^\\s*TRIGGER\\s+" + SOURCE_IDENTIFIER + "(?:\\s*\\.\\s*" + SOURCE_IDENTIFIER + ")?", Pattern.CASE_INSENSITIVE);
 
     /**
      * A password as {@code IDENTIFIED BY} and {@code REPLACE} take it: always in double quotes, so every character is
@@ -238,8 +245,9 @@ public class OracleUtils {
             if (monitor.isCanceled()) return ddl;
 
             if (!CommonUtils.isEmpty(object.getTriggers(monitor))) {
-                ddl += invokeDBMSMetadataGetDependentDDL(session, schema, object, DBMSMetaDependentObjectType.TRIGGER);
-                ddl += invokeDBMSMetadataGetOtherSchemaTriggerDDL(session, schema, object);
+                ddl += restoreTriggerLineBreaks(session, object,
+                    invokeDBMSMetadataGetDependentDDL(session, schema, object, DBMSMetaDependentObjectType.TRIGGER)
+                        + invokeDBMSMetadataGetOtherSchemaTriggerDDL(session, schema, object));
             }
 
             if (monitor.isCanceled()) return ddl;
@@ -456,6 +464,84 @@ public class OracleUtils {
         } catch (SQLException e) {
             return "\n\n" + makeDependentReadError(object, DBMSMetaDependentObjectType.TRIGGER.part, e);
         }
+    }
+
+    /**
+     * The DDL of a view with its query as the dictionary has it. {@code DBMS_METADATA} writes every line break as LF, also in a
+     * string literal: a script made from its text changes the view's values.
+     */
+    @NotNull
+    static String restoreLineBreaks(
+        @NotNull DBRProgressMonitor monitor,
+        @NotNull OracleTableBase object,
+        @NotNull String ddl,
+        @NotNull String dictionaryView,
+        @NotNull String nameColumn,
+        @NotNull String textColumn
+    ) throws DBException {
+        try (JDBCSession session = DBUtils.openMetaSession(monitor, object, "Read view text");
+             JDBCPreparedStatement dbStat = session.prepareStatement(
+                 "SELECT " + textColumn + " FROM " + getAdminAllViewPrefix(monitor, object.getDataSource(), dictionaryView)
+                     + " WHERE OWNER=? AND " + nameColumn + "=?")
+        ) {
+            dbStat.setString(1, object.getContainer().getName());
+            dbStat.setString(2, object.getName());
+            try (JDBCResultSet dbResult = dbStat.executeQuery()) {
+                return dbResult.next() ? restoreLineBreaks(ddl, 0, CommonUtils.notEmpty(dbResult.getString(1))) : ddl;
+            }
+        } catch (SQLException e) {
+            throw new DBDatabaseException(e, object.getDataSource());
+        }
+    }
+
+    /**
+     * The DDL of an object's triggers with their source as the dictionary has it, from the name on: the server writes the name
+     * in its own way.
+     */
+    @NotNull
+    private static String restoreTriggerLineBreaks(@NotNull JDBCSession session, @NotNull OracleTableBase object, @NotNull String ddl) {
+        Map<String, StringBuilder> sources = new LinkedHashMap<>();
+        try (JDBCPreparedStatement dbStat = session.prepareStatement(
+            "SELECT s.OWNER, s.NAME, s.TEXT\n" +
+            "FROM " + getAdminAllViewPrefix(session.getProgressMonitor(), object.getDataSource(), "TRIGGERS") + " t, "
+                + getAdminAllViewPrefix(session.getProgressMonitor(), object.getDataSource(), "SOURCE") + " s\n" +
+            "WHERE t.TABLE_OWNER = ? AND t.TABLE_NAME = ? AND s.OWNER = t.OWNER AND s.NAME = t.TRIGGER_NAME AND s.TYPE = 'TRIGGER'\n" +
+            "ORDER BY s.OWNER, s.NAME, s.LINE")) {
+            dbStat.setString(1, object.getContainer().getName());
+            dbStat.setString(2, object.getName());
+            try (JDBCResultSet dbResult = dbStat.executeQuery()) {
+                while (dbResult.next()) {
+                    String name = '"' + dbResult.getString(1) + "\".\"" + dbResult.getString(2) + '"';
+                    sources.computeIfAbsent(name, n -> new StringBuilder()).append(CommonUtils.notEmpty(dbResult.getString(3)));
+                }
+            }
+        } catch (SQLException e) {
+            return ddl + "\n\n" + makeDependentReadError(object, DBMSMetaDependentObjectType.TRIGGER.part, e);
+        }
+        String result = ddl;
+        for (Map.Entry<String, StringBuilder> source : sources.entrySet()) {
+            Matcher header = TRIGGER_NAME.matcher(source.getValue());
+            if (header.find()) {
+                // Two triggers may differ in their line breaks only
+                result = restoreLineBreaks(result, Math.max(0, result.indexOf(source.getKey())), source.getValue().substring(header.end()));
+            }
+        }
+        return result;
+    }
+
+    /**
+     * @param start where the text can begin in the DDL
+     * @param text  a part of the DDL as the dictionary has it
+     */
+    @NotNull
+    private static String restoreLineBreaks(@NotNull String ddl, int start, @NotNull String text) {
+        String stored = text.strip();
+        if (stored.indexOf('\r') < 0) {
+            return ddl;
+        }
+        String written = stored.replace("\r\n", "\n").replace('\r', '\n');
+        int position = ddl.indexOf(written, start);
+        return position < 0 ? ddl : ddl.substring(0, position) + stored + ddl.substring(position + written.length());
     }
 
     /**

@@ -20,7 +20,6 @@ package com.seizia.chromite.ext.oracle.model;
 import org.jkiss.code.NotNull;
 import org.jkiss.code.Nullable;
 import org.jkiss.dbeaver.DBException;
-import com.seizia.chromite.DBDatabaseException;
 import com.seizia.chromite.Log;
 import com.seizia.chromite.ext.oracle.model.source.OracleSourceObject;
 import com.seizia.chromite.model.DBPEvaluationContext;
@@ -79,6 +78,8 @@ import java.util.regex.Pattern;
  *   지우고 다시 만들어 대상에만 있던 권한을 알리지 않고 잃었다 (결함 603, docs/chromite/schema-compare.md "뷰 바꾸기")
  * - 2026-12-30 새로 읽기 옵션이면 질의의 줄바꿈을 {@code ALL_VIEWS}의 것으로 되돌림({@link #restoreLineBreaks}). {@code DBMS_METADATA}가 CRLF를
  *   LF로 써서, 고치지 않은 Modify를 실행해도 뷰의 글과 문자열 값이 바뀌었다 (작업 1325, docs/chromite/swing-sql-editor-plus.md "줄바꿈")
+ * - 2026-12-30 새로 읽기 옵션이 없어도 줄바꿈을 되돌림. 스키마 비교의 스크립트가 뷰를 LF로 만들었다. 되돌리는 코드는
+ *   {@link OracleUtils#restoreLineBreaks}로 옮김 (작업 1357, 같은 문서)
  */
 public class OracleView extends OracleTableBase implements OracleSourceObject, DBSView, DBPScriptObjectExt2 {
     private static final Log log = Log.getLog(OracleView.class);
@@ -193,12 +194,14 @@ public class OracleView extends OracleTableBase implements OracleSourceObject, D
         DBException readError = null;
         if (viewText == null || (currentDDLFormat != newFormat && isPersisted())) {
             try {
+                String ddl;
                 if (viewText == null || !isFormatInOptions) {
-                    viewText = OracleUtils.getDDL(monitor, getTableTypeName(), this, currentDDLFormat, options);
+                    ddl = OracleUtils.getDDL(monitor, getTableTypeName(), this, currentDDLFormat, options);
                 } else {
-                    viewText = OracleUtils.getDDL(monitor, getTableTypeName(), this, newFormat, options);
+                    ddl = OracleUtils.getDDL(monitor, getTableTypeName(), this, newFormat, options);
                     currentDDLFormat = newFormat;
                 }
+                viewText = OracleUtils.restoreLineBreaks(monitor, this, ddl, "VIEWS", "VIEW_NAME", "TEXT");
                 viewTextRead = true;
             } catch (DBException e) {
                 // The text of ALL_VIEWS stands in below: DBMS_METADATA refuses another schema's view to an account
@@ -206,9 +209,6 @@ public class OracleView extends OracleTableBase implements OracleSourceObject, D
                 readError = e;
                 log.warn("Error getting view definition from system package", e);
             }
-        }
-        if (viewTextRead && CommonUtils.getOption(options, DBPScriptObject.OPTION_REFRESH)) {
-            viewText = restoreLineBreaks(monitor, viewText);
         }
         if (CommonUtils.isEmpty(viewText)) {
             loadAdditionalInfo(monitor);
@@ -221,34 +221,6 @@ public class OracleView extends OracleTableBase implements OracleSourceObject, D
             return viewSourceText;
         }
         return viewText;
-    }
-
-    /**
-     * The DDL with the view's query as {@code ALL_VIEWS} has it. {@code DBMS_METADATA} writes every line break as LF, also in a
-     * string literal: a script made from its text changes the view's values. Only for the texts that run again (see
-     * {@link DBPScriptObject#OPTION_REFRESH}), as it is one more query per view.
-     */
-    @NotNull
-    private String restoreLineBreaks(@NotNull DBRProgressMonitor monitor, @NotNull String ddl) throws DBException {
-        String query;
-        try (JDBCSession session = DBUtils.openMetaSession(monitor, this, "Read view text");
-             JDBCPreparedStatement dbStat = session.prepareStatement(
-                 "SELECT TEXT FROM " + OracleUtils.getAdminAllViewPrefix(monitor, getDataSource(), "VIEWS") + " WHERE OWNER=? AND VIEW_NAME=?")
-        ) {
-            dbStat.setString(1, getContainer().getName());
-            dbStat.setString(2, getName());
-            try (JDBCResultSet dbResult = dbStat.executeQuery()) {
-                query = dbResult.next() ? CommonUtils.notEmpty(JDBCUtils.safeGetString(dbResult, "TEXT")).strip() : "";
-            }
-        } catch (SQLException e) {
-            throw new DBDatabaseException(e, getDataSource());
-        }
-        if (query.indexOf('\r') < 0) {
-            return ddl;
-        }
-        String written = query.replace("\r\n", "\n").replace('\r', '\n');
-        int start = ddl.indexOf(written);
-        return start < 0 ? ddl : ddl.substring(0, start) + query + ddl.substring(start + written.length());
     }
 
     public void setObjectDefinitionText(String source) {

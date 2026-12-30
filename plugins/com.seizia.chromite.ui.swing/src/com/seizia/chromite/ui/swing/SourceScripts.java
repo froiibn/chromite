@@ -204,6 +204,8 @@ import java.util.concurrent.ConcurrentHashMap;
  * - 2026-12-30 {@link #generateAlter}와 {@link #inObjectDatabase}가 서버가 준 줄바꿈을 그대로 두고 편집기에 {@link SqlFileContent}로 넘김.
  *   CRLF로 저장된 루틴·트리거·뷰가 Modify로 열어 고치지 않고 실행해도 LF로 저장되었다 (작업 1325, docs/chromite/swing-sql-editor-plus.md
  *   "줄바꿈")
+ * - 2026-12-30 스키마 비교의 스크립트({@link #generateContainerScript})도 문장마다 가진 줄바꿈을 그대로 둠: 정의와 기본값, CHECK, 설명의 CRLF가 LF로
+ *   만들어졌다 (작업 1357, docs/chromite/schema-compare.md "줄바꿈")
  */
 final class SourceScripts {
 
@@ -404,8 +406,8 @@ final class SourceScripts {
      * action instead, since {@code CREATE/ALTER PROCEDURE} must start its batch, and comment actions before a statement end
      * with one too (SQL Server stores a module's text from the start of its batch). Unlike {@code generateScript}, no empty
      * {@code $$} statement follows the {@code DELIMITER} line.
-     * With the line break of a definition the actions keep the line breaks they have: the server stores a definition as it
-     * is sent. A batch keeps those at its end too, as SQL Server stores what is before the {@code GO} line.
+     * The actions keep the line breaks they have: the server stores a definition as it is sent. With the line break of a
+     * definition a batch keeps those at its end too, as SQL Server stores what is before the {@code GO} line.
      * A statement that ends with comments gets its delimiter after them on a line of its own, or none when the delimiter is
      * before them ({@link SQLUtils#getStatementEnd}): written right after a line comment it would be part of the comment.
      * The prefix owns the switch to the object's database: an action that is the same switch (the SQL Server object
@@ -413,8 +415,8 @@ final class SourceScripts {
      * {@code USE} has moved the script away, so the script does not switch twice.
      *
      * @param prefix        a first statement (SQL Server {@code USE}), or null
-     * @param lineSeparator the line break of the definition in the actions, for the lines around it; null for generated
-     *                      actions: all lines end with LF
+     * @param lineSeparator the line break of the definition in the actions, for the lines around it; null for actions of
+     *                      several objects: the lines around each one get its own
      */
     @NotNull
     private static String renderScript(
@@ -423,7 +425,6 @@ final class SourceScripts {
         @NotNull List<DBEPersistAction> actions,
         @Nullable String lineSeparator
     ) {
-        String lineEnd = lineSeparator == null ? "\n" : lineSeparator; //$NON-NLS-1$
         SQLDialect dialect = dataSource.getSQLDialect();
         String[] batchDelimiters = dialect.getBatchDelimiters();
         String batchDelimiter = batchDelimiters.length > 0 ? batchDelimiters[0] : null;
@@ -431,7 +432,7 @@ final class SourceScripts {
         String redefiner = dialect.getScriptDelimiterRedefiner();
         StringBuilder script = new StringBuilder();
         if (prefix != null) {
-            appendStatement(script, dialect, prefix, batchDelimiter, delimiter, lineEnd);
+            appendStatement(script, dialect, prefix, batchDelimiter, delimiter, lineSeparator == null ? "\n" : lineSeparator); //$NON-NLS-1$
         }
         boolean inPrefixDatabase = prefix != null;
         boolean commentsBefore = false;
@@ -440,11 +441,8 @@ final class SourceScripts {
             if (CommonUtils.isEmptyTrimmed(text)) {
                 continue;
             }
-            if (lineSeparator == null) {
-                text = text.strip().replace("\r\n", "\n"); //$NON-NLS-1$ //$NON-NLS-2$
-            } else {
-                text = batchDelimiter == null ? text.strip() : text.stripLeading();
-            }
+            text = lineSeparator == null || batchDelimiter == null ? text.strip() : text.stripLeading();
+            String lineEnd = lineSeparator == null ? getLineSeparator(text) : lineSeparator;
             if (inPrefixDatabase && text.strip().equals(prefix)) {
                 continue;
             }
