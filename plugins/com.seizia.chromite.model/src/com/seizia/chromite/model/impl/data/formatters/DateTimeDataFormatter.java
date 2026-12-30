@@ -44,7 +44,9 @@ import java.time.ZoneId;
 import java.time.ZoneOffset;
 import java.time.ZonedDateTime;
 import java.time.format.DateTimeFormatter;
+import java.time.format.DateTimeFormatterBuilder;
 import java.time.format.DateTimeParseException;
+import java.time.format.SignStyle;
 import java.time.temporal.ChronoField;
 import java.time.temporal.ChronoUnit;
 import java.time.temporal.TemporalAccessor;
@@ -94,6 +96,8 @@ import java.util.regex.Pattern;
  * - 2026-12-30 Chromite: the fraction is in its place after a year of five digits, and in patterns whose parts have no fixed
  *   length (d.M.yyyy). An edited value lost its fraction or got other seconds (task 1336, docs/chromite/bc-dates.md
  *   "9999년 뒤의 연도").
+ * - 2026-12-30 Chromite: {@link #toInstantText}, the text of an instant for a column of texts (task 1327,
+ *   docs/chromite/exact-times.md "글자 열로 복사하는 순간").
  */
 public class DateTimeDataFormatter implements DBDDataFormatter {
 
@@ -127,6 +131,13 @@ public class DateTimeDataFormatter implements DBDDataFormatter {
     // Parts whose texts are as long as their letters, for years of four digits
     private static final Pattern FIXED_LENGTH = Pattern.compile(
         "(?:[^a-zA-Z']|'[^']*'(?!')|yy|MM(?!M)|dd|HH|hh|kk|KK|mm|ss)*+");
+    // The era follows the offset (toInstantText)
+    private static final DateTimeFormatter INSTANT_FORMAT = new DateTimeFormatterBuilder()
+        .appendValue(ChronoField.YEAR_OF_ERA, 4, 19, SignStyle.NOT_NEGATIVE)
+        .appendPattern("-MM-dd HH:mm:ss")
+        .appendFraction(ChronoField.NANO_OF_SECOND, 0, 9, true)
+        .appendOffset("+HH:MM:ss", "+00:00")
+        .toFormatter(Locale.ROOT);
 
     private String pattern;
     private Locale locale;
@@ -340,6 +351,16 @@ public class DateTimeDataFormatter implements DBDDataFormatter {
         String text = sameFraction.toString();
         return dateTime.toLocalDate() + " " + dateTime.toLocalTime().truncatedTo(ChronoUnit.SECONDS)
             .format(DateTimeFormatter.ISO_LOCAL_TIME) + text.substring(text.lastIndexOf('.'));
+    }
+
+    /**
+     * The text of an instant with its offset, in the form that PostgreSQL writes and most servers read. The era stands after the
+     * offset, as PostgreSQL has it.
+     */
+    @NotNull
+    public static String toInstantText(@NotNull OffsetDateTime instant) {
+        String text = INSTANT_FORMAT.format(instant);
+        return isBC(instant) ? text + BC_SUFFIX : text;
     }
 
     @NotNull

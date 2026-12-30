@@ -35,6 +35,7 @@ import com.seizia.chromite.model.struct.DBSTypedObject;
 import com.seizia.chromite.model.struct.DBStructUtils;
 import org.jkiss.utils.CommonUtils;
 
+import java.sql.Timestamp;
 import java.sql.Types;
 import java.text.ParseException;
 import java.time.LocalDateTime;
@@ -59,6 +60,7 @@ import java.util.regex.Pattern;
  * - 2026-12-28 Chromite: 순간을 담는 열에 입력한 시간대 없는 글을 앱이 정한 시간대로 읽음. 서버마다 다른 순간이 되었다 (작업 977, 같은 문서
  *   "순간을 담는 열")
  * - 2026-12-29 Chromite: 화면 형식이 기본인지 답함 (작업 1184, docs/chromite/exact-times.md "CSV와 XML")
+ * - 2026-12-30 Chromite: 글자 열에 넣을 순간의 글에 오프셋을 씀 (작업 1327, docs/chromite/exact-times.md "글자 열로 복사하는 순간")
  */
 public abstract class DateTimeCustomValueHandler extends DateTimeValueHandler implements DBDValueHandlerConfigurable, DBDInstantValueHandler {
 
@@ -166,6 +168,13 @@ public abstract class DateTimeCustomValueHandler extends DateTimeValueHandler im
     @Override
     public boolean isDefaultFormat(@NotNull DBSTypedObject type) {
         return DateTimeDataFormatter.isDefaultPattern(formatSettings, getFormatterId(type));
+    }
+
+    @Nullable
+    @Override
+    public String getInstantText(@NotNull DBSTypedObject type, @NotNull Object value) {
+        return value instanceof Timestamp timestamp && isInstant(type)
+            ? DateTimeDataFormatter.toInstantText(DateTimeDataFormatter.toOffsetDateTime(timestamp)) : null;
     }
 
     /**

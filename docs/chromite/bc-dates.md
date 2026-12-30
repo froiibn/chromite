@@ -209,12 +209,12 @@ SQLite의 `TEXT` 열은 자기 글을 써서 맞았다.
 | 1년부터 9999년까지, `infinity` | | 전과 같음 |
 
 - **기원전 날짜는 표와 CSV의 기본 형식으로 쓴다.** PostgreSQL은 다른 모양도 읽지만 Oracle과 H2의 열에는 앱이 이 모양만 읽어 넣는다. 밀리초보다 작은 자리도 쓴다.
-- 그 글을 다시 날짜 열로 복사하면 같은 날짜다. PostgreSQL, Oracle, H2에서 확인했다. 예외는 셋이다.
+- 그 글을 다시 날짜 열로 복사하면 같은 날짜다. PostgreSQL, Oracle, H2에서 확인했다. 예외는 둘이다.
   - 밀리초보다 작은 자리가 있는 기원전 시각은 Oracle과 H2의 열이 거절한다. CSV 가져오기도 같다. PostgreSQL은 읽는다.
-  - PostgreSQL `timestamptz`의 글에는 오프셋이 없다. 앱의 시간대가 같을 때만 같은 순간이다.
   - 앱의 시간대가 서울일 때 Oracle `WITH LOCAL TIME ZONE`의 기원전 시각은 52초 어긋난다. 글 때문이 아니다. Oracle에서 Oracle로 바로 복사해도 같다.
 - 9999년 뒤의 날짜는 Oracle이 거절한다(위 "9999년 뒤의 연도").
 - 고친 곳은 `DateTimeDataFormatter.toText`다. 실행 기록에 적히는 `java.time`의 기원전 날짜도 ` BC`로 보인다.
+- PostgreSQL `timestamptz`와 Oracle `WITH LOCAL TIME ZONE`의 글에는 오프셋이 있다: `0044-03-15 10:02:03+09:00 BC`(작업 1327, [exact-times.md](exact-times.md) "글자 열로 복사하는 순간").
 - 이미 복사한 글은 바뀌지 않는다. 시대를 잃은 글은 원본에서 다시 복사해야 한다.
 
 ## JSON과 소스 코드의 ISO 형식 (작업 1033)

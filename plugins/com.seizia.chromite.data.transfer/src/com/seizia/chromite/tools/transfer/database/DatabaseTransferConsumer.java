@@ -235,6 +235,8 @@ import java.util.regex.Pattern;
  *   옮기기가 끝났다 (작업 1264, docs/chromite/swing-data-transfer.md "행을 읽을 때 거절하는 값")
  * - 2026-12-30 바이트가 글이 아닌 형식(hierarchyid, rowversion, 기하, VECTOR)의 값을 글자 열에 넣지 않음({@link #getBinaryForm}). 바이트가 우연히
  *   UTF-8 글이면 {@code /1/2/}가 {@code [@}로 저장되었다 (작업 1328, docs/chromite/swing-data-transfer.md "글자 열에 넣는 이진 값")
+ * - 2026-12-30 PostgreSQL {@code timestamptz}처럼 오프셋 없이 읽은 순간을 글자 열에 오프셋과 함께 넣음({@link #getDriverObjectText}) (작업 1327,
+ *   docs/chromite/exact-times.md "글자 열로 복사하는 순간")
  */
 @DBSerializable(DatabaseTransferConsumer.NODE_ID)
 public class DatabaseTransferConsumer implements IDataTransferConsumer<DatabaseConsumerSettings, IDataTransferProcessor>,
@@ -903,8 +905,8 @@ public class DatabaseTransferConsumer implements IDataTransferConsumer<DatabaseC
 
     /**
      * The source handler's text of an object of the driver, for a column that takes texts. The text of the object itself may
-     * leave a part of the value out: that of an H2 geometry has no SRID, Z and M. Numbers, truth values and times, standard Java
-     * values, arrays and the values that the model wraps have rules of their own.
+     * leave a part of the value out: that of an H2 geometry has no SRID, Z and M, and that of an instant no offset. Numbers, truth
+     * values and other times, standard Java values, arrays and the values that the model wraps have rules of their own.
      *
      * @return the value itself if the handler has no text of its own for it
      */
@@ -916,6 +918,14 @@ public class DatabaseTransferConsumer implements IDataTransferConsumer<DatabaseC
         @NotNull DBDValueHandler targetValueHandler,
         @Nullable Object value
     ) {
+        if (value != null && sourceValueHandler instanceof DBDInstantValueHandler instantHandler
+            && !isPlainValue(targetType) && !isBinary(targetType) && takesTexts(targetType, targetValueHandler)
+        ) {
+            String text = instantHandler.getInstantText(sourceType, value);
+            if (text != null) {
+                return text;
+            }
+        }
         if (value == null || value instanceof RefusedValue || value instanceof DBDValue || value.getClass().isArray()
             || value.getClass().getName().startsWith("java.")
             || sourceValueHandler == null || isPlainValue(sourceType) || !takesTexts(targetType, targetValueHandler)
