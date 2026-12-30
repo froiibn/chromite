@@ -30,6 +30,7 @@ import com.seizia.chromite.model.lsm.sql.impl.syntax.SQLStandardParser;
  *   ({@code SQLObjectOperationRecognizer}, 앱 변경 181, docs/chromite/swing-query-commands.md)
  * - 2026-12-29 {@link #deleteJoin}, {@link #deleteSources}, {@link #deleteTable}: DELETE의 조인, USING과 두 번째 FROM, FROM 없이 쓴 테이블 (작업 1278, docs/chromite/swing-sql-completion.md)
  * - 2026-12-29 {@link #insertTable}: INTO 없는 INSERT의 테이블 (작업 1250, docs/chromite/swing-sql-completion.md)
+ * - 2026-12-30 {@link #insertQuery}, {@link #insertWithQuery}: INSERT의 열 목록 없는 쿼리와 WITH가 앞에 온 쿼리 (작업 1348, docs/chromite/swing-sql-completion.md)
  * - 2026-12-30 {@link #mergeStatement}와 그 부분 (작업 1277, docs/chromite/swing-sql-completion.md "MERGE 문장")
  */
 public class STMKnownRuleNames {
@@ -372,6 +373,8 @@ public class STMKnownRuleNames {
     public static final String insertTable = SQLStandardParser.ruleNames[SQLStandardParser.RULE_insertTable];
     public static final String insertColumnsAndSource = SQLStandardParser.ruleNames[SQLStandardParser.RULE_insertColumnsAndSource];
     public static final String insertColumnList = SQLStandardParser.ruleNames[SQLStandardParser.RULE_insertColumnList];
+    public static final String insertQuery = SQLStandardParser.ruleNames[SQLStandardParser.RULE_insertQuery];
+    public static final String insertWithQuery = SQLStandardParser.ruleNames[SQLStandardParser.RULE_insertWithQuery];
     public static final String updateStatement = SQLStandardParser.ruleNames[SQLStandardParser.RULE_updateStatement];
     public static final String setClauseList = SQLStandardParser.ruleNames[SQLStandardParser.RULE_setClauseList];
     public static final String setClause = SQLStandardParser.ruleNames[SQLStandardParser.RULE_setClause];

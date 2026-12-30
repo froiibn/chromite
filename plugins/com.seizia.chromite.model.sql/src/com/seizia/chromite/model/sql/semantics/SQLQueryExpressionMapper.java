@@ -42,6 +42,8 @@ import java.util.function.Function;
  * 설계: {@code WITH}의 하위 쿼리는 한 곳({@code collectCteSubqueries})에서 읽는다. SELECT와 INSERT, UPDATE, DELETE, MERGE가 같은 모양으로 쓴다.
  * <p>
  * 변경 이력:
+ * - 2026-12-30 Chromite: INSERT의 열 목록 없는 쿼리도 읽음. UNION, EXCEPT, INTERSECT를 잇는 코드를 하나로 모음 (작업 1348,
+ *   docs/chromite/swing-sql-completion.md "열 목록 없는 INSERT와 그 뒤의 WITH")
  * - 2026-12-30 Chromite: WITH를 읽는 부분을 메서드로 뺌 (작업 1340, docs/chromite/swing-sql-completion.md "INSERT, UPDATE, DELETE, MERGE 앞의 WITH")
  */
 public class SQLQueryExpressionMapper extends SQLQueryTreeMapper<SQLQueryRowsSourceModel, SQLQueryModelRecognizer> {
@@ -74,6 +76,7 @@ public class SQLQueryExpressionMapper extends SQLQueryTreeMapper<SQLQueryRowsSou
         STMKnownRuleNames.queryPrimary,
         STMKnownRuleNames.queryTerm,
         STMKnownRuleNames.queryExpression,
+        STMKnownRuleNames.insertQuery,
         STMKnownRuleNames.selectStatementSingleRow,
         STMKnownRuleNames.fromClause,
         STMKnownRuleNames.nonjoinedTableReference,
@@ -121,50 +124,9 @@ public class SQLQueryExpressionMapper extends SQLQueryTreeMapper<SQLQueryRowsSou
             return n.findFirstChildOfName(STMKnownRuleNames.selectIntoClause) == null
                 ? cc.getFirst() : SQLQuerySelectIntoResultModel.recognize(n, cc.getFirst(), r);
         }),
-        Map.entry(STMKnownRuleNames.queryExpression, (n, cc, r) -> {
-            if (cc.isEmpty()) {
-                return makeEmptyRowsModel(n);
-            } else {
-                SubsourcesMap subsources = new SubsourcesMap(cc, n);
-                List<STMTreeNode> childNodes = n.findNonErrorChildren();
-                SQLQueryRowsSourceModel source = subsources.getOrEmpty(childNodes.get(0));
-                for (STMTreeNode childNode : childNodes.subList(1, childNodes.size())) {
-                    List<SQLQuerySymbolEntry> corresponding = r.collectColumnNameList(childNode);
-                    SQLQueryRowsSourceModel nextSource = subsources.getOrEmpty(childNode);
-                    Interval range = Interval.of(n.getRealInterval().a, childNode.getRealInterval().b);
-                    SQLQueryRowsSetCorrespondingOperationKind opKind = switch (childNode.getNodeKindId()) {
-                        case SQLStandardParser.RULE_exceptTerm -> SQLQueryRowsSetCorrespondingOperationKind.EXCEPT;
-                        case SQLStandardParser.RULE_unionTerm -> SQLQueryRowsSetCorrespondingOperationKind.UNION;
-                        default ->
-                            throw new UnsupportedOperationException("Unexpected child node kind at queryExpression: " + childNode.getNodeName());
-                    };
-                    source = new SQLQueryRowsSetCorrespondingOperationModel(range, childNode, source, nextSource, corresponding, opKind);
-                }
-                return source;
-            }
-        }),
-        Map.entry(STMKnownRuleNames.nonJoinQueryTerm, (n, cc, r) -> {
-            if (cc.isEmpty()) {
-                return makeEmptyRowsModel(n);
-            } else {
-                SubsourcesMap subsources = new SubsourcesMap(cc, n);
-                List<STMTreeNode> childNodes = n.findNonErrorChildren();
-                SQLQueryRowsSourceModel source = subsources.getOrEmpty(childNodes.get(0));
-                for (STMTreeNode childNode : childNodes.subList(1, childNodes.size())) {
-                    List<SQLQuerySymbolEntry> corresponding = r.collectColumnNameList(childNode);
-                    SQLQueryRowsSourceModel nextSource = subsources.getOrEmpty(childNode);
-                    Interval range = Interval.of(n.getRealInterval().a, childNode.getRealInterval().b);
-                    SQLQueryRowsSetCorrespondingOperationKind opKind = switch (childNode.getNodeKindId()) {
-                        case SQLStandardParser.RULE_intersectTerm ->
-                            SQLQueryRowsSetCorrespondingOperationKind.INTERSECT;
-                        default ->
-                            throw new UnsupportedOperationException("Unexpected child node kind at nonJoinQueryTerm: " + childNode.getNodeName());
-                    };
-                    source = new SQLQueryRowsSetCorrespondingOperationModel(range, childNode, source, nextSource, corresponding, opKind);
-                }
-                return source;
-            }
-        }),
+        Map.entry(STMKnownRuleNames.queryExpression, SQLQueryExpressionMapper::combineQueries),
+        Map.entry(STMKnownRuleNames.nonJoinQueryTerm, SQLQueryExpressionMapper::combineQueries),
+        Map.entry(STMKnownRuleNames.insertQuery, SQLQueryExpressionMapper::combineQueries),
         Map.entry(STMKnownRuleNames.joinedTable, (n, cc, r) -> {
             // joinedTable: (nonjoinedTableReference|(LeftParen joinedTable RightParen)) (naturalJoinTerm|crossJoinTerm)+;
             if (cc.isEmpty()) {
@@ -383,6 +345,37 @@ public class SQLQueryExpressionMapper extends SQLQueryTreeMapper<SQLQueryRowsSou
             parent = current.getParentNode();
         }
         return current;
+    }
+
+    /**
+     * The first query with those that UNION, EXCEPT and INTERSECT add to it, in the written order
+     */
+    @NotNull
+    private static SQLQueryRowsSourceModel combineQueries(
+        @NotNull STMTreeNode n,
+        @NotNull List<SQLQueryRowsSourceModel> cc,
+        @NotNull SQLQueryModelRecognizer r
+    ) {
+        if (cc.isEmpty()) {
+            return makeEmptyRowsModel(n);
+        }
+        SubsourcesMap subsources = new SubsourcesMap(cc, n);
+        List<STMTreeNode> childNodes = n.findNonErrorChildren();
+        SQLQueryRowsSourceModel source = subsources.getOrEmpty(childNodes.get(0));
+        for (STMTreeNode childNode : childNodes.subList(1, childNodes.size())) {
+            List<SQLQuerySymbolEntry> corresponding = r.collectColumnNameList(childNode);
+            SQLQueryRowsSourceModel nextSource = subsources.getOrEmpty(childNode);
+            Interval range = Interval.of(n.getRealInterval().a, childNode.getRealInterval().b);
+            SQLQueryRowsSetCorrespondingOperationKind opKind = switch (childNode.getNodeKindId()) {
+                case SQLStandardParser.RULE_exceptTerm -> SQLQueryRowsSetCorrespondingOperationKind.EXCEPT;
+                case SQLStandardParser.RULE_unionTerm -> SQLQueryRowsSetCorrespondingOperationKind.UNION;
+                case SQLStandardParser.RULE_intersectTerm -> SQLQueryRowsSetCorrespondingOperationKind.INTERSECT;
+                default -> throw new UnsupportedOperationException(
+                    "Unexpected child node kind at " + n.getNodeName() + ": " + childNode.getNodeName());
+            };
+            source = new SQLQueryRowsSetCorrespondingOperationModel(range, childNode, source, nextSource, corresponding, opKind);
+        }
+        return source;
     }
 
     /**

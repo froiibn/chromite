@@ -683,7 +683,7 @@ T-SQL에서 `BEGIN` 없이 `IF 조건`이나 `WHILE 조건` 바로 뒤에 쓴 �
 - **자동 완성.** `WITH`의 이름이 테이블이 올 자리(`FROM`, `JOIN`, `USING`)에 나오고, 그 열이 `d.` 뒤와 조건에 나온다. 문장의 모델이 읽지 않는 빈 자리에는 이름만 알려 주고, 무엇을 내놓을지는 `WITH`가 없을 때처럼 문법이 정한다(`KnownRowsSources`).
 - **바꾸는 테이블.** `INSERT INTO`, `UPDATE`, `DELETE FROM`, `MERGE INTO` 바로 뒤의 이름은 실제 테이블에서 먼저 찾는다. 대부분의 DB는 거기서 `WITH`의 이름을 보지 않는다. 그 이름의 테이블이 없으면 `WITH`에서 찾는다. SQL Server의 `WITH d AS (…) DELETE FROM d WHERE |`에 `d`의 열이 나온다. 이 자리에 `WITH`의 이름을 내놓지는 않는다.
 - **이름 이동.** `d`에서 `WITH`의 `d`로 간다. **Outline.** `SELECT`처럼 `WITH` 아래에 하위 쿼리와 문장이 온다.
-- 남은 것: SQL Server에서 `WITH`의 이름이 실제 테이블과 같으면 바꾸는 테이블을 실제 테이블로 본다. `INSERT INTO t (id) WITH d AS (…) SELECT …`처럼 `INSERT` 뒤에 쓴 `WITH`는 읽지 않는다.
+- 남은 것: SQL Server에서 `WITH`의 이름이 실제 테이블과 같으면 바꾸는 테이블을 실제 테이블로 본다.
 
 ### INSERT, UPDATE, DELETE 안의 쿼리
 
@@ -692,7 +692,19 @@ T-SQL에서 `BEGIN` 없이 `IF 조건`이나 `WHILE 조건` 바로 뒤에 쓴 �
 - **등록.** `SQLQueryInsertModel`은 넣을 행을, `SQLQueryUpdateModel`은 테이블, `SET`, `FROM`, `WHERE`, `ORDER BY`를, `SQLQueryDeleteModel`은 `WHERE`를 하위 노드로 등록한다. `SQLQueryRowsTableValueModel`은 `VALUES`의 값을 등록한다. `MERGE`의 모델은 전부터 모두 등록한다.
 - **보이는 이름.** 조건과 `SET`의 하위 쿼리에는 `SELECT`의 하위 쿼리처럼 안쪽 쿼리의 이름과 바깥 테이블의 이름이 함께 나온다. `INSERT`의 쿼리와 `UPDATE`의 `FROM` 안에 있는 쿼리에는 바꾸는 테이블이 보이지 않으므로 그 열이 나오지 않는다.
 - **SET의 값.** `UPDATE t SET nm = | FROM u`에 `u`의 열도 나온다. `FROM`이 있으면 값의 자리마다 따로 범위를 두고, 대상의 자리(`SET |`)에는 전처럼 바꾸는 테이블의 열만 나온다.
-- 남은 것: 문법이 그 자리를 읽지 못하는 글은 그대로다. 열 목록 없는 `INSERT INTO t SELECT | FROM u`에는 테이블만, 하위 쿼리의 빈 `ORDER BY |`에는 바깥 이름만(`SELECT`의 하위 쿼리도 같다), `SET (id, nm) = (|, 1) FROM u`에는 `t`의 이름만 나온다.
+- 남은 것: `SET (id, nm) = (|, 1) FROM u`에는 `t`의 이름만 나온다.
+
+### 열 목록 없는 INSERT와 그 뒤의 WITH
+
+`INSERT INTO t SELECT | FROM u`, `INSERT INTO t WITH d AS (…) SELECT | FROM d`, `INSERT INTO t (id) WITH d AS (…) SELECT | FROM d`. 26.6.0까지 문법은 `INSERT INTO t` 뒤에 여는 괄호만 읽었고, 괄호 뒤에는 `WITH`를 읽지 않았다. 나머지 글이 통째로 빠져 완성에는 테이블만 나오고, 그 쿼리의 이름은 Ctrl+클릭, 별칭 목록, Outline에 없었다.
+
+- **문법.** `insertQuery`가 열 목록 없는 쿼리와 `DEFAULT VALUES`를, `insertWithQuery`가 `WITH`가 앞에 온 쿼리를 읽는다. `insertQuery`는 테이블이나 괄호로 시작하지 않는다. 그렇게 하면 `INSERT INTO t |`에 쓸 수 없는 테이블 이름이 제안된다. SQL Server의 `INSERT INTO t WITH (TABLOCK)`도 읽는다(`insertHints`).
+- **블록 안.** `INSERT INTO t ⏎ SELECT …`는 이제 한 문장이다. 전에는 `INSERT`와 `SELECT` 두 문장으로 읽었다. 스크립트를 문장으로 나누는 일은 이 문법을 쓰지 않으므로 실행은 그대로다.
+- 남은 것: `INSERT INTO t (SELECT a FROM u)`처럼 쿼리를 괄호로 묶은 글은 괄호를 열 목록으로 읽는다. `VALUES (|)`처럼 값이 비어 있는 자리에는 테이블과 문장의 낱말이 나온다.
+
+### 비어 있는 ORDER BY
+
+`SELECT id FROM t ORDER BY |`에는 26.6.0까지 테이블 이름이나 키워드만, 하위 쿼리에서는 바깥 이름만 나왔다. 문법이 `ORDER BY` 뒤에 항목이 하나는 있어야 읽었기 때문이다. `GROUP BY`처럼 항목 없이도 읽는다. `SELECT`, 하위 쿼리, `OVER (…)`, `UPDATE`, `GROUP_CONCAT(… ORDER BY |)`에 같은 규칙이 쓰인다. `ORDER BY` 바로 뒤에 올 수 없는 `WHERE`, `GROUP`, `HAVING`은 목록에서 빠진다.
 
 ### 이 문법을 읽는 곳
 
@@ -725,6 +737,7 @@ T-SQL에서 `BEGIN` 없이 `IF 조건`이나 `WHILE 조건` 바로 뒤에 쓴 �
 | 열 이름의 첫 글자를 친 뒤 | 이름이 나오는 자리마다 그 첫 글자를 친 933곳(로컬 SQLite 파일). 사라지던 129곳 중 90곳에 열이 나옴. 남은 39곳은 별칭을 짓는 자리거나 빈 자리의 이름이 틀린 곳. 블록 안의 닫히지 않은 괄호에서는 거기에 올 수 없는 문장 키워드가 빠짐. 글자를 치지 않은 자리는 같음 | 없음(문법을 고치지 않음) | 이름, 별칭 목록, Outline, 문장 나누기, 읽기 전용·`DROP` 판단은 190개 글에서 같음 |
 | `WITH`가 앞에 온 문장 | 143곳의 이름(로컬 SQLite 파일)과 158개 글(SQLite·SQL Server·PostgreSQL·Oracle 방언). 다른 자리 1,580곳은 `WITH … INSERT`가 든 1곳에 열이 나온 것 말고는 같음 | 없음(문법을 고치지 않음) | 읽기 전용·`DROP` 판단, 문장 나누기, 별칭 목록이 모두 같음. 다른 글 2,902개는 `WITH`가 앞에 온 글만 이름과 Outline이 달라짐 |
 | `INSERT`, `UPDATE`, `DELETE` 안의 쿼리 | 안쪽 쿼리의 빈 자리 753곳과 거기에 글자를 친 3,074곳(로컬 SQLite 파일, 절반쯤은 `WITH`가 앞에 옴). 빈 자리 240곳과 글자를 친 64곳에 안쪽 쿼리의 이름이 나옴. 그중 `UPDATE`의 `FROM` 안에 있는 쿼리와 닫히지 않은 괄호의 테이블 자리에서는 거기서 쓸 수 없는 `t`의 이름이 빠지고, 블록 안에서 `WITH`를 쓴 `SET` 값 2곳은 블록 밖과 같아져 테이블 이름 둘이 빠짐. 앞의 자리 1,773곳은 19곳 말고는 같음(17곳은 같은 까닭, 2곳은 `WITH … UPDATE t JOIN \|`에 `WITH`의 이름이 더 나옴) | 없음(문법을 고치지 않음) | 읽기 전용·`DROP` 판단, 문장 나누기, 별칭 목록, 이름, Outline이 모두 같음. 쿼리를 품은 글 683개(SQLite·SQL Server·PostgreSQL·Oracle 방언)와 다른 글 3,250개 |
+| 열 목록 없는 `INSERT`와 그 뒤의 `WITH`, 비어 있는 `ORDER BY` | 새로 고른 자리 154곳과 거기에 글자를 친 616곳(로컬 SQLite 파일). 빈 자리 130곳과 글자를 친 317곳에 그 쿼리의 이름이 나오거나 올 수 없는 낱말이 빠짐. 앞의 자리 5,844곳은 같은 모양의 글 말고는 같음(`VALUES (\|)`에 `WITH`가 하나 더 나옴) | DB마다 30~66개, 모두 이 두 모양의 글이고 오류는 늘지 않음. 나머지 약 3,000개는 같음 | 읽기 전용·`DROP` 판단, 문장 나누기, DDL 작업은 글 1,429개와 저장소·시험의 글 2,902개에서 같음. 읽는 이름과 별칭 목록이 늘고 Outline에 `INSERT`의 쿼리가 나옴. 2,000줄 본문을 읽는 시간은 같음 |
 
 회귀 테스트는 실행하지 않았다.
 
@@ -773,3 +786,4 @@ T-SQL에서 `BEGIN` 없이 `IF 조건`이나 `WHILE 조건` 바로 뒤에 쓴 �
 - 2026-12-30 열 이름만 오는 자리에서 첫 글자를 친 뒤에도 열이 나옴(작업 1339, `chromite/task-1339-first-letter`, 위 "열 이름의 첫 글자를 친 뒤"). 영향받을 수 있는 기능: 자동 완성. 회귀 테스트는 실행하지 않았다
 - 2026-12-30 `INSERT`, `UPDATE`, `DELETE`, `MERGE` 앞의 `WITH`에 있는 이름을 읽음(작업 1340, `chromite/task-1340-with-dml`, 위 "INSERT, UPDATE, DELETE, MERGE 앞의 WITH"). 영향받을 수 있는 기능: 자동 완성, 이름 이동, 마우스 올림, Outline. 회귀 테스트는 실행하지 않았다
 - 2026-12-30 `INSERT`, `UPDATE`, `DELETE` 안에 있는 쿼리의 빈 자리에 그 쿼리의 열과 테이블이 나옴(작업 1347, `chromite/task-1347-inner-queries`, 위 "INSERT, UPDATE, DELETE 안의 쿼리"). 영향받을 수 있는 기능: 자동 완성. 전체 테스트(`mvn verify`) 2,565개 실행, 실패 0, 건너뜀 25
+- 2026-12-30 열 목록 없는 `INSERT`의 쿼리와 `INSERT` 뒤의 `WITH`를 읽고, 비어 있는 `ORDER BY`에 열이 나옴(작업 1348, `chromite/task-1348-completion-rest`, 위 "열 목록 없는 INSERT와 그 뒤의 WITH", "비어 있는 ORDER BY"). 영향받을 수 있는 기능: 위 "이 문법을 읽는 곳"의 자동 완성, 이름 이동, 별칭 목록, Outline. 회귀 테스트는 실행하지 않았다
