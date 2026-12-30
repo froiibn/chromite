@@ -286,7 +286,7 @@ SWT: 결과 뷰어의 레코드 모드(`ResultSetViewer.toggleMode`).
   - 모델은 `content.cache.clob`(켬)이면 `content.cache.maxsize`(1,000,000)보다 짧은 CLOB을 읽을 때 미리 읽는다(`JDBCContentValueHandler.getValueFromObject`).
     `content.memory.maxsize`(10,000자)보다 짧으면 메모리 문자열, 길면 로컬 임시 파일에 둔다(`JDBCContentCLOB.getContents`). 표시 문자열은 메모리 문자열일 때만
     값이고, 임시 파일과 읽지 않은 CLOB은 `[CLOB]`이다(`JDBCContentCLOB.getDisplayString`, 수정 전 JDBCContentCLOB.java:253). BLOB(`[BLOB]`, JDBCContentBLOB.java:279,
-    `content.cache.blob` 기본 끔이라 읽지 않음), SQLXML(`[XML]`, JDBCContentXML.java:192, 읽지 않음), Oracle XMLTYPE 등(`OracleContentOpaque`)도 같다.
+    `content.cache.blob` 기본 끔이라 읽지 않음), SQLXML(`[XML]`, JDBCContentXML.java:192, 읽지 않음. PostgreSQL의 `xml`은 작업 1193부터 글을 가진 값), Oracle XMLTYPE 등(`OracleContentOpaque`)도 같다.
     수신기는 이 표시 문자열을 그대로 칸 글자로 썼다(`ResultSetGridReceiver.fetchRow`).
   - 값 패널은 이런 칸도 읽어 보인다(1,000,000자까지). 그러나 칸에서 패널로 가는 키(F2, 두 번 누르기, Shift+Enter)는 편집할 수 있는 결과의 LOB 칸에만 있었다
     (수정 전 ResultSetGrid.java:1306–1329, 편집 모델이 있을 때만 묶음). DDL 쿼리 결과는 테이블 열이 없어 읽기 전용이라 F7, 상태 줄 "값 패널", 오른쪽 클릭 "Value Panel"뿐이었고
@@ -361,6 +361,7 @@ SWT: 결과 뷰어의 레코드 모드(`ResultSetViewer.toggleMode`).
   | Altibase BLOB(자동 커밋) | `[BLOB]` | `[BLOB]`, 링크 | F7 패널이 "읽는 중"에서 60초 넘게 멈춤 | 링크도 같음 | `[BLOB]` |
   | Altibase CLOB·BLOB(수동 커밋) | (후만 확인) | 100자 전문 / 앞부분…, 링크 / `[CLOB]`, 링크 / `[BLOB]` 링크 | – | 패널 50,000·1,000,000자·Hex | – |
 
+  - PostgreSQL `xml`은 2026-12-30(작업 1193)부터 `json`처럼 전문을 보이고 복사한다([swing-data-transfer.md](swing-data-transfer.md) "PostgreSQL의 `xml`"). 표의 줄은 그 전의 것이다.
   - ¹ 수정 전 빌드에서 이 칸은 누르지 않았다(전 빌드에서 누른 것은 Oracle CLOB·DDL과 각 DB의 긴 문자열 칸). 편집할 수 있는 결과의 LOB·이진 칸은 F2·두 번 누르기·Shift+Enter가 값 패널을 여는 코드(ResultSetGrid.isPanelEditedCell)라 그렇게 적었다.
   - 연결을 끊은 뒤(결과는 남음): 읽지 않은 CLOB·BLOB 링크는 패널에 기존 문구 "값을 읽지 못했습니다: … ORA-17008"을 보이고 예외는 없다. 임시 파일 CLOB은 그대로 읽힌다.
   - 정렬(표 안)·필터(서버 다시 읽기) 뒤에도 링크가 맞는 칸에 남고 눌러 열린다. 글자 밖 누르기·Ctrl+누르기는 고르기만, 보통 칸의 F2(읽기 전용)는 아무 일 없음, Shift+Enter는 위 행으로(전과 같음).
@@ -466,3 +467,4 @@ SWT: 결과 뷰어의 레코드 모드(`ResultSetViewer.toggleMode`).
   회귀 테스트는 실행하지 않았다. 영향받을 수 있는 기능: 그 표들의 Ctrl+C, 집계 패널의 서로 다른 값·최솟값·최댓값·최빈값, 실행 전 바뀔 행 미리 보기(커서와 같은 코드로 행을 읽음).
 - 2026-12-29 작업 1254(`chromite/task-1254-variant-bytes`): SQL Server `sql_variant`의 이진 값을 `0x…`로 복사함(위 "긴 LOB 칸"의 "복사·내보내기"). 파일은 그대로다. 회귀 테스트는 실행하지 않았다.
   영향받을 수 있는 기능: 그 열의 모든 복사 형식과 집계 패널의 Ctrl+C.
+- 2026-12-30 작업 1193(`chromite/task-1193-postgresql-xml`): PostgreSQL의 `xml` 칸이 `[XML]` 대신 글을 보이고 복사함(위 "긴 LOB 칸"의 표 아래). 회귀 테스트는 실행하지 않았다.
