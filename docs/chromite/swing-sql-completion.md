@@ -712,7 +712,7 @@ T-SQL에서 `BEGIN` 없이 `IF 조건`이나 `WHILE 조건` 바로 뒤에 쓴 �
 - **보이는 이름.** 괄호, `SET`, `WHERE`에는 넣을 테이블의 열만 나온다. `ON CONFLICT`에서는 넣으려던 행을 `excluded`로 가리킬 수 있다. 트리거의 `NEW`처럼 행을 가리키는 이름으로 두며, `excluded.|`에 열이 나온다.
 - **낱말.** 절을 시작하는 `ON CONFLICT`와 `ON DUPLICATE KEY`는 DB마다 다르므로 제안하지 않는다.
 - Outline에 `ON CONFLICT`나 `ON DUPLICATE KEY UPDATE` 노드와 그 안의 열이 나온다.
-- 남은 것: `INSERT INTO t AS x`, `VALUES (…) AS new`처럼 별칭을 쓴 글은 별칭부터 읽지 않는다. `ON DUPLICATE KEY UPDATE`에는 넣을 행을 고른 `SELECT`의 이름이 나오지 않는다.
+- 남은 것: `ON DUPLICATE KEY UPDATE`에는 넣을 행을 고른 `SELECT`의 이름이 나오지 않는다.
 
 ### DROP COLUMN과 괄호로 묶은 SET의 값
 
@@ -759,6 +759,15 @@ T-SQL에서 `BEGIN` 없이 `IF 조건`이나 `WHILE 조건` 바로 뒤에 쓴 �
 - **`CREATE INDEX i ON t (|)`.** `t`의 열과 식에 쓸 낱말이 나온다(`SQLQueryIndexCreateModel`). 전에는 괄호부터 읽지 않았다. 이제 다른 문장처럼 괄호 안의 이름을 찾으려고 그 테이블의 열을 읽는다.
 - 남은 것: `CREATE INDEX i ON t USING btree (|)`, `CREATE INDEX … WHERE |`, `x IN (1, |)`, `CAST(| AS int)`, 닫히지 않은 `VALUES (|`.
 
+### INSERT의 별칭
+
+`INSERT INTO t AS x (…) … ON CONFLICT … DO UPDATE SET nm = x.|`(PostgreSQL, SQLite)와 `INSERT … VALUES (…) AS new ON DUPLICATE KEY UPDATE nm = new.|`(MySQL). 26.6.0까지 문법이 별칭부터 읽지 않아, 그 뒤의 열 목록과 쿼리, 충돌 절에 테이블만 나왔다.
+
+- 별칭은 `excluded`처럼 행을 가리키는 이름으로 둔다. `x.|`과 `new.|`에 넣을 테이블의 열이 나오고, `RETURNING`에서도 쓸 수 있다.
+- 열 이름을 새로 지은 별칭(`AS new(a, b)`)은 문장만 읽고 `new.|`은 비워 둔다. 테이블의 열을 보이면 틀린 이름이 된다.
+- `AS`는 DB마다 다르므로 제안하지 않는다.
+- 남은 것: `AS` 없는 별칭(`INSERT INTO t x (…)`, Oracle).
+
 ### 이 문법을 읽는 곳
 
 문법을 고치면 아래가 함께 달라질 수 있다. 확인은 문법의 나무가 달라진 글에서 한다.
@@ -796,6 +805,7 @@ T-SQL에서 `BEGIN` 없이 `IF 조건`이나 `WHILE 조건` 바로 뒤에 쓴 �
 | `RETURNING`, 괄호로 묶은 `INSERT`의 쿼리 | 비어 있거나 틀린 목록이던 자리에 열이 나옴. 이전에 잰 자리 약 8,700곳은 `INSERT … RETURNING \|` 하나 말고는 같음 | 위의 것 말고는 없음 | `UPDATE … RETURNING`의 Outline이 바꾸는 열만 보임. 나머지 답은 위와 같은 글에서 같음. 2,000줄 본문을 읽는 시간은 같음 |
 | 트리거의 `NEW`와 `OLD` | 트리거의 빈 자리 32곳과 글자를 친 45곳(로컬 SQLite 파일), PostgreSQL 3곳, Oracle 13곳. `NEW.`과 `OLD.` 뒤의 자리에 트리거를 건 테이블의 열이 나옴. Oracle은 위의 남은 것 말고 모두 나옴. 트리거가 아닌 자리는 같음 | 트리거의 머리에 `WHEN`이 있는 글, `FROM` 없는 `SELECT`에 `WHERE`가 있는 글. 오류는 늘지 않음 | 읽기 전용·`DROP` 판단, 문장 나누기, DDL 작업은 글 731개(SQLite·SQL Server·PostgreSQL·Oracle 방언)와 저장소·시험의 글 2,903개에서 같음. 읽는 이름과 Outline은 트리거의 조건과 두 행에서 늘어남 |
 | 비어 있는 값과 열 목록 | 함수의 인자, `VALUES`, 제약 조건, `CREATE INDEX`의 빈 자리 72곳과 글자를 친 117곳(로컬 SQLite 파일), PostgreSQL 6곳. 비어 있거나 테이블이 나오던 자리에 열이나 값의 낱말이 나옴. 앞의 자리 약 8,700곳은 같은 모양의 글(`VALUES`의 빈 값, 함수의 빈 인자, `CREATE INDEX`의 괄호) 말고는 같음 | DB마다 4개. `CREATE INDEX`가 있는 글과 여러 문장을 이어 쓴 글 하나이고 오류는 늘지 않음 | 읽기 전용·`DROP` 판단, 문장 나누기, DDL 작업은 위와 같은 글에서 같음. 읽는 이름에 `CREATE INDEX`의 열이 더 있음. 2,000줄 본문과 행 300개의 `INSERT`를 읽는 시간은 같음 |
+| `INSERT`의 별칭 | 별칭을 쓴 자리 9곳과 글자를 친 27곳(로컬 SQLite 파일), PostgreSQL 2곳. 테이블이 나오던 자리에 열과 쿼리의 이름이 나옴. 별칭이 없는 자리는 같음 | 없음 | 읽기 전용·`DROP` 판단, 문장 나누기, DDL 작업은 위와 같은 글에서 같음 |
 
 회귀 테스트는 실행하지 않았다.
 
@@ -850,3 +860,4 @@ T-SQL에서 `BEGIN` 없이 `IF 조건`이나 `WHILE 조건` 바로 뒤에 쓴 �
 - 2026-12-30 `INSERT`, `UPDATE`, `DELETE`의 `RETURNING`과 괄호로 묶은 `INSERT`의 쿼리를 읽음(작업 1364, `chromite/task-1364-block-join`, 위 "RETURNING과 괄호로 묶은 INSERT의 쿼리"). 영향받을 수 있는 기능: 위 "이 문법을 읽는 곳"의 자동 완성, 이름 이동, 별칭 목록, Outline. 회귀 테스트는 실행하지 않았다
 - 2026-12-30 트리거의 `NEW.`, `OLD.`, `:new.`, `:old.` 뒤에 열이 나오고 `WHEN`의 조건을 읽음(작업 1363, `chromite/task-1363-trigger-rows`, 위 "트리거의 NEW와 OLD"). 영향받을 수 있는 기능: 위 "이 문법을 읽는 곳"의 자동 완성, 이름 이동, Outline. 회귀 테스트는 실행하지 않았다
 - 2026-12-30 비어 있는 함수 인자와 `VALUES (|)`, `REFERENCES u (|)`, `PRIMARY KEY (|)`, `CREATE INDEX i ON t (|)`를 읽음(작업 1363, `chromite/task-1363-trigger-rows`, 위 "비어 있는 값과 열 목록"). 영향받을 수 있는 기능: 위 "이 문법을 읽는 곳"의 자동 완성, 이름 이동, Outline. 회귀 테스트는 실행하지 않았다
+- 2026-12-30 `INSERT`의 테이블과 넣을 행의 별칭을 읽음(작업 1363, `chromite/task-1363-trigger-rows`, 위 "INSERT의 별칭"). 영향받을 수 있는 기능: 위 "이 문법을 읽는 곳"의 자동 완성, 이름 이동, Outline. 회귀 테스트는 실행하지 않았다

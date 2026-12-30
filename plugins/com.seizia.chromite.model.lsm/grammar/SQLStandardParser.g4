@@ -580,8 +580,8 @@ selectIntoClause: INTO selectTargetList;
 selectTargetList: selectTargetItem (Comma selectTargetItem)* Comma*;
 selectTargetItem: parameterSpecification|tableName|anyUnexpected??;
 deleteStatement: DELETE ((deleteTargets? FROM (deleteJoin|tableName? ((AS)? correlationName)?)|deleteTable) deleteSources? whereClause? returningClause?|unfinishedStatement);
-insertStatement: INSERT (INTO (tableName insertHints? insertColumnsAndSource? insertConflict? returningClause?)?
-    |insertTable insertHints? insertColumnsAndSource? insertConflict? returningClause?|unfinishedStatement);
+insertStatement: INSERT (INTO (tableName insertAlias? insertHints? insertColumnsAndSource? insertRowAlias? insertConflict? returningClause?)?
+    |insertTable insertHints? insertColumnsAndSource? insertRowAlias? insertConflict? returningClause?|unfinishedStatement);
 insertColumnsAndSource: insertBracketQuery | LeftParen (insertColumnList | Asterisk)? (RightParen (queryExpression | insertWithQuery | DEFAULT VALUES)?)? | insertQuery;
 insertColumnList: columnNameList;
 topExpression: TOP anyValue PERCENT? (WITH TIES)?;
@@ -874,3 +874,7 @@ unfinishedRow: UNFINISHED_ROW rowValueConstructorElement? (Comma rowValueConstru
 indexColumns: LeftParen indexColumn? (Comma indexColumn?)* RightParen;
 indexColumn: valueExpression indexColumnOptions?;
 indexColumnOptions: (~(Comma|LeftParen|RightParen|Semicolon))+;
+
+// INSERT INTO t AS x (…) of PostgreSQL and SQLite, VALUES (…) AS new of MySQL
+insertAlias: AS identifier?;
+insertRowAlias: AS (identifier (LeftParen columnNameList RightParen)?)?;
