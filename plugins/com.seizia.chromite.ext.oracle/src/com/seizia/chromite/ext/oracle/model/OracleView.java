@@ -20,6 +20,7 @@ package com.seizia.chromite.ext.oracle.model;
 import org.jkiss.code.NotNull;
 import org.jkiss.code.Nullable;
 import org.jkiss.dbeaver.DBException;
+import com.seizia.chromite.DBDatabaseException;
 import com.seizia.chromite.Log;
 import com.seizia.chromite.ext.oracle.model.source.OracleSourceObject;
 import com.seizia.chromite.model.DBPEvaluationContext;
@@ -76,6 +77,8 @@ import java.util.regex.Pattern;
  *   때까지 옛 질의와 옛 열이었다 (결함 549, docs/chromite/table-ddl-read-errors.md "새로 읽기")
  * - 2026-12-20 {@link DBPScriptObject#OPTION_OBJECT_ALTER}를 받음({@link #supportsObjectDefinitionOption}). 스키마 비교 스크립트가 바뀐 뷰를
  *   지우고 다시 만들어 대상에만 있던 권한을 알리지 않고 잃었다 (결함 603, docs/chromite/schema-compare.md "뷰 바꾸기")
+ * - 2026-12-30 새로 읽기 옵션이면 질의의 줄바꿈을 {@code ALL_VIEWS}의 것으로 되돌림({@link #restoreLineBreaks}). {@code DBMS_METADATA}가 CRLF를
+ *   LF로 써서, 고치지 않은 Modify를 실행해도 뷰의 글과 문자열 값이 바뀌었다 (작업 1325, docs/chromite/swing-sql-editor-plus.md "줄바꿈")
  */
 public class OracleView extends OracleTableBase implements OracleSourceObject, DBSView, DBPScriptObjectExt2 {
     private static final Log log = Log.getLog(OracleView.class);
@@ -204,6 +207,9 @@ public class OracleView extends OracleTableBase implements OracleSourceObject, D
                 log.warn("Error getting view definition from system package", e);
             }
         }
+        if (viewTextRead && CommonUtils.getOption(options, DBPScriptObject.OPTION_REFRESH)) {
+            viewText = restoreLineBreaks(monitor, viewText);
+        }
         if (CommonUtils.isEmpty(viewText)) {
             loadAdditionalInfo(monitor);
             if (CommonUtils.isEmpty(viewSourceText)) {
@@ -215,6 +221,34 @@ public class OracleView extends OracleTableBase implements OracleSourceObject, D
             return viewSourceText;
         }
         return viewText;
+    }
+
+    /**
+     * The DDL with the view's query as {@code ALL_VIEWS} has it. {@code DBMS_METADATA} writes every line break as LF, also in a
+     * string literal: a script made from its text changes the view's values. Only for the texts that run again (see
+     * {@link DBPScriptObject#OPTION_REFRESH}), as it is one more query per view.
+     */
+    @NotNull
+    private String restoreLineBreaks(@NotNull DBRProgressMonitor monitor, @NotNull String ddl) throws DBException {
+        String query;
+        try (JDBCSession session = DBUtils.openMetaSession(monitor, this, "Read view text");
+             JDBCPreparedStatement dbStat = session.prepareStatement(
+                 "SELECT TEXT FROM " + OracleUtils.getAdminAllViewPrefix(monitor, getDataSource(), "VIEWS") + " WHERE OWNER=? AND VIEW_NAME=?")
+        ) {
+            dbStat.setString(1, getContainer().getName());
+            dbStat.setString(2, getName());
+            try (JDBCResultSet dbResult = dbStat.executeQuery()) {
+                query = dbResult.next() ? CommonUtils.notEmpty(JDBCUtils.safeGetString(dbResult, "TEXT")).strip() : "";
+            }
+        } catch (SQLException e) {
+            throw new DBDatabaseException(e, getDataSource());
+        }
+        if (query.indexOf('\r') < 0) {
+            return ddl;
+        }
+        String written = query.replace("\r\n", "\n").replace('\r', '\n');
+        int start = ddl.indexOf(written);
+        return start < 0 ? ddl : ddl.substring(0, start) + query + ddl.substring(start + written.length());
     }
 
     public void setObjectDefinitionText(String source) {

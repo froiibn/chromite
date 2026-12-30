@@ -96,6 +96,7 @@ import com.seizia.chromite.model.sql.SQLQueryResult;
 import com.seizia.chromite.model.sql.SQLScriptContext;
 import com.seizia.chromite.model.sql.SQLScriptElement;
 import com.seizia.chromite.model.sql.SQLScriptErrorHandling;
+import com.seizia.chromite.model.sql.SQLUtils;
 import com.seizia.chromite.model.sql.SqlJobResult;
 import com.seizia.chromite.model.sql.data.SQLQueryDataContainer;
 import com.seizia.chromite.model.sql.parser.SQLScriptParser;
@@ -526,6 +527,7 @@ import java.util.regex.Pattern;
  *   "쿼리 창의 문장")
  * - 2026-12-30 문장을 들어온 줄바꿈 그대로 실행하고 저장({@link SqlDocument}, {@link SqlSentText}): 실행의 자리는 모두 보내는 글의 것이고
  *   편집기에 보일 때만 문서의 자리로 바꾼다. 전에는 CRLF 파일의 문자열 값이 LF로 저장됐다 (작업 1325, docs/chromite/swing-sql-editor-plus.md "줄바꿈")
+ * - 2026-12-30 {@code @include} 파일의 오류 자리도 편집기처럼 홀로 있는 CR을 줄 끝으로 셈: 그 파일을 열어 보이는 자리다 (작업 1325)
  */
 final class SqlEditorPanel extends JPanel {
 
@@ -3608,18 +3610,21 @@ final class SqlEditorPanel extends JPanel {
         SQLErrorPosition position = SQLErrorPosition.find(session, text, query, error);
         int line = position.line();
         int column = position.column();
-        if (included == null && run.sent.single()) {
+        // An included file's error is shown in the editor too (Go to Error opens the file)
+        SqlSentText sent = included == null ? run.sent
+            : new SqlSentText(text, new int[0], !SQLUtils.fixLineFeeds(text).equals(text));
+        if (sent.single()) {
             // The editor also ends a line at a CR alone in a string; the servers and SQLErrorPosition do not
             int place = position.offset();
             if (place >= 0) {
-                column = run.sent.getColumn(place);
+                column = sent.getColumn(place);
             } else {
                 place = query.getOffset();
                 for (int i = SQLErrorPosition.getLine(text, place); i < line && text.indexOf('\n', place) >= 0; i++) {
                     place = text.indexOf('\n', place) + 1;
                 }
             }
-            line = run.sent.getLine(place);
+            line = sent.getLine(place);
         }
 
         StringBuilder header = new StringBuilder();

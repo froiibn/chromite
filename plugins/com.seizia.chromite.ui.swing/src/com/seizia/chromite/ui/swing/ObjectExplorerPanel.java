@@ -374,6 +374,7 @@ import java.util.regex.Pattern;
  * - 2026-12-29 쿼리 디자이너 항목({@link QueryDesignerPanel}). 고른 테이블과 뷰에 보임 (docs/chromite/query-designer.md)
  * - 2026-12-29 쿼리 창의 문장으로 여는 쿼리 디자이너와, 다른 창의 데이터베이스·스키마로 여는 쿼리 창({@link QueryWindows})
  *   (docs/chromite/query-designer.md "쿼리 창의 문장")
+ * - 2026-12-30 {@link QueryWindows#openSourceScript}가 글과 줄바꿈을 함께 받음 (작업 1325, docs/chromite/swing-sql-editor-plus.md "줄바꿈")
  */
 final class ObjectExplorerPanel extends JPanel {
 
@@ -519,7 +520,7 @@ final class ObjectExplorerPanel extends JPanel {
          * @param refreshNode node read again from the database after each run of the window (the object, or the folder)
          * @param position    the place to show (a routine of a package, compile errors), or null for the start
          */
-        void openSourceScript(@NotNull DBPDataSourceContainer dataSource, @Nullable DBSObject location, @NotNull String script,
+        void openSourceScript(@NotNull DBPDataSourceContainer dataSource, @Nullable DBSObject location, @NotNull SqlFileContent script,
                               @NotNull DBNDatabaseNode refreshNode, @Nullable SqlEditorPanel.SourcePosition position);
 
         /**

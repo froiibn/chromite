@@ -42,6 +42,7 @@ import com.seizia.chromite.ext.postgresql.model.PostgreTablePolicy;
 import com.seizia.chromite.model.DBConstants;
 import com.seizia.chromite.model.DBPDataSource;
 import com.seizia.chromite.model.DBPScriptObject;
+import com.seizia.chromite.model.DBPScriptObjectExt;
 import com.seizia.chromite.model.DBUtils;
 import com.seizia.chromite.model.edit.DBECommand;
 import com.seizia.chromite.model.edit.DBEObjectEditor;
@@ -200,6 +201,9 @@ import java.util.concurrent.ConcurrentHashMap;
  * - 2026-12-20 {@link #renderScript}: 문장 뒤의 구분자({@code ;}, MySQL {@code $$})를 {@code SQLUtils.getStatementEnd}로. 주석으로 끝나는
  *   정의(Schema Compare의 정의 글)는 구분자가 주석 안에 들어가 문장이 끝나지 않았다 (결함 517, docs/chromite/table-ddl-read-errors.md
  *   "끝의 구분자")
+ * - 2026-12-30 {@link #generateAlter}와 {@link #inObjectDatabase}가 서버가 준 줄바꿈을 그대로 두고 편집기에 {@link SqlFileContent}로 넘김.
+ *   CRLF로 저장된 루틴·트리거·뷰가 Modify로 열어 고치지 않고 실행해도 LF로 저장되었다 (작업 1325, docs/chromite/swing-sql-editor-plus.md
+ *   "줄바꿈")
  */
 final class SourceScripts {
 
@@ -300,7 +304,7 @@ final class SourceScripts {
      * @param forQueryWindow true for the script of a new query window (Modify, Go to Source, Go to Error), false for the clipboard
      */
     @NotNull
-    static String generateAlter(@NotNull DBRProgressMonitor monitor, @NotNull DBSObject object, boolean forQueryWindow) throws DBException {
+    static SqlFileContent generateAlter(@NotNull DBRProgressMonitor monitor, @NotNull DBSObject object, boolean forQueryWindow) throws DBException {
         DBPDataSource dataSource = object.getDataSource();
         DBEObjectEditor<DBSObject> editor = getObjectEditor(object);
         ObjectPropertyDescriptor property = getSourceProperty(object.getClass());
@@ -346,7 +350,19 @@ final class SourceScripts {
         if (actions.isEmpty()) {
             throw new DBException(NLS.bind(SourceEditMessages.source_error_no_script, ObjectExplorerPanel.getObjectFullName(object)));
         }
-        return renderScript(dataSource, getDatabaseSwitch(object), actions);
+        // The package body of Oracle is read apart from its spec
+        String extended = object instanceof DBPScriptObjectExt extendedObject ? extendedObject.getExtendedDefinitionText(monitor) : null;
+        String lineSeparator = getLineSeparator(source + CommonUtils.notEmpty(extended));
+        return SqlFileContent.newFile(renderScript(dataSource, getDatabaseSwitch(object), actions, lineSeparator), lineSeparator);
+    }
+
+    /**
+     * The line break of a definition: CRLF when it has one. LF lines next to it may be the server's own (the header that
+     * PostgreSQL writes before a body), a CRLF comes from the author of the definition.
+     */
+    @NotNull
+    private static String getLineSeparator(@NotNull String definition) {
+        return definition.contains("\r\n") ? "\r\n" : "\n"; //$NON-NLS-1$ //$NON-NLS-2$ //$NON-NLS-3$
     }
 
     /**
@@ -359,7 +375,7 @@ final class SourceScripts {
         if (dataSource == null) {
             throw new DBException(NLS.bind(SourceEditMessages.source_error_not_connected, container.getName()));
         }
-        return renderScript(dataSource, getDatabaseSwitch(container), actions);
+        return renderScript(dataSource, getDatabaseSwitch(container), actions, null);
     }
 
     @Nullable
@@ -387,17 +403,27 @@ final class SourceScripts {
      * window did before its dialect kept stored program bodies whole). Dialects with a batch delimiter (SQL Server {@code GO}) get a batch delimiter line after each
      * action instead, since {@code CREATE/ALTER PROCEDURE} must start its batch, and comment actions before a statement end
      * with one too (SQL Server stores a module's text from the start of its batch). Unlike {@code generateScript}, no empty
-     * {@code $$} statement follows the {@code DELIMITER} line, and lines end with LF (the editor's line separator).
+     * {@code $$} statement follows the {@code DELIMITER} line.
+     * With the line break of a definition the actions keep the line breaks they have: the server stores a definition as it
+     * is sent. A batch keeps those at its end too, as SQL Server stores what is before the {@code GO} line.
      * A statement that ends with comments gets its delimiter after them on a line of its own, or none when the delimiter is
      * before them ({@link SQLUtils#getStatementEnd}): written right after a line comment it would be part of the comment.
      * The prefix owns the switch to the object's database: an action that is the same switch (the SQL Server object
      * managers add it when the generating context's default database is another one) is left out while no other
      * {@code USE} has moved the script away, so the script does not switch twice.
      *
-     * @param prefix a first statement (SQL Server {@code USE}), or null
+     * @param prefix        a first statement (SQL Server {@code USE}), or null
+     * @param lineSeparator the line break of the definition in the actions, for the lines around it; null for generated
+     *                      actions: all lines end with LF
      */
     @NotNull
-    private static String renderScript(@NotNull DBPDataSource dataSource, @Nullable String prefix, @NotNull List<DBEPersistAction> actions) {
+    private static String renderScript(
+        @NotNull DBPDataSource dataSource,
+        @Nullable String prefix,
+        @NotNull List<DBEPersistAction> actions,
+        @Nullable String lineSeparator
+    ) {
+        String lineEnd = lineSeparator == null ? "\n" : lineSeparator; //$NON-NLS-1$
         SQLDialect dialect = dataSource.getSQLDialect();
         String[] batchDelimiters = dialect.getBatchDelimiters();
         String batchDelimiter = batchDelimiters.length > 0 ? batchDelimiters[0] : null;
@@ -405,7 +431,7 @@ final class SourceScripts {
         String redefiner = dialect.getScriptDelimiterRedefiner();
         StringBuilder script = new StringBuilder();
         if (prefix != null) {
-            appendStatement(script, dialect, prefix, batchDelimiter, delimiter);
+            appendStatement(script, dialect, prefix, batchDelimiter, delimiter, lineEnd);
         }
         boolean inPrefixDatabase = prefix != null;
         boolean commentsBefore = false;
@@ -414,8 +440,12 @@ final class SourceScripts {
             if (CommonUtils.isEmptyTrimmed(text)) {
                 continue;
             }
-            text = text.strip().replace("\r\n", "\n"); //$NON-NLS-1$ //$NON-NLS-2$
-            if (inPrefixDatabase && text.equals(prefix)) {
+            if (lineSeparator == null) {
+                text = text.strip().replace("\r\n", "\n"); //$NON-NLS-1$ //$NON-NLS-2$
+            } else {
+                text = batchDelimiter == null ? text.strip() : text.stripLeading();
+            }
+            if (inPrefixDatabase && text.strip().equals(prefix)) {
                 continue;
             }
             if (text.regionMatches(true, 0, "USE ", 0, 4)) { //$NON-NLS-1$
@@ -423,22 +453,22 @@ final class SourceScripts {
                 inPrefixDatabase = false;
             }
             if (action.getType() == DBEPersistAction.ActionType.COMMENT) {
-                script.append(text).append('\n');
+                script.append(text.strip()).append(lineEnd);
                 commentsBefore = true;
                 continue;
             }
             if (commentsBefore && batchDelimiter != null) {
                 // Comment lines are a batch of their own: SQL Server stores a module's text from the start of its batch,
                 // so a comment in the batch of CREATE VIEW/PROCEDURE/FUNCTION/TRIGGER would become part of the object
-                script.append(batchDelimiter).append("\n\n"); //$NON-NLS-1$
+                script.append(batchDelimiter).append(lineEnd).append(lineEnd);
             }
             commentsBefore = false;
             if (batchDelimiter == null && action.isComplex() && redefiner != null && !redefiner.equals(delimiter.strip())) {
-                script.append(redefiner).append(' ').append(BLOCK_DELIMITER).append('\n');
-                script.append(text).append(SQLUtils.getStatementEnd(dialect, text, BLOCK_DELIMITER, "\n")); //$NON-NLS-1$
-                script.append('\n').append(redefiner).append(' ').append(delimiter.strip()).append("\n\n"); //$NON-NLS-1$
+                script.append(redefiner).append(' ').append(BLOCK_DELIMITER).append(lineEnd);
+                script.append(text).append(SQLUtils.getStatementEnd(dialect, text, BLOCK_DELIMITER, lineEnd));
+                script.append(lineEnd).append(redefiner).append(' ').append(delimiter.strip()).append(lineEnd).append(lineEnd);
             } else {
-                appendStatement(script, dialect, text, batchDelimiter, delimiter);
+                appendStatement(script, dialect, text, batchDelimiter, delimiter, lineEnd);
             }
         }
         return script.toString();
@@ -452,15 +482,19 @@ final class SourceScripts {
         @NotNull SQLDialect dialect,
         @NotNull String statement,
         @Nullable String batchDelimiter,
-        @NotNull String delimiter
+        @NotNull String delimiter,
+        @NotNull String lineEnd
     ) {
         script.append(statement);
         if (batchDelimiter != null) {
-            script.append('\n').append(batchDelimiter);
+            if (!statement.endsWith("\n")) { //$NON-NLS-1$
+                script.append(lineEnd);
+            }
+            script.append(batchDelimiter);
         } else {
-            script.append(SQLUtils.getStatementEnd(dialect, statement, delimiter, "\n")); //$NON-NLS-1$
+            script.append(SQLUtils.getStatementEnd(dialect, statement, delimiter, lineEnd));
         }
-        script.append("\n\n"); //$NON-NLS-1$
+        script.append(lineEnd).append(lineEnd);
     }
 
     /**
@@ -474,7 +508,8 @@ final class SourceScripts {
         if (!switchesToObjectDatabase(object) || object.getDataSource() == null || CommonUtils.isEmptyTrimmed(ddl)) {
             return ddl;
         }
-        return renderScript(object.getDataSource(), getDatabaseSwitch(object), List.of(new SQLDatabasePersistAction(ddl)));
+        return renderScript(object.getDataSource(), getDatabaseSwitch(object), List.of(new SQLDatabasePersistAction(ddl)),
+            getLineSeparator(ddl));
     }
 
     /**
@@ -658,7 +693,7 @@ final class SourceScripts {
             name = baseName + i;
         }
         if (kind != NewObjectKind.VIEW && kind != NewObjectKind.PROCEDURE && kind != NewObjectKind.FUNCTION) {
-            return renderScript(dataSource, getDatabaseSwitch(container), getObjectTemplate(dialect, kind, container, name));
+            return renderScript(dataSource, getDatabaseSwitch(container), getObjectTemplate(dialect, kind, container, name), null);
         }
         String quotedName = DBUtils.getQuotedIdentifier(dataSource, name);
         String qualifiedName = DBUtils.getQuotedIdentifier(container) + dataSource.getSQLDialect().getStructSeparator() + quotedName;
@@ -702,7 +737,7 @@ final class SourceScripts {
         };
         // A routine body is a complex statement (as the drivers' managers mark theirs): MySQL needs it between DELIMITER lines
         DBEPersistAction action = new SQLDatabasePersistAction(kind.name(), body, kind != NewObjectKind.VIEW);
-        return renderScript(dataSource, getDatabaseSwitch(container), List.of(action));
+        return renderScript(dataSource, getDatabaseSwitch(container), List.of(action), null);
     }
 
     @Nullable

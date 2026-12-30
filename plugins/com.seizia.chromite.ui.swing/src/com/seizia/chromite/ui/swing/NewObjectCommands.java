@@ -106,6 +106,8 @@ import java.util.function.Supplier;
  * - 2026-12-21 이름을 받지 못하는 모델 클래스를 이름만 길에서 뺌: 그 종류의 New는 늘 "cannot be set"으로 실패했다(결함 679,
  *   docs/chromite/swing-create-objects.md "이름을 받지 못하는 종류")
  * - 2026-12-26 회사 정책으로 읽기 전용인 연결은 정책을 말하는 글로 거절 (작업 738, docs/chromite/company-policy.md)
+ * - 2026-12-30 틀을 여는 창에 줄바꿈을 함께 넘김({@link ObjectExplorerPanel.QueryWindows#openSourceScript}) (작업 1325,
+ *   docs/chromite/swing-sql-editor-plus.md "줄바꿈")
  */
 final class NewObjectCommands {
 
@@ -303,7 +305,7 @@ final class NewObjectCommands {
             DBWorkbench.getPlatformUI().showError(title, CoreMessages.explorer_cant_generate, e);
             return;
         }
-        queryWindows.openSourceScript(target.folder().getDataSourceContainer(), target.container(), script, target.folder(), null);
+        queryWindows.openSourceScript(target.folder().getDataSourceContainer(), target.container(), SqlFileContent.newFile(script), target.folder(), null);
     }
 
     /**
@@ -335,7 +337,7 @@ final class NewObjectCommands {
             DBWorkbench.getPlatformUI().showError(title, CoreMessages.explorer_cant_generate, e);
             return;
         }
-        queryWindows.openSourceScript(folder.getDataSourceContainer(), null, script, folder, null);
+        queryWindows.openSourceScript(folder.getDataSourceContainer(), null, SqlFileContent.newFile(script), folder, null);
     }
 
     /**

@@ -473,6 +473,7 @@ import java.util.stream.Collectors;
  * - 2026-12-29 창을 연 뒤 읽을 수 없는 연결을 알림 (작업 1203, docs/chromite/connection-files.md)
  * - 2026-12-29 읽을 수 없는 드라이버, 연결 유형, 네트워크 프로필, 작업도 알림 (작업 1262, docs/chromite/settings-files.md)
  * - 2026-12-29 쿼리 창의 문장을 쿼리 디자이너로 여는 항목: Query 메뉴와 편집기의 오른쪽 클릭 (docs/chromite/query-designer.md "쿼리 창의 문장")
+ * - 2026-12-30 Modify 창에 서버의 줄바꿈을 둠({@link #openSourceScript}) (작업 1325, docs/chromite/swing-sql-editor-plus.md "줄바꿈")
  */
 final class MainFrame extends JFrame implements SqlEditorPanel.Host, ObjectExplorerPanel.QueryWindows, TableDesignerPanel.Host, QueryLibraryPanel.Host,
     QueryWindowRecovery.Host, DocumentTabMenu.Host, QueryWindowFrame.Host {
@@ -1633,11 +1634,11 @@ final class MainFrame extends JFrame implements SqlEditorPanel.Host, ObjectExplo
     }
 
     @Override
-    public void openSourceScript(@NotNull DBPDataSourceContainer dataSource, @Nullable DBSObject location, @NotNull String script,
+    public void openSourceScript(@NotNull DBPDataSourceContainer dataSource, @Nullable DBSObject location, @NotNull SqlFileContent script,
                                  @NotNull DBNDatabaseNode refreshNode, @Nullable SqlEditorPanel.SourcePosition position) {
         SqlEditorPanel editor = openQueryEditor(dataSource, null);
         runWhereScriptGoes(editor, location);
-        editor.setContent(SqlFileContent.newFile(script), null);
+        editor.setContent(script, null);
         editor.setExecutionFinishedListener(() -> SourceScripts.refreshAfterRun(refreshNode));
         // Modify: Query > Debug… and Trace Execution… use the routine of the window (a New window's node is its folder: neither applies)
         editor.setSourceObject(refreshNode.getObject());

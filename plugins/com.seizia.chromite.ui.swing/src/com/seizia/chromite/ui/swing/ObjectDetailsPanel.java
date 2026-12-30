@@ -173,6 +173,7 @@ import java.util.stream.Stream;
  *   쓰므로 한 곳에 둠. 내비게이터 사건은 그 바인딩이 먼저 처리하고 넘겨 줌({@link #navigatorNodeChanged}) (결함 592,
  *   docs/chromite/swing-explorer-productivity.md "연결을 다시 열면 문서가 새 노드를 따른다")
  * - 2026-12-25 DDL 탭에 "쿼리 창에서 열기" 단추 (작업 705, docs/chromite/swing-explorer-productivity.md "DDL 탭의 쿼리 창에서 열기")
+ * - 2026-12-30 그 단추가 여는 글에 서버의 줄바꿈을 둠 (작업 1325, docs/chromite/swing-sql-editor-plus.md "줄바꿈")
  */
 final class ObjectDetailsPanel extends JPanel implements ToolDocument {
 
@@ -1416,7 +1417,7 @@ final class ObjectDetailsPanel extends JPanel implements ToolDocument {
             DBPDataSourceContainer dataSource = node.getDataSourceContainer();
             DBSObject object = node.getObject();
             if (content instanceof DdlViewerPanel viewer && object != null && binding.isBound() && dataSource.isConnected()) {
-                ObjectExplorerPanel.openCreateScript(queryWindows, dataSource, object, viewer.getTextArea().getText());
+                ObjectExplorerPanel.openCreateScript(queryWindows, dataSource, object, viewer.getDdl());
             }
         }
 

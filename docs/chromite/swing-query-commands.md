@@ -47,8 +47,8 @@ DDL 뒤 탐색기 갱신이 있었다. Swing 쿼리 창에는 이것들이 없�
 
 - `@include file.sql`(MySQL·MariaDB는 `SOURCE file.sql`도)은 그 파일의 문장을 같은 세션, 같은 트랜잭션에서 그 자리에서 실행한다.
   포함한 파일 안의 `@set`, `@include`, 매개변수, `GO` 배치도 쓸 수 있다.
-- 파일의 줄바꿈 CRLF와 홀로 쓴 CR은 LF로 읽는다. 문자열 안도 그렇다. 쿼리 창이 파일을 열 때와 같아서, 같은 파일은 창에서 실행하든 포함하든 같은 문장, 같은 값,
-  같은 줄 번호가 된다(`SQLCommandInclude`, `SqlFileContent`).
+- 파일의 줄바꿈은 그대로 둔다. 문자열, 따옴표 이름, 여러 줄 주석 밖에 홀로 쓴 CR만 LF로 실행한다. 쿼리 창이 파일을 열 때와 같아서, 같은 파일은 창에서 실행하든 포함하든
+  같은 문장, 같은 값, 같은 줄 번호가 된다(`SQLCommandInclude`, `SqlFileContent`, [swing-sql-editor-plus.md](swing-sql-editor-plus.md) "줄바꿈").
 - 상대 경로는 그 명령이 있는 스크립트 파일의 폴더 기준이다. 쿼리 창의 문장은 창의 파일 폴더, 포함한 파일 안의 `@include`는 그 파일의 폴더.
   저장하지 않은 쿼리 창에서 상대 경로를 쓰면 "needs a saved script" 오류다(절대 경로는 된다). SQL 스크립트 작업도 같다: 작업의 스크립트마다 그 파일의
   폴더에서 시작하고, 프로젝트 안의 파일도 그렇다(`SQLScriptExecuteHandler.ScriptFile`). 원격 파일 시스템의 스크립트만 기준 폴더가 없다.
@@ -1131,3 +1131,5 @@ MySQL·MariaDB·Oracle은 실행해 보지 않았다(인식 결과만 확인).
   실행하지 않았다. 영향받을 수 있는 기능: 모든 DB의 스크립트 실행, 현재 문장, 커서부터, 이전·다음 문장, 위험한 문 질문, 읽기 전용 판단, 쓰기 허용 시간, SQL 스크립트 작업, Agent
 - 2026-12-29 이름이나 절로 쓰인 블록 낱말(`loop` 열, `IF EXISTS`, `FOR UPDATE` 등)이 뒤의 문장을 삼키지 않음(작업 1156, `chromite/task-1156-block-words`, "이름이나 절인 블록 낱말"). 회귀 테스트는
   실행하지 않았다. 영향받을 수 있는 기능: T-SQL을 뺀 모든 DB의 스크립트 실행, 현재 문장, 커서부터, 이전·다음 문장, 위험한 문 질문, 읽기 전용 판단, SQL 스크립트 작업, Agent
+- 2026-12-30 `@include` 파일의 줄바꿈을 그대로 실행함(작업 1325, `chromite/task-1325c-line-ends-modify`), "`@include`". 전에는 CRLF를 LF로 바꾸었다. 회귀 테스트는 실행하지 않았다. 영향받을 수 있는 기능: `@include`를
+  쓰는 쿼리 창, SQL 스크립트 작업, 예약 실행.
