@@ -37,6 +37,7 @@ import com.seizia.chromite.model.struct.DBSAttributeCollation;
 import com.seizia.chromite.model.struct.DBSAttributeGenerated;
 import com.seizia.chromite.model.struct.DBSAttributeValueGuard;
 import com.seizia.chromite.model.struct.DBSLimitedDecimal;
+import com.seizia.chromite.model.struct.DBStructUtils;
 import org.jkiss.utils.CommonUtils;
 
 import java.math.BigDecimal;
@@ -63,6 +64,8 @@ import java.util.regex.Pattern;
  * - 2026-12-29 생성 열의 식을 다른 드라이버처럼 {@link DBSAttributeGenerated}로 알려 줌. 결과 그리드에서 생성 열이 읽기 전용이 된다 (작업 853,
  *   docs/chromite/schema-compare.md "같은 제품의 생성 열")
  * - 2026-12-30 수 열의 NaN을 데이터 전송에 알려 줌({@link #isStoredAsAnother}) (작업 1354, docs/chromite/sqlite-type-mapping.md "NaN과 값이 없는 기하")
+ * - 2026-12-30 정수 열만이 아니라 SQLite가 수로 저장하는 모든 열에서, 가까운 실수로 바뀔 수를 거절함({@link #isStoredAsAnother}) (작업 1360,
+ *   docs/chromite/sqlite-type-mapping.md "SQLite가 담지 못하는 수")
  */
 public class SQLiteTableColumn extends GenericTableColumn implements DBPNamedObject2, DBSAttributeValueGuard, DBSAttributeCollation,
     DBSLimitedDecimal, DBSAttributeGenerated {
@@ -81,7 +84,6 @@ public class SQLiteTableColumn extends GenericTableColumn implements DBPNamedObj
     private static final Pattern INTEGER_TYPE = Pattern.compile("(?i).*\\b(tiny|small|medium|big)?int(eger|\\d)?\\b.*");
     // What SQLite itself makes a number of
     private static final Pattern NUMERIC_TEXT = Pattern.compile("\\s*[+-]?(\\d+(\\.\\d*)?|\\.\\d+)([eE][+-]?\\d+)?\\s*");
-    private static final Pattern NUMBER = Pattern.compile("[+-]?\\d{19,}(\\.\\d*)?");
 
     // Null until it is read or set
     @Nullable
@@ -93,35 +95,19 @@ public class SQLiteTableColumn extends GenericTableColumn implements DBPNamedObj
     }
 
     /**
-     * SQLite makes a floating-point number of an integer that needs more than 64 bits, and keeps a text that is no number as
-     * text, both without an error. An empty text is let through, the import of a CSV file gives it for an empty field.
+     * SQLite makes a floating-point number of an integer that needs more than 64 bits, and an INTEGER column keeps a text that is
+     * no number as text, both without an error. An empty text is let through, the import of a CSV file gives it for an empty field.
      */
     @Override
     public void checkWrittenValue(@Nullable Object value) throws DBCException {
-        // By SQLite's rule a type with INT in its name is an integer
-        if (!CommonUtils.notEmpty(getTypeName()).toUpperCase(Locale.ENGLISH).contains("INT")) {
-            return;
-        }
         if (value instanceof String text && !text.isBlank() && !isNumericText(text) &&
-            INTEGER_TYPE.matcher(getTypeName()).matches()
+            INTEGER_TYPE.matcher(CommonUtils.notEmpty(getTypeName())).matches()
         ) {
             throw DBValueFormatting.getNotBoundError(value, this);
         }
-        BigDecimal number;
-        if (value instanceof BigDecimal decimal) {
-            number = decimal;
-        } else if (value instanceof BigInteger integer) {
-            number = new BigDecimal(integer);
-        } else if (value instanceof String text && NUMBER.matcher(text.trim()).matches()) {
-            number = new BigDecimal(text.trim());
-        } else {
-            return;
-        }
-        if (number.compareTo(BigDecimal.valueOf(Long.MIN_VALUE)) < 0 || number.compareTo(BigDecimal.valueOf(Long.MAX_VALUE)) > 0) {
-            double stored = number.doubleValue();
-            if (Double.isInfinite(stored) || new BigDecimal(stored).compareTo(number) != 0) {
-                throw DBValueFormatting.getOutOfRangeError(value, getName(), this);
-            }
+        // A NaN is refused when it is bound
+        if (value != null && isStoredAsAnotherNumber(value)) {
+            throw DBValueFormatting.getOutOfRangeError(value, getName(), this);
         }
     }
 
@@ -133,7 +119,56 @@ public class SQLiteTableColumn extends GenericTableColumn implements DBPNamedObj
 
     @Override
     public boolean isStoredAsAnother(@NotNull Object value) {
-        return CommonUtils.isNaN(value) && !SQLiteValueHandler.isNaNStoredAsText(this);
+        return CommonUtils.isNaN(value) ? !SQLiteValueHandler.isNaNStoredAsText(this) : isStoredAsAnotherNumber(value);
+    }
+
+    private boolean isStoredAsAnotherNumber(@NotNull Object value) {
+        SQLiteAffinity affinity = getStorageAffinity();
+        if (affinity != SQLiteAffinity.INTEGER && affinity != SQLiteAffinity.NUMERIC) {
+            return false;
+        }
+        BigDecimal number;
+        if (value instanceof BigDecimal decimal) {
+            number = decimal;
+        } else if (value instanceof BigInteger integer) {
+            number = new BigDecimal(integer);
+        } else if (value instanceof String text && isNumericText(text)) {
+            // SQLite makes a number of it
+            try {
+                number = new BigDecimal(text.trim());
+            } catch (NumberFormatException e) {
+                // An exponent beyond any number of SQLite
+                return true;
+            }
+        } else {
+            return false;
+        }
+        if (affinity == SQLiteAffinity.NUMERIC) {
+            return !DBStructUtils.isNumberKept(this, number);
+        }
+        if (number.compareTo(MIN_INTEGER) >= 0 && number.compareTo(MAX_INTEGER) <= 0) {
+            return false;
+        }
+        double stored = number.doubleValue();
+        return Double.isInfinite(stored) || new BigDecimal(stored).compareTo(number) != 0;
+    }
+
+    /**
+     * How SQLite itself reads the declared type, by its rules in their order. The model takes DATE and names it doesn't know for texts.
+     */
+    @NotNull
+    private SQLiteAffinity getStorageAffinity() {
+        String type = CommonUtils.notEmpty(getTypeName()).toUpperCase(Locale.ENGLISH);
+        if (type.contains("INT")) {
+            return SQLiteAffinity.INTEGER;
+        } else if (type.contains("CHAR") || type.contains("CLOB") || type.contains("TEXT")) {
+            return SQLiteAffinity.TEXT;
+        } else if (type.isEmpty() || type.contains("BLOB") || isKeepingValues()) {
+            return SQLiteAffinity.BLOB;
+        } else if (type.contains("REAL") || type.contains("FLOA") || type.contains("DOUB")) {
+            return SQLiteAffinity.REAL;
+        }
+        return SQLiteAffinity.NUMERIC;
     }
 
     /**
