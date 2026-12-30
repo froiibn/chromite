@@ -59,6 +59,8 @@ import java.sql.Types;
  * - 2026-12-29 안에 객체와 이미 읽은 CLOB가 있는 객체는 읽은 구조체 그대로 보냄: 속성 값으로 다시 만들어 CLOB가 NULL이 되었다. 형식을 읽지 못한
  *   객체도 같음. 고친 객체의 LOB는 임시 LOB로 보냄({@link #toLob}) (작업 1224, docs/chromite/oracle-new-types.md "객체 안의 LOB")
  * - 2026-12-29 새 행의 NULL 컬렉션을 만드는 메서드를 지움: 일반 처리기가 같은 값을 만든다 (작업 1225, docs/chromite/array-text.md)
+ * - 2026-12-30 드라이버로 배열을 만드는 부분을 {@link #createArray}로 나눔: {@link OracleGeometryConverter}도 씀 (작업 1263,
+ *   docs/chromite/swing-data-transfer.md "Oracle의 SDO_GEOMETRY 열")
  */
 public class OracleCollectionValueHandler extends JDBCArrayValueHandler {
 
@@ -111,6 +113,15 @@ public class OracleCollectionValueHandler extends JDBCArrayValueHandler {
         for (int i = 0; i < items.length; i++) {
             items[i] = toBindValue(session, collection.getComponentType(), collection.getItem(i));
         }
+        return createArray(session, typeName, items);
+    }
+
+    /**
+     * @param items elements that the driver takes
+     */
+    @NotNull
+    static Array createArray(@NotNull JDBCSession session, @NotNull String typeName, @NotNull Object[] items)
+        throws DBCException, SQLException {
         Connection connection = session.getOriginal();
         try {
             Class<?> api = Class.forName(ORACLE_CONNECTION_CLASS, false, connection.getClass().getClassLoader());

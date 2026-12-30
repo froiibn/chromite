@@ -2691,6 +2691,28 @@ strict 모드의 서버에는 전과 똑같이 보낸다.
   - 포함된(contained) SQL Server 데이터베이스는 열 이름을 데이터베이스의 collation이 아닌 것으로 비교한다. 확인하지 못했다.
   - ClickHouse와 그 밖의 드라이버는 서버에서 확인하지 못했다.
 
+## Oracle의 SDO_GEOMETRY 열 (2026-12-30, 작업 1263)
+
+- 증상(작업 1263 전): 기하 열은 어느 DB에서 오든 Oracle에 `MDSYS.SDO_GEOMETRY` 열로 만들어지는데, 값을 넣다가 "Error creating struct"(ORA-17060)로 멈추고 빈 테이블이 남았다. H2, MySQL, MariaDB, SQLite에서 확인했다. Oracle끼리의 복사는 되었다.
+- 원인: Oracle의 객체 처리기는 Oracle이 준 객체만 알았다. 다른 DB의 기하는 형식을 모르는 구조체로 묶여 `Object`라는 형식으로 보내졌다.
+- 지금은 값을 묶을 때 `SDO_GEOMETRY` 객체를 만들어 보낸다(`OracleObjectValueHandler`, `OracleGeometryConverter`). 글자 열과 파일의 WKT(`SRID=4326;POINT (1 2)`)도 같다. 빈 글은 NULL이다.
+- 긴 글 열(`CLOB`)의 WKT도 같다. 전송은 큰 값을 처리기가 받자마자 놓아 주는데, 객체 처리기는 감싸기만 해서 묶을 때는 비어 있었고 말없이 NULL이 저장되었다(H2 `CLOB`에서 확인). 이제 받을 때 읽는다. `SDO_GEOMETRY`가 아닌 객체 열도 같은 처리기를 쓴다.
+
+| 값 | Oracle에 저장되는 것 (서버에서 확인) |
+|---|---|
+| 점 | `SDO_POINT`. M이 있으면 `SDO_ORDINATES` |
+| 선, 면, 여러 점·선·면, 모음 | `SDO_ELEM_INFO`와 `SDO_ORDINATES`. 모음 안의 모음은 풀어서 넣는다 |
+| 면의 고리 | 바깥은 시계 반대 방향, 안쪽은 시계 방향으로 돌려 넣는다. Oracle이 그렇게 받는다 |
+| Z, M | `SDO_GTYPE`에 차원과 M의 자리를 쓴다(`3001`, `3301`, `4402`) |
+| SRID | 그대로. 0은 NULL. Oracle은 저장할 때 모르는 번호(999999)도 받는다 |
+
+- 거절하는 값: 빈 도형(`POINT EMPTY`), 곡선, 읽지 못하는 글. 묶을 때 거절하므로 "건너뛰기"를 고르면 그 행만 빠진다.
+- 남은 것
+  - SQL Server의 `geometry`와 `geography`는 서버의 이진 형식 그대로 와서 바꾸지 못한다. 전과 같이 멈추고, 이제 이유를 말한다. 원본 쿼리에서 `g.ToString()`으로 읽어 이미 있는 `SDO_GEOMETRY` 열에 넣으면 된다. SRID는 빠진다.
+  - "값을 문장에 직접 쓰기"는 Oracle의 객체를 쓰지 못한다(ORA-00936).
+  - Z가 있는 값의 SRID가 4326이면 저장은 되지만 Oracle의 검사(`VALIDATE_GEOMETRY_WITH_CONTEXT`)가 ORA-13029를 준다. 번호를 말없이 바꾸지 않는다.
+  - PostGIS가 있는 서버가 없어 PostgreSQL의 기하는 확인하지 못했다.
+
 ## 읽지 못한 큰 값 (2026-12-29, 작업 1020)
 
 - 증상(26.5.1까지): 옮기는 동안 큰 값(LOB)을 읽지 못하면 다른 값이 저장되었고 작업은 "성공"으로 끝났다. 큰 값은 임시 파일을 거치므로, 파일이 지워지거나 디스크를 읽지 못하면 일어난다. 값을 글로 쓰는 문장에서는 메모리가 모자라도 같다.
@@ -3329,6 +3351,8 @@ MariaDB `items`·`tags`, SQL Server `dbo.customers`에 지울 행 2개). 한국�
 
 ## 변경 이력
 
+- 2026-12-30 작업 1263(`chromite/task-1263-h2-geometry-oracle`): 다른 DB의 기하와 WKT를 Oracle의 `SDO_GEOMETRY` 열에 저장함("Oracle의 SDO_GEOMETRY 열"). `OracleObjectValueHandler`, `OracleCollectionValueHandler`, 새 `OracleGeometryConverter`. 회귀 테스트는 실행하지 않았다.
+  영향받을 수 있는 기능: Oracle로 가는 데이터 전송과 CSV 가져오기의 `SDO_GEOMETRY` 열.
 - 2026-12-29 작업 1320(`chromite/task-1320-case-of-quoted-columns`): Redshift, Vertica, BigQuery, Athena에서 대소문자만 다른 두 열을 한 이름으로 봄("대상이 같은 이름으로 보는 두 열"). 네 방언의 `isSameColumnName`. 서버와 회귀 테스트는 실행하지 않았다.
 - 2026-12-29 작업 1282(`chromite/task-1282-same-name-columns`): 대상이 한 이름으로 보는 두 열을 대상을 지우기 전에 거절하고, Oracle과 H2에는 둘 다 옮김("대상이 같은 이름으로 보는 두 열"). `SQLDialect`, `DBStructUtils`, 새 인터페이스 `DBSColumnNameComparator`, SQL Server·SQLite·ClickHouse, `DatabaseTransferConsumer`, `DatabaseMappingContainer`. 회귀 테스트는 실행하지 않았다.
 - 2026-12-29 작업 1251(`chromite/task-1251-refuse-fraction`): 정수 열로 가는 소수를 거절함("정수 열로 옮기는 소수"). `DatabaseTransferConsumer`, `DBStructUtils`, `WholeNumberColumns`. 회귀 테스트는 실행하지 않았다.

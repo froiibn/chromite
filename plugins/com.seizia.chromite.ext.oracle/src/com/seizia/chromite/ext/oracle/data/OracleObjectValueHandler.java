@@ -19,14 +19,19 @@ package com.seizia.chromite.ext.oracle.data;
 
 import org.jkiss.code.NotNull;
 import org.jkiss.code.Nullable;
+import com.seizia.chromite.model.data.DBDContent;
 import com.seizia.chromite.model.exec.DBCException;
+import com.seizia.chromite.model.exec.DBCSession;
 import com.seizia.chromite.model.exec.jdbc.JDBCPreparedStatement;
 import com.seizia.chromite.model.exec.jdbc.JDBCSession;
 import com.seizia.chromite.model.impl.jdbc.data.JDBCComposite;
+import com.seizia.chromite.model.impl.jdbc.data.JDBCCompositeUnknown;
 import com.seizia.chromite.model.impl.jdbc.data.handlers.JDBCStructValueHandler;
 import com.seizia.chromite.model.struct.DBSTypedObject;
+import com.seizia.chromite.utils.ContentUtils;
 
 import java.sql.SQLException;
+import java.sql.Struct;
 import java.sql.Types;
 
 /**
@@ -40,10 +45,35 @@ import java.sql.Types;
  * - 2026-12-17 Oracle 처리기 공급자가 STRUCT를 등록해 객체 형식 열이 이 처리기를 쓴다. 컬렉션 속성을 가진 객체를 저장하지 못했다
  *   (결함 432, docs/chromite/swing-value-editors.md)
  * - 2026-12-19 주석으로 막아 둔 옛 값 변환 코드를 지움 (결함 441)
+ * - 2026-12-30 다른 DB의 기하와 WKT를 {@code SDO_GEOMETRY}로 바꿔 저장함({@link OracleGeometryConverter}) (작업 1263,
+ *   docs/chromite/swing-data-transfer.md "Oracle의 SDO_GEOMETRY 열"). 큰 값은 받을 때 읽음({@link #getValueFromObject}): 전송이 바로
+ *   놓아 주어 객체 열에 말없이 NULL이 저장되었다
  */
 public class OracleObjectValueHandler extends JDBCStructValueHandler {
 
     public static final OracleObjectValueHandler INSTANCE = new OracleObjectValueHandler();
+
+    /**
+     * Reads a large value at once: a transfer releases it as soon as this handler took it, and the value that wraps a
+     * released one would be stored as NULL.
+     */
+    @Nullable
+    @Override
+    public Object getValueFromObject(
+        @NotNull DBCSession session,
+        @NotNull DBSTypedObject type,
+        @Nullable Object object,
+        boolean copy,
+        boolean validateValue
+    ) throws DBCException {
+        Object value = object;
+        if (object instanceof DBDContent content && !content.isNull()) {
+            value = ContentUtils.isTextContent(content)
+                ? ContentUtils.getContentStringValue(session.getProgressMonitor(), content)
+                : ContentUtils.getContentBinaryValue(session.getProgressMonitor(), content);
+        }
+        return super.getValueFromObject(session, type, value, copy, validateValue);
+    }
 
     @Override
     protected void bindParameter(
@@ -53,7 +83,15 @@ public class OracleObjectValueHandler extends JDBCStructValueHandler {
         int paramIndex,
         @Nullable Object value
     ) throws DBCException, SQLException {
-        if (value instanceof JDBCComposite composite && !composite.isNull()) {
+        if (value instanceof JDBCCompositeUnknown unknown && !unknown.isNull() && OracleGeometryConverter.isGeometryType(paramType)) {
+            // Not a value of Oracle: a geometry of another database or a text
+            Struct geometry = OracleGeometryConverter.makeStruct(session, unknown.getValues()[0]);
+            if (geometry == null) {
+                super.bindParameter(session, statement, paramType, paramIndex, null);
+            } else {
+                statement.setObject(paramIndex, geometry, Types.STRUCT);
+            }
+        } else if (value instanceof JDBCComposite composite && !composite.isNull()) {
             statement.setObject(paramIndex, OracleCollectionValueHandler.makeStruct(session, composite), Types.STRUCT);
         } else {
             super.bindParameter(session, statement, paramType, paramIndex, value);
