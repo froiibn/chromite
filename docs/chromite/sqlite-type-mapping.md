@@ -58,6 +58,20 @@ SQLite에는 정확한 십진수가 없다. `NUMERIC` 열은 정수가 아닌 �
 `1.2345678901234569e+27`이 되고 알리지 않는다. 모든 자리가 필요하면 매핑에서 그 열의 형식을 `TEXT`로 고른다. 그러면 값은 그대로지만 정렬과 비교는 글자 순서이고 `SUM`은 다시 실수로 계산한다.
 기본값이 `NUMERIC`인 까닭은 대부분의 십진수가 15자리 안이고, 글 열에서는 정렬과 크기 비교가 틀리기 때문이다.
 
+## NaN과 값이 없는 기하 (2026-12-30, 작업 1354)
+
+- 증상(26.6.0까지): SQLite로 옮긴 값이 말없이 달라졌다.
+  - MySQL, MariaDB, SQLite의 기하 열의 NULL이 `com.seizia.chromite.model.gis.DBGeometry@…`라는 글로 저장되었다. 글자 열만이 아니라 `BLOB`과 기하 열이 아닌 모든 열이 그랬다.
+  - PostgreSQL과 Oracle의 `NaN`이 어느 열에서나 NULL이 되었다.
+- 원인: 이 DB들의 기하 처리기는 NULL을 값이 없는 `DBGeometry`로 준다. SQLite 처리기만 그것을 NULL로 보지 않고 드라이버에 넘겼다. `NaN`은 SQLite에 없는 수라서 드라이버가 오류 없이 NULL을 저장한다.
+- NULL은 어느 열에서나 NULL이다.
+- `NaN`은 글자 열, 날짜 열, 형식 없는 열, `BLOB` 열에 글 `NaN`으로 저장한다. SQLite의 날짜 열에는 글이 들어간다. 수와 참거짓 열에는 거절한다.
+  - 전송과 가져오기는 묶기 전에 열에 물어 행과 열을 말한다(`DBSLimitedDecimal.isStoredAsAnother`). 그리드와 Agent는 묶는 자리에서 거절한다(`SQLiteValueHandler.checkNaN`).
+- 무한대는 SQLite에 있는 수라서 전처럼 저장한다. 글자 열에서는 `Inf`, `-Inf`가 된다.
+- SQLite의 `REAL` 열에 글로 든 `nan`은 `NaN`으로 읽는다. 그래서 다른 SQLite의 수 열로 옮기면 거절한다.
+- 다른 대상(PostgreSQL, SQL Server, MySQL, MariaDB, Oracle)과 파일 내보내기에는 같은 문제가 없다.
+- 이미 잘못 저장된 행은 앱이 고치지 않는다. 기하는 글 `com.seizia.chromite.model.gis.DBGeometry@`로 시작하는 값을 찾으면 되고, NULL이 된 `NaN`은 원본에서 `NaN`인 행의 키로 찾아야 한다.
+
 ## Agent의 copyTable
 
 - SQLite 사이의 새 테이블은 원본에 선언된 형식을 그대로 쓴다. 전에는 형식 없는 열이 첫 행의 값의 형식이 되었다. STRICT 테이블의 `ANY`는 형식 없는 열로 만든다([sqlite-untyped-columns.md](sqlite-untyped-columns.md)).
@@ -81,6 +95,8 @@ SQLite에는 정확한 십진수가 없다. `NUMERIC` 열은 정수가 아닌 �
 
 ## 변경 이력
 
+- 2026-12-30 작업 1354(`chromite/task-1354-sqlite-text`): 값이 없는 기하는 NULL로, `NaN`은 글로 저장하거나 거절(위 "NaN과 값이 없는 기하"). `ext.sqlite`·`data.transfer`·`model`. 회귀 테스트는 실행하지 않았다. 영향받을 수 있는 기능: SQLite·LibSQL·Cloudflare D1로
+  가는 데이터 전송과 가져오기, 이 DB들의 그리드 저장, Agent의 `copyTable`·`insertRows`·`updateRows`
 - 2026-12-29 작업 903(`chromite/task-903-4-sqlite`): 원본에만 있는 형식은 `TEXT`, `YEAR`는 `INTEGER`, 기하는 `GEOMETRY`. `ext.sqlite`. 회귀 테스트는 실행하지 않았다. 영향받을 수 있는 기능: 다른 DB에서
   SQLite·LibSQL·Cloudflare D1로 새 테이블을 만드는 데이터 전송과 스키마 비교. Agent의 `copyTable`은 자기 표를 써서 그대로다(작업 904)
 - 2026-12-28 작업 971(`chromite/task-971-sqlite-affinity`): 처음 만듦. `ext.sqlite`·`data.transfer`·`model.ai.tools`. 회귀 테스트는 실행하지 않았다. 영향받을 수 있는 기능: 다른 DB에서 SQLite·LibSQL·Cloudflare D1로

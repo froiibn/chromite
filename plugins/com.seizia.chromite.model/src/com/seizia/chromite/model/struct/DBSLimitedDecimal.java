@@ -29,6 +29,7 @@ import java.math.BigDecimal;
  *
  * 변경 이력:
  * - 2026-12-29 새로 만듦 (작업 914, docs/chromite/swing-data-transfer.md "정밀도 없는 수")
+ * - 2026-12-30 {@link #isStoredAsAnother}: 데이터 전송이 이미 있는 열에서도 행을 말하며 거절함 (작업 1354, docs/chromite/sqlite-type-mapping.md "NaN과 값이 없는 기하")
  */
 public interface DBSLimitedDecimal {
 
@@ -38,4 +39,14 @@ public interface DBSLimitedDecimal {
      */
     @Nullable
     Integer getKeptScale(@NotNull BigDecimal number);
+
+    /**
+     * Whether the column stores another value for this one without an error, whoever chose its type. Binding refuses the value too;
+     * a transfer asks before, because it knows the row.
+     *
+     * @param value as the column's handler gives it
+     */
+    default boolean isStoredAsAnother(@NotNull Object value) {
+        return false;
+    }
 }

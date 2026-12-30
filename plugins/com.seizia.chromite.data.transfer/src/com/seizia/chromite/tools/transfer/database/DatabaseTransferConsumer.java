@@ -239,6 +239,8 @@ import java.util.regex.Pattern;
  *   docs/chromite/exact-times.md "글자 열로 복사하는 순간")
  * - 2026-12-30 끝까지 읽은 원본({@link #sourceRead})에 행이 없어도 비우기를 커밋하고, 비운 테이블을 결과에 적음({@link #describeEmptied}). TRUNCATE를
  *   바로 커밋하지 않는 DB에는 옛 행이 남았다 (작업 1311, docs/chromite/swing-data-transfer.md "행이 없는 원본과 비우기")
+ * - 2026-12-30 열이 말없이 다른 값으로 저장할 수를 행을 말하며 거절함({@link DBSLimitedDecimal#isStoredAsAnother}). SQLite의 수 열에서 NaN이 NULL이 되었다
+ *   (작업 1354, docs/chromite/sqlite-type-mapping.md "NaN과 값이 없는 기하")
  */
 @DBSerializable(DatabaseTransferConsumer.NODE_ID)
 public class DatabaseTransferConsumer implements IDataTransferConsumer<DatabaseConsumerSettings, IDataTransferProcessor>,
@@ -781,6 +783,13 @@ public class DatabaseTransferConsumer implements IDataTransferConsumer<DatabaseC
                     }
                     if (isDamagedText(column, targetType, attrValue, targetValue)) {
                         targetValue = refuseDamagedText(column, targetType);
+                    }
+                    if (targetValue != null && targetType instanceof DBSLimitedDecimal decimal && decimal.isStoredAsAnother(targetValue)) {
+                        targetValue = refuseNumber(
+                            column,
+                            targetType,
+                            CommonUtils.truncateString(targetValue.toString(), MAX_REFUSED_TEXT_LENGTH),
+                            DTMessages.database_transfer_consumer_number_changed);
                     }
                 } catch (DBCException | RuntimeException e) {
                     // A large value is read from a file, which reports bytes that are no text
