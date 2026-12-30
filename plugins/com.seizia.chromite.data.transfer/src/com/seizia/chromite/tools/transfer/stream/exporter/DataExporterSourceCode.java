@@ -27,6 +27,7 @@ import com.seizia.chromite.model.data.DBDContentStorage;
 import com.seizia.chromite.model.data.json.JSONUtils;
 import com.seizia.chromite.model.exec.DBCResultSet;
 import com.seizia.chromite.model.exec.DBCSession;
+import com.seizia.chromite.model.impl.data.formatters.DateTimeDataFormatter;
 import com.seizia.chromite.model.runtime.DBRProgressMonitor;
 import com.seizia.chromite.tools.transfer.DTUtils;
 import com.seizia.chromite.tools.transfer.stream.IDocumentDataExporter;
@@ -41,6 +42,7 @@ import java.io.PrintWriter;
 import java.io.Reader;
 import java.io.Writer;
 import java.time.LocalTime;
+import java.time.OffsetDateTime;
 import java.time.format.DateTimeFormatter;
 import java.time.temporal.TemporalAccessor;
 import java.util.Date;
@@ -57,6 +59,8 @@ import java.util.regex.Pattern;
  * - 2026-12-28 Chromite: 오프셋이 있는 시각도 소수 초의 모든 자리를 씀 (작업 1025, docs/chromite/exact-times.md)
  * - 2026-12-29 Chromite: 이진 값을 따옴표로 싸고, 문자열을 JSON이 아니라 PHP의 규칙으로 쓰고, 변수 이름에 쓸 수 없는 글자를 {@code _}로 바꿈.
  *   이진 값이 있거나 쿼리를 내보낸({@code $SELECT * FROM t = array(}) 파일은 PHP가 읽지 못했고, 글의 {@code /} 앞에는 역슬래시가 남았다 (작업 1181, docs/chromite/swing-data-transfer.md "PHP 내보내기의 문자열")
+ * - 2026-12-30 Chromite: Oracle의 WITH LOCAL TIME ZONE을 값의 순간으로 씀. 1908년 전의 서울 시각이 32분 달랐다
+ *   (작업 1362, docs/chromite/exact-times.md "파일로 내보내는 순간")
  */
 public class DataExporterSourceCode extends StreamExporterAbstract implements IDocumentDataExporter {
 
@@ -177,6 +181,8 @@ public class DataExporterSourceCode extends StreamExporterAbstract implements ID
             } else {
                 if (cellValue instanceof Number || cellValue instanceof Boolean) {
                     out.write(cellValue.toString());
+                } else if (formatDateISO && getInstant(column, cellValue) instanceof OffsetDateTime instant) {
+                    writeTextCell(JSONUtils.formatDate(DateTimeDataFormatter.toTimestamp(instant)));
                 } else if (cellValue instanceof Date && formatDateISO) {
                     writeTextCell(JSONUtils.formatDate((Date) cellValue));
                 } else if (cellValue instanceof LocalTime time && formatDateISO) {

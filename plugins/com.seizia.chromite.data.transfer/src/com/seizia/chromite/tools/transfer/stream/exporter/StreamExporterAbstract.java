@@ -23,6 +23,7 @@ import org.jkiss.dbeaver.DBException;
 import com.seizia.chromite.model.DBValueFormatting;
 import com.seizia.chromite.model.data.DBDAttributeBinding;
 import com.seizia.chromite.model.data.DBDDisplayFormat;
+import com.seizia.chromite.model.data.DBDInstantValueHandler;
 import com.seizia.chromite.model.data.DBDValueHandler;
 import com.seizia.chromite.model.impl.data.formatters.DateTimeDataFormatter;
 import com.seizia.chromite.tools.transfer.stream.IStreamDataExporter;
@@ -33,6 +34,7 @@ import java.io.OutputStream;
 import java.io.PrintWriter;
 import java.time.LocalDate;
 import java.time.LocalDateTime;
+import java.time.OffsetDateTime;
 import java.time.format.DateTimeFormatter;
 import java.time.format.DateTimeFormatterBuilder;
 import java.time.temporal.ChronoField;
@@ -49,6 +51,7 @@ import java.time.temporal.TemporalAccessor;
  * - 2026-12-29 Chromite: 화면이 앞 2,000바이트만 보이는 이진 값을 전부 씀 (작업 1209, docs/chromite/swing-data-transfer.md "잘린 글")
  * - 2026-12-29 Chromite: CSV와 XML이 쓰는, 기본 화면 형식이 줄인 소수 초를 채운 글을 둠({@link #getFileDisplayString}) (작업 1184,
  *   docs/chromite/exact-times.md "CSV와 XML")
+ * - 2026-12-30 Chromite: 값의 순간을 열의 처리기에 물음({@link #getInstant}) (작업 1362, docs/chromite/exact-times.md "파일로 내보내는 순간")
  */
 public abstract class StreamExporterAbstract implements IStreamDataExporter {
 
@@ -107,6 +110,15 @@ public abstract class StreamExporterAbstract implements IStreamDataExporter {
             this.exportFormat = getSite().getExportFormat();
         }
         return this.exportFormat;
+    }
+
+    /**
+     * The instant of a value that tells only a wall time, null if it is none or has its offset
+     * ({@link DBDInstantValueHandler#getInstant}).
+     */
+    @Nullable
+    protected static OffsetDateTime getInstant(@NotNull DBDAttributeBinding column, @Nullable Object value) {
+        return value != null && column.getValueHandler() instanceof DBDInstantValueHandler handler ? handler.getInstant(column, value) : null;
     }
 
     /**

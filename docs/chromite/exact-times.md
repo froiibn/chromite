@@ -88,6 +88,31 @@ Markdown, TXT, HTML은 사람이 읽는 글이라 표에 보이는 대로 둔다
 - 글에 있는 자리가 값의 자리보다 적을 때만 초 뒤를 채운다(`DBValueFormatting.getExactDisplayString`). 그 밖의 글은 한 글자도 다르지 않다.
 - 표 메뉴의 CSV는 시작할 때의 값을 넘겨받아 파일을 쓰는 스레드에서 자리를 채운다(`ResultSetGrid.Host.getCellValues`). 칸이 많아도 창이 멈추지 않고, 글을 미리 만들어 두지 않는다.
 
+## 파일로 내보내는 순간 (작업 1362)
+
+Oracle `TIMESTAMP WITH LOCAL TIME ZONE`과 PostgreSQL `timestamptz`는 순간이다. 앱은 앱의 시간대 시각으로 읽고, 화면의 기본 형식은 Oracle 열에 오프셋을 보이지 않는다.
+26.6.0까지 그 글이 CSV와 XML에 그대로 쓰였고, DbUnit에는 두 열 모두 오프셋이 없었다. 다른 시간대의 컴퓨터에서 읽으면 다른 순간이 된다.
+
+아래는 아홉 내보내기를 잰 결과다(앱은 `Asia/Seoul`).
+
+| 내보내기 | `timestamptz` | Oracle `WITH LOCAL TIME ZONE` | Oracle `WITH TIME ZONE`, `datetimeoffset`, H2 `WITH TIME ZONE` |
+|---|---|---|---|
+| CSV, XML | `+0900` | 없음 → `+0900` | 값의 오프셋 |
+| DbUnit | 없음 → `+0900` | 없음 → `+0900` | 값의 오프셋 |
+| JSON, 소스 코드 | UTC(`Z`) | UTC(`Z`). 1908년 전의 서울 시각이 32분 8초 달랐던 것을 고침 | 값의 오프셋 |
+| SQL | `+09` | 지역 이름(`Asia/Seoul`) | 값의 오프셋 |
+| HTML, Markdown, TXT | `+0900` | 없음(표에 보이는 대로, 2026-12-29 사용자 결정) | 값의 오프셋 |
+
+- 순간인지는 열의 처리기가 답한다(`DBDInstantValueHandler.getInstant`). MySQL과 MariaDB의 `TIMESTAMP`는 답이 없어 전과 같은 글이다.
+- CSV와 XML의 글은 `DBValueFormatting.getExactDisplayString`이 만든다. 표 메뉴의 CSV, Excel에 글로 쓰는 1900년 전의 시각도 같다. Excel의 날짜 칸에는 오프셋을 담을 수 없다.
+- **사용자가 정한 형식은 그대로 쓴다.** 시간대만 바꾼 형식은 그 시간대의 시각과 오프셋을 쓴다(`2026-12-29 14:32:03.123456 -0500`).
+- DbUnit의 오프셋은 화면의 시간대와 관계없이 이 컴퓨터의 것이다. 읽는 규칙은 [swing-data-transfer.md](swing-data-transfer.md) "DbUnit 내보내기의 오프셋이 있는 날짜와 시각"에 있다.
+- **가져오기:** Oracle 서버는 `WITH LOCAL TIME ZONE` 열에서 오프셋이 있는 글을 거절한다(`ORA-01830`). 그래서 앱이 `+0900`, `+09:00`, `+08:27:52`를 읽어 순간으로 묶는다(`OracleTimestampValueHandler.readInstantText`).
+- **시간대가 없는 열로 가져올 때:** 이제 `WITH LOCAL TIME ZONE`에서 나온 CSV도 `timestamptz`의 CSV와 같다. PostgreSQL `timestamp`와 MySQL `DATETIME`은 받고, Oracle `TIMESTAMP`, SQL Server `datetime2`, H2 `TIMESTAMP`는
+  거절한다. 순간을 말없이 다른 시각으로 넣지 않는다.
+
+확인(2026-12-30): 1890년, 7월, 12월의 값을 앱의 CSV로 내보내 두 번째 표로 가져온 뒤 서버에서 비교했다. Oracle(두 형식), PostgreSQL, SQL Server, H2에서 모두 같은 순간이다. DbUnit은 실행하지 않고 소스를 읽었다.
+
 ## Excel (작업 1285)
 
 Excel에 날짜로 넣을 수 없는 시각은 글로 쓴다. 26.5.1까지 그 글은 CSV와 달리 화면의 글이었다. 이제 위의 CSV와 같은 규칙으로 자리를 채운다. 마법사와 표 메뉴, Excel에서 열기가 같다.
@@ -194,6 +219,8 @@ PostgreSQL에서 다른 데이터베이스로 복사할 때도 `23:59:59`가 되
 
 ## 변경 이력
 
+- 2026-12-30 작업 1362(`chromite/task-1362-export-offset`): CSV와 XML에 Oracle `TIMESTAMP WITH LOCAL TIME ZONE`의 오프셋을, DbUnit에 PostgreSQL `timestamptz`와 이 형식의 오프셋을 씀. Oracle 가져오기가 그 글을 읽음. "파일로 내보내는 순간" 절.
+  회귀 테스트는 실행하지 않았다. 영향받을 수 있는 기능: 마법사의 CSV, XML, Excel, JSON, 소스 코드, DbUnit 내보내기, 표 메뉴의 CSV와 Excel, Oracle `WITH LOCAL TIME ZONE` 열로 가져오기와 복사.
 - 2026-12-30 작업 1327(`chromite/task-1327-instant-text`): PostgreSQL `timestamptz`와 Oracle `TIMESTAMP WITH LOCAL TIME ZONE`을 글자 열에 오프셋과 함께 씀. "글자 열로 복사하는 순간" 절.
   회귀 테스트는 실행하지 않았다. 영향받을 수 있는 기능: 글자 열로 옮기는 데이터 전송과 저장한 복사 작업, Agent의 `copyTable`, 오프셋이 있는 글을 Oracle `WITH LOCAL TIME ZONE` 열에 넣기.
 - 2026-12-30 작업 1326(`chromite/task-1326-time-fractions`): 글자 열에 넣는 시각에 모든 자리를 씀. "글자 열로 복사" 절.

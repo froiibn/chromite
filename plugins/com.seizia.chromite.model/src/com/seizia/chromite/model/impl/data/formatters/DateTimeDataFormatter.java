@@ -98,6 +98,8 @@ import java.util.regex.Pattern;
  *   "9999년 뒤의 연도").
  * - 2026-12-30 Chromite: {@link #toInstantText}, the text of an instant for a column of texts (task 1327,
  *   docs/chromite/exact-times.md "글자 열로 복사하는 순간").
+ * - 2026-12-30 Chromite: {@link #toZonedText}, the text of an instant for a file (task 1362, docs/chromite/exact-times.md
+ *   "파일로 내보내는 순간").
  */
 public class DateTimeDataFormatter implements DBDDataFormatter {
 
@@ -363,6 +365,26 @@ public class DateTimeDataFormatter implements DBDDataFormatter {
         return isBC(instant) ? text + BC_SUFFIX : text;
     }
 
+    /**
+     * The text of an instant for a file: all digits of the fraction and the offset, in the default format of a type with a time zone.
+     */
+    @NotNull
+    public static String toZonedText(@NotNull OffsetDateTime instant) {
+        return DBValueFormatting.addFraction(ZonedFormat.DEFAULT.formatValue(instant), instant);
+    }
+
+    // Made once, since an export writes many
+    private static final class ZonedFormat {
+        private static final DateTimeDataFormatter DEFAULT = createFormatter(DBConstants.DEFAULT_TIMESTAMP_TZ_FORMAT);
+    }
+
+    @NotNull
+    private static DateTimeDataFormatter createFormatter(@NotNull String pattern) {
+        DateTimeDataFormatter formatter = new DateTimeDataFormatter();
+        formatter.init(null, Locale.ENGLISH, Map.of(PROP_PATTERN, pattern));
+        return formatter;
+    }
+
     @NotNull
     private static String toDefaultText(@NotNull Object value) {
         String pattern = switch (value) {
@@ -372,9 +394,7 @@ public class DateTimeDataFormatter implements DBDDataFormatter {
             case ZonedDateTime dateTime -> DBConstants.DEFAULT_TIMESTAMP_TZ_FORMAT;
             default -> DBConstants.DEFAULT_TIMESTAMP_FORMAT;
         };
-        DateTimeDataFormatter formatter = new DateTimeDataFormatter();
-        formatter.init(null, Locale.ENGLISH, Map.of(PROP_PATTERN, pattern));
-        return DBValueFormatting.addFraction(formatter.formatValue(value), value);
+        return DBValueFormatting.addFraction(createFormatter(pattern).formatValue(value), value);
     }
 
     /**

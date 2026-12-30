@@ -37,6 +37,8 @@ import java.time.ZoneId;
  *   docs/chromite/exact-times.md "CSV와 XML")
  * - 2026-12-30 Chromite: 글자 열에 넣을 순간의 글({@link #getInstantText}). 시간대 없이 이 PC의 시각만 저장되었다 (작업 1327,
  *   docs/chromite/exact-times.md "글자 열로 복사하는 순간")
+ * - 2026-12-30 Chromite: 파일에 쓸 순간({@link #getInstant}). Oracle의 WITH LOCAL TIME ZONE과 DbUnit의 timestamptz에 오프셋이 없었다
+ *   (작업 1362, docs/chromite/exact-times.md "파일로 내보내는 순간")
  */
 public interface DBDInstantValueHandler {
 
@@ -70,6 +72,17 @@ public interface DBDInstantValueHandler {
      */
     @Nullable
     default String getInstantText(@NotNull DBSTypedObject type, @NotNull Object value) {
+        return null;
+    }
+
+    /**
+     * The instant of a value whose own class or text tells only a wall time, with the offset of the zone that the value is shown in.
+     *
+     * @param value a value of a column of this handler
+     * @return null if the column holds no instants or its values have their offsets
+     */
+    @Nullable
+    default OffsetDateTime getInstant(@NotNull DBSTypedObject type, @NotNull Object value) {
         return null;
     }
 }

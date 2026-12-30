@@ -61,6 +61,7 @@ import java.util.regex.Pattern;
  *   "순간을 담는 열")
  * - 2026-12-29 Chromite: 화면 형식이 기본인지 답함 (작업 1184, docs/chromite/exact-times.md "CSV와 XML")
  * - 2026-12-30 Chromite: 글자 열에 넣을 순간의 글에 오프셋을 씀 (작업 1327, docs/chromite/exact-times.md "글자 열로 복사하는 순간")
+ * - 2026-12-30 Chromite: 파일에 쓸 순간({@link #getInstant}) (작업 1362, 같은 문서 "파일로 내보내는 순간")
  */
 public abstract class DateTimeCustomValueHandler extends DateTimeValueHandler implements DBDValueHandlerConfigurable, DBDInstantValueHandler {
 
@@ -175,6 +176,22 @@ public abstract class DateTimeCustomValueHandler extends DateTimeValueHandler im
     public String getInstantText(@NotNull DBSTypedObject type, @NotNull Object value) {
         return value instanceof Timestamp timestamp && isInstant(type)
             ? DateTimeDataFormatter.toInstantText(DateTimeDataFormatter.toOffsetDateTime(timestamp)) : null;
+    }
+
+    @Nullable
+    @Override
+    public OffsetDateTime getInstant(@NotNull DBSTypedObject type, @NotNull Object value) {
+        return value instanceof Timestamp timestamp && isInstant(type)
+            ? toShownZone(type, DateTimeDataFormatter.toOffsetDateTime(timestamp)) : null;
+    }
+
+    /**
+     * The same instant in the zone that the settings show the column in, if they name one.
+     */
+    @NotNull
+    protected OffsetDateTime toShownZone(@NotNull DBSTypedObject type, @NotNull OffsetDateTime instant) {
+        return getFormatter(type) instanceof DateTimeDataFormatter dateFormatter && dateFormatter.getZone() != null
+            ? instant.atZoneSameInstant(dateFormatter.getZone()).toOffsetDateTime() : instant;
     }
 
     /**
