@@ -55,6 +55,7 @@ import java.util.Map;
  * - 2026-12-20 Chromite: 머리·본문 끝의 {@code ;}를 {@code SQLUtils.getStatementEnd}로 (결함 519,
  *   docs/chromite/table-ddl-read-errors.md "끝의 구분자")
  * - 2026-12-30 Chromite: 지우는 문장의 패키지 이름을 필요하면 따옴표로 쌈 (작업 1344, docs/chromite/quoted-names.md)
+ * - 2026-12-30 Chromite: 지우는 문장에 스키마를 씀: 현재 스키마의 같은 이름의 패키지를 지울 수 있었다 (작업 1352, docs/chromite/quoted-names.md)
  */
 public class GaussDBPackageManager extends SQLObjectEditor<GaussDBPackage, GaussDBDatabase>
     implements DBEObjectRenamer<GaussDBPackage> {
@@ -122,8 +123,13 @@ public class GaussDBPackageManager extends SQLObjectEditor<GaussDBPackage, Gauss
                                           @NotNull Map<String, Object> options) throws DBException {
 
         GaussDBPackage pack = command.getObject();
-        actions.add(new SQLDatabasePersistAction("Drop package", "DROP PACKAGE " + DBUtils.getQuotedIdentifier(pack)) //$NON-NLS-2$
+        actions.add(new SQLDatabasePersistAction("Drop package", "DROP PACKAGE " + getFullName(pack)) //$NON-NLS-2$
         );
+    }
+
+    @NotNull
+    private static String getFullName(@NotNull GaussDBPackage pack) {
+        return DBUtils.getFullQualifiedName(pack.getDataSource(), pack.getSchema(), pack);
     }
 
     private void createOrReplaceProcedureQuery(List<DBEPersistAction> actionList, GaussDBPackage pack) throws DBException {
@@ -139,7 +145,7 @@ public class GaussDBPackageManager extends SQLObjectEditor<GaussDBPackage, Gauss
             body += SQLUtils.getStatementEnd(dialect, body, SQLConstants.DEFAULT_STATEMENT_DELIMITER, "\n");
             actionList.add(new SQLDatabasePersistAction("Create package body", body));
         } else {
-            actionList.add(new SQLDatabasePersistAction("Drop package header", "DROP PACKAGE BODY " + DBUtils.getQuotedIdentifier(pack),
+            actionList.add(new SQLDatabasePersistAction("Drop package header", "DROP PACKAGE BODY " + getFullName(pack),
                 DBEPersistAction.ActionType.OPTIONAL) // $NON-NLS-1$
             );
         }

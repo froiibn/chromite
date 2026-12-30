@@ -42,6 +42,10 @@ import java.util.Collection;
 import java.util.List;
 import java.util.Map;
 
+/**
+ * 변경 이력:
+ * - 2026-12-30 Chromite: 이름을 바꿀 때 새 이름에도 스키마를 씀: 서버가 테이블을 현재 스키마로 옮겼다 (작업 1352, docs/chromite/quoted-names.md)
+ */
 public class HiveTableManager extends GenericTableManager implements DBEObjectRenamer<GenericTableBase> {
 
     private static final Class<? extends DBSObject>[] CHILD_TYPES = CommonUtils.array(
@@ -79,11 +83,13 @@ public class HiveTableManager extends GenericTableManager implements DBEObjectRe
 
     @Override
     protected void addObjectRenameActions(@NotNull DBRProgressMonitor monitor, @NotNull DBCExecutionContext executionContext, @NotNull List<DBEPersistAction> actions, @NotNull ObjectRenameCommand command, @NotNull Map<String, Object> options) {
+        // A name without its schema would move the table to the current one
+        String schemaPrefix = DBUtils.getQuotedIdentifier(command.getObject().getSchema()) + "."; //$NON-NLS-1$
         actions.add(
                 new SQLDatabasePersistAction(
                         "Rename table",
-                        "ALTER TABLE " + DBUtils.getQuotedIdentifier(command.getObject().getSchema()) + "." + DBUtils.getQuotedIdentifier(command.getObject().getDataSource(), command.getOldName()) + //$NON-NLS-1$
-                                " RENAME TO " + DBUtils.getQuotedIdentifier(command.getObject().getDataSource(), command.getNewName())) //$NON-NLS-1$
+                        "ALTER TABLE " + schemaPrefix + DBUtils.getQuotedIdentifier(command.getObject().getDataSource(), command.getOldName()) + //$NON-NLS-1$
+                                " RENAME TO " + schemaPrefix + DBUtils.getQuotedIdentifier(command.getObject().getDataSource(), command.getNewName())) //$NON-NLS-1$
         );
     }
 

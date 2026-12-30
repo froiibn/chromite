@@ -54,6 +54,20 @@
   - 남은 것: 이 두 파일이 `DEFINE`을 다른 문자로 바꾸고 암호에 그 문자가 있으면 전처럼 치환 변수로 읽는다. 그 문자는 앱이 알 수 없다.
   - 미리 보기에도 두 줄이 보이므로 네 값 가운데 어딘가에 `&`가 있다는 것은 보인다. 암호의 글자는 보이지 않는다.
   - SQL*Plus로 실행해 보지 못했다. 만들어지는 명령만 확인했다.
+- **GaussDB의 패키지와 Hive의 테이블에는 스키마를 쓴다(작업 1352).** 26.6.0까지 다음 문장에 스키마가 없어, 현재 스키마가 다르면 문장이 실패하거나 그 스키마의 같은 이름의 것을 바꿨다.
+
+  | 문장 | 스키마가 없을 때 |
+  |---|---|
+  | GaussDB `DROP PACKAGE`, `DROP PACKAGE BODY`(본문을 비우고 저장할 때) | 검색 경로의 같은 이름의 패키지를 지운다 |
+  | Hive `CREATE INDEX … ON TABLE`, `ALTER INDEX … ON … REBUILD` | 현재 데이터베이스의 같은 이름의 테이블에 만든다 |
+  | Hive `ALTER TABLE a.t RENAME TO` 새 이름 | 테이블이 현재 데이터베이스로 옮겨진다 |
+
+  - 근거: GaussDB 문서의 `DROP PACKAGE`에는 이름만 있고 스키마를 붙인 예가 없다. 같은 계열인 openGauss의 회귀 시험(`hw_package.sql`)은 `drop package dams_ci.emp_bonus13`과
+    `drop package body dams_ci.emp_bonus13`을 쓴다. Hive는 2.3.9의 문법(`HiveParser.g`)이 세 자리 모두 `tableName`(스키마를 붙일 수 있음)이고, 스키마가 없으면 현재 데이터베이스를
+    쓴다(`Utilities.getDbTableName`). `ALTER INDEX`는 0.14부터 스키마를 받는다(HIVE-7681).
+  - Hive의 새 인덱스는 종류가 정해지지 않으면 `COMPACT`다. 전에는 `BITMAP`이었다. 테이블 디자이너는 전부터 종류를 정해서 `COMPACT`를 썼다.
+  - 남긴 것: Hive의 인덱스 목록(`SHOW INDEX ON`)은 스키마 없이 읽는다. 문법에는 `FROM`이 있지만 2.3.9의 서버 코드(`analyzeShowIndexes`)가 그 값을 쓰지 않는다.
+  - 두 서버가 없어 실행해 보지 못했다.
 - **설정 매개변수의 점은 이름의 일부다.** 확장의 매개변수는 스키마와 이름으로 나뉘지 않으므로, 싸야 하면 전체를 한 이름으로 싼다. PostgreSQL 14부터는
   서버가 그런 이름을 받지 않는다.
 
@@ -71,3 +85,5 @@
   있는 기능: Hive의 인덱스 만들기와 지우기, GaussDB의 패키지 지우기와 저장, Netezza의 뷰 DDL, KingbaseES의 함수 선언.
 - 2026-12-30 작업 1351(`chromite/task-1351-sqlplus-ampersand`): SQL*Plus 로그온 명령의 `&`. SQL*Plus 없이 만들어지는 명령만 확인했다. 회귀 테스트는 실행하지 않았다. 영향받을 수 있는
   기능: 네이티브 클라이언트로 스크립트 실행(Oracle)의 미리 보기와 실행.
+- 2026-12-30 작업 1352(`chromite/task-1352-gaussdb-hive`): GaussDB의 패키지 지우기와 Hive의 인덱스 만들기, 테이블 이름 바꾸기에 스키마를 씀. Hive의 종류 없는 새 인덱스는 COMPACT. 서버 없이 문서와 코드로만
+  확인했다. 회귀 테스트는 실행하지 않았다. 영향받을 수 있는 기능: GaussDB의 패키지 지우기와 저장, Hive의 인덱스 만들기와 테이블 이름 바꾸기.
