@@ -2425,6 +2425,43 @@ DbUnit은 날짜를 `java.sql.Date.valueOf`와 `Timestamp.valueOf`로 읽는다.
 - PostgreSQL의 `infinity`는 전처럼 그 글로 쓴다. 다른 날짜로 읽히지 않고, `[NULL]`처럼 DbUnit의 `ReplacementDataSet`으로 바꿔 넣을 수 있다.
 - 배열 속의 날짜는 배열의 글이라 그대로다.
 
+## MySQL과 MariaDB의 TIMESTAMP (2026-12-30, 작업 1359)
+
+`TIMESTAMP`는 순간을 담지만, 서버와 드라이버는 **세션 시간대의 벽시계 시각**으로 주고받는다. 데이터 전송은 그 시각을 앱의 시간대의 시각으로 보았다. 세션의 시간대가 앱과 다르면 넣을 때도 읽을 때도 그 차이만큼 다른 순간이 되었고
+오류도 알림도 없었다. 26.6.0까지 그랬다.
+
+앱의 시간대가 `Asia/Seoul`일 때 순간 `2026-06-01 04:50:30Z`:
+
+| 옮김 | 세션의 시간대 | 26.6.0까지 저장된 순간 | 지금 |
+|---|---|---|---|
+| PostgreSQL `timestamptz`, SQL Server `datetimeoffset`, Oracle과 H2의 `WITH TIME ZONE` → `TIMESTAMP` | UTC | 13:50:30Z(9시간 늦음) | 04:50:30Z |
+| 같음 | `America/New_York` | 17:50:30Z(13시간, 겨울은 14시간 늦음) | 04:50:30Z |
+| `TIMESTAMP` → 위의 형식 | UTC | 전날 19:50:30Z(9시간 이름) | 04:50:30Z |
+| `TIMESTAMP` → `TIMESTAMP` | 뉴욕 → UTC | 00:50:30Z(4시간, 겨울은 5시간 이름) | 04:50:30Z |
+| `TIMESTAMP` → `TIMESTAMP` | 양쪽이 같음 | 04:50:30Z | 같음 |
+| 파일의 시간대를 정한 CSV, 오프셋이 있는 CSV → `TIMESTAMP` | `America/New_York` | 13시간 늦음 | 04:50:30Z |
+
+- **순간만 바꾼다.** 시간대가 없는 값(`timestamp`, `datetime2`, `DATETIME`, 글)을 `TIMESTAMP`에 넣으면 전처럼 그 벽시계 시각이 세션의 시각이다. `TIMESTAMP`를 시간대 없는 열과 글자 열로 옮기면 전처럼 세션의 시각이다.
+  순간을 `DATETIME` 열에 넣으면 전처럼 앱의 시간대의 시각이다. 어느 시간대인지 말해 줄 것이 대상에 없다.
+- **표에 보이는 시각은 원본과 다를 수 있다.** 서울의 앱에서 PostgreSQL의 13:50:30을 세션이 뉴욕인 MySQL로 옮기면 그 표에는 00:50:30이 보인다. 같은 순간이다. 표가 세션의 시각을 보이는 것은 바뀌지 않았다.
+- **세션의 시간대는 서버에 묻는다.** `@@time_zone`은 `SYSTEM`이나 서버만 아는 이름일 수 있고, 서버의 시간대 표가 Java와 다를 수도 있다. 그래서 이름 대신 `FROM_UNIXTIME`이 준 시각으로 오프셋이 바뀌는 때를 찾는다
+  (`MySQLSessionZone`: 주, 시간, 분, 초의 순서로 좁힌다). 사용자가 세션에서 바꾼 `time_zone`도 그대로 읽힌다. 물음은 드라이버를 확인하는 것 하나와 오프셋을 읽는 것 하나이고, 서머타임이 있는 시간대면 셋이 더 든다(모두 0.1~0.2초).
+  - 매핑에 `TIMESTAMP` 열이 없으면 묻지 않는다. 원본은 순간을 담는 열로 갈 때 행을 읽기 전에(행을 받는 동안에는 같은 세션에서 문장을 실행할 수 없다), 대상은 첫 순간을 만났을 때 한 번 묻는다. 다른 DB에는 아무것도 묻지 않는다.
+  - 서버가 답하지 않으면 전송이 까닭을 말하고 실패한다. 짐작해서 넣지 않는다.
+- **드라이버가 스스로 바꾸는 연결**(MySQL Connector/J의 `connectionTimeZone=SERVER&preserveInstants=true`, MariaDB의 `timezone=…`)에서도 한 번만 바뀐다. 넣을 때는 드라이버가 건드리지 않는 글로 묶고, 읽을 때는 드라이버가 바꾸지 않는 `LocalDateTime`을 읽는다.
+- **두 번 있는 시각**(서머타임이 끝나는 날 뉴욕의 01:30):
+  - 읽을 때: 서버가 주는 글로는 두 순간을 구별할 수 없다. 앞의 순간으로 읽는다. 세션과 앱의 시간대가 같으면 드라이버가 주는 순간을 전처럼 그대로 쓴다(MariaDB 드라이버는 뒤의, Connector/J는 앞의 순간). 원본의 세션을 UTC로 두면 두 순간이 모두 맞다.
+  - 쓸 때: 앞의 순간은 그 시각으로 넣는다. 뒤의 순간은 MySQL 8.0.19부터 `… +00:00`을 붙인 글로 넣는다. MariaDB와 더 오래된 MySQL은 받지 않으므로 행과 열, 시각을 말하고 거절한다. 전에는 세션과 앱의 시간대가 같아도 한 시간 이른 순간이 되었다.
+- **그대로인 것:** 그리드의 표시와 편집, 되돌리기 스크립트, 내보내기, 데이터 비교. 세션의 시각을 읽어 세션의 시각으로 쓰므로 같은 세션 안에서는 어긋나지 않는다.
+- **전에 옮긴 행을 찾는 법:** 원본이 있으면 두 쪽을 UTC로 맞춰 비교한다. MySQL과 MariaDB는 `SELECT UNIX_TIMESTAMP(열)`, PostgreSQL은 `extract(epoch from 열)`이다. 차이가 옮길 때의 앱과 세션의 시간대 차이와 같으면 전에 옮긴 행이다.
+  저장한 작업이 같은 테이블에 계속 넣어 왔다면 옛 행과 새 행이 섞인다. 옛 행을 `CONVERT_TZ(열, '앱의 시간대', @@session.time_zone)`로 고치거나 비우고 다시 옮긴다.
+- **구조:** `model`의 `DBDSessionZone`(세션의 시간대)과 `DBDSessionZone.Reader`(데이터 원본의 어댑터), `ext.mysql`의 `MySQLSessionZone`과 `MySQLDataSource.getAdapter`, `data.transfer`의 `DatabaseTransferConsumer`(`readSourceZone`,
+  `getSourceInstant`, `getSessionTime`), `DatabaseTransferProducer`, `StreamImporterAbstract`, `StreamTransferResultSet.setOffsetColumn`. `data.transfer`는 MySQL을 모른다. 값의 변환기(매핑의 transformer)는 전처럼 순간 자체를 받고, 세션의 시각으로 바꾸는 일은 그 뒤에 한다.
+- 남은 것
+  - Agent의 `copyTable`은 이 길을 쓰지 않는다. `TIMESTAMP`에는 전부터 맞는 순간을 넣지만, `TIMESTAMP`를 다른 DB의 순간을 담는 열로 옮길 때는 세션의 시각을 앱의 시간대의 시각으로 본다.
+  - `TIMESTAMP` 열로 새 테이블을 만들면 다른 DB의 열은 시간대가 없는 형식이다. 세션의 시각이 들어간다.
+  - MySQL과 MariaDB가 아닌 서버(TiDB 등)와 MySQL 8.0.19보다 오래된 서버에서는 확인하지 못했다.
+
 ## MySQL·MariaDB가 바꿔 저장하는 값 (2026-12-28, 작업 1081)
 
 strict 모드가 아니거나 `INSERT IGNORE`이면 서버는 열에 들어가지 않는 값을 다른 값으로 저장하고 경고만 준다. 데이터 전송, CSV 가져오기, 그리드의
@@ -3477,6 +3514,9 @@ MariaDB `items`·`tags`, SQL Server `dbo.customers`에 지울 행 2개). 한국�
 
 ## 변경 이력
 
+- 2026-12-30 작업 1359(`chromite/task-1359-mysql-timestamp-instant`): MySQL과 MariaDB의 `TIMESTAMP`로 옮기거나 거기서 읽은 순간을 세션의 시간대로 바꿈("MySQL과 MariaDB의 TIMESTAMP"). `DBDSessionZone`, `MySQLSessionZone`, `MySQLDataSource`,
+  `DatabaseTransferConsumer`, `DatabaseTransferProducer`, `StreamImporterAbstract`, `StreamTransferResultSet`. 새 회귀 테스트는 쓰지 않았고 기존 테스트는 전체를 실행했다(`mvn -B verify`).
+  영향받을 수 있는 기능: 원본이나 대상이 MySQL·MariaDB의 `TIMESTAMP` 열인 데이터 전송, 저장된 작업, 가져오기.
 - 2026-12-30 작업 1346(`chromite/task-1346-empty-geometries`): MySQL과 MariaDB의 기하 열이 서버에 값이 없는 빈 도형과 NaN·무한대 좌표를 거절함("MySQL과 MariaDB의 기하 열"). WKT로 쓰면 서버가 읽지 못하는 값의 SQL 글은 바이트로 씀. `MySQLGeometryValueHandler`. 회귀 테스트는 실행하지 않았다.
   영향받을 수 있는 기능: MySQL과 MariaDB의 기하 열로 하는 데이터 전송, 저장된 작업, 가져오기, 기하 값을 SQL로 복사하기.
 - 2026-12-30 작업 1333(`chromite/task-1333-spatial-and-vector`): MySQL과 MariaDB의 기하 열이 SQL Server의 기하를 옮길 방법과 함께 거절하고("MySQL과 MariaDB의 기하 열"), MariaDB의 `VECTOR` 열로 옮길 수 있음("MariaDB의 VECTOR 열"). `MySQLGeometryValueHandler`, `MySQLValueHandlerProvider`, `plugin.xml`. 회귀 테스트는 실행하지 않았다.

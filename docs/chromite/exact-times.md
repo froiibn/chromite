@@ -155,7 +155,7 @@ Excel에 날짜로 넣을 수 없는 시각은 글로 쓴다. 26.5.1까지 그 �
 | Oracle `TIMESTAMP WITH LOCAL TIME ZONE` | `2026-12-30 04:32:03.123456` | `2026-12-30 04:32:03.123456+09:00` |
 | 같은 값을 Agent의 `copyTable`로 | PostgreSQL은 오프셋 없음, Oracle은 `… Asia/Seoul`(세션의 시간대) | 데이터 전송과 같음 |
 
-- **그대로인 것:** MySQL과 MariaDB의 `TIMESTAMP`(순간을 담지만 서버가 세션 시간대의 시각으로 보인다. 사용자 결정), 시간대가 없는 시각, 값이 제 오프셋을 갖는 형식(`datetimeoffset`, Oracle과 H2의 `WITH TIME ZONE`), 배열(전부터 오프셋이 있었다),
+- **그대로인 것:** MySQL과 MariaDB의 `TIMESTAMP`(순간을 담지만 서버가 세션 시간대의 시각으로 보인다. 사용자 결정. 순간을 담는 열로 옮길 때는 [swing-data-transfer.md](swing-data-transfer.md) "MySQL과 MariaDB의 TIMESTAMP"), 시간대가 없는 시각, 값이 제 오프셋을 갖는 형식(`datetimeoffset`, Oracle과 H2의 `WITH TIME ZONE`), 배열(전부터 오프셋이 있었다),
   시각 열로 옮기는 복사, 파일로 내보내기.
 - **구조:** 드라이버가 `java.sql.Timestamp`로 주는 순간은 값만 보고 순간인지 알 수 없다. 원본 열의 처리기가 안다. `DBDInstantValueHandler.getInstantText`가 그 글을 답하고(`DateTimeCustomValueHandler`의 `isInstant`인 열),
   `DatabaseTransferConsumer.getDriverObjectText`가 글을 받는 대상 열에만 쓴다. 저장한 작업과 Agent의 `copyTable`(`CopiedObjects`)도 이 길이다. 순간을 `Timestamp`로 주는 다른 드라이버의 `TIMESTAMP WITH TIME ZONE`에도 붙는다.

@@ -33,6 +33,7 @@ import com.seizia.chromite.model.data.DBDDisplayFormat;
 import com.seizia.chromite.model.data.DBDInsertReplaceMethod;
 import com.seizia.chromite.model.data.DBDInstantValueHandler;
 import com.seizia.chromite.model.data.DBDNumberTextHandler;
+import com.seizia.chromite.model.data.DBDSessionZone;
 import com.seizia.chromite.model.data.DBDValue;
 import com.seizia.chromite.model.data.DBDValueHandler;
 import com.seizia.chromite.model.data.resultset.WholeNumberColumns;
@@ -87,10 +88,13 @@ import java.math.RoundingMode;
 import java.nio.charset.CharacterCodingException;
 import java.nio.charset.StandardCharsets;
 import java.sql.SQLException;
+import java.sql.Timestamp;
 import java.sql.Types;
 import java.time.LocalDateTime;
 import java.time.OffsetDateTime;
 import java.time.ZoneId;
+import java.time.ZoneOffset;
+import java.time.ZonedDateTime;
 import java.util.ArrayList;
 import java.util.Arrays;
 import java.util.Collection;
@@ -243,6 +247,9 @@ import java.util.regex.Pattern;
  *   (작업 1354, docs/chromite/sqlite-type-mapping.md "NaN과 값이 없는 기하")
  * - 2026-12-30 바이트 배열로 온 이진 값도 글자 열에는 글로 바꾸거나 거절함({@link #getBytesText}). Oracle CLOB에 16진수 글이 저장되었다 (작업 1360,
  *   docs/chromite/swing-data-transfer.md "글자 열에 넣는 이진 값")
+ * - 2026-12-30 MySQL·MariaDB {@code TIMESTAMP}에 넣거나 거기서 읽은 순간을 세션의 시간대로 바꿈({@link #getSessionTime},
+ *   {@link #getSourceInstant}). 세션의 시간대가 앱과 다르면 그 차이만큼 다른 순간이 되었다 (작업 1359, docs/chromite/swing-data-transfer.md
+ *   "MySQL과 MariaDB의 TIMESTAMP")
  */
 @DBSerializable(DatabaseTransferConsumer.NODE_ID)
 public class DatabaseTransferConsumer implements IDataTransferConsumer<DatabaseConsumerSettings, IDataTransferProcessor>,
@@ -327,6 +334,12 @@ public class DatabaseTransferConsumer implements IDataTransferConsumer<DatabaseC
     private DBDAttributeBinding[] rsAttributes;
     private DBSObjectContainer container;
 
+    // Of the databases whose sessions exchange instants as wall times, null for others
+    @Nullable
+    private DBDSessionZone sourceZone;
+    @Nullable
+    private DBDSessionZone targetZone;
+
     public void setContainer(DBSObjectContainer container) {
         this.container = container;
     }
@@ -342,6 +355,8 @@ public class DatabaseTransferConsumer implements IDataTransferConsumer<DatabaseC
         // Of a text without an offset, null if the target takes it as it is
         @Nullable
         public ZoneId textZone;
+        // Whether the settings of the import name the text zone, not the options
+        public boolean fileZone;
 
         private final boolean sourceBits;
         // The target holds no fraction, and its server or value handler would drop one
@@ -349,10 +364,24 @@ public class DatabaseTransferConsumer implements IDataTransferConsumer<DatabaseC
         // Of a source whose numbers are texts, null as long as no value was read
         @Nullable
         private Function<String, BigDecimal> numberReader;
+        // The column holds instants as wall times of its session
+        private boolean sourceSessionTime;
+        private boolean targetSessionTime;
+        // The column takes instants, in whatever form
+        private boolean targetInstant;
+        // Whether the value of the present row is an instant that the session of the target has to get as its wall time
+        private boolean instant;
 
         private ColumnMapping(DBDAttributeBinding sourceAttr) {
             this.sourceAttr = sourceAttr;
             this.sourceBits = isBitString(sourceAttr, sourceAttr.getValueHandler());
+        }
+
+        /**
+         * Whether the target holds instants that its server takes as wall times of the session.
+         */
+        public boolean isTargetSessionTime() {
+            return targetSessionTime;
         }
 
         @Override
@@ -540,6 +569,10 @@ public class DatabaseTransferConsumer implements IDataTransferConsumer<DatabaseC
             if (columnMapping.targetValueHandler instanceof DBDInstantValueHandler handler) {
                 columnMapping.textZone = handler.getTextZone(targetAttr, null);
             }
+            columnMapping.sourceSessionTime = sourceZone != null && !(columnMapping.sourceAttr instanceof DBDAttributeBindingCustom)
+                && isSessionTime(session.getDataSource(), columnMapping.sourceAttr);
+            columnMapping.targetSessionTime = isSessionTime(targetContext.getDataSource(), targetAttr);
+            columnMapping.targetInstant = isInstantColumn(targetContext.getDataSource(), targetAttr);
             // SQLite keeps a fraction in any column, its handler sends every object
             columnMapping.wholeNumbers = columnMapping.targetAttr.getTarget() != null && DBStructUtils.isWholeNumberType(targetAttr)
                 && Number.class.isAssignableFrom(columnMapping.targetValueHandler.getValueObjectType(targetAttr));
@@ -686,6 +719,7 @@ public class DatabaseTransferConsumer implements IDataTransferConsumer<DatabaseC
             if (column == null || column.targetIndex < 0) {
                 continue;
             }
+            column.instant = false;
             Object attrValue;
             if (column.sourceValueHandler != null) {
                 if (column.sourceAttr instanceof DBDAttributeBindingCustom) {
@@ -740,9 +774,17 @@ public class DatabaseTransferConsumer implements IDataTransferConsumer<DatabaseC
                 attrValue = getDriverObjectText(
                     column.sourceAttr, column.sourceValueHandler, targetType, column.targetValueHandler, attrValue);
                 attrValue = checkDateText(column, targetType, attrValue);
-                if (column.textZone != null) {
-                    attrValue = getInstant(column, targetType, attrValue, session.getDataSource() instanceof StreamDataSource);
+                if (column.sourceSessionTime && column.targetInstant && attrValue != null) {
+                    attrValue = getSourceInstant(column, resultSet, attrValue);
                 }
+                // A text without a zone, which the options show and read as if the session had the app's zone
+                boolean shownTime = false;
+                if (column.textZone != null) {
+                    Object instant = getInstant(column, targetType, attrValue, session.getDataSource() instanceof StreamDataSource);
+                    shownTime = instant != attrValue && !column.fileZone;
+                    attrValue = instant;
+                }
+                column.instant = column.targetSessionTime && !shownTime && isInstant(column, attrValue);
                 if (!(session.getDataSource() instanceof StreamDataSource)) {
                     attrValue = getTextBytes(column, targetType, attrValue);
                 } else if (targetType.getDataKind() == DBPDataKind.NUMERIC && "".equals(attrValue)) { //$NON-NLS-1$
@@ -837,6 +879,9 @@ public class DatabaseTransferConsumer implements IDataTransferConsumer<DatabaseC
 
         for (ColumnMapping column : columnMappings) {
             if (column != null && column.targetIndex >= 0) {
+                if (column.instant) {
+                    rowValues[column.targetIndex] = getSessionTime(column, rowValues[column.targetIndex]);
+                }
                 rowValues[column.targetIndex] = refuseTooLongText(column, rowValues[column.targetIndex]);
             }
         }
@@ -986,6 +1031,84 @@ public class DatabaseTransferConsumer implements IDataTransferConsumer<DatabaseC
             throw DBValueFormatting.getNotBoundError(result, targetType);
         }
         return result;
+    }
+
+    /**
+     * Reads the zone of the session whose rows come next, if the mapping has a column that needs it.
+     */
+    void readSourceZone(@NotNull DBCSession session) throws DBCException {
+        sourceZone = null;
+        DBPDataSource source = session.getDataSource();
+        DBDSessionZone.Reader reader = DBUtils.getAdapter(DBDSessionZone.Reader.class, source);
+        DBSObjectContainer targetContainer = settings == null ? null : settings.getContainer();
+        if (reader == null || containerMapping == null || targetContainer == null) {
+            return;
+        }
+        for (DatabaseMappingAttribute attribute : containerMapping.getAttributeMappings(session.getProgressMonitor())) {
+            if (attribute.getMappingType() != DatabaseMappingType.skip && reader.isSessionTime(attribute.getSource())
+                && (attribute.getTarget() == null || isInstantColumn(targetContainer.getDataSource(), attribute.getTarget()))
+            ) {
+                sourceZone = reader.readZone(session);
+                return;
+            }
+        }
+    }
+
+    private static boolean isSessionTime(@NotNull DBPDataSource dataSource, @NotNull DBSTypedObject type) {
+        DBDSessionZone.Reader reader = DBUtils.getAdapter(DBDSessionZone.Reader.class, dataSource);
+        return reader != null && reader.isSessionTime(type);
+    }
+
+    private static boolean isInstantColumn(@NotNull DBPDataSource dataSource, @NotNull DBSTypedObject type) {
+        return DBUtils.findValueHandler(dataSource, type) instanceof DBDInstantValueHandler handler
+            && handler.getTextZone(type, ZoneOffset.UTC) != null;
+    }
+
+    /**
+     * The instant of a cell with a wall time of the session. The app's zone would make another one of it.
+     *
+     * @return the value itself if it is the instant already, or no time
+     */
+    @NotNull
+    private Object getSourceInstant(@NotNull ColumnMapping column, @NotNull DBCResultSet resultSet, @NotNull Object value) {
+        LocalDateTime sessionTime = sourceZone.readTime(resultSet, column.sourceAttr.getOrdinalPosition(), value);
+        if (sessionTime == null || !column.targetSessionTime && value instanceof Timestamp timestamp
+            && sourceZone.toSessionTime(timestamp.toInstant()).equals(sessionTime)
+        ) {
+            return value;
+        }
+        return sourceZone.toInstant(sessionTime);
+    }
+
+    private static boolean isInstant(@NotNull ColumnMapping column, @Nullable Object value) {
+        return value instanceof OffsetDateTime || value instanceof ZonedDateTime
+            || value instanceof Timestamp && column.sourceValueHandler instanceof DBDInstantValueHandler handler
+            && handler.getInstantText(column.sourceAttr, value) != null;
+    }
+
+    /**
+     * What the session of the target takes for an instant, after a transformer has seen the time itself.
+     */
+    @Nullable
+    private Object getSessionTime(@NotNull ColumnMapping column, @Nullable Object value) throws DBCException {
+        OffsetDateTime instant = switch (value) {
+            case OffsetDateTime time -> time;
+            case ZonedDateTime time -> time.toOffsetDateTime();
+            case Timestamp time -> DateTimeDataFormatter.toOffsetDateTime(time);
+            case null, default -> null;
+        };
+        if (instant == null) {
+            return value;
+        }
+        if (targetZone == null) {
+            targetZone = DBUtils.getAdapter(DBDSessionZone.Reader.class, targetContext.getDataSource()).readZone(targetSession);
+        }
+        String text = targetZone.toServerText(instant);
+        return text != null ? text : refuseNumber(
+            column,
+            targetAttributes.get(column.targetIndex),
+            DateTimeDataFormatter.toInstantText(instant),
+            DTMessages.database_transfer_consumer_repeated_time);
     }
 
     /**
@@ -2048,6 +2171,7 @@ public class DatabaseTransferConsumer implements IDataTransferConsumer<DatabaseC
         }
         targetSession = targetContext.openSession(monitor, DBCExecutionPurpose.UTIL, "Data load");
         targetSession.enableLogging(settings.isEnableQmLogging());
+        targetZone = null;
 
         if (!isPreview) {
             if (!useIsolatedConnection) {

@@ -64,6 +64,8 @@ import java.util.stream.Collectors;
  *   docs/chromite/date-input.md "순간을 담는 열")
  * - 2026-12-28 가져오기 설정의 시간대를 파일에 적힌 시각의 시간대로 읽음. 앱의 시간대에서 그 시간대로, 거꾸로 옮겼다 (작업 977, 같은 문서
  *   "파일의 시간대")
+ * - 2026-12-30 MySQL·MariaDB TIMESTAMP에 넣을 시각은 파일의 오프셋과 함께 넘김({@link #setOffsetColumn}) (작업 1359,
+ *   docs/chromite/swing-data-transfer.md "MySQL과 MariaDB의 TIMESTAMP")
  */
 public class StreamTransferResultSet implements DBCResultSet {
 
@@ -80,6 +82,7 @@ public class StreamTransferResultSet implements DBCResultSet {
     // Of the times without an offset in the file, null if not told
     private ZoneId fileZone;
     private final Set<StreamDataImporterColumnInfo> wallTimeColumns = new HashSet<>();
+    private final Set<StreamDataImporterColumnInfo> offsetColumns = new HashSet<>();
 
     public StreamTransferResultSet(@NotNull DBCSession session, @NotNull DBCStatement statement, @NotNull StreamEntityMapping entityMapping) {
         this.session = session;
@@ -128,8 +131,8 @@ public class StreamTransferResultSet implements DBCResultSet {
             if (dateTimeFormat != null) {
                 try {
                     TemporalAccessor ta = dateTimeFormat.parse(strValue, temporal -> temporal);
-                    Timestamp zonedTimestamp = toZonedTimestamp(ta);
-                    return zonedTimestamp != null ? zonedTimestamp : toLocalTimestamp(ta, strValue, wallTime);
+                    Object zonedTime = toZonedTime(ta, offsetColumns.contains(attr));
+                    return zonedTime != null ? zonedTime : toLocalTimestamp(ta, strValue, wallTime);
                 } catch (Exception e) {
                     if (dateTimeFormat.isConfusable(strValue)) {
                         return new DateTimeCustomValueHandler.RefusedText(strValue);
@@ -156,13 +159,14 @@ public class StreamTransferResultSet implements DBCResultSet {
     }
 
     @Nullable
-    private static Timestamp toZonedTimestamp(@NotNull TemporalAccessor ta) {
+    private static Object toZonedTime(@NotNull TemporalAccessor ta, boolean keepOffset) {
         // ZonedDateTime.from() throws when no zone was parsed, so check first to avoid an exception for every value
         if (ta.query(TemporalQueries.zone()) == null) {
             return null;
         }
         try {
-            return DateTimeDataFormatter.toTimestamp(ZonedDateTime.from(ta).toOffsetDateTime());
+            OffsetDateTime time = ZonedDateTime.from(ta).toOffsetDateTime();
+            return keepOffset ? time : DateTimeDataFormatter.toTimestamp(time);
         } catch (DateTimeException | IllegalArgumentException e) {
             return null;
         }
@@ -251,6 +255,13 @@ public class StreamTransferResultSet implements DBCResultSet {
      */
     public void setWallTimeColumn(@NotNull StreamDataImporterColumnInfo column) {
         wallTimeColumns.add(column);
+    }
+
+    /**
+     * Gives the times of a column that have an offset in the file with it: the consumer needs the zone of its session for them.
+     */
+    public void setOffsetColumn(@NotNull StreamDataImporterColumnInfo column) {
+        offsetColumns.add(column);
     }
 
     /**
