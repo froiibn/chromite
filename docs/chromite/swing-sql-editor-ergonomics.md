@@ -99,7 +99,7 @@ SWT 대응 점검 영역 B의 쿼리 편집기 편의 행(S3, S28, S31, S33, S34
     카탈로그 최대값이 붙기도 해서 SQL Server `varchar(10)`이 `varchar(MAX)`, `decimal(10,2)`가 `decimal(38,38)`, Oracle `NUMBER(10,2)`가 `NUMBER(38,127)`로,
     PostgreSQL `varchar(10)`은 `varchar`로 보였다. 지금은 데이터 형식은 그대로 두고(멤버, 형식 비교) 보이는 이름만 열의 것이다.
     PostgreSQL 배열 열과 형식 설명자가 있는 형식은 설명자의 이름 그대로다. 데이터 형식 노드(탐색기의 Data Types)의 이름은 바꾸지 않았다.
-  - `INSERT INTO t(열들)`(대상 표, 값 또는 SELECT), `UPDATE t SET (열들)`(SET, FROM, WHERE, ORDER BY), `DELETE FROM t`(WHERE),
+  - `INSERT INTO t(열들)`(대상 표, 값 또는 SELECT), `UPDATE t SET (열들)`(SET, FROM, WHERE, ORDER BY), `DELETE FROM t`(WHERE), `MERGE INTO t`(USING, ON, 갈래마다 조건과 열),
     `DROP`, `CREATE TABLE`(열, 제약), `ALTER TABLE`(동작), `CALL`, 제어 명령과 변수.
   - FROM이 없는 쿼리(`SELECT 1`)에는 `FROM`을 보이지 않는다. 모델은 FROM 자리에 쿼리 전체를 범위로 한 빈 행 원본을 두는데, 쓴 절이 아니다.
   - 노드를 고르면 편집기에서 그 부분(모델의 범위)을 선택한다.

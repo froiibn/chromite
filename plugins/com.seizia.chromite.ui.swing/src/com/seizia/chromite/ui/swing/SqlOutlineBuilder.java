@@ -54,6 +54,8 @@ import com.seizia.chromite.model.sql.semantics.model.ddl.SQLQueryTableDropModel;
 import com.seizia.chromite.model.sql.semantics.model.dml.SQLQueryCallModel;
 import com.seizia.chromite.model.sql.semantics.model.dml.SQLQueryDeleteModel;
 import com.seizia.chromite.model.sql.semantics.model.dml.SQLQueryInsertModel;
+import com.seizia.chromite.model.sql.semantics.model.dml.SQLQueryMergeBranchModel;
+import com.seizia.chromite.model.sql.semantics.model.dml.SQLQueryMergeModel;
 import com.seizia.chromite.model.sql.semantics.model.dml.SQLQuerySelectIntoModel;
 import com.seizia.chromite.model.sql.semantics.model.dml.SQLQueryUpdateModel;
 import com.seizia.chromite.model.sql.semantics.model.dml.SQLQueryUpdateSetClauseModel;
@@ -110,8 +112,8 @@ import java.util.stream.Stream;
 
 /**
  * The structure inside a statement for the Outline tool window ({@link SqlOutlinePanel}): the select list, the FROM sources
- * (tables, aliases, joins, subqueries, CTEs) and the clauses of a query, the target and values of INSERT, UPDATE and
- * DELETE, the columns and constraints of CREATE TABLE, nested as the statement nests them.
+ * (tables, aliases, joins, subqueries, CTEs) and the clauses of a query, the target and values of INSERT, UPDATE, DELETE
+ * and MERGE, the columns and constraints of CREATE TABLE, nested as the statement nests them.
  *
  * 설계:
  * <ul>
@@ -134,6 +136,7 @@ import java.util.stream.Stream;
  * 변경 이력:
  * - 2026-12-15 최초 작성: Outline의 문장 안 구조(앱 변경 410, P24, docs/chromite/swing-sql-editor-ergonomics.md "Outline (S28)")
  * - 2026-12-15 FROM 없는 쿼리(SELECT 1, WAITFOR 뒤 SELECT 42)에 모델이 쿼리 전체에 만드는 빈 행 원본을 FROM으로 보이지 않음
+ * - 2026-12-30 MERGE의 대상, 원본, 조건과 가지(작업 1277, docs/chromite/swing-sql-completion.md "MERGE 문장")
  * - 2026-12-21 노드 미리 보기 글을 두 반쪽 문자(UTF-16 서로게이트 쌍) 사이에서 자르지 않음(결함 656, docs/chromite/swing-frontend.md "화면 글을 자르는 곳의 두 반쪽 문자")
  */
 final class SqlOutlineBuilder {
@@ -154,7 +157,8 @@ final class SqlOutlineBuilder {
         PROJECTION_SUBROOT,
         DELETE_SUBROOT,
         INSERT_SUBROOT,
-        UPDATE_SUBROOT
+        UPDATE_SUBROOT,
+        MERGE_SUBROOT
     }
 
     /**
@@ -827,6 +831,38 @@ final class SqlOutlineBuilder {
             nodes.addAll(setClause.targets);
             nodes.addAll(setClause.sources);
             makeNode(node, setClause, preview(setClause.contents), "column", nodes.toArray(SQLQueryNodeModel[]::new)); //$NON-NLS-1$
+            return null;
+        }
+
+        @Nullable
+        @Override
+        public Object visitTableStatementMerge(@NotNull SQLQueryMergeModel mergeStatement, @NotNull Node node) {
+            if (node.kind == Kind.MERGE_SUBROOT) {
+                if (mergeStatement.getSourceRows() != null) {
+                    makeNode(node, mergeStatement.getSourceRows(), SQLConstants.KEYWORD_USING, "folder", mergeStatement.getSourceRows()); //$NON-NLS-1$
+                }
+                if (mergeStatement.getCondition() != null) {
+                    makeNode(node, mergeStatement.getCondition(), SQLConstants.KEYWORD_ON, "filter", mergeStatement.getCondition()); //$NON-NLS-1$
+                }
+                mergeStatement.getBranches().forEach(branch -> branch.apply(this, node));
+            } else {
+                SQLQueryRowsSourceModel target = mergeStatement.getTargetRows() instanceof SQLQueryRowsCorrelatedSourceModel aliased
+                    ? aliased.getSource() : mergeStatement.getTargetRows();
+                String tableName = target instanceof SQLQueryRowsTableDataModel table && table.getName() != null
+                    ? table.getName().getNameString() : SQLConstants.QUESTION;
+                makeNode(node, mergeStatement, Kind.MERGE_SUBROOT,
+                    SQLConstants.KEYWORD_MERGE + " " + SQLConstants.KEYWORD_INTO + " " + tableName, null, "plan-update", //$NON-NLS-1$ //$NON-NLS-2$ //$NON-NLS-3$
+                    mergeStatement.getTargetRows(), mergeStatement);
+            }
+            return null;
+        }
+
+        @Nullable
+        @Override
+        public Object visitTableStatementMergeBranch(@NotNull SQLQueryMergeBranchModel branch, @NotNull Node node) {
+            makeNode(node, branch, branch.getTitle(), "folder", Stream.of( //$NON-NLS-1$
+                branch.getConditions(), branch.getSetClauses(), branch.getInsertColumns(), branch.getInsertValues()
+            ).flatMap(List::stream).toArray(SQLQueryNodeModel[]::new));
             return null;
         }
 

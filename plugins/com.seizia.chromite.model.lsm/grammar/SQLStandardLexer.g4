@@ -595,3 +595,9 @@ fragment Quotted2: BackQuote ((~[`])|(BackQuote BackQuote))+ BackQuote;
 
 // Never in a text: the character is not one. SQLStandardAnalyzer gives this type to words before a second reading.
 LooseControlWord: '\uFDD0';
+
+// The words of a MERGE statement are names everywhere else, so no text gives these tokens either: KeywordNameTokenSource does.
+// Written as sets, because a token of a single literal is proposed as that literal instead of its name.
+MERGE: [\uFDD1];
+MATCHED: [\uFDD2];
+MERGE_TAIL: [\uFDD3]; // the word that starts what follows the branches

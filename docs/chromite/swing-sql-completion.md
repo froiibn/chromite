@@ -652,6 +652,20 @@ T-SQL에서 `BEGIN` 없이 `IF 조건`이나 `WHILE 조건` 바로 뒤에 쓴 �
 | 10,000줄 문장 하나 | 점 없음(두 번 읽음) | 10~16초 | 19~28초 |
 | 10,000줄 문장 하나, 괄호가 닫힘 | 점 뒤 | | 9~10초 |
 
+### MERGE 문장
+
+`MERGE INTO t c USING u l ON (c.id = l.|)`, `WHEN MATCHED THEN UPDATE SET |`, `WHEN NOT MATCHED THEN INSERT (|) VALUES (l.|)`. 26.5.1까지 `MERGE` 안에는 아무 이름도 나오지 않았다.
+
+- **까닭.** 문법에 `MERGE`가 없어 문장 전체를 모르는 글로 읽었다.
+- **고침.** `mergeStatement`를 읽고 의미 모델(`SQLQueryMergeModel`, 갈래마다 `SQLQueryMergeBranchModel`)을 만든다. SQL Server(`TOP`, 힌트, `BY SOURCE`, `OUTPUT`, `OPTION`), Oracle(갱신과 삽입의 `WHERE`, `DELETE WHERE`, `LOG ERRORS`),
+  PostgreSQL(`ONLY`, `DO NOTHING`, `OVERRIDING`, `RETURNING`)의 꼴을 데이터베이스와 상관없이 모두 받는다. 틀린 까닭은 서버가 알린다.
+- **보이는 열.** 넣거나 바꿀 열은 대상 테이블에서만 찾는다. 값과 조건은 갈래에 따라 다르다: `MATCHED`는 둘 다, `NOT MATCHED`는 원본, `NOT MATCHED BY SOURCE`는 대상.
+- **낱말.** `MERGE`와 `MATCHED`는 키워드로 더하지 않았다. 그러면 이 이름의 열과 테이블, `INNER MERGE JOIN`을 다르게 읽는다. 어휘 분석기는 문장 나누기에도 쓰이므로 그대로 두고, `KeywordNameTokenSource`가 `MERGE` 문장으로 보이는 곳에서만
+  토큰의 종류를 바꾼다. 확실하지 않으면 전처럼 이름이다. 세 토큰(`MERGE`, `MATCHED`, `MERGE_TAIL`)은 어떤 글과도 맞지 않는 글자로 적어 어휘 분석기가 스스로 만들지 않는다.
+- **`OUTPUT`·`RETURNING`·`OPTION`·`LOG`의 토큰이 따로인 까닭.** 아무 낱말이나 받게 하면 문법이 다른 문장에서도 식 뒤의 낱말을 `MERGE`의 끝으로 내다봐, `MERGE`가 없는 글의 나무가 달라졌다.
+- 문장을 시작하는 낱말의 목록에는 `MERGE`를 더하지 않는다(`LSMInspections`의 `mergeWord`). 스크립트를 나누는 자리와 문장 첫 낱말의 제안은 전과 같다.
+- 남은 것: `WITH … MERGE`는 `WITH`의 이름을 테이블로 찾는다. `WITH … UPDATE`·`DELETE`도 전부터 그렇다. `inserted`·`deleted`의 열은 나오지 않는다. 열 이름의 첫 글자를 친 `SET n|`에서는 `UPDATE`에서처럼 열이 나오지 않는다.
+
 ### 이 문법을 읽는 곳
 
 문법을 고치면 아래가 함께 달라질 수 있다. 확인은 문법의 나무가 달라진 글에서 한다.
@@ -678,6 +692,7 @@ T-SQL에서 `BEGIN` 없이 `IF 조건`이나 `WHILE 조건` 바로 뒤에 쓴 �
 | `SET` 대상 | 없던 12곳에 더 나옴, 나머지는 같음 | 없음. 따로 쓴 문장 59개 중 `SET l.x`와 `SET (…)`가 있는 것 | Outline의 `UPDATE … SET (…)`에 그 열이 나옴, 나머지는 같음 |
 | `DELETE`의 다른 테이블 | 20곳에 더 나옴(틀린 테이블 목록이던 3곳은 열로 바뀜), 나머지는 같음 | DB마다 3개, 오류는 2개 줄어듦 | 문장 나누기, 읽기 전용·DROP 판단, 문장 종류, 별칭 표는 달라진 글 모두와 따로 쓴 문장 121개에서 같음. Outline은 조인한 `DELETE`를 보임 |
 | 세미콜론 없이 이어진 문장 | 없던 82곳에 나옴. `INSERT INTO`·`DELETE`·`INSERT` 뒤 12곳과 `IF` 안 `UPDATE`의 `WHERE` 3곳은 틀린 낱말 대신 테이블, `FROM`, 열. Oracle의 `SELECT 1 ⏎ \|`에서는 거기에 올 수 없는 값 함수가 빠짐. 나머지는 같음 | 모두 5벌에서 77~163개. 오류는 줄어든 글이 4~6개, 늘어난 글이 1~2개(깨진 글) | 문장 나누기와 읽기 전용·`DROP` 판단은 달라진 글 모두와 따로 쓴 문장 191개에서 같음. 읽는 이름이 늘고, 열 이름이 `end`인 `CREATE TABLE`과 읽지 못하던 프로시저도 DDL로 알아봄 |
+| `MERGE` 문장 | `MERGE`의 자리 66곳(로컬 SQLite 파일) 중 아무것도 나오지 않던 64곳에 나오고, 한 곳은 문장 첫 낱말 대신 열이 나옴. `SET n\|`은 전처럼 비어 있음. `MERGE`가 아닌 476곳은 같음 | DB마다 3개(`MERGE`가 있는 글 모두), 오류는 1개씩 줄어듦. 나머지 약 3,000개는 같음 | 문장 나누기, 읽기 전용·`DROP` 판단, DDL 작업은 `MERGE`를 쓴 글을 비롯한 190개에서 SQLite, SQL Server, PostgreSQL, Oracle 모두 같음. 읽는 이름과 별칭 목록이 늘고 Outline에 대상, `USING`, `ON`, 갈래가 나옴 |
 | 닫히지 않은 괄호 | 괄호를 쓴 자리 195곳(닫힌 짝 포함). PostgreSQL과 MariaDB에서 49곳은 없던 열이 나오고, 37곳은 틀린 이름 대신 맞는 열이 나오고, 3곳은 키워드만 다름. 나머지와 괄호가 닫힌 자리는 같음 | 없음(문법을 고치지 않음) | 읽지 않음 |
 
 회귀 테스트는 실행하지 않았다.
@@ -723,3 +738,4 @@ T-SQL에서 `BEGIN` 없이 `IF 조건`이나 `WHILE 조건` 바로 뒤에 쓴 �
 - 2026-12-29 `DELETE`의 조인, `USING`, 두 번째 `FROM`에서 열이 나옴(작업 1278, `chromite/task-1250-completion-gaps`, 위 "DELETE의 다른 테이블"). 영향받을 수 있는 기능: 위 "이 문법을 읽는 곳"의 자동 완성, 이름 이동, Outline
 - 2026-12-29 블록 안에서 `;` 없이 이어진 문장을 따로 읽음(작업 1250, 위 "세미콜론 없이 이어진 문장"). 영향받을 수 있는 기능: 위 "이 문법을 읽는 곳"의 자동 완성, 이름 이동, Outline, `CREATE TABLE` 뒤 탐색기 갱신
 - 2026-12-29 닫히지 않은 괄호 안에서 열이 나옴(작업 1250, 위 "닫히지 않은 괄호"). 영향받을 수 있는 기능: 자동 완성. 회귀 테스트는 실행하지 않았다
+- 2026-12-30 `MERGE` 문장에서 테이블과 열이 나오고 이름을 찾음(작업 1277, `chromite/task-1277-merge-completion`, 위 "MERGE 문장"). 영향받을 수 있는 기능: 위 "이 문법을 읽는 곳"의 자동 완성, 이름 이동, Outline. 회귀 테스트는 실행하지 않았다

@@ -30,6 +30,7 @@ import com.seizia.chromite.model.lsm.sql.impl.syntax.SQLStandardParser;
  *   ({@code SQLObjectOperationRecognizer}, 앱 변경 181, docs/chromite/swing-query-commands.md)
  * - 2026-12-29 {@link #deleteJoin}, {@link #deleteSources}, {@link #deleteTable}: DELETE의 조인, USING과 두 번째 FROM, FROM 없이 쓴 테이블 (작업 1278, docs/chromite/swing-sql-completion.md)
  * - 2026-12-29 {@link #insertTable}: INTO 없는 INSERT의 테이블 (작업 1250, docs/chromite/swing-sql-completion.md)
+ * - 2026-12-30 {@link #mergeStatement}와 그 부분 (작업 1277, docs/chromite/swing-sql-completion.md "MERGE 문장")
  */
 public class STMKnownRuleNames {
     // root rule for script
@@ -378,6 +379,18 @@ public class STMKnownRuleNames {
     public static final String setTargetList = SQLStandardParser.ruleNames[SQLStandardParser.RULE_setTargetList];
     public static final String updateSource = SQLStandardParser.ruleNames[SQLStandardParser.RULE_updateSource];
     public static final String updateValue = SQLStandardParser.ruleNames[SQLStandardParser.RULE_updateValue];
+    public static final String mergeStatement = SQLStandardParser.ruleNames[SQLStandardParser.RULE_mergeStatement];
+    public static final String mergeTarget = SQLStandardParser.ruleNames[SQLStandardParser.RULE_mergeTarget];
+    public static final String mergeSource = SQLStandardParser.ruleNames[SQLStandardParser.RULE_mergeSource];
+    public static final String mergeBranch = SQLStandardParser.ruleNames[SQLStandardParser.RULE_mergeBranch];
+    public static final String mergeSide = SQLStandardParser.ruleNames[SQLStandardParser.RULE_mergeSide];
+    public static final String mergeAction = SQLStandardParser.ruleNames[SQLStandardParser.RULE_mergeAction];
+    public static final String mergeUpdate = SQLStandardParser.ruleNames[SQLStandardParser.RULE_mergeUpdate];
+    public static final String mergeDelete = SQLStandardParser.ruleNames[SQLStandardParser.RULE_mergeDelete];
+    public static final String mergeInsert = SQLStandardParser.ruleNames[SQLStandardParser.RULE_mergeInsert];
+    public static final String mergeColumns = SQLStandardParser.ruleNames[SQLStandardParser.RULE_mergeColumns];
+    public static final String mergeValues = SQLStandardParser.ruleNames[SQLStandardParser.RULE_mergeValues];
+    public static final String mergeTail = SQLStandardParser.ruleNames[SQLStandardParser.RULE_mergeTail];
 
     // transactions
     public static final String sqlTransactionStatement = SQLStandardParser.ruleNames[SQLStandardParser.RULE_sqlTransactionStatement];
@@ -437,6 +450,12 @@ public class STMKnownRuleNames {
     public static final String RECURSIVE_TERM = SQLStandardLexer.VOCABULARY.getSymbolicName(SQLStandardLexer.RECURSIVE);
     public static final String SET_TERM = SQLStandardLexer.VOCABULARY.getSymbolicName(SQLStandardLexer.SET);
     public static final String SELECT_TERM = SQLStandardLexer.VOCABULARY.getSymbolicName(SQLStandardLexer.SELECT);
+    public static final String ON_TERM = SQLStandardLexer.VOCABULARY.getSymbolicName(SQLStandardLexer.ON);
+    public static final String NOT_TERM = SQLStandardLexer.VOCABULARY.getSymbolicName(SQLStandardLexer.NOT);
+    public static final String AND_TERM = SQLStandardLexer.VOCABULARY.getSymbolicName(SQLStandardLexer.AND);
+    public static final String THEN_TERM = SQLStandardLexer.VOCABULARY.getSymbolicName(SQLStandardLexer.THEN);
+    public static final String COMMA_TERM = SQLStandardLexer.VOCABULARY.getSymbolicName(SQLStandardLexer.Comma);
+    public static final String EQUALS_TERM = SQLStandardLexer.VOCABULARY.getSymbolicName(SQLStandardLexer.EqualsOperator);
     public static final String INTO_TERM = SQLStandardLexer.VOCABULARY.getSymbolicName(SQLStandardLexer.INTO);
     public static final String ASTERISK_TERM = SQLStandardParser.VOCABULARY.getSymbolicName(SQLStandardParser.Asterisk);
     public static final String PERIOD_TERM = SQLStandardParser.VOCABULARY.getSymbolicName(SQLStandardParser.Period);

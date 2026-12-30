@@ -166,7 +166,10 @@ public class LSMInspections {
 
         // INSERT without INTO, that not every database takes
         SQLStandardParser.RULE_insertTable,
-        SQLStandardParser.RULE_unfinishedStatement
+        SQLStandardParser.RULE_unfinishedStatement,
+
+        // The start of a statement that not every database has
+        SQLStandardParser.RULE_mergeWord
     );
 
     @NotNull
