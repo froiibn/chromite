@@ -2434,6 +2434,8 @@ AI는 실제 키를 쓰지 않았다. 작업 공간 복사본의 `.metadata/.con
 
 - **질문은 실행마다 하나다.** 문장마다 한 줄이고, 줄 번호는 그 문장이 있는 줄이다. 같은 문장이 두 번 나오지 않는다. 줄은 앞의 문장에서 이어서 센다(`LineCounter`): 물을 문장이 수만 개인
   스크립트에서 매번 처음부터 세면 시간이 문장 수의 제곱으로 는다.
+- **DROP 하나는 한 줄이다.** `SET NOCOUNT ON DROP INDEX i ON t`는 글 전체도 `DROP`으로 판단된다. 읽기 전용 연결의 거절에 필요한 답이라 판단은 그대로 두고, 질문에서만
+  글 전체의 줄을 안쪽 `DROP`의 줄로 바꾼다. 안쪽에서 `DROP`을 찾지 못하면 글 전체의 줄이 남아 전처럼 묻는다.
 - **T-SQL은 예약된 낱말로 자른다.** 괄호, 이름, 문자열, 주석 밖의 예약된 낱말이 문장의 머리다. 파서는 이어 쓴 글을 읽지 못하고, 긴 스크립트에서도 글자를 한 번만 훑어야 한다.
   머리가 아닌 자리는 뺀다: `UPDATE STATISTICS`, `IF UPDATE(열)`, `FOR UPDATE`, `ON DELETE CASCADE`, MERGE의 `THEN DELETE`, `GRANT DELETE ON`, `ALTER TABLE … DROP COLUMN`.
 - **세션에만 있는 개체는 묻지 않는다.** 블록 안이나 첫 문장 뒤에서 `#t`, `@t`만 지우거나 바꾸는 문장은 묻지 않는다(`IF OBJECT_ID('tempdb..#x') IS NOT NULL DROP TABLE #x`).
@@ -2749,3 +2751,5 @@ SQL Server는 수 바로 뒤에서 문장을 새로 시작한다. `SELECT 1eDELE
   회귀 테스트는 실행하지 않았다. 영향받을 수 있는 기능: SQL Server·Sybase 쿼리 창과 `@include`의 위험한 문 확인.
 - 2026-12-29 MariaDB의 루틴 밖 복합문(`BEGIN NOT ATOMIC` 등) 안의 문장도 읽기 전용, 쓰기 허용 시간, 위험한 문 확인에서 판단(작업 978, `chromite/task-978b-block-ends`),
   [swing-query-commands.md](swing-query-commands.md) "본문 안의 END IF와 MariaDB의 단독 복합문". 회귀 테스트는 실행하지 않았다. 영향받을 수 있는 기능: MariaDB 쿼리 창과 작업의 실행.
+- 2026-12-30 다른 문장 뒤에 이어 쓴 T-SQL의 `DROP` 하나를 질문이 두 개로 세지 않음(작업 1303, `chromite/task-1303-drop-count`), 위 "블록 안의 문장과 이어 쓴 T-SQL 문장".
+  회귀 테스트는 실행하지 않았다. 영향받을 수 있는 기능: 쿼리 창과 `@include`의 위험한 문 확인.
