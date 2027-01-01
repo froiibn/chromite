@@ -44,6 +44,11 @@ import java.util.Collection;
 import java.util.List;
 import java.util.Locale;
 
+/**
+ * 변경 이력:
+ * - 2026-12-30 Chromite: 열 검색이 스키마의 이름을 패턴이 아니라 그 이름으로 견줌 (작업 1119,
+ *   docs/chromite/model-fixes.md "패턴으로 읽히는 이름")
+ */
 public class ExasolStructureAssistant extends JDBCStructureAssistant<ExasolExecutionContext> {
     private static final Log log = Log.getLog(ExasolStructureAssistant.class);
 
@@ -134,10 +139,11 @@ public class ExasolStructureAssistant extends JDBCStructureAssistant<ExasolExecu
         DBRProgressMonitor monitor = session.getProgressMonitor();
 
         //don't use parameter marks because of performance
-        String schemaMask = schema == null ? "%" : ExasolUtils.quoteString(schema.getName());
         String mask = ExasolUtils.quoteString(params.getMask());
-        StringBuilder sql = new StringBuilder("/*snapshot execution*/ SELECT TABLE_SCHEM,TABLE_NAME as column_table,COLUMN_NAME from \"$ODBCJDBC\".ALL_COLUMNS WHERE TABLE_SCHEM like '");
-        sql.append(schemaMask).append("' AND ");
+        StringBuilder sql = new StringBuilder("/*snapshot execution*/ SELECT TABLE_SCHEM,TABLE_NAME as column_table,COLUMN_NAME from \"$ODBCJDBC\".ALL_COLUMNS WHERE ");
+        if (schema != null) {
+            sql.append("TABLE_SCHEM = '").append(ExasolUtils.quoteString(schema.getName())).append("' AND ");
+        }
         if (params.isSearchInComments()) {
             sql.append("(");
         }

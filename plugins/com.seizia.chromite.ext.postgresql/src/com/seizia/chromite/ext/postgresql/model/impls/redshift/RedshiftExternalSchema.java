@@ -44,6 +44,9 @@ import java.util.List;
 
 /**
  * RedshiftExternalSchema
+ *
+ * 변경 이력:
+ * - 2026-12-30 Chromite: 이름이 비슷한 다른 테이블과 스키마의 열을 넣지 않음 (작업 1119, docs/chromite/model-fixes.md "패턴으로 읽히는 이름")
  */
 public class RedshiftExternalSchema extends PostgreSchema {
     private static final Log log = Log.getLog(RedshiftExternalSchema.class);
@@ -166,6 +169,12 @@ public class RedshiftExternalSchema extends PostgreSchema {
         protected RedshiftExternalTableColumn fetchChild(@NotNull JDBCSession session, @NotNull RedshiftExternalSchema owner, @NotNull RedshiftExternalTable table, @NotNull JDBCResultSet dbResult)
             throws SQLException, DBException
         {
+            // The driver reads the names as patterns, where _ matches any character
+            String schemaName = JDBCUtils.safeGetStringTrimmed(dbResult, JDBCConstants.TABLE_SCHEM);
+            String tableName = JDBCUtils.safeGetStringTrimmed(dbResult, JDBCConstants.TABLE_NAME);
+            if (schemaName != null && !schemaName.equals(owner.getName()) || tableName != null && !tableName.equals(table.getName())) {
+                return null;
+            }
             String columnName = JDBCUtils.safeGetStringTrimmed(dbResult, JDBCConstants.COLUMN_NAME);
             int valueType = JDBCUtils.safeGetInt(dbResult, JDBCConstants.DATA_TYPE);
             String typeName = JDBCUtils.safeGetStringTrimmed(dbResult, JDBCConstants.TYPE_NAME);

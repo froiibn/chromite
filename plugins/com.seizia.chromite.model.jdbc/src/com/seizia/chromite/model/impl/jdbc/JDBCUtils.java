@@ -59,6 +59,7 @@ import java.util.function.Predicate;
  *   "작업 중 찾은 죽은 코드와 틀린 주석")
  * - 2026-12-29 Chromite: {@link #getTypeIdFromValue}가 LOB와 바이트도 앎: 형식을 읽지 못한 구조체 안의 LOB는 읽을 수 없었다 (작업 1224,
  *   docs/chromite/oracle-new-types.md)
+ * - 2026-12-30 Chromite: {@link #escapeWildCards}가 이름에 든 이스케이프 문자도 가림 (작업 1119, docs/chromite/model-fixes.md "패턴으로 읽히는 이름")
  */
 public class JDBCUtils {
     public static boolean LOG_JDBC_WARNINGS = CommonUtils.toBoolean(System.getProperty("chromite.jdbc.log.warnings"));
@@ -66,6 +67,10 @@ public class JDBCUtils {
     private static final Log log = Log.getLog(JDBCUtils.class);
 
     private static final Map<String, Integer> badColumnNames = new HashMap<>();
+
+    // The start of the names of the drivers that were tried
+    private static final List<String> DOUBLED_ESCAPE_DRIVERS = List.of(
+        "H2 JDBC Driver", "MariaDB Connector/J", "Microsoft JDBC Driver", "Oracle JDBC driver", "PostgreSQL JDBC Driver", "SQLite JDBC");
 
     public static boolean matchesSQLException(
         @NotNull Throwable error,
@@ -809,8 +814,11 @@ public class JDBCUtils {
         }
     }
 
+    /**
+     * The name as a pattern of {@link DatabaseMetaData} that only this name matches, if the dialect has an escape for it.
+     */
     public static String escapeWildCards(JDBCSession session, String string) {
-        if (string == null || string.isEmpty() || (string.indexOf('%') == -1 && string.indexOf('_') == -1)) {
+        if (string == null || string.isEmpty()) {
             return string;
         }
         try {
@@ -819,11 +827,22 @@ public class JDBCUtils {
             if (CommonUtils.isEmpty(escapeStr) || escapeStr.equals(" ")) {
                 return string;
             }
+            if (string.contains(escapeStr) && readsDoubledEscape(session)) {
+                string = string.replace(escapeStr, escapeStr + escapeStr);
+            }
             return string.replace("%", escapeStr + "%").replace("_", escapeStr + "_");
         } catch (Throwable e) {
             log.debug("Error escaping wildcard string", e);
             return string;
         }
+    }
+
+    /**
+     * By the driver, since it is the driver that reads the pattern. JDBC says only that the escape goes before a wildcard.
+     */
+    private static boolean readsDoubledEscape(@NotNull JDBCSession session) throws SQLException {
+        String driverName = CommonUtils.notEmpty(session.getMetaData().getDriverName());
+        return DOUBLED_ESCAPE_DRIVERS.stream().anyMatch(driverName::startsWith);
     }
 
     public static boolean queryHasOutputParameters(SQLDialect sqlDialect, String sqlQuery) {

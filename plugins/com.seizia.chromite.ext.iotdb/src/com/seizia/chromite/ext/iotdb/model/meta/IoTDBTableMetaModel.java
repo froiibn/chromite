@@ -35,6 +35,10 @@ import java.sql.SQLException;
 import java.util.Map;
 import java.util.List;
 
+/**
+ * 변경 이력:
+ * - 2026-12-30 Chromite: 테이블의 DDL을 읽는 문장이 이름을 패턴이 아니라 따옴표로 싼 값과 식별자로 씀 (작업 1119, docs/chromite/model-fixes.md "패턴으로 읽히는 이름")
+ */
 public class IoTDBTableMetaModel extends GenericMetaModel {
 
     private static final Log log = Log.getLog(IoTDBTableMetaModel.class);
@@ -140,7 +144,8 @@ public class IoTDBTableMetaModel extends GenericMetaModel {
         String ttl = "";
 
         try (JDBCSession session = DBUtils.openMetaSession(monitor, (DBSObject) sourceObject, "Get IoTDB table details")) {
-            String sql = String.format("select * from information_schema.tables where database like '%s'", databaseName);
+            String sql = String.format("select * from information_schema.tables where database = %s and table_name = %s",
+                SQLUtils.quoteString(sourceObject, databaseName), SQLUtils.quoteString(sourceObject, sourceObject.getName()));
             try (JDBCStatement stmt = session.createStatement()) {
                 try (JDBCResultSet rs = stmt.executeQuery(sql)) {
                     if (rs != null && rs.next()) {
@@ -176,7 +181,8 @@ public class IoTDBTableMetaModel extends GenericMetaModel {
                                                   String insertTableName,
                                                   String ttl) throws SQLException {
         String sql = String.format(
-                "select * from information_schema.columns where database like '%s' and table_name like '%s'", databaseName, insertTableName);
+                "select * from information_schema.columns where database = %s and table_name = %s",
+                SQLUtils.quoteString(sourceObject, databaseName), SQLUtils.quoteString(sourceObject, sourceObject.getName()));
         return getTableDDLWithSQL(session, sourceObject, insertTableName, ttl, sql, List.of("column_name", "datatype", "category", "comment"));
     }
 
@@ -185,8 +191,10 @@ public class IoTDBTableMetaModel extends GenericMetaModel {
                                                      String databaseName,
                                                      String insertTableName,
                                                      String ttl) throws SQLException {
-        String sql = String.format("desc %s.%s details", databaseName, insertTableName);
-        return getTableDDLWithSQL(session, sourceObject, insertTableName, ttl, sql, List.of("ColumnName, DataType, Category, Comment"));
+        String sql = String.format("desc %s.%s details",
+                DBUtils.getQuotedIdentifier(sourceObject.getDataSource(), databaseName, true, true),
+                DBUtils.getQuotedIdentifier(sourceObject.getDataSource(), sourceObject.getName(), true, true));
+        return getTableDDLWithSQL(session, sourceObject, insertTableName, ttl, sql, List.of("ColumnName", "DataType", "Category", "Comment"));
     }
 
     @NotNull
