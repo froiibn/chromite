@@ -129,7 +129,7 @@ public class SQLServerDateTimeOffsetHandler extends JDBCDateTimeValueHandler {
     /**
      * Whether the driver's text may name another day than the server has.
      */
-    private static boolean isOtherDay(@NotNull String text) {
+    static boolean isOtherDay(@NotNull String text) {
         return text.compareTo(LAST_OTHER_DAY) < 0;
     }
 
