@@ -16,8 +16,10 @@
  */
 package com.seizia.chromite.model.sql.semantics.model.ddl;
 
+import org.antlr.v4.runtime.misc.Interval;
 import org.jkiss.code.NotNull;
 import org.jkiss.code.Nullable;
+import com.seizia.chromite.model.lsm.sql.impl.syntax.SQLStandardLexer;
 import com.seizia.chromite.model.sql.semantics.SQLQueryLexicalScope;
 import com.seizia.chromite.model.sql.semantics.SQLQueryModelRecognizer;
 import com.seizia.chromite.model.sql.semantics.SQLQueryRecognitionContext;
@@ -34,13 +36,15 @@ import com.seizia.chromite.model.stm.STMTreeNode;
 
 import java.util.List;
 import java.util.Objects;
+import java.util.stream.Stream;
 
 /**
  * Describes CREATE INDEX statement
  * <p>
- * 설계: 테이블과 괄호 안의 열만 읽는다. 괄호 뒤(WHERE, INCLUDE, 저장 옵션)는 DB마다 달라 읽지 않는다.
+ * 설계: 테이블과 괄호 안의 열, WHERE의 조건만 읽는다. 그 밖의 것(USING, INCLUDE, 저장 옵션)은 DB마다 달라 읽지 않는다.
  * <p>
  * 변경 이력:
+ * - 2027-01-02 WHERE의 조건을 읽음 (작업 1388, 같은 문서의 같은 절)
  * - 2026-12-30 새로 만듦 (작업 1363, docs/chromite/swing-sql-completion.md "비어 있는 값과 열 목록")
  */
 public class SQLQueryIndexCreateModel extends SQLQueryModelContent {
@@ -49,47 +53,82 @@ public class SQLQueryIndexCreateModel extends SQLQueryModelContent {
     private final SQLQueryRowsTableDataModel table;
     @NotNull
     private final List<SQLQueryValueExpression> columns;
-    @NotNull
+    @Nullable
     private final SQLQueryLexicalScope columnsScope;
+    @Nullable
+    private final SQLQueryValueExpression condition;
+    @Nullable
+    private final SQLQueryLexicalScope conditionScope;
 
     private SQLQueryIndexCreateModel(
         @NotNull STMTreeNode syntaxNode,
         @NotNull SQLQueryRowsTableDataModel table,
         @NotNull List<SQLQueryValueExpression> columns,
-        @NotNull SQLQueryLexicalScope columnsScope
+        @Nullable SQLQueryLexicalScope columnsScope,
+        @Nullable SQLQueryValueExpression condition,
+        @Nullable SQLQueryLexicalScope conditionScope
     ) {
-        super(syntaxNode.getRealInterval(), syntaxNode, columns.toArray(SQLQueryNodeModel[]::new));
+        super(
+            syntaxNode.getRealInterval(),
+            syntaxNode,
+            Stream.concat(columns.stream(), Stream.ofNullable(condition)).toArray(SQLQueryNodeModel[]::new)
+        );
         this.table = table;
         this.columns = columns;
         this.columnsScope = columnsScope;
+        this.condition = condition;
+        this.conditionScope = conditionScope;
         this.registerSubnode(table);
-        this.registerLexicalScope(columnsScope);
+        if (columnsScope != null) {
+            this.registerLexicalScope(columnsScope);
+        }
+        if (conditionScope != null) {
+            this.registerLexicalScope(conditionScope);
+        }
     }
 
     /**
-     * @return null while there are no brackets behind the table
+     * @return null while there are neither brackets nor a condition behind the table
      */
     @Nullable
     public static SQLQueryIndexCreateModel recognize(@NotNull SQLQueryModelRecognizer recognizer, @NotNull STMTreeNode node) {
         STMTreeNode tableNode = node.findFirstChildOfName(STMKnownRuleNames.tableName);
         STMTreeNode columnsNode = node.findFirstChildOfName(STMKnownRuleNames.indexColumns);
-        SQLQueryLexicalScope scope = columnsNode == null ? null : SQLQueryColumnConstraintSpec.findColumnsPlace(columnsNode);
-        SQLQueryRowsTableDataModel table = tableNode == null || scope == null ? null : recognizer.collectTableReference(tableNode, false);
+        STMTreeNode conditionNode = node.findFirstChildOfName(STMKnownRuleNames.indexCondition);
+        STMTreeNode whereNode = conditionNode == null ? null
+            : SQLQueryColumnConstraintSpec.findTerm(conditionNode, SQLStandardLexer.WHERE);
+        SQLQueryLexicalScope columnsScope = columnsNode == null ? null : SQLQueryColumnConstraintSpec.findColumnsPlace(columnsNode);
+        SQLQueryRowsTableDataModel table = tableNode == null || columnsScope == null && whereNode == null ? null
+            : recognizer.collectTableReference(tableNode, false);
         if (table == null) {
             return null;
         }
-        List<SQLQueryValueExpression> columns = columnsNode.findChildrenOfName(STMKnownRuleNames.indexColumn).stream()
-            .map(column -> column.findFirstChildOfName(STMKnownRuleNames.valueExpression))
-            .filter(Objects::nonNull)
-            .map(value -> recognizer.collectValueExpression(value, scope))
-            .toList();
-        return new SQLQueryIndexCreateModel(node, table, columns, scope);
+        List<SQLQueryValueExpression> columns = columnsScope == null ? List.of()
+            : columnsNode.findChildrenOfName(STMKnownRuleNames.indexColumn).stream()
+                .map(column -> column.findFirstChildOfName(STMKnownRuleNames.valueExpression))
+                .filter(Objects::nonNull)
+                .map(value -> recognizer.collectValueExpression(value, columnsScope))
+                .toList();
+        if (whereNode == null) {
+            return new SQLQueryIndexCreateModel(node, table, columns, columnsScope, null, null);
+        }
+        STMTreeNode expressionNode = conditionNode.findFirstChildOfName(STMKnownRuleNames.searchCondition);
+        try (SQLQueryModelRecognizer.LexicalScopeHolder holder = recognizer.openScope()) {
+            SQLQueryLexicalScope conditionScope = holder.lexicalScope;
+            SQLQueryValueExpression condition = expressionNode == null ? null
+                : recognizer.collectValueExpression(expressionNode, conditionScope);
+            conditionScope.setInterval(Interval.of(whereNode.getRealInterval().b + 2, Integer.MAX_VALUE));
+            return new SQLQueryIndexCreateModel(node, table, columns, columnsScope, condition, conditionScope);
+        }
     }
 
     @Override
     public void resolveObjectAndRowsReferences(@NotNull SQLQueryRowsSourceContext context, @NotNull SQLQueryRecognitionContext statistics) {
         this.table.resolveObjectAndRowsReferences(context, statistics);
         this.columns.forEach(column -> column.resolveRowSources(context, statistics));
+        if (this.condition != null) {
+            this.condition.resolveRowSources(context, statistics);
+        }
     }
 
     @Override
@@ -98,8 +137,15 @@ public class SQLQueryIndexCreateModel extends SQLQueryModelContent {
             return false;
         }
         SQLQueryRowsDataContext rows = this.table.getRowsDataContext();
-        this.columnsScope.setSymbolsOrigin(new SQLQuerySymbolOrigin.RowsDataRef(rows));
-        return this.columns.stream().allMatch(column -> column.tryResolveValueRelations(rows, statistics));
+        if (this.columnsScope != null) {
+            this.columnsScope.setSymbolsOrigin(new SQLQuerySymbolOrigin.RowsDataRef(rows));
+        }
+        if (this.conditionScope != null) {
+            this.conditionScope.setSymbolsOrigin(new SQLQuerySymbolOrigin.RowsDataRef(rows));
+            this.setTailOrigin(this.conditionScope.getSymbolsOrigin());
+        }
+        return this.columns.stream().allMatch(column -> column.tryResolveValueRelations(rows, statistics))
+            && (this.condition == null || this.condition.tryResolveValueRelations(rows, statistics));
     }
 
     @Nullable

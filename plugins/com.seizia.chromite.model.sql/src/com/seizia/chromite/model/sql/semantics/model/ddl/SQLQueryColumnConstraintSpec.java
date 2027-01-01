@@ -1,7 +1,7 @@
 /*
  * DBeaver - Universal Database Manager
  * Copyright (C) 2010-2026 DBeaver Corp and others
- * Modifications Copyright (C) 2026 Chromite contributors
+ * Modifications Copyright (C) 2026-2027 Chromite contributors
  *
  * Licensed under the Apache License, Version 2.0 (the "License");
  * you may not use this file except in compliance with the License.
@@ -96,7 +96,7 @@ public class SQLQueryColumnConstraintSpec extends SQLQueryNodeModel {
     }
 
     @Nullable
-    private static STMTreeNode findTerm(@NotNull STMTreeNode node, int tokenType) {
+    static STMTreeNode findTerm(@NotNull STMTreeNode node, int tokenType) {
         return node.findNonErrorChildren().stream()
             .filter(child -> child.getPayload() instanceof Token token && token.getType() == tokenType)
             .findFirst().orElse(null);
