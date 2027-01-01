@@ -5273,6 +5273,16 @@ SQL Server와 PostgreSQL의 문장은 스키마까지만 말한다. 26.5.1까지
 - 확인: H2 2.2.220과 PostgreSQL 17에서 작업 1215의 배열 열 26개를 양쪽으로, 그리고 PostgreSQL → H2 → PostgreSQL로 옮겼다. 형식이 다른 짝, `createTarget`, 글자 열(PostgreSQL, SQL Server, Oracle, H2)도 옮겼다.
   확인하지 못한 것: MySQL, MariaDB, SQLite의 글자 열, Oracle의 VARRAY 열에 넣는 H2의 배열.
 
+## 기하 열에 있는 기하가 아닌 바이트 (작업 1409)
+
+- SQLite의 기하 열은 아무 값이나 담는다. 26.6.0까지 `copyTable`은 그 열의 기하가 아닌 바이트를 다른 DB의 글자 열에 UTF-8 글로 넣었다. `x'00ff41'`이 오류 없이 `00 EF BF BD 41`이 되었다(MySQL, MariaDB, H2, SQL Server, Oracle. PostgreSQL은 서버가 0 바이트를 거절했다).
+  원인은 이 열의 값만 대상 열의 처리기에 맡기는 것이다(위 "copyTable의 기하와 객체"). 글자 열의 처리기는 어떤 바이트도 글로 읽는다.
+- 지금은 데이터 전송처럼 거절한다. 글로 읽히는 바이트도 거절한다: 좌표가 모두 0인 점의 WKB도 바른 UTF-8이라, 글로 넣으면 보이지 않는 글자가 된다.
+  - 새 테이블이면 만들기 전에: `Row 2, column v: the type LONGTEXT, which this copy gives the column, can't hold the geometry [GEOMETRY] (bytes that are no geometry). No table was created. Create the target table with a binary type for the column, then copy with createTarget false.`
+  - 있는 테이블이면 넣기 전에: `Row 2, column v: the bytes of a GEOMETRY value are no geometry, and the type longtext can't hold bytes. Create a table with a binary type for the column and copy into that.`
+- 이진 열에는 전처럼 바이트를 그대로, 같은 열의 WKT는 그 글의 바이트를 넣는다. 그래서 글과 바이트가 섞인 열도 권하는 방법으로 옮겨진다.
+- 전과 같은 것: 기하 열로 가는 값, SQLite로 가는 값, 이진 열(`BLOB`)에서 글자 열로 가는 값(`0x00ff41`이라는 글). `insertRows`와 `importCsv`의 값은 글이라 이런 바이트가 없다.
+
 ## copyTable이 말없이 바꾸던 값 (작업 1353)
 
 오류도 알림도 없이 다른 값이 저장되던 셋이다. 26.6.0까지 그랬다.
@@ -5325,6 +5335,8 @@ SQL Server와 PostgreSQL의 문장은 스키마까지만 말한다. 26.5.1까지
   이제 보낼 글을 다시 읽어 확인한다(`AgentValues.toSessionTime`). `insertRows`, `updateRows`, `importCsv`에 오프셋이 있는 글을 줄 때도 이 확인을 쓴다.
 
 ## 변경 이력
+- 2027-01-02 작업 1409(`chromite/task-1409-copytable-bytes`): `copyTable`이 SQLite의 기하 열에 있는 기하가 아닌 바이트를 글자 열에 넣지 않고 거절함(위 "기하 열에 있는 기하가 아닌 바이트"). `model.ai.tools`의 `CopiedObjects`. 새 회귀 테스트는 쓰지 않았고 기존 테스트는 전체를 실행했다.
+  영향받을 수 있는 기능: SQLite의 기하 열이 있는 테이블을 다른 DB의 이진이 아닌 열로 옮기는 `copyTable`.
 - 2027-01-02 작업 1410(`chromite/task-1410-agent-arrays`): `copyTable`이 H2와 PostgreSQL의 배열을 데이터 전송의 값 처리기로 옮기거나 거절함(위 "copyTable이 옮기는 배열"). `model.ai.tools`의 `CopiedObjects`, `AgentValues`. 회귀 테스트는 실행하지 않았다.
   영향받을 수 있는 기능: 배열이나 `ROW` 열이 있는 테이블의 `copyTable`.
 - 2027-01-02 작업 1399(`chromite/task-1399b-copy-notes`): `copyTable`의 답이 원본의 행 보안을 말함(위 "copyTable과 행 보안"). 회귀 테스트는 실행하지 않았다. 영향받을 수 있는 기능: `copyTable`.

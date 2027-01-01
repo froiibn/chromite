@@ -22,6 +22,7 @@ import org.jkiss.dbeaver.DBException;
 import com.seizia.chromite.Log;
 import com.seizia.chromite.data.gis.handlers.GISGeometryLimits;
 import com.seizia.chromite.ext.mssql.model.data.SQLServerSpatialValueHandler;
+import com.seizia.chromite.ext.sqlite.model.SQLiteDataSource;
 import com.seizia.chromite.model.DBPDataKind;
 import com.seizia.chromite.model.DBPDataSource;
 import com.seizia.chromite.model.DBPDataTypeProvider;
@@ -98,6 +99,8 @@ import java.util.UUID;
  *   docs/chromite/ai-agent.md "copyTable이 만드는 기하 열")
  * - 2027-01-02 H2와 PostgreSQL의 배열을 원본의 값 처리기로도 읽음({@link SourceArray}). H2의 JSON과 행은 도구의 글이 16진수나 드라이버 객체의 이름이라
  *   그대로 저장되었고, 시간대가 있는 시각의 배열은 {@code timestamp[]}에 오프셋 없이 들어갔다 (작업 1410, docs/chromite/ai-agent.md "copyTable이 옮기는 배열")
+ * - 2027-01-02 SQLite의 기하 열에 있는 기하가 아닌 바이트를 이진이 아닌 열에 넣기 전에 거절함({@link #isLostBytes}). 글로 읽혀 알 수 없는 바이트가 말없이 U+FFFD가
+ *   되었다 (작업 1409, docs/chromite/ai-agent.md "기하 열에 있는 기하가 아닌 바이트")
  */
 final class CopiedObjects {
 
@@ -225,7 +228,8 @@ final class CopiedObjects {
         for (int r = 0; r < rows.size(); r++) {
             if (rows.get(r).get(column) instanceof SourceValue source) {
                 Object value = source.value();
-                String refusedPart = GISGeometryLimits.findRefusedPart(handler, value, false);
+                String refusedPart = isLostBytes(sourceColumns.get(column), value, target) && isTextType(dataType)
+                    ? "bytes that are no geometry" : GISGeometryLimits.findRefusedPart(handler, value, false);
                 if (refusedPart != null) {
                     boolean bytes = value instanceof byte[];
                     String text = bytes ? "[" + sourceColumns.get(column).attribute().getTypeName() + "]"
@@ -554,6 +558,10 @@ final class CopiedObjects {
                 // The bytes themselves, as those of any other column
                 return read;
             }
+            if (!AgentValues.takesBytes(type) && !GISGeometryLimits.isGeometryColumn(attribute) && isLostBytes(source, handled, session.getDataSource())) {
+                throw new AIToolArgumentException("the bytes of a " + source.attribute().getTypeName() + " value are no geometry, and the type " +
+                    attribute.getFullTypeName() + " can't hold bytes. Create a table with a binary type for the column and copy into that.");
+            }
             given = DatabaseTransferConsumer.getDriverObjectText(source.attribute(), source.handler(), attribute, handler, handled);
         }
         Object result = handler.getValueFromObject(session, attribute, given, false, false);
@@ -567,6 +575,18 @@ final class CopiedObjects {
             }
         }
         return new TargetValue(attribute, handler, result, place);
+    }
+
+    /**
+     * Whether a value of a geometry column has to be refused for a column that is neither binary nor of geometries. The handler of a
+     * text column reads any bytes as UTF-8. Only SQLite holds such values, and every column of it takes them as they are.
+     */
+    private static boolean isLostBytes(@NotNull SourceColumn source, @NotNull Object handled, @NotNull DBPDataSource target) {
+        return handled instanceof byte[] && isGeometry(source.attribute(), source.handler()) && !(target instanceof SQLiteDataSource);
+    }
+
+    private static boolean isTextType(@NotNull DBSDataType type) {
+        return (type.getDataKind() == DBPDataKind.STRING || type.getDataKind() == DBPDataKind.CONTENT) && !AgentValues.isBinary(type.getTypeID());
     }
 
     @NotNull
