@@ -17,15 +17,19 @@
 package com.seizia.chromite.ext.h2.data;
 
 import com.seizia.chromite.Log;
+import com.seizia.chromite.ext.h2.model.H2DataSource;
 import com.seizia.chromite.model.DBPDataKind;
 import com.seizia.chromite.model.DBUtils;
+import com.seizia.chromite.model.data.DBDCollection;
 import com.seizia.chromite.model.data.DBDContent;
+import com.seizia.chromite.model.data.DBDInstantValueHandler;
 import com.seizia.chromite.model.data.DBDValueHandler;
 import com.seizia.chromite.model.exec.DBCException;
 import com.seizia.chromite.model.exec.DBCSession;
 import com.seizia.chromite.model.exec.jdbc.JDBCPreparedStatement;
 import com.seizia.chromite.model.exec.jdbc.JDBCResultSet;
 import com.seizia.chromite.model.exec.jdbc.JDBCSession;
+import com.seizia.chromite.model.impl.data.formatters.DateTimeDataFormatter;
 import com.seizia.chromite.model.impl.jdbc.JDBCDataSource;
 import com.seizia.chromite.model.impl.jdbc.data.JDBCCollection;
 import com.seizia.chromite.model.impl.jdbc.data.handlers.JDBCArrayValueHandler;
@@ -33,19 +37,29 @@ import com.seizia.chromite.model.impl.jdbc.exec.JDBCResultSetImpl;
 import com.seizia.chromite.model.impl.jdbc.struct.JDBCDataType;
 import com.seizia.chromite.model.struct.DBSDataType;
 import com.seizia.chromite.model.struct.DBSTypedObject;
+import com.seizia.chromite.utils.ContentUtils;
 import org.jkiss.code.NotNull;
 import org.jkiss.code.Nullable;
 
 import java.sql.Array;
 import java.sql.SQLException;
+import java.sql.Timestamp;
 import java.sql.Types;
+import java.time.LocalDate;
+import java.time.LocalDateTime;
 import java.time.LocalTime;
+import java.time.OffsetDateTime;
+import java.time.OffsetTime;
+import java.time.ZoneId;
 import java.time.format.DateTimeFormatter;
+import java.time.format.DateTimeFormatterBuilder;
+import java.time.temporal.Temporal;
 import java.util.ArrayList;
 import java.util.Arrays;
 import java.util.HexFormat;
 import java.util.List;
 import java.util.Set;
+import java.util.UUID;
 import java.util.regex.Matcher;
 import java.util.regex.Pattern;
 
@@ -66,6 +80,8 @@ import java.util.regex.Pattern;
  *   docs/chromite/swing-data-transfer.md "H2의 JSON과 ROW")
  * - 2026-12-29 기하 요소를 열과 같은 처리기로 씀({@link H2GeometryValueHandler}) (작업 1315)
  * - 2026-12-30 빈 글은 거절하지 않고 NULL로 읽음: 내보내기가 NULL인 배열을 빈 칸으로 쓴다 (작업 1378, docs/chromite/array-text.md "빈 글")
+ * - 2027-01-02 다른 데이터베이스의 배열은 요소를 이 배열의 요소 형식으로 바꿈({@link #convertCollection}). 공통 코드는 원본의 연결로 배열을 만들어, PostgreSQL의 옛 날짜와
+ *   시각의 마이크로초, JSON이 말없이 달라지고 나머지는 멈췄다 (작업 1215, docs/chromite/swing-data-transfer.md "H2와 PostgreSQL 사이의 배열")
  */
 public class H2ArrayValueHandler extends JDBCArrayValueHandler {
 
@@ -74,6 +90,7 @@ public class H2ArrayValueHandler extends JDBCArrayValueHandler {
     public static final H2ArrayValueHandler INSTANCE = new H2ArrayValueHandler();
 
     private static final String TYPE_GEOMETRY = "GEOMETRY";
+    private static final String TYPE_UUID = "UUID";
     // The text of a Java object is not its value, and H2 can't make a row of a text
     private static final Set<String> TYPES_WITHOUT_TEXT = Set.of("ROW", "JAVA_OBJECT");
 
@@ -82,6 +99,12 @@ public class H2ArrayValueHandler extends JDBCArrayValueHandler {
     private static final Pattern TYPE_MODIFIERS = Pattern.compile("\\s*\\(.*?\\)", Pattern.DOTALL);
     private static final Pattern BINARY_TEXT = Pattern.compile("(?:0x((?:[0-9a-f]{2})*)|x'((?:[0-9a-f]{2})*)')", Pattern.CASE_INSENSITIVE);
     private static final Set<String> NOT_FINITE_NUMBERS = Set.of("NaN", "Infinity", "-Infinity");
+    // A date, a time or both, as H2 itself makes a text of them
+    private static final DateTimeFormatter TEXT_FORMAT = new DateTimeFormatterBuilder()
+        .optionalStart().append(DateTimeFormatter.ISO_LOCAL_DATE).optionalEnd()
+        .optionalStart().appendLiteral(' ').append(DateTimeFormatter.ISO_LOCAL_TIME).optionalEnd()
+        .optionalStart().appendOffset("+HH:mm", "+00:00").optionalEnd()
+        .toFormatter();
     // The text of a LOB element that was not read
     private static final Set<String> LOB_LABELS = Set.of("[CLOB]", "[BLOB]");
 
@@ -95,6 +118,12 @@ public class H2ArrayValueHandler extends JDBCArrayValueHandler {
     ) throws DBCException {
         if (object instanceof String text && !text.isEmpty()) {
             return makeCollection((JDBCSession) session, type.getFullTypeName(), H2ArrayTextReader.read(text));
+        }
+        if (object instanceof JDBCCollection source && !source.isNull() && isOfAnotherDatabase(source)) {
+            JDBCCollection converted = convertCollection((JDBCSession) session, type.getFullTypeName(), source);
+            if (converted != null) {
+                return converted;
+            }
         }
         Object value = super.getValueFromObject(session, type, object, copy, validateValue);
         if (object instanceof Array array && value instanceof JDBCCollection collection && !collection.isNull()) {
@@ -137,6 +166,162 @@ public class H2ArrayValueHandler extends JDBCArrayValueHandler {
     }
 
     /**
+     * The elements of some databases are objects of their own. They don't use the common class of types (Oracle), or their values have
+     * classes that {@link #getStandardValue} doesn't know. The class of an element alone doesn't tell the database: a VARRAY of Oracle
+     * has strings and numbers too.
+     */
+    private static boolean isOfAnotherDatabase(@NotNull JDBCCollection collection) {
+        return collection.getComponentType() instanceof JDBCDataType<?> type && !(type.getDataSource() instanceof H2DataSource);
+    }
+
+    /**
+     * The same array with the elements that this database would give. Only an array of this type is made on a connection of this
+     * database, and only then the driver converts the elements right.
+     *
+     * @return null if there is a value or a type of elements that is not known here
+     * @throws DBCException a value that no column of H2 has, like the infinity of PostgreSQL
+     */
+    @Nullable
+    private static JDBCCollection convertCollection(
+        @NotNull JDBCSession session,
+        @NotNull String arrayTypeName,
+        @NotNull JDBCCollection source
+    ) throws DBCException {
+        Matcher matcher = ARRAY_TYPE.matcher(arrayTypeName);
+        if (!matcher.matches()) {
+            return null;
+        }
+        String elementTypeName = matcher.group(1);
+        boolean nested = ARRAY_TYPE.matcher(elementTypeName).matches();
+        DBSDataType elementType = getElementType(session.getDataSource(), elementTypeName, nested);
+        if (elementType == null) {
+            return null;
+        }
+        DBDValueHandler elementHandler = DBUtils.findValueHandler(session, elementType);
+        Object[] elements = new Object[source.getItemCount()];
+        for (int i = 0; i < elements.length; i++) {
+            Object item = source.getItem(i);
+            if (DBUtils.isNullValue(item)) {
+                continue;
+            }
+            if (nested != item instanceof DBDCollection) {
+                return null;
+            }
+            if (nested) {
+                elements[i] = item instanceof JDBCCollection inner ? convertCollection(session, elementTypeName, inner) : null;
+            } else {
+                Object value = getStandardValue(session, source, item, elementType);
+                elements[i] = value == null ? null : convertElement(session, elementType, elementHandler, value);
+            }
+            if (elements[i] == null) {
+                return null;
+            }
+        }
+        return new JDBCCollection(session.getProgressMonitor(), elementType, elementHandler, elements);
+    }
+
+    /**
+     * An element as a value of Java that says all that it is: a wall time has no zone, an instant has an offset.
+     *
+     * @return null for an object of the other database
+     */
+    @Nullable
+    private static Object getStandardValue(
+        @NotNull JDBCSession session,
+        @NotNull JDBCCollection source,
+        @NotNull Object item,
+        @NotNull DBSDataType targetType
+    ) throws DBCException {
+        DBSDataType type = source.getComponentType();
+        if (item instanceof DBDContent content) {
+            Object value = ContentUtils.isTextContent(content)
+                ? ContentUtils.getContentStringValue(session.getProgressMonitor(), content)
+                : ContentUtils.getContentBinaryValue(session.getProgressMonitor(), content);
+            if (value == null) {
+                throw getElementError(targetType, content.toString(), null);
+            }
+            return value;
+        }
+        if (type.getDataKind() == DBPDataKind.DATETIME) {
+            Object value = item instanceof Timestamp timestamp
+                && source.getComponentValueHandler() instanceof DBDInstantValueHandler handler && handler.getInstantText(type, item) != null
+                ? DateTimeDataFormatter.toOffsetDateTime(timestamp) : H2DateTimeValueHandler.toJavaTime(session, item);
+            return switch (value) {
+                case java.util.Date date -> date;
+                case LocalDate date -> date;
+                case LocalTime time -> time;
+                case OffsetTime time -> time;
+                case LocalDateTime dateTime -> dateTime;
+                case OffsetDateTime dateTime -> dateTime;
+                // infinity, 24:00:00, an interval. The driver made another date or time of the first two
+                case null, default -> throw getElementError(targetType, item.toString(), null);
+            };
+        }
+        return item instanceof String || item instanceof Number && item.getClass().getName().startsWith("java.")
+            || item instanceof Boolean || item instanceof UUID || item instanceof byte[] ? item : null;
+    }
+
+    /**
+     * @return the value itself if the driver converts it, null if it can't
+     */
+    @Nullable
+    private static Object convertElement(
+        @NotNull JDBCSession session,
+        @NotNull DBSDataType type,
+        @NotNull DBDValueHandler handler,
+        @NotNull Object value
+    ) throws DBCException {
+        if ((value instanceof LocalDateTime || value instanceof OffsetDateTime)
+            && (type.getTypeID() == Types.DATE || type.getTypeID() == Types.TIME || type.getTypeID() == Types.TIME_WITH_TIMEZONE)
+        ) {
+            // The driver would drop the time or the date
+            throw getElementError(type, value.toString(), null);
+        }
+        if (value instanceof Temporal temporal && type.getDataKind() == DBPDataKind.STRING) {
+            return TEXT_FORMAT.format(temporal).trim();
+        }
+        if (type.getTypeID() == Types.TIMESTAMP_WITH_TIMEZONE && handler instanceof DBDInstantValueHandler instantHandler
+            && (value instanceof LocalDateTime || value instanceof LocalDate)
+        ) {
+            // As a single value
+            LocalDateTime dateTime = value instanceof LocalDate date ? date.atStartOfDay() : (LocalDateTime) value;
+            OffsetDateTime instant = instantHandler.toInstant(dateTime, ZoneId.systemDefault());
+            if (instant == null) {
+                throw getElementError(type, value.toString(), null);
+            }
+            return instant;
+        }
+        boolean handled = switch (value) {
+            case byte[] bytes -> true;
+            case LocalDate date -> type.getTypeID() == Types.DATE;
+            case LocalTime time -> type.getTypeID() == Types.TIME || type.getTypeID() == Types.TIME_WITH_TIMEZONE;
+            case OffsetTime time -> type.getTypeID() == Types.TIME_WITH_TIMEZONE;
+            case LocalDateTime dateTime -> type.getTypeID() == Types.TIMESTAMP;
+            case OffsetDateTime dateTime -> type.getTypeID() == Types.TIMESTAMP_WITH_TIMEZONE;
+            case String text -> type.getDataKind() == DBPDataKind.CONTENT && !isBinary(type) || TYPE_UUID.equals(type.getTypeName());
+            default -> false;
+        };
+        if (!handled) {
+            boolean notFinite = value instanceof Number && NOT_FINITE_NUMBERS.contains(value.toString());
+            // The NaN of a DECFLOAT is a text
+            return notFinite && type.getTypeID() != Types.DOUBLE && type.getTypeID() != Types.REAL ? value.toString() : value;
+        }
+        if (value instanceof byte[] && !isBinary(type)) {
+            return null;
+        }
+        Object element;
+        try {
+            element = handler.getValueFromObject(session, type, value, false, false);
+        } catch (RuntimeException e) {
+            throw getElementError(type, value.toString(), e);
+        }
+        if (DBUtils.isNullValue(element)) {
+            throw getElementError(type, value.toString(), null);
+        }
+        return element;
+    }
+
+    /**
      * @param texts the elements as {@link H2ArrayTextReader#read} gives them
      */
     @NotNull
@@ -147,9 +332,7 @@ public class H2ArrayValueHandler extends JDBCArrayValueHandler {
         String elementTypeName = matcher.matches() ? matcher.group(1) : null;
         boolean nested = elementTypeName != null && ARRAY_TYPE.matcher(elementTypeName).matches();
         JDBCDataSource dataSource = session.getDataSource();
-        DBSDataType elementType = nested
-            ? new JDBCDataType<>(dataSource, Types.ARRAY, elementTypeName, null, false, false, 0, 0, 0)
-            : elementTypeName == null ? null : getElementType(dataSource, elementTypeName);
+        DBSDataType elementType = elementTypeName == null ? null : getElementType(dataSource, elementTypeName, nested);
         if (elementType == null) {
             elementType = dataSource.getLocalDataType(dataSource.getDefaultDataTypeName(DBPDataKind.STRING));
         }
@@ -170,7 +353,10 @@ public class H2ArrayValueHandler extends JDBCArrayValueHandler {
     }
 
     @Nullable
-    private static DBSDataType getElementType(@NotNull JDBCDataSource dataSource, @NotNull String typeName) {
+    private static DBSDataType getElementType(@NotNull JDBCDataSource dataSource, @NotNull String typeName, boolean nested) {
+        if (nested) {
+            return new JDBCDataType<>(dataSource, Types.ARRAY, typeName, null, false, false, 0, 0, 0);
+        }
         String name = TYPE_MODIFIERS.matcher(typeName).replaceAll("");
         // Two names of one type. The list of types has only the first
         return dataSource.getLocalDataType(name.equals("DECIMAL") ? "NUMERIC" : name.startsWith("ENUM") ? "ENUM" : name.startsWith("ROW") ? "ROW" : name);
@@ -200,7 +386,7 @@ public class H2ArrayValueHandler extends JDBCArrayValueHandler {
         if (kind == DBPDataKind.DATETIME) {
             Object exact = H2DateTimeValueHandler.parseLiteralText(type, text);
             source = exact != null ? exact : text;
-        } else if (type.getTypeID() == Types.BINARY && !"UUID".equals(typeName) || type.getTypeID() == Types.VARBINARY || type.getTypeID() == Types.BLOB) {
+        } else if (isBinary(type)) {
             Matcher matcher = BINARY_TEXT.matcher(text);
             if (!matcher.matches()) {
                 throw getElementError(type, text, null);
@@ -217,6 +403,11 @@ public class H2ArrayValueHandler extends JDBCArrayValueHandler {
             throw getElementError(type, text, null);
         }
         return value;
+    }
+
+    private static boolean isBinary(@NotNull DBSDataType type) {
+        return type.getTypeID() == Types.BINARY && !TYPE_UUID.equals(type.getTypeName())
+            || type.getTypeID() == Types.VARBINARY || type.getTypeID() == Types.BLOB;
     }
 
     @NotNull
