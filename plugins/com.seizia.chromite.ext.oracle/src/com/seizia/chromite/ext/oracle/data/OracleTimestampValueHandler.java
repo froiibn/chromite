@@ -23,9 +23,12 @@ import com.seizia.chromite.ext.oracle.model.OracleConstants;
 import com.seizia.chromite.model.DBPDataSource;
 import com.seizia.chromite.model.DBUtils;
 import com.seizia.chromite.model.DBValueFormatting;
+import com.seizia.chromite.model.data.DBDCopiedValueHandler;
 import com.seizia.chromite.model.data.DBDDataFormatter;
 import com.seizia.chromite.model.data.DBDDisplayFormat;
 import com.seizia.chromite.model.data.DBDFormatSettings;
+import com.seizia.chromite.model.data.DBDInstantValueHandler;
+import com.seizia.chromite.model.data.DBDValueHandler;
 import com.seizia.chromite.model.exec.DBCException;
 import com.seizia.chromite.model.exec.DBCResultSet;
 import com.seizia.chromite.model.exec.DBCSession;
@@ -90,8 +93,10 @@ import java.util.regex.Pattern;
  *   (작업 1362, 같은 문서 "파일로 내보내는 순간")
  * - 2026-12-30 SQL로 내보내는 WITH LOCAL TIME ZONE의 지방 평균시를 오프셋과 함께 씀 (작업 1356, docs/chromite/offset-seconds.md
  *   "Oracle의 지방 평균시")
+ * - 2027-01-02 WITH LOCAL TIME ZONE에 다른 DB의 순간을 오프셋과 함께 넣음({@link #getCopiedValue}). 1908년 전의 순간이 33분이나 52초 늦었다
+ *   (작업 1356, 같은 절)
  */
-public class OracleTimestampValueHandler extends JDBCDateTimeValueHandler {
+public class OracleTimestampValueHandler extends JDBCDateTimeValueHandler implements DBDCopiedValueHandler {
 
     private static final ThreadLocal<SimpleDateFormat> DEFAULT_DATETIME_FORMAT = ThreadLocal.withInitial(() -> new ExtendedDateFormat("'TIMESTAMP '''yyyy-MM-dd HH:mm:ss.fffffffff''"));
     private static final ThreadLocal<SimpleDateFormat> DEFAULT_DATE_FORMAT = ThreadLocal.withInitial(() -> new SimpleDateFormat("'DATE '''yyyy-MM-dd''"));
@@ -206,6 +211,27 @@ public class OracleTimestampValueHandler extends JDBCDateTimeValueHandler {
             // A leap day that only the Julian calendar has
             return super.getInstant(type, value);
         }
+    }
+
+    /**
+     * The driver sends a Timestamp with the offset that java.util.Date has for it, which is not the server's before 1908. A day that
+     * it would change is sent as before: {@link OracleTimestampConverter#checkSentValue} refuses it with an offset.
+     */
+    @NotNull
+    @Override
+    public Object getCopiedValue(
+        @NotNull DBSTypedObject type,
+        @NotNull DBSTypedObject sourceType,
+        @Nullable DBDValueHandler sourceHandler,
+        @NotNull Object value
+    ) {
+        OffsetDateTime instant = type.getTypeID() == OracleConstants.DATA_TYPE_TIMESTAMP_WITH_LOCAL_TIMEZONE
+            && sourceHandler instanceof DBDInstantValueHandler instantHandler ? instantHandler.getInstant(sourceType, value) : null;
+        if (instant == null) {
+            return value;
+        }
+        OffsetDateTime sent = DateTimeDataFormatter.toWholeMinuteOffset(instant);
+        return OracleTimestampConverter.isOracleDate(sent, type.getTypeID()) ? sent : value;
     }
 
     @Nullable

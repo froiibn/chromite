@@ -2696,7 +2696,7 @@ strict 모드의 서버에는 전과 똑같이 보낸다.
 | `binary`, `char`, `varchar` | `varbinary`, `nvarchar`. 값은 같음 |
 | `uniqueidentifier` | `nvarchar`. 전과 같음 |
 
-- 위 표의 `bit`는 `sql_variant`에 든 값이다. `bit` 열의 값은 `smallint`가 된다: 앱은 그 열을 수(`Byte`)로 읽고, 대상의 처리기는 원본 열의 형식을 모른다.
+- 다른 형식의 열에서 온 비트와 순간은 아래 "원본 열의 형식을 아는 값"을 본다.
 - 표의 아래쪽은 드라이버가 저장된 형식의 이름을 알려 주지 않기 때문이다. Java 형식이 같으면 구별할 수 없다. 그 형식을 지켜야 하면 서버 안에서 `INSERT … SELECT`로 옮긴다.
 - 1582년 10월 5일부터 14일까지의 날짜는 드라이버가 `sql_variant`에서 10일 뒤로 읽는다. 고치지 못한다. 다른 열에서 온 그 날짜는 맞게 저장한다.
 - 다른 DB의 값도 형식대로 저장한다(수, 이진 값, 날짜, 시각, UUID, 참·거짓). 정수 열의 값은 `bigint`가 된다. 38자리가 넘는 소수, `NaN`, 무한대는 이 서버에 없으므로 글로 둔다. CSV의 글은 전처럼 `nvarchar`다.
@@ -2738,6 +2738,23 @@ strict 모드의 서버에는 전과 똑같이 보낸다.
 - **속도:** 한 묶음 안에서 형식이 바뀔 때마다 드라이버가 요청을 따로 보낸다. 형식이 행마다 다른 4,000행은 왕복 11ms인 연결에서 45초, "여러 행 INSERT 문 사용"을 켜면 1.6초다.
 - 표에서 행을 지우거나 고칠 때 `sql_variant` 열이 조건에 들어가도 행을 찾는다. 전에는 글이 아닌 값은 찾지 못했다. `datetime`, `time`, `uniqueidentifier`는 지금도 찾지 못한다.
 - jTDS와 Sybase 드라이버는 값을 어떤 형식으로 보내는지 확인하지 않았으므로 전과 같다.
+
+## 원본 열의 형식을 아는 값 (2027-01-02, 작업 1356·1380)
+
+값의 Java 형식만으로는 모르는 것이 둘 있다. `Timestamp`는 PostgreSQL `timestamptz`의 순간일 수도, MySQL `DATETIME`에 적힌 시각일 수도 있다. `Byte`는 비트일 수도, 수일 수도 있다. 대상의 값 처리기는 원본 열을 몰라서 26.6.0까지 이렇게 저장했다.
+
+| 원본 | 대상 | 26.6.0까지 | 지금 |
+|---|---|---|---|
+| PostgreSQL `timestamptz`, Oracle `WITH LOCAL TIME ZONE` | `sql_variant` | `datetime2`, 앱의 시간대의 시각 | `datetimeoffset`, 그 순간 |
+| SQL Server `bit`, MySQL·MariaDB `BIT(1)` 열 | `sql_variant` | `smallint` | `bit` |
+| PostgreSQL `timestamptz`의 1908년 4월 전(서울) | Oracle `WITH LOCAL TIME ZONE` | 33분이나 52초 늦은 순간 | 그 순간([offset-seconds.md](offset-seconds.md) "Oracle의 지방 평균시") |
+
+- **구조:** 전송은 행을 넘기기 직전에 대상의 처리기가 `DBDCopiedValueHandler`이면 원본 열과 그 처리기를 함께 준다. 처리기가 저장할 값을 돌려준다(`OracleTimestampValueHandler`, `SQLServerSQLVariantValueHandler`).
+  전송은 어떤 서버의 형식 번호도 모른다. 순간인지는 원본의 처리기가 답한다(`DBDInstantValueHandler.getInstant`).
+- 매핑의 변환기가 값을 본 다음이다. 그래서 변환기가 받는 값은 전과 같다.
+- 적힌 시각(`timestamp`, `DATETIME`)은 전과 같다. MySQL·MariaDB `TIMESTAMP`도 `sql_variant`에는 세션의 시각이 `datetime2`로 들어간다: 그 열은 순간을 담는 열이 아니어서 세션의 시간대를 묻지 않는다("MySQL과 MariaDB의 TIMESTAMP").
+- 저장된 작업도 다음 실행부터 새 형식으로 저장한다. 전에 옮긴 행은 그대로이고, `sql_variant`에서 `bit`의 1과 `smallint`의 1은 같다고 비교되지만 `datetime2`와 `datetimeoffset`은 다른 값이다.
+- Agent의 `copyTable`도 `timestamptz`를 `sql_variant`에 `datetimeoffset`으로 넣는다(`CopiedObjects`). 비트는 전부터 `bit`였다.
 
 ## 여러 행 INSERT와 NULL (2026-12-29, 작업 1228)
 
@@ -3570,6 +3587,8 @@ MariaDB `items`·`tags`, SQL Server `dbo.customers`에 지울 행 2개). 한국�
 
 ## 변경 이력
 
+- 2027-01-02 작업 1356·1380(`chromite/task-1356b-local-zone-target`): 원본 열의 형식이 있어야 아는 순간과 비트를 대상의 처리기가 정함(`DBDCopiedValueHandler`, 위 "원본 열의 형식을 아는 값"). `model`, `data.transfer`, `ext.oracle`, `ext.mssql`, `model.ai.tools`.
+  새 회귀 테스트는 쓰지 않았고 기존 테스트는 전체를 실행했다. 영향받을 수 있는 기능: `sql_variant`와 Oracle `WITH LOCAL TIME ZONE`으로 가는 데이터 전송과 저장된 작업, `sql_variant`로 가는 `copyTable`.
 - 2027-01-02 작업 1375(`chromite/task-1375-copy-from-timestamp`): Agent의 `copyTable`도 `TIMESTAMP`를 세션의 시간대로 읽음([ai-agent.md](ai-agent.md) "MySQL과 MariaDB의 TIMESTAMP를 복사할 때"). 이 문서에서는 남은 것만 고침.
 - 2026-12-30 작업 1355(`chromite/task-1355b-srid-text`): 글자 열에 넣는 기하의 글에 SRID를 적고, 길어진 글이 열에 들어가지 않으면 행과 열을 말하며 거절함("글자 열에 넣는 기하"). `DatabaseTransferConsumer`, `CopiedObjects`.
   새 회귀 테스트는 쓰지 않았고 기존 테스트는 전체를 실행했다(`mvn -B verify`). 영향받을 수 있는 기능: 기하 열을 글자 열로 옮기는 데이터 전송과 저장된 작업, `copyTable`.

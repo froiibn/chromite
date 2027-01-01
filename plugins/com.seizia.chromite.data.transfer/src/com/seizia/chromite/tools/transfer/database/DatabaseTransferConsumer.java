@@ -29,6 +29,7 @@ import com.seizia.chromite.model.data.DBDBitStringValueHandler;
 import com.seizia.chromite.model.data.DBDContent;
 import com.seizia.chromite.model.data.DBDContentStorage;
 import com.seizia.chromite.model.data.DBDContentValueHandler;
+import com.seizia.chromite.model.data.DBDCopiedValueHandler;
 import com.seizia.chromite.model.data.DBDDisplayFormat;
 import com.seizia.chromite.model.data.DBDInsertReplaceMethod;
 import com.seizia.chromite.model.data.DBDInstantValueHandler;
@@ -253,6 +254,8 @@ import java.util.regex.Pattern;
  *   "MySQL과 MariaDB의 TIMESTAMP")
  * - 2026-12-30 글자 열에 넣는 기하의 글에 SRID를 적음({@link #getDriverObjectText}). 좌표만 남아 어느 좌표계의 값인지 알 수 없었다. 그 글이 열보다
  *   길면 행과 열을 말하며 거절함({@link #refuseTooLongGeometry}) (작업 1355, docs/chromite/swing-data-transfer.md "글자 열에 넣는 기하")
+ * - 2027-01-02 원본 열의 형식이 있어야 아는 것(순간, 비트)을 대상의 값 처리기에 물음({@link DBDCopiedValueHandler}) (작업 1356·1380,
+ *   docs/chromite/swing-data-transfer.md "원본 열의 형식을 아는 값")
  */
 @DBSerializable(DatabaseTransferConsumer.NODE_ID)
 public class DatabaseTransferConsumer implements IDataTransferConsumer<DatabaseConsumerSettings, IDataTransferProcessor>,
@@ -886,6 +889,11 @@ public class DatabaseTransferConsumer implements IDataTransferConsumer<DatabaseC
             if (column != null && column.targetIndex >= 0) {
                 if (column.instant) {
                     rowValues[column.targetIndex] = getSessionTime(column, rowValues[column.targetIndex]);
+                }
+                Object value = rowValues[column.targetIndex];
+                if (value != null && !(value instanceof RefusedValue) && column.targetValueHandler instanceof DBDCopiedValueHandler handler) {
+                    rowValues[column.targetIndex] = handler.getCopiedValue(
+                        targetAttributes.get(column.targetIndex), column.sourceAttr, column.sourceValueHandler, value);
                 }
                 rowValues[column.targetIndex] = refuseTooLongText(column, rowValues[column.targetIndex]);
             }

@@ -22,10 +22,12 @@ import com.seizia.chromite.model.DBPDataSource;
 import com.seizia.chromite.model.DBUtils;
 import com.seizia.chromite.model.DBValueFormatting;
 import com.seizia.chromite.model.data.DBDContent;
+import com.seizia.chromite.model.data.DBDCopiedValueHandler;
 import com.seizia.chromite.model.data.DBDDisplayFormat;
 import com.seizia.chromite.model.data.DBDExactTime;
 import com.seizia.chromite.model.data.DBDInstantValueHandler;
 import com.seizia.chromite.model.data.DBDValueBinder;
+import com.seizia.chromite.model.data.DBDValueHandler;
 import com.seizia.chromite.model.exec.DBCException;
 import com.seizia.chromite.model.exec.DBCSession;
 import com.seizia.chromite.model.exec.jdbc.JDBCPreparedStatement;
@@ -80,8 +82,11 @@ import java.util.UUID;
  *   보임: 보이는 글을 복사하면 잘렸다 (작업 1254, 같은 문서)
  * - 2026-12-30 {@code datetimeoffset}을 드라이버의 객체가 아니라 OffsetDateTime으로 읽음: 데이터 전송에서 다른 열이 거절했다. 1582년 전의 값은 며칠
  *   옮겨져 저장되었고 Oracle의 시간대 있는 시각은 글이 되었다 (작업 1361, 같은 문서)
+ * - 2027-01-02 비트 열의 값을 {@code bit}로, 시간대 없이 읽히는 순간을 {@code datetimeoffset}으로 저장함({@link #getCopiedValue}). {@code smallint}와
+ *   {@code datetime2}가 되었다 (작업 1380, 같은 문서)
  */
-public class SQLServerSQLVariantValueHandler extends JDBCStringValueHandler implements DBDValueBinder, DBDInstantValueHandler {
+public class SQLServerSQLVariantValueHandler extends JDBCStringValueHandler
+    implements DBDValueBinder, DBDInstantValueHandler, DBDCopiedValueHandler {
 
     public static final SQLServerSQLVariantValueHandler INSTANCE = new SQLServerSQLVariantValueHandler();
 
@@ -168,6 +173,27 @@ public class SQLServerSQLVariantValueHandler extends JDBCStringValueHandler impl
         }
         Object value = toTypedValue(object);
         return value != null ? value : super.getValueFromObject(session, type, object, copy, validateValue);
+    }
+
+    /**
+     * A bit is read as a number, and an instant of PostgreSQL or of Oracle's WITH LOCAL TIME ZONE as a time without an offset.
+     */
+    @NotNull
+    @Override
+    public Object getCopiedValue(
+        @NotNull DBSTypedObject type,
+        @NotNull DBSTypedObject sourceType,
+        @Nullable DBDValueHandler sourceHandler,
+        @NotNull Object value
+    ) {
+        if (value instanceof Number number && sourceType.getTypeID() == Types.BIT && CommonUtils.toInt(sourceType.getPrecision()) <= 1
+            && (number.longValue() == 0 || number.longValue() == 1)
+        ) {
+            return number.longValue() == 1;
+        }
+        OffsetDateTime instant = sourceHandler instanceof DBDInstantValueHandler instantHandler
+            ? instantHandler.getInstant(sourceType, value) : null;
+        return instant == null ? value : instant;
     }
 
     /**
