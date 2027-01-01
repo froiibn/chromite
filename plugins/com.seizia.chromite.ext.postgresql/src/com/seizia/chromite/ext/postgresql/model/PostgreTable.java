@@ -1,7 +1,7 @@
 /*
  * DBeaver - Universal Database Manager
  * Copyright (C) 2010-2026 DBeaver Corp and others
- * Modifications Copyright (C) 2026 Chromite contributors
+ * Modifications Copyright (C) 2026-2027 Chromite contributors
  *
  * Licensed under the Apache License, Version 2.0 (the "License");
  * you may not use this file except in compliance with the License.
@@ -67,6 +67,8 @@ import java.util.stream.Collectors;
  *   (작업 820, docs/chromite/swing-grid-editing.md "키가 한 행을 가리키지 않을 때")
  * - 2026-12-29 찾지 못한 상위 테이블을 적음({@link #isSuperTableMissing}): DDL이 INHERITS를 말없이 빼지 않는다 (작업 1083,
  *   docs/chromite/table-ddl-read-errors.md)
+ * - 2027-01-02 {@link #isForceRowLevelSecurity}: 행 보안이 소유자에게도 적용되는지를 테이블 목록에서 읽음. 테이블 DDL이 쓴다 (작업 1399,
+ *   docs/chromite/model-fixes.md "테이블 DDL의 FORCE ROW LEVEL SECURITY")
  */
 public abstract class PostgreTable extends PostgreTableReal
     implements PostgreTableContainer, DBDPseudoAttributeContainer, DBSEntityConstrainable, DBSAttributeKeyReader
@@ -88,6 +90,7 @@ public abstract class PostgreTable extends PostgreTableReal
 
     private boolean hasPartitions;
     private boolean hasRowLevelSecurity;
+    private boolean forceRowLevelSecurity;
     private String partitionKey;
     private String partitionRange;
     private long depObjectId;
@@ -117,6 +120,8 @@ public abstract class PostgreTable extends PostgreTableReal
         this.hasPartitions = this.partitionKey != null;
         this.hasRowLevelSecurity = getDataSource().getServerType().supportsRowLevelSecurity()
             && JDBCUtils.safeGetBoolean(dbResult, "relrowsecurity");
+        this.forceRowLevelSecurity = getDataSource().getServerType().supportsRowLevelSecurity()
+            && JDBCUtils.safeGetBoolean(dbResult, "relforcerowsecurity");
     }
 
     // Copy constructor
@@ -195,6 +200,14 @@ public abstract class PostgreTable extends PostgreTableReal
 
     public void setHasRowLevelSecurity(boolean hasRowLevelSecurity) {
         this.hasRowLevelSecurity = hasRowLevelSecurity;
+    }
+
+    /**
+     * Whether row security applies to the table's owner too. The server keeps it apart from {@link #isHasRowLevelSecurity}: a
+     * table can have it while row security is off.
+     */
+    public boolean isForceRowLevelSecurity() {
+        return forceRowLevelSecurity;
     }
 
     /**
