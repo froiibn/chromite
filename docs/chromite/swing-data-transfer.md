@@ -2481,7 +2481,6 @@ DbUnit은 날짜를 `java.sql.Date.valueOf`와 `Timestamp.valueOf`로 읽는다.
 - **구조:** `model`의 `DBDSessionZone`(세션의 시간대)과 `DBDSessionZone.Reader`(데이터 원본의 어댑터), `ext.mysql`의 `MySQLSessionZone`과 `MySQLDataSource.getAdapter`, `data.transfer`의 `DatabaseTransferConsumer`(`readSourceZone`,
   `getSourceInstant`, `getSessionTime`), `DatabaseTransferProducer`, `StreamImporterAbstract`, `StreamTransferResultSet.setOffsetColumn`. `data.transfer`는 MySQL을 모른다. 값의 변환기(매핑의 transformer)는 전처럼 순간 자체를 받고, 세션의 시각으로 바꾸는 일은 그 뒤에 한다.
 - 남은 것
-  - Agent의 `copyTable`은 이 길을 쓰지 않는다. `TIMESTAMP`에는 전부터 맞는 순간을 넣지만, `TIMESTAMP`를 다른 DB의 순간을 담는 열로 옮길 때는 세션의 시각을 앱의 시간대의 시각으로 본다.
   - `TIMESTAMP` 열로 새 테이블을 만들면 다른 DB의 열은 시간대가 없는 형식이다. 세션의 시각이 들어간다.
   - MySQL과 MariaDB가 아닌 서버(TiDB 등)와 MySQL 8.0.19보다 오래된 서버에서는 확인하지 못했다.
 
@@ -3571,6 +3570,7 @@ MariaDB `items`·`tags`, SQL Server `dbo.customers`에 지울 행 2개). 한국�
 
 ## 변경 이력
 
+- 2027-01-02 작업 1375(`chromite/task-1375-copy-from-timestamp`): Agent의 `copyTable`도 `TIMESTAMP`를 세션의 시간대로 읽음([ai-agent.md](ai-agent.md) "MySQL과 MariaDB의 TIMESTAMP를 복사할 때"). 이 문서에서는 남은 것만 고침.
 - 2026-12-30 작업 1355(`chromite/task-1355b-srid-text`): 글자 열에 넣는 기하의 글에 SRID를 적고, 길어진 글이 열에 들어가지 않으면 행과 열을 말하며 거절함("글자 열에 넣는 기하"). `DatabaseTransferConsumer`, `CopiedObjects`.
   새 회귀 테스트는 쓰지 않았고 기존 테스트는 전체를 실행했다(`mvn -B verify`). 영향받을 수 있는 기능: 기하 열을 글자 열로 옮기는 데이터 전송과 저장된 작업, `copyTable`.
 - 2026-12-30 작업 1359(`chromite/task-1359-mysql-timestamp-instant`): MySQL과 MariaDB의 `TIMESTAMP`로 옮기거나 거기서 읽은 순간을 세션의 시간대로 바꿈("MySQL과 MariaDB의 TIMESTAMP"). `DBDSessionZone`, `MySQLSessionZone`, `MySQLDataSource`,

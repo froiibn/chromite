@@ -27,6 +27,7 @@ import com.seizia.chromite.model.ai.agent.AIToolExecutor;
 import com.seizia.chromite.model.data.DBDContent;
 import com.seizia.chromite.model.data.DBDDisplayFormat;
 import com.seizia.chromite.model.data.DBDInstantValueHandler;
+import com.seizia.chromite.model.data.DBDSessionZone;
 import com.seizia.chromite.model.data.DBDValueBinder;
 import com.seizia.chromite.model.data.DBDValueHandler;
 import com.seizia.chromite.model.exec.DBCException;
@@ -34,6 +35,7 @@ import com.seizia.chromite.model.exec.DBCExecutionContext;
 import com.seizia.chromite.model.exec.jdbc.JDBCPreparedStatement;
 import com.seizia.chromite.model.exec.jdbc.JDBCSession;
 import com.seizia.chromite.model.gis.DBGeometry;
+import com.seizia.chromite.model.impl.data.formatters.DateTimeDataFormatter;
 import com.seizia.chromite.model.impl.jdbc.exec.JDBCColumnMetaData;
 import com.seizia.chromite.model.struct.DBSAttributeBase;
 import com.seizia.chromite.model.struct.DBSEntity;
@@ -51,7 +53,9 @@ import java.sql.Time;
 import java.sql.Timestamp;
 import java.sql.Types;
 import java.time.DateTimeException;
+import java.time.LocalDateTime;
 import java.time.LocalTime;
+import java.time.OffsetDateTime;
 import java.util.ArrayList;
 import java.util.HashMap;
 import java.util.List;
@@ -72,6 +76,8 @@ import java.util.Map;
  *   "글자 열로 복사하는 순간")
  * - 2026-12-30 기하 열에 넣는 글({@code SRID=4326;POINT (1 2)})을 대상 열의 처리기로 읽음. MySQL과 MariaDB는 글을 받지 않고 SQL Server는 SRID가 앞에
  *   있는 글을 받지 않는다 (작업 1355, docs/chromite/swing-data-transfer.md "글자 열에 넣는 기하")
+ * - 2027-01-02 MySQL·MariaDB {@code TIMESTAMP}를 순간을 담는 열에 넣을 때 세션의 시간대로 읽음({@link #readSourceZone}). 앱의 시간대로 읽어 세션이 UTC이면
+ *   9시간 이른 순간이 되었다. PostgreSQL {@code timestamptz}를 {@code TIMESTAMP}에 넣을 때는 대상 세션의 시각으로 씀 (작업 1375, docs/chromite/ai-agent.md "MySQL과 MariaDB의 TIMESTAMP를 복사할 때")
  */
 final class CopiedObjects {
 
@@ -85,6 +91,15 @@ final class CopiedObjects {
     private final Map<Integer, List<Object>> variantValues = new HashMap<>();
     // By column and row. The rows keep their own texts, which the columns that are no texts take
     private final Map<Integer, Map<Integer, Object>> instants = new HashMap<>();
+    // By column and row: the wall times that the source's session gives for the instants of a column
+    private final Map<Integer, Map<Integer, LocalDateTime>> sessionTimes = new HashMap<>();
+    @Nullable
+    private DBPDataSource sourceDataSource;
+    @Nullable
+    private DBDSessionZone sourceZone;
+    // Only a copy into a column of instants needs the zone, and the target isn't known when it is read
+    @Nullable
+    private DBCException sourceZoneError;
 
     /**
      * @param typeId  the type of the driver: the model has numbers of its own for the types of SQL Server
@@ -140,6 +155,29 @@ final class CopiedObjects {
     }
 
     /**
+     * Asks for the zone of the source's session, if a column holds instants that are read as its wall times.
+     */
+    void readSourceZone(@NotNull JDBCSession session) {
+        sourceDataSource = session.getDataSource();
+        DBDSessionZone.Reader reader = DBUtils.getAdapter(DBDSessionZone.Reader.class, sourceDataSource);
+        if (reader == null) {
+            return;
+        }
+        sourceColumns.forEach((column, sourceColumn) -> {
+            if (reader.isSessionTime(sourceColumn.attribute())) {
+                sessionTimes.put(column, new HashMap<>());
+            }
+        });
+        if (!sessionTimes.isEmpty()) {
+            try {
+                sourceZone = reader.readZone(session);
+            } catch (DBCException e) {
+                sourceZoneError = e;
+            }
+        }
+    }
+
+    /**
      * @param value the value as the tools read it
      * @return null for a value that the tool copies by its own rules, unless the target column needs another form ({@link #convert})
      */
@@ -188,11 +226,20 @@ final class CopiedObjects {
 
     /**
      * Keeps an instant for a text column of the target. Its text as the tools read it has no offset, or the region of an Oracle
-     * session.
+     * session. Of a column that is read as wall times of the session, the time is kept for a column of instants instead.
      *
      * @param value the value as the tools read it
      */
     void addInstant(@NotNull JDBCSession session, @NotNull ResultSet rs, int column, int row, @Nullable Object value) throws SQLException, DBCException {
+        Map<Integer, LocalDateTime> times = sessionTimes.get(column);
+        if (times != null) {
+            // The driver may have converted the value itself, but converts none to this class
+            LocalDateTime time = value instanceof Timestamp ? rs.getObject(column + 1, LocalDateTime.class) : null;
+            if (time != null) {
+                times.put(row, time);
+            }
+            return;
+        }
         SourceColumn source = sourceColumns.get(column);
         boolean localZone = value != null && rs.getMetaData().getColumnType(column + 1) == AgentJson.ORACLE_TIMESTAMPLTZ;
         if (!(source.handler() instanceof DBDInstantValueHandler instantHandler) || !(value instanceof Timestamp) && !localZone) {
@@ -228,6 +275,9 @@ final class CopiedObjects {
             // The driver of Oracle takes even a NULL only with the name of the type
             boolean named = type.oracle() && (type.jdbcType() == Types.STRUCT || type.jdbcType() == Types.ARRAY);
             boolean variant = type.jdbcType() == AgentValues.SQLSERVER_SQL_VARIANT;
+            if (AgentValues.holdsInstants(type) && dataSource != sourceDataSource) {
+                setInstants(runner.getSession(), column, rows);
+            }
             if (AgentValues.isWallTime(type)) {
                 for (int r = 0; r < rows.size(); r++) {
                     if (rows.get(r).get(i) instanceof String time && mayHaveZone(i, r)) {
@@ -276,6 +326,38 @@ final class CopiedObjects {
                 }
             }
         }
+    }
+
+    /**
+     * Gives the instants that the tools read as wall times their offsets. A TIMESTAMP of MySQL takes the wall time of its own
+     * session, as a text without an offset: to find it for each text with one, the server is asked.
+     */
+    private void setInstants(@NotNull JDBCSession session, int column, @NotNull List<List<Object>> rows) throws DBCException {
+        Map<Integer, LocalDateTime> times = sessionTimes.getOrDefault(column, Map.of());
+        Map<Integer, Object> values = instants.getOrDefault(column, Map.of());
+        DBDSessionZone.Reader reader = DBUtils.getAdapter(DBDSessionZone.Reader.class, session.getDataSource());
+        // The other servers take the read text of these values
+        if (times.isEmpty() && (values.isEmpty() || reader == null)) {
+            return;
+        }
+        if (!times.isEmpty() && sourceZone == null) {
+            throw sourceZoneError;
+        }
+        Map<Integer, OffsetDateTime> offsetTimes = new HashMap<>();
+        times.forEach((row, time) -> offsetTimes.put(row, sourceZone.toInstant(time)));
+        SourceColumn source = sourceColumns.get(column);
+        if (source.handler() instanceof DBDInstantValueHandler instantHandler) {
+            values.forEach((row, value) -> offsetTimes.put(row, instantHandler.getInstant(source.attribute(), value)));
+        }
+        DBDSessionZone targetZone = reader == null ? null : reader.readZone(session);
+        offsetTimes.forEach((row, instant) -> {
+            if (instant == null) {
+                return;
+            }
+            LocalDateTime targetTime = targetZone == null ? null : targetZone.toSessionTime(instant.toInstant());
+            rows.get(row).set(column, targetTime != null && targetZone.toInstant(targetTime).isEqual(instant)
+                ? DateTimeDataFormatter.toText(targetTime) : DateTimeDataFormatter.toInstantText(instant));
+        });
     }
 
     private static boolean isText(@Nullable Object value) {

@@ -937,6 +937,7 @@ public class TransferTools extends AgentTool
                         createColumns.add(targetDs.getSQLDialect().getQuotedObjectName(meta.getColumnName(i)) + " " + createType +
                             (meta.isNullable(i) == ResultSetMetaData.columnNoNulls ? " NOT NULL" : ""));
                     }
+                    objects.readSourceZone(runner.getSession());
                     while (rs.next()) {
                         if (rows.size() >= maxRows) {
                             truncated[0] = true;
