@@ -19,6 +19,7 @@ package com.seizia.chromite.ui.swing;
 import com.seizia.chromite.Log;
 import com.seizia.chromite.model.DBPDataSourceContainer;
 import com.seizia.chromite.model.connection.DBPConnectionConfiguration;
+import com.seizia.chromite.model.runtime.AbstractJob;
 import com.seizia.chromite.model.runtime.DBRQuestionRefusedException;
 import com.seizia.chromite.ui.swing.internal.ConnectionMessages;
 import com.seizia.chromite.ui.swing.internal.DatabaseTasksMessages;
@@ -41,8 +42,13 @@ import java.util.concurrent.CopyOnWriteArrayList;
  *
  * 설계:
  * <ul>
- *     <li>예약 실행의 Job을 {@link #begin}으로 표시한다. 표시된 Job이 일정에 올리는 Job도 표시된다(전역 Job 알림의 {@code scheduled}는 일정에 올리는
- *     스레드에서 불린다). 데이터 전송은 파이프를 다른 Job({@code DataTransferJob})에서 돌리므로 스레드만 보아서는 모자란다.</li>
+ *     <li>예약 실행의 Job을 {@link #begin}으로 표시한다. 표시된 Job이 일정에 올리는 Job도 표시된다. 데이터 전송은 파이프를 다른
+ *     Job({@code DataTransferJob})에서 돌리므로 스레드만 보아서는 모자란다.</li>
+ *     <li>누가 올렸는지는 올리는 스레드에서 적어 두고({@link #noteAttempt}) Job이 돌기 전에 오는 {@code scheduled} 알림에서 표시로 바꾼다. 그 알림만
+ *     보지 않는 것은, 알림이 올리는 스레드가 아니라 Job을 돌릴 스레드에서 올 수 있고 그 스레드는 누가 올렸는지 모르기 때문이다. 사용자도 같은
+ *     Job을 올렸으면 표시하지 않는다: 사용자의 질문을 거절하지 않는다.</li>
+ *     <li>{@link AbstractJob}이 아닌 Job은 올리는 스레드에서 알 길이 없어 알림이 온 스레드로 판단하고, 드물게 놓친다. 물을 수 있는 Job은
+ *     {@link AbstractJob}이어야 한다.</li>
  *     <li>모델이 화면에 묻는 입구(플랫폼 UI의 확인·선택·입력, 셸 명령 승인, 드라이버 내려받기, 초기화 SQL 승인, 확인이 필요한 쿼리)는 표시된 Job에서
  *     불리면 묻지 않고 {@link #refuseQuestion}이 {@link DBRQuestionRefusedException}을 던진다: 실행은 "손으로 실행해 정해야 함"과 그 질문으로 실패한다.
  *     취소 같은 답을 대신 돌려주지 않는 것은, 취소를 받은 코드가 그 뒤에 무엇을 할지(건너뛰고 계속, 열어 두기) 질문마다 달라 "대신 답함"이
@@ -63,6 +69,8 @@ import java.util.concurrent.CopyOnWriteArrayList;
  * - 2026-12-29 여러 연결의 테스트({@link ConnectionTestRun})도 묻지 않는 실행으로 표시함. 승인된 것으로 보는 명령은 없다 (작업 1164)
  * - 2026-12-29 {@link #isPasswordMissing}: 저장된 작업과 라이브러리 쿼리의 예약 실행이 같은 확인을 씀. 저장할 비밀번호가 없는 인증 방식(Windows, OS,
  *   pgpass)은 비밀번호가 없는 것이 아니다 (작업 1252, docs/chromite/task-scheduling.md "무인 실행")
+ * - 2027-01-02 표시된 Job이 올린 Job을 올리는 스레드에서 적음({@link #noteAttempt}). 전에는 2천 개에 하나쯤 표시되지 않았고, 그 Job이 물으면
+ *   예약 실행이 대화상자를 띄우고 끝나지 않았다 (작업 1416, docs/chromite/task-scheduling.md "무인 실행")
  */
 final class UnattendedRuns {
 
@@ -81,6 +89,10 @@ final class UnattendedRuns {
         // What a refused question says, with {0} for the question
         private final String refusal;
         private final List<String> notes = new CopyOnWriteArrayList<>();
+        // The job that began the run, and whether it has ended
+        @Nullable
+        private volatile Job job;
+        private volatile boolean ended;
 
         Run(@NotNull String name, @Nullable String taskScope) {
             this(name, taskScope, true, DatabaseTasksMessages.tasks_schedule_question_refused);
@@ -107,7 +119,18 @@ final class UnattendedRuns {
         }
     }
 
+    /**
+     * Who schedules a job.
+     *
+     * @param run null: no unattended run, or not only one
+     * @param past the job ran or was canceled since: a new attempt takes the note's place. It is not deleted, because its
+     *     thread can still be on its way to the job manager
+     */
+    private record Attempt(@Nullable Run run, boolean past) {
+    }
+
     private static final Map<Job, Run> RUNS = new ConcurrentHashMap<>();
+    private static final Map<Job, Attempt> ATTEMPTS = new ConcurrentHashMap<>();
     private static volatile boolean installed;
 
     private UnattendedRuns() {
@@ -118,6 +141,7 @@ final class UnattendedRuns {
      */
     static void begin(@NotNull Job job, @NotNull Run run) {
         install();
+        run.job = job;
         RUNS.put(job, run);
     }
 
@@ -128,19 +152,65 @@ final class UnattendedRuns {
         Job.getJobManager().addJobChangeListener(new JobChangeAdapter() {
             @Override
             public void scheduled(IJobChangeEvent event) {
-                // Called in the thread that schedules the job
-                Run run = current();
-                if (run != null && event.getJob() != null) {
-                    RUNS.putIfAbsent(event.getJob(), run);
+                Job job = event.getJob();
+                Run run;
+                if (job instanceof AbstractJob) {
+                    Attempt attempt = ATTEMPTS.remove(job);
+                    run = attempt == null ? null : attempt.run();
+                } else {
+                    run = current();
+                }
+                if (run != null) {
+                    RUNS.putIfAbsent(job, run);
                 }
             }
 
             @Override
+            public void aboutToRun(IJobChangeEvent event) {
+                // Attempts made while the job waited started nothing
+                endAttempts(event.getJob());
+            }
+
+            @Override
             public void done(IJobChangeEvent event) {
-                RUNS.remove(event.getJob());
+                Job job = event.getJob();
+                endAttempts(job);
+                Run run = RUNS.remove(job);
+                if (run != null && run.job == job) {
+                    run.ended = true;
+                }
+                if (RUNS.isEmpty()) {
+                    // The job itself can be scheduled again already: its event follows this one
+                    ATTEMPTS.entrySet().removeIf(entry -> entry.getValue().past() && entry.getKey() != job);
+                }
             }
         });
+        AbstractJob.setScheduleListener(UnattendedRuns::noteAttempt);
         installed = true;
+    }
+
+    /**
+     * Notes who schedules the job, in the thread that does.
+     */
+    private static void noteAttempt(@NotNull Job job) {
+        if (RUNS.isEmpty() && ATTEMPTS.isEmpty()) {
+            return;
+        }
+        Job scheduler = Job.getJobManager().currentJob();
+        if (scheduler == job && job.getState() == Job.NONE) {
+            // The end of a job that was scheduled again during its run: who did that is noted
+            return;
+        }
+        Run run = scheduler == null ? null : RUNS.get(scheduler);
+        // A job that schedules itself forever must not stay in a run that is over
+        Run scheduling = run != null && scheduler == job && run.ended ? null : run;
+        ATTEMPTS.compute(job, (key, attempt) -> new Attempt(
+            attempt == null || attempt.past() || attempt.run() == scheduling ? scheduling : null,
+            false));
+    }
+
+    private static void endAttempts(@NotNull Job job) {
+        ATTEMPTS.computeIfPresent(job, (key, attempt) -> new Attempt(attempt.run(), true));
     }
 
     /**
