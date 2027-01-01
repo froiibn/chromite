@@ -35,6 +35,7 @@ import com.seizia.chromite.model.runtime.VoidProgressMonitor;
 import com.seizia.chromite.runtime.DBWorkbench;
 import com.seizia.chromite.runtime.ServiceRegistry;
 import com.seizia.chromite.junit.StaticFieldOverride;
+import com.seizia.chromite.junit.ThreadSafeDeepStubs;
 import org.junit.jupiter.api.Assertions;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.io.TempDir;
@@ -61,7 +62,7 @@ public class SQLiteConnectionPropertiesTest {
         Mockito.when(container.getDriver().getDriverClassName()).thenReturn("org.sqlite.JDBC");
         TestDataSource dataSource = Mockito.mock(TestDataSource.class, Mockito.CALLS_REAL_METHODS);
         Mockito.doReturn(container).when(dataSource).getContainer();
-        DBPPlatform platform = Mockito.mock(DBPPlatform.class, Mockito.RETURNS_DEEP_STUBS);
+        DBPPlatform platform = Mockito.mock(DBPPlatform.class, new ThreadSafeDeepStubs());
         Mockito.when(platform.getApplication().isHeadlessMode()).thenReturn(true);
         Mockito.when(platform.getApplication().isMultiuser()).thenReturn(true);
         var constructor = SQLiteExtensionPermissionStore.class.getDeclaredConstructor(Path.class, UnaryOperator.class);
