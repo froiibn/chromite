@@ -747,7 +747,8 @@ T-SQL에서 `BEGIN` 없이 `IF 조건`이나 `WHILE 조건` 바로 뒤에 쓴 �
 - **Oracle의 `:`.** `:new`는 바인드 변수처럼 읽혔다. `KeywordNameTokenSource`가 트리거 안에서 `:`가 이름에 바로 붙고 그 뒤에 점이 올 때만 `:`를 파서에게 보이지 않는다. 글과 자리는 그대로다. `REFERENCING NEW AS n`의 `:n.|`도 같다.
 - `SELECT RAISE(ABORT, '…') WHERE NEW.|`처럼 `FROM` 없는 `SELECT`의 `WHERE`도 읽는다(`selectCondition`). `INSERT INTO t (id) SELECT 1 WHERE NOT EXISTS (…)`에도 쓰인다.
 - 두 행의 이름 자체(`NEW`, `OLD`)는 제안하지 않는다.
-- 남은 것: PL/SQL의 `IF :new.|`, `:new.| := …`, `x := :new.|`. 문법은 SQL 문장 밖의 식을 읽지 않는다. SQL Server에서 `BEGIN` 없이 쓴 트리거 본문도 읽지 않는다.
+- SQL 문장 밖의 `IF :new.|`, `:new.| := …`는 아래 "SQL 문장 밖의 행 이름".
+- 남은 것: SQL Server에서 `BEGIN` 없이 쓴 트리거 본문은 읽지 않는다.
 
 ### 비어 있는 값과 열 목록
 
@@ -767,6 +768,15 @@ T-SQL에서 `BEGIN` 없이 `IF 조건`이나 `WHILE 조건` 바로 뒤에 쓴 �
 - 열 이름을 새로 지은 별칭(`AS new(a, b)`)은 문장만 읽고 `new.|`은 비워 둔다. 테이블의 열을 보이면 틀린 이름이 된다.
 - `AS`는 DB마다 다르므로 제안하지 않는다.
 - 남은 것: `AS` 없는 별칭(`INSERT INTO t x (…)`, Oracle).
+
+### SQL 문장 밖의 행 이름
+
+트리거 본문의 `IF`, `ELSIF`, `WHILE`, `FOR`, `CASE`, 대입의 두 쪽, `RETURN`, 프로시저 호출의 인자에 쓴 `NEW.|`, `:new.|`. 26.6.0까지 목록이 비어 있거나 테이블이 나왔다.
+
+- **까닭.** 문법은 절차형 언어의 조건과 대입, 호출을 식으로 읽지 않고 낱말의 나열로 둔다(`proceduralCondition`, `proceduralStatementTokens`). 그래서 의미 모델에 그 안의 이름이 없었다.
+- **고친 방식.** 의미 모델이 그 낱말에서 `이름.`을 찾고, 그 이름이 `NEW`처럼 행을 가리킬 때만 점 뒤에 그 행의 열을 둔다(`SQLQueryStatementModel.resolveLooseRowNames`). 친 글자로 거르는 것도 같다. 문법을 바꾸지 않아 구문 나무, 문장 나누기, 읽기 전용과 `DROP` 판정은 그대로다.
+- 모르는 이름은 전처럼 둔다. 열이 있는지 확인하지 않으므로 오류 표시나 색, 이름 이동은 달라지지 않는다.
+- 남은 것: 선언한 레코드(`r t%ROWTYPE`)와 커서 `FOR`의 행(`FOR r IN c LOOP`)의 `r.|`. SQL 문장 안에서도 비어 있다. 선언의 모델이 그 행을 모른다.
 
 ### 이 문법을 읽는 곳
 
@@ -806,6 +816,7 @@ T-SQL에서 `BEGIN` 없이 `IF 조건`이나 `WHILE 조건` 바로 뒤에 쓴 �
 | 트리거의 `NEW`와 `OLD` | 트리거의 빈 자리 32곳과 글자를 친 45곳(로컬 SQLite 파일), PostgreSQL 3곳, Oracle 13곳. `NEW.`과 `OLD.` 뒤의 자리에 트리거를 건 테이블의 열이 나옴. Oracle은 위의 남은 것 말고 모두 나옴. 트리거가 아닌 자리는 같음 | 트리거의 머리에 `WHEN`이 있는 글, `FROM` 없는 `SELECT`에 `WHERE`가 있는 글. 오류는 늘지 않음 | 읽기 전용·`DROP` 판단, 문장 나누기, DDL 작업은 글 731개(SQLite·SQL Server·PostgreSQL·Oracle 방언)와 저장소·시험의 글 2,903개에서 같음. 읽는 이름과 Outline은 트리거의 조건과 두 행에서 늘어남 |
 | 비어 있는 값과 열 목록 | 함수의 인자, `VALUES`, 제약 조건, `CREATE INDEX`의 빈 자리 72곳과 글자를 친 117곳(로컬 SQLite 파일), PostgreSQL 6곳. 비어 있거나 테이블이 나오던 자리에 열이나 값의 낱말이 나옴. 앞의 자리 약 8,700곳은 같은 모양의 글(`VALUES`의 빈 값, 함수의 빈 인자, `CREATE INDEX`의 괄호) 말고는 같음 | DB마다 4개. `CREATE INDEX`가 있는 글과 여러 문장을 이어 쓴 글 하나이고 오류는 늘지 않음 | 읽기 전용·`DROP` 판단, 문장 나누기, DDL 작업은 위와 같은 글에서 같음. 읽는 이름에 `CREATE INDEX`의 열이 더 있음. 2,000줄 본문과 행 300개의 `INSERT`를 읽는 시간은 같음 |
 | `INSERT`의 별칭 | 별칭을 쓴 자리 9곳과 글자를 친 27곳(로컬 SQLite 파일), PostgreSQL 2곳. 테이블이 나오던 자리에 열과 쿼리의 이름이 나옴. 별칭이 없는 자리는 같음 | 없음 | 읽기 전용·`DROP` 판단, 문장 나누기, DDL 작업은 위와 같은 글에서 같음 |
+| SQL 문장 밖의 행 이름 | 비어 있거나 테이블이 나오던 트리거 본문의 식 22곳(로컬 SQLite 파일과 Oracle 각각)에 트리거를 건 테이블의 열만 나옴. `\|\|` 뒤와 글자를 친 자리를 더한 SQLite 64곳, Oracle 60곳도 고친 뒤 열만 나옴. 다른 완성 자리 약 9,000곳은 같음 | 없음(문법을 바꾸지 않음) | 읽기 전용과 `DROP` 판정, 문장 나누기, DDL 작업이 글 731개에서 DB 네 종류 모두 같음 |
 
 회귀 테스트는 실행하지 않았다.
 
@@ -861,3 +872,4 @@ T-SQL에서 `BEGIN` 없이 `IF 조건`이나 `WHILE 조건` 바로 뒤에 쓴 �
 - 2026-12-30 트리거의 `NEW.`, `OLD.`, `:new.`, `:old.` 뒤에 열이 나오고 `WHEN`의 조건을 읽음(작업 1363, `chromite/task-1363-trigger-rows`, 위 "트리거의 NEW와 OLD"). 영향받을 수 있는 기능: 위 "이 문법을 읽는 곳"의 자동 완성, 이름 이동, Outline. 회귀 테스트는 실행하지 않았다
 - 2026-12-30 비어 있는 함수 인자와 `VALUES (|)`, `REFERENCES u (|)`, `PRIMARY KEY (|)`, `CREATE INDEX i ON t (|)`를 읽음(작업 1363, `chromite/task-1363-trigger-rows`, 위 "비어 있는 값과 열 목록"). 영향받을 수 있는 기능: 위 "이 문법을 읽는 곳"의 자동 완성, 이름 이동, Outline. 회귀 테스트는 실행하지 않았다
 - 2026-12-30 `INSERT`의 테이블과 넣을 행의 별칭을 읽음(작업 1363, `chromite/task-1363-trigger-rows`, 위 "INSERT의 별칭"). 영향받을 수 있는 기능: 위 "이 문법을 읽는 곳"의 자동 완성, 이름 이동, Outline. 회귀 테스트는 실행하지 않았다
+- 2027-01-02 트리거 본문의 조건, 대입, 호출에서 `NEW.`, `OLD.`, `:new.`, `:old.` 뒤에 열이 나옴(작업 1381, `chromite/task-1381-plsql-expressions`, 위 "SQL 문장 밖의 행 이름"). 영향받을 수 있는 기능: 자동 완성. 회귀 테스트는 실행하지 않았다

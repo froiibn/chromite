@@ -1,7 +1,7 @@
 /*
  * DBeaver - Universal Database Manager
  * Copyright (C) 2010-2026 DBeaver Corp and others
- * Modifications Copyright (C) 2026 Chromite contributors
+ * Modifications Copyright (C) 2026-2027 Chromite contributors
  *
  * Licensed under the Apache License, Version 2.0 (the "License");
  * you may not use this file except in compliance with the License.
@@ -18,11 +18,21 @@
 package com.seizia.chromite.model.sql.semantics.model.statements;
 
 import org.antlr.v4.runtime.Token;
+import org.antlr.v4.runtime.misc.Interval;
 import org.jkiss.code.NotNull;
 import org.jkiss.code.Nullable;
+import com.seizia.chromite.model.lsm.sql.impl.syntax.SQLStandardLexer;
 import com.seizia.chromite.model.lsm.sql.impl.syntax.SQLStandardParser;
+import com.seizia.chromite.model.sql.SQLDialect;
+import com.seizia.chromite.model.sql.SQLDialectFeatures;
+import com.seizia.chromite.model.sql.SQLUtils;
+import com.seizia.chromite.model.sql.semantics.SQLQueryComplexName;
+import com.seizia.chromite.model.sql.semantics.SQLQueryLexicalScope;
 import com.seizia.chromite.model.sql.semantics.SQLQueryModelRecognizer;
 import com.seizia.chromite.model.sql.semantics.SQLQueryRecognitionContext;
+import com.seizia.chromite.model.sql.semantics.SQLQuerySymbolClass;
+import com.seizia.chromite.model.sql.semantics.SQLQuerySymbolEntry;
+import com.seizia.chromite.model.sql.semantics.SQLQuerySymbolOrigin;
 import com.seizia.chromite.model.sql.semantics.context.SQLQueryRowsDataContext;
 import com.seizia.chromite.model.sql.semantics.context.SQLQueryRowsSourceContext;
 import com.seizia.chromite.model.sql.semantics.model.SQLQueryModelContent;
@@ -39,6 +49,8 @@ import java.util.List;
  * 설계: 문법 규칙마다 모델 하나를 고른다. 같은 뜻의 선언이 문법에서 다른 규칙이면(PL/SQL의 {@code CURSOR c IS}) 같은 모델로 보낸다.
  * <p>
  * 변경 이력:
+ * - 2027-01-02 Chromite: 문법이 식으로 읽지 않는 조건, 대입, 호출에서도 행 이름의 점 뒤에 열을 제안함 (작업 1381,
+ *   docs/chromite/swing-sql-completion.md "SQL 문장 밖의 행 이름")
  * - 2026-12-15 PL/SQL 커서 선언({@code proceduralCursorDeclaration})도 커서 선언 모델로. 문법이 그 형태를 선언부 전용 규칙으로
  *   읽게 되었다(앱 변경 398, docs/chromite/swing-sql-completion.md "PL/SQL 선언부")
  */
@@ -144,6 +156,58 @@ public abstract class SQLQueryStatementModel extends SQLQueryModelContent {
         @NotNull SQLQueryRecognitionContext statistics
     ) {
         this.resolveStatement(context, statistics);
+    }
+
+    /**
+     * The grammar takes the conditions, assignments and calls of a procedural language as loose words, without expressions. A name
+     * before a period can still be one of a row, such as NEW in a trigger: its columns go behind the period.
+     */
+    protected final void resolveLooseRowNames(@NotNull STMTreeNode words, @NotNull SQLQueryRowsSourceContext context) {
+        SQLDialect dialect = context.getDialect();
+        for (int i = 1; i < words.getChildCount(); i++) {
+            STMTreeNode period = words.getChildNode(i);
+            STMTreeNode rowName = words.getChildNode(i - 1);
+            if (!isPeriod(period) || !(rowName.getPayload() instanceof Token) || i > 1 && isPeriod(words.getChildNode(i - 2))) {
+                continue;
+            }
+            String rawName = rowName.getTextContent();
+            SQLQuerySymbolEntry name = new SQLQuerySymbolEntry(
+                rowName, SQLUtils.identifierToCanonicalForm(dialect, rawName, false, false), rawName, null);
+            if (context.getLocalVariables().findLocalVariable(name, SQLDialectFeatures.LocalVariableCapability.FIELDS) == null) {
+                continue;
+            }
+            SQLQueryRowsSourceContext.SourceResolutionInfo row = context.findReferencedSource(
+                new SQLQueryComplexName(rowName, List.of(name), 0, null));
+            if (row != null) {
+                SQLQuerySymbolOrigin columns = new SQLQuerySymbolOrigin.ColumnRefFromReferencedContext(row.target());
+                SQLQueryLexicalScope scope = new SQLQueryLexicalScope();
+                int start = period.getRealInterval().b + 1;
+                int end = start;
+                STMTreeNode next = i + 1 < words.getChildCount() ? words.getChildNode(i + 1) : null;
+                if (next != null && next.getRealInterval().a == start && isName(dialect, next.getTextContent())) {
+                    String rawColumn = next.getTextContent();
+                    // Only completion sees this entry: whether the row has the column is not checked, so nothing may highlight it.
+                    // The class keeps keywords out of the list.
+                    SQLQuerySymbolEntry column = new SQLQuerySymbolEntry(
+                        next, SQLUtils.identifierToCanonicalForm(dialect, rawColumn, false, false), rawColumn, null);
+                    column.getSymbol().setSymbolClass(SQLQuerySymbolClass.COLUMN);
+                    column.setOrigin(columns);
+                    scope.registerItem(column);
+                    end = next.getRealInterval().b + 1;
+                }
+                scope.setInterval(Interval.of(start, end));
+                scope.setSymbolsOrigin(columns);
+                this.registerLexicalScope(scope);
+            }
+        }
+    }
+
+    private static boolean isPeriod(@NotNull STMTreeNode node) {
+        return node.getPayload() instanceof Token token && token.getType() == SQLStandardLexer.Period;
+    }
+
+    private static boolean isName(@NotNull SQLDialect dialect, @NotNull String text) {
+        return !text.isEmpty() && Character.isUnicodeIdentifierStart(text.charAt(0)) || dialect.isQuotedIdentifier(text);
     }
 
     @NotNull
