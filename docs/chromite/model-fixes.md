@@ -4033,7 +4033,7 @@ SQL Server 세션의 문맥(`SQLServerExecutionContext`)은 현재 데이터베�
 - **Chromite Agent**의 메타데이터 도구도 같은 규칙을 쓴다(`AgentNames.pattern`). 그 글도 드라이버의 메서드(`getTables`, `getColumns`, `getProcedures`, `getFunctions`)로만 간다. 이스케이프는 방언이 아니라 드라이버에 묻는다.
 - **Redshift**는 드라이버가 이스케이프를 어떻게 읽는지 확인하지 못해 패턴은 그대로 두고 받은 행을 가려낸다.
 - IoTDB의 `information_schema`를 읽을 수 없을 때 쓰는 `desc … details`는 열 이름 넷을 하나의 글로 찾아 늘 실패했다. 따로 찾는다. 이 길의 TTL은 `show tables details`에서 이름이 같은 행의 것이다.
-- IoTDB의 DDL에서 `DROP TABLE`은 `CREATE TABLE`과 같은 이름을 쓴다. 따옴표가 필요한 이름은 둘 다 싼다.
+- IoTDB의 DDL에서 `DROP TABLE`은 `CREATE TABLE`과 같은 이름을 쓴다. 따옴표가 필요한 이름은 둘 다 싼다. 열 이름도 IoTDB의 예약어이거나 영문자, 숫자, `_` 밖의 글자가 있으면 싼다. 일반 방언은 `time`을 형식 이름으로 보고 싸므로 열에는 묻지 않는다.
 
 확인(2026-12-30): 드라이버의 `getTables`와 `getColumns`에 이름 8개를 두 방법으로 물었다. PostgreSQL 42.7.14, SQL Server 13.4, MariaDB 3.5.10(MySQL과 MariaDB 서버, `getProcedureColumns`도), Oracle 23.2, SQLite 3.54.1, H2 2.2.220에서
 두 번 쓴 글이 모두 맞는 이름 하나만 찾았다. SQLite의 모델은 이름이 비슷한 테이블 7개에서 각자의 열만 읽었다. Redshift, IoTDB, Exasol은 서버가 없어 확인하지 못했다.
@@ -4752,3 +4752,5 @@ Hive에는 열 하나를 지우는 문장이 없어 `HiveTableColumnManager`가 
   회귀 테스트는 실행하지 않았다. 영향받을 수 있는 기능: IoTDB 테이블의 DDL
 - 2027-01-02 "패턴으로 읽히는 이름"(작업 1382, `chromite/task-1382-h2-name-patterns`): H2 2.1과 1.4의 드라이버 정의도 이름의 `_`와 `%`를 가림. `ext.h2`. 실행하지 않고 드라이버의 소스로 확인했다.
   회귀 테스트는 실행하지 않았다. 영향받을 수 있는 기능: 두 정의로 연 H2의 테이블, 뷰, 열 읽기
+- 2027-01-02 "패턴으로 읽히는 이름"(작업 1382, `chromite/task-1382-h2-name-patterns`): IoTDB 테이블의 DDL이 열 이름을 필요할 때 따옴표로 쌈. `ext.iotdb`. 서버 없이 확인했다. 회귀 테스트는 실행하지 않았다.
+  영향받을 수 있는 기능: IoTDB 테이블의 DDL
