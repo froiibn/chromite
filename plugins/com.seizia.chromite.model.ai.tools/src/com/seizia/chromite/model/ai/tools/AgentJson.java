@@ -23,6 +23,7 @@ import com.google.gson.JsonElement;
 import com.google.gson.JsonNull;
 import com.google.gson.JsonObject;
 import com.google.gson.JsonPrimitive;
+import com.seizia.chromite.ext.h2.data.H2RowValueHandler;
 import com.seizia.chromite.ext.mssql.model.data.SQLServerDateTimeOffsetHandler;
 import com.seizia.chromite.ext.mysql.MySQLConstants;
 import com.seizia.chromite.ext.mysql.MySQLUtils;
@@ -119,6 +120,8 @@ import java.util.regex.Pattern;
  *   오프셋이 빠지고, 드라이버 객체의 이름이 나가고, {@code money[]}가 있는 질의는 실패했다 (작업 1257, docs/chromite/ai-agent.md "배열과 객체")
  * - 2026-12-29 {@link #isH2Array}를 복사와 내보내기가 씀 (작업 1306)
  * - 2027-01-02 {@code copyTable}이 PostgreSQL 드라이버의 배열을 알아보게 함({@link #isPostgreSQLArray}) (작업 1410)
+ * - 2027-01-02 H2의 {@code JSON}, {@code ROW}, {@code UUID}를 글로 읽음({@link #readShownObject}): 16진수와 드라이버 객체의 이름이 나갔다. {@code DECFLOAT}의 {@code NaN}이
+ *   질의 전체를 실패시키던 것도 고침 (작업 1414, docs/chromite/ai-agent.md "H2의 JSON과 ROW")
  */
 public final class AgentJson {
 
@@ -139,6 +142,9 @@ public final class AgentJson {
     private static final String ORACLE_TIMESTAMP_CLASS = "oracle.sql.TIMESTAMP";
     // The driver's array, also of an element that is an array
     private static final String H2_ARRAY_CLASS = "org.h2.jdbc.JdbcArray";
+    private static final String H2_TYPE_JSON = "JSON";
+    private static final String H2_TYPE_UUID = "UUID";
+    private static final String H2_TYPE_DECFLOAT = "DECFLOAT";
     private static final String POSTGRESQL_ARRAY_CLASS = "org.postgresql.jdbc.PgArray";
     private static final Pattern YEAR = Pattern.compile("^-?\\d+(?=-)");
     private static final int BINARY_PREVIEW_BYTES = 64;
@@ -603,6 +609,10 @@ public final class AgentJson {
                 }
             }
             case Types.BLOB, Types.BINARY, Types.VARBINARY, Types.LONGVARBINARY -> {
+                if (sqlType == Types.BINARY && H2_TYPE_UUID.equals(rs.getMetaData().getColumnTypeName(index))) {
+                    // The driver of H2 calls a UUID a BINARY
+                    return text(rs.getString(index), maxChars);
+                }
                 byte[] bytes = rs.getBytes(index);
                 if (bytes == null) {
                     return new Value(JsonNull.INSTANCE, false);
@@ -610,9 +620,38 @@ public final class AgentJson {
                 return binary(bytes, maxChars);
             }
             case Types.TIMESTAMP_WITH_TIMEZONE -> value = rs.getString(index);
-            default -> value = readObject(rs, index, sqlType);
+            default -> value = readShownObject(rs, index, sqlType);
         }
         return toJson(value, maxChars);
+    }
+
+    /**
+     * {@link #readObject} for a result or a file: a JSON of H2, which its driver gives as bytes, and a ROW, which it gives as a
+     * ResultSet, as text. copyTable needs the driver's objects of them.
+     */
+    @Nullable
+    static Object readShownObject(@NotNull ResultSet rs, int index, int sqlType) throws SQLException {
+        Object value = readObject(rs, index, sqlType);
+        return (value instanceof byte[] || value instanceof ResultSet) && isH2(rs.getStatement().getConnection()) ? toH2Text(rs, index, value) : value;
+    }
+
+    @Nullable
+    private static Object toH2Text(@NotNull ResultSet rs, int index, @Nullable Object value) throws SQLException {
+        if (value instanceof byte[] && H2_TYPE_JSON.equals(rs.getMetaData().getColumnTypeName(index))) {
+            return rs.getString(index);
+        }
+        return value instanceof ResultSet row ? H2RowValueHandler.getRowText(row) : value;
+    }
+
+    /**
+     * @param e the error of the driver, which reads a DECFLOAT as BigDecimal. That has no NaN and no infinity
+     */
+    @NotNull
+    private static Double readH2NoNumber(@NotNull ResultSet rs, int index, @NotNull SQLException e) throws SQLException {
+        if (!H2_TYPE_DECFLOAT.equals(rs.getMetaData().getColumnTypeName(index))) {
+            throw e;
+        }
+        return Double.valueOf(rs.getString(index));
     }
 
     /**
@@ -662,6 +701,9 @@ public final class AgentJson {
                 try {
                     value = rs.getObject(index);
                 } catch (SQLException e) {
+                    if (isH2(rs.getStatement().getConnection())) {
+                        return readH2NoNumber(rs, index, e);
+                    }
                     // The MySQL driver fails on a date that java.sql.Date does not have, and with it the whole query
                     LocalDate day = sqlType == Types.DATE ? rs.getObject(index, LocalDate.class) : null;
                     if (day == null) {
@@ -767,7 +809,8 @@ public final class AgentJson {
     }
 
     /**
-     * The elements of an H2 array, with the dates and times as those of a column.
+     * The elements of an H2 array, as the values of a column. Their result set has no statement, which {@link #readObject} asks for
+     * its connection.
      */
     @NotNull
     private static Object[] readH2Elements(@NotNull Array array) throws SQLException {
@@ -775,8 +818,14 @@ public final class AgentJson {
         try (ResultSet rs = array.getResultSet()) {
             while (rs.next()) {
                 // The first column is the number of the element
-                Object value = rs.getObject(2);
-                elements.add(value instanceof Time ? timeText(rs.getString(2)) : value instanceof Date date ? readH2Time(rs, 2, date) : value);
+                Object value;
+                try {
+                    value = rs.getObject(2);
+                } catch (SQLException e) {
+                    value = readH2NoNumber(rs, 2, e);
+                }
+                elements.add(value instanceof Time ? timeText(rs.getString(2))
+                    : value instanceof Date date ? readH2Time(rs, 2, date) : toH2Text(rs, 2, value));
             }
         }
         return elements.toArray();
