@@ -358,6 +358,8 @@ public class CoreMessages extends NLS {
     public static String find_matches;
     public static String find_matches_unmarked;
     public static String find_invalid_regex;
+    public static String find_replacement_no_group;
+    public static String find_replacement_unfinished;
     public static String find_replaced_one;
     public static String find_replaced_many;
 
