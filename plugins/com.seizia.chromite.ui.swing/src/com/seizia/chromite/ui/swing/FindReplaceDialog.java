@@ -55,6 +55,8 @@ import java.util.regex.PatternSyntaxException;
  * - 2026-11-06 화면 문구를 CoreMessages로 옮김(OS 언어를 따름)
  * - 2027-01-02 세기와 표시를 {@link SearchMatches}로 옮기고, 너무 많으면 표시하지 않는다고 알림. 수만 곳이 맞으면 누를 때마다 창이 멈췄다
  *   (작업 1272, docs/chromite/swing-sql-editor-plus.md "많은 곳 찾기")
+ * - 2027-01-02 모두 바꾸기를 {@link SearchMatches#replaceAll}로 옮김. {@code ^}를 바꾸면 줄 중간에도 들어갔고, 수만 곳이면 오래 멈췄다
+ *   (작업 1383, 같은 문서 "모두 바꾸기")
  */
 final class FindReplaceDialog extends JDialog {
 
@@ -303,7 +305,7 @@ final class FindReplaceDialog extends JDialog {
     }
 
     private void replace() {
-        if (target == null || !target.isEditable()) {
+        if (target == null || !target.isEditable() || findField.getText().isEmpty()) {
             return;
         }
         readOptions();
@@ -318,14 +320,12 @@ final class FindReplaceDialog extends JDialog {
     }
 
     private void replaceAll() {
-        if (target == null || !target.isEditable()) {
+        if (target == null || !target.isEditable() || findField.getText().isEmpty()) {
             return;
         }
         readOptions();
-        SearchMatches.clear(target);
         try {
-            SearchResult result = SearchEngine.replaceAll(target, lastSearch);
-            int count = result.getCount();
+            int count = SearchMatches.replaceAll(target, lastSearch);
             statusLabel.setText(NLS.bind(count == 1 ? CoreMessages.find_replaced_one : CoreMessages.find_replaced_many, count));
         } catch (PatternSyntaxException e) {
             statusLabel.setText(NLS.bind(CoreMessages.find_invalid_regex, e.getDescription()));

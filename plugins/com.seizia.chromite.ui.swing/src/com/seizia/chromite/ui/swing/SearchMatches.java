@@ -22,14 +22,15 @@ import org.fife.ui.rtextarea.RTextArea;
 import org.fife.ui.rtextarea.SearchContext;
 import org.fife.ui.rtextarea.SearchEngine;
 import org.jkiss.code.NotNull;
+import org.jkiss.code.Nullable;
 
 import java.util.ArrayList;
 import java.util.List;
-import java.util.Locale;
 import java.util.regex.Matcher;
 import java.util.regex.Pattern;
 import javax.swing.event.DocumentEvent;
 import javax.swing.event.DocumentListener;
+import javax.swing.text.DefaultCaret;
 import javax.swing.text.Document;
 
 /**
@@ -44,8 +45,13 @@ import javax.swing.text.Document;
  *     표시는 찾을 때마다 다시 한다({@link #mark}): 라이브러리가 찾을 때마다 지운다.</li>
  * </ul>
  *
+ * 모두 바꾸기({@link #replaceAll})는 글 전체에서 일치하는 곳을 먼저 모두 찾아 새 글을 만든 뒤 한꺼번에 넣는다. 라이브러리는 하나 바꿀 때마다 나머지 글을
+ * 새 글로 보고 다시 찾아, {@code ^}가 줄 중간에도 맞고 {@code (?<=a)b}가 앞 글자를 보지 못했다. 바뀐 줄마다 한 번 고친다: 글 전체를 한 번에 바꾸면
+ * 바뀌지 않은 줄의 책갈피, 접힘, 오류 표시와 {@link SqlDocument}가 기억한 줄바꿈을 잃고, 한 곳마다 고치면 긴 한 줄을 그때마다 다시 잰다.
+ *
  * 변경 이력:
  * - 2027-01-02 최초 작성 (작업 1272, docs/chromite/swing-sql-editor-plus.md "많은 곳 찾기")
+ * - 2027-01-02 {@link #replaceAll} (작업 1383, 같은 문서 "모두 바꾸기")
  */
 final class SearchMatches implements DocumentListener {
 
@@ -67,7 +73,28 @@ final class SearchMatches implements DocumentListener {
      */
     @FunctionalInterface
     interface MatchConsumer {
-        void accept(int start, int end);
+        /**
+         * @param matcher the match of a regular expression, null for a text
+         */
+        void accept(int start, int end, @Nullable Matcher matcher);
+    }
+
+    /**
+     * The new text of a piece of the document: everything from the first to the last match in a line.
+     */
+    private static final class Edit {
+        private final int start;
+        private final StringBuilder text = new StringBuilder();
+        private int end;
+        private int lineEnd;
+        // The column behind the text, counted only if tabs become spaces
+        private int column;
+
+        private Edit(int start, int lineEnd) {
+            this.start = start;
+            this.end = start;
+            this.lineEnd = lineEnd;
+        }
     }
 
     private final RTextArea textArea;
@@ -148,7 +175,7 @@ final class SearchMatches implements DocumentListener {
 
     private void find(@NotNull String text) {
         int[] line = {-1, 0};
-        search(text, search, (start, end) -> {
+        search(text, search, false, (start, end, matcher) -> {
             count++;
             if (tooMany) {
                 return;
@@ -168,18 +195,119 @@ final class SearchMatches implements DocumentListener {
     }
 
     /**
-     * Passes every match to the consumer. A match is what {@link SearchEngine#find} selects when it goes on from the end of
-     * the match before: it takes the rest of the text as a text of its own. So the rest begins with a word boundary and a
-     * line start for a regular expression, and an empty match is skipped.
+     * Replaces every match in the text as it was, as one change for Undo. Nothing is replaced if the replacement is wrong
+     * for the regular expression (a group it doesn't have).
+     *
+     * @return the number of matches
+     * @throws java.util.regex.PatternSyntaxException if the search is not a valid regular expression
      */
-    static void search(@NotNull String text, @NotNull SearchContext search, @NotNull MatchConsumer consumer) {
+    static int replaceAll(@NotNull RTextArea textArea, @NotNull SearchContext search) {
+        clear(textArea);
+        String text = textArea.getText();
+        // As the editor does with a typed tab
+        int tabSize = textArea.getTabsEmulated() ? textArea.getTabSize() : 0;
+        List<Edit> edits = new ArrayList<>();
+        int[] found = {0};
+        search(text, search, true, (start, end, matcher) -> {
+            found[0]++;
+            Edit edit = edits.isEmpty() ? null : edits.getLast();
+            if (edit != null && edit.lineEnd < edit.end) {
+                edit.lineEnd = lineEnd(text, edit.end);
+            }
+            if (edit == null || edit.lineEnd < start) {
+                edit = new Edit(start, lineEnd(text, start));
+                edits.add(edit);
+                append(edit, text.substring(text.lastIndexOf('\n', start - 1) + 1, start), tabSize);
+                edit.text.setLength(0);
+            } else {
+                append(edit, text.substring(edit.end, start), tabSize);
+            }
+            String replacement = search.getReplaceWith();
+            if (matcher != null) {
+                replacement = SearchEngine.getReplacementText(matcher, replacement);
+            }
+            append(edit, tabSize > 0 ? replaceTabs(replacement, edit.column, tabSize) : replacement, tabSize);
+            edit.end = end;
+        });
+        if (edits.isEmpty()) {
+            return 0;
+        }
+        int shift = 0;
+        // The caret scrolls to itself after every change, each time with a layout of all lines if they wrap. It waits in front
+        // of the changes instead, a place that stays in the text.
+        textArea.setCaretPosition(edits.getFirst().start);
+        DefaultCaret caret = (DefaultCaret) textArea.getCaret();
+        int updatePolicy = caret.getUpdatePolicy();
+        caret.setUpdatePolicy(DefaultCaret.NEVER_UPDATE);
+        textArea.beginAtomicEdit();
+        try {
+            for (Edit edit : edits) {
+                textArea.replaceRange(edit.text.toString(), edit.start + shift, edit.end + shift);
+                shift += edit.text.length() - (edit.end - edit.start);
+            }
+        } finally {
+            textArea.endAtomicEdit();
+            caret.setUpdatePolicy(updatePolicy);
+        }
+        int end = edits.getLast().end + shift;
+        RSyntaxUtilities.selectAndPossiblyCenter(textArea, new DocumentRange(end, end), true);
+        return found[0];
+    }
+
+    private static int lineEnd(@NotNull String text, int from) {
+        int end = text.indexOf('\n', from);
+        return end < 0 ? text.length() : end;
+    }
+
+    private static void append(@NotNull Edit edit, @NotNull String text, int tabSize) {
+        edit.text.append(text);
+        if (tabSize > 0) {
+            for (int i = 0; i < text.length(); i++) {
+                char c = text.charAt(i);
+                edit.column = c == '\n' ? 0 : c == '\t' ? edit.column + tabSize - edit.column % tabSize : edit.column + 1;
+            }
+        }
+    }
+
+    @NotNull
+    private static String replaceTabs(@NotNull String text, int column, int tabSize) {
+        if (text.indexOf('\t') < 0) {
+            return text;
+        }
+        StringBuilder result = new StringBuilder();
+        int at = column;
+        for (int i = 0; i < text.length(); i++) {
+            char c = text.charAt(i);
+            if (c == '\t') {
+                int spaces = tabSize - at % tabSize;
+                result.repeat(' ', spaces);
+                at += spaces;
+            } else {
+                result.append(c);
+                at = c == '\n' ? 0 : at + 1;
+            }
+        }
+        return result.toString();
+    }
+
+    /**
+     * Passes every match to the consumer.
+     *
+     * @param wholeText true for the matches of the text as a whole. False for what {@link SearchEngine#find} selects when it
+     *                  goes on from the end of the match before: it takes the rest of the text as a text of its own. So the
+     *                  rest begins with a word boundary and a line start, and an empty match is skipped.
+     */
+    static void search(@NotNull String text, @NotNull SearchContext search, boolean wholeText, @NotNull MatchConsumer consumer) {
         if (search.isRegularExpression()) {
             String regex = search.getWholeWord() ? "\\b" + search.getSearchFor() + "\\b" : search.getSearchFor();
             Matcher matcher = Pattern.compile(regex, RSyntaxUtilities.getPatternFlags(search.getMatchCase(), Pattern.MULTILINE)).matcher(text);
+            while (wholeText && matcher.find()) {
+                consumer.accept(matcher.start(), matcher.end(), matcher);
+            }
             int from = 0;
-            while (from <= text.length() && matcher.region(from, text.length()).find()) {
+            while (!wholeText && from <= text.length() && matcher.region(from, text.length()).find()) {
                 if (matcher.end() > matcher.start()) {
-                    consumer.accept(matcher.start(), matcher.end());
+                    consumer.accept(matcher.start(), matcher.end(), matcher);
                     from = matcher.end();
                 } else {
                     from = matcher.end() + 1;
@@ -194,9 +322,9 @@ final class SearchMatches implements DocumentListener {
         for (int start = where.indexOf(what); start >= 0; start = where.indexOf(what, next)) {
             next = start + 1;
             int end = start + what.length();
-            if (!search.getWholeWord() || (start == from || !Character.isLetterOrDigit(where.charAt(start - 1)))
+            if (!search.getWholeWord() || (start == (wholeText ? 0 : from) || !Character.isLetterOrDigit(where.charAt(start - 1)))
                 && (end == where.length() || !Character.isLetterOrDigit(where.charAt(end)))) {
-                consumer.accept(start, end);
+                consumer.accept(start, end, null);
                 from = end;
                 next = end;
             }
@@ -204,14 +332,11 @@ final class SearchMatches implements DocumentListener {
     }
 
     /**
-     * {@link String#toLowerCase()} without a change of the length: a place found in it is the place in the text.
+     * Letter by letter: {@link String#toLowerCase()} can change the length, so a place found in it isn't the place in the
+     * text, and makes another letter of a sigma at the end of a word.
      */
     @NotNull
     private static String toLowerCase(@NotNull String text) {
-        String lower = text.toLowerCase(Locale.getDefault());
-        if (lower.length() == text.length()) {
-            return lower;
-        }
         char[] chars = text.toCharArray();
         for (int i = 0; i < chars.length; i++) {
             chars[i] = Character.toLowerCase(chars[i]);
