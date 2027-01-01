@@ -54,7 +54,7 @@ import java.util.Set;
 import java.util.TreeSet;
 
 /**
- * 결과 표의 공간 보기: 기하 열(PostGIS·MySQL 등 {@code data.gis}의 {@link DBGeometry}, SQL Server {@code geometry}/{@code geography})의
+ * 결과 표의 공간 보기: 기하 열(PostGIS·MySQL 등 {@code data.gis}의 {@link DBGeometry}, H2의 JTS 기하, SQL Server {@code geometry}/{@code geography})의
  * 값을 평면에 그린다. 밑그림 지도(타일)는 쓰지 않는다.
  *
  * 설계:
@@ -72,6 +72,7 @@ import java.util.TreeSet;
  *
  * 변경 이력:
  * - 2026-11-08 최초 작성 (docs/chromite/swing-result-charts-spatial.md)
+ * - 2027-01-02 값이 {@link DBGeometry}가 아니라 JTS 기하인 열(H2)과, 그 칸에 쳐 넣고 아직 저장하지 않은 글도 그림 (작업 1323, 같은 문서 "기하 값 읽기")
  */
 final class ResultSetSpatialView extends JPanel {
 
@@ -90,7 +91,7 @@ final class ResultSetSpatialView extends JPanel {
         int getRowCount();
 
         /**
-         * The kept value of a cell: a {@link DBGeometry}, bytes or LOB content, or null.
+         * The kept value of a cell: a {@link DBGeometry}, a JTS geometry, bytes, LOB content, a typed text, or null.
          */
         @Nullable
         Object getSpatialValue(int row, int column);
@@ -156,11 +157,12 @@ final class ResultSetSpatialView extends JPanel {
 
     /**
      * Whether the column holds geometries this view can draw: the value handler makes {@link DBGeometry} values (the
-     * model's spatial support), or it is a SQL Server {@code geometry}/{@code geography} column.
+     * model's spatial support) or JTS geometries (H2), or it is a SQL Server {@code geometry}/{@code geography} column.
      */
     static boolean isSpatialColumn(@NotNull DBDAttributeBinding binding) {
         try {
-            if (DBGeometry.class.isAssignableFrom(binding.getValueHandler().getValueObjectType(binding))) {
+            Class<?> valueType = binding.getValueHandler().getValueObjectType(binding);
+            if (DBGeometry.class.isAssignableFrom(valueType) || Geometry.class.isAssignableFrom(valueType)) {
                 return true;
             }
         } catch (RuntimeException e) {
@@ -305,6 +307,12 @@ final class ResultSetSpatialView extends JPanel {
             }
             return new WKTReader().read(text);
         }
+        if (value instanceof Geometry geometry) {
+            return geometry;
+        }
+        if (value instanceof String text) {
+            return readTypedText(text.trim());
+        }
         byte[] bytes = null;
         if (value instanceof byte[] array) {
             bytes = array;
@@ -318,6 +326,19 @@ final class ResultSetSpatialView extends JPanel {
             return null;
         }
         throw new IllegalArgumentException("Unsupported spatial value " + value.getClass().getName());
+    }
+
+    /**
+     * The geometry of a text typed into a cell and not saved yet. Its SRID is known from the text only.
+     */
+    @NotNull
+    private static Geometry readTypedText(@NotNull String text) throws Exception {
+        int end = text.regionMatches(true, 0, "SRID=", 0, 5) ? text.indexOf(';') : -1; //$NON-NLS-1$
+        Geometry geometry = new WKTReader().read(text.substring(end + 1));
+        if (end > 0) {
+            geometry.setSRID(Integer.parseInt(text.substring(5, end).trim()));
+        }
+        return geometry;
     }
 
     private void show(@NotNull Loaded loaded) {

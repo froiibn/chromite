@@ -82,6 +82,10 @@ ResultSetViewerPanel (결과 하나)
 - **모델의 공간 지원을 쓴다:** 열의 값 처리기가 `DBGeometry`를 만드는 열(`getValueObjectType`이 `DBGeometry`)이 기하 열이다. PostGIS(`PostgreGeometryValueHandler`),
   MySQL/MariaDB, SQLite, H2GIS, HANA, Exasol, ClickHouse, DuckDB, Altibase, Mimer 값 처리기가 여기에 든다. 곡선은 `DBGeometry.linearize()`(WKG)로 직선으로 나누고,
   JTS 기하가 없는 값(글자)은 WKT로 읽는다(EWKT의 `SRID=…;` 앞부분은 뗌). 그리기는 JTS `ShapeWriter`다(반 픽셀보다 가까운 꼭짓점은 뺌).
+- **H2의 기하 열(작업 1323):** 처리기(`H2GeometryValueHandler`)가 드라이버의 JTS 기하를 그대로 준다(`getValueObjectType`이 JTS `Geometry`). 공간 보기가 이 값도 그린다. 26.6.0까지는 H2의 열을 기하 열로
+  보지 않아 공간 보기 단추가 없었다. H2에서도 `DBGeometry`를 만들면 칸을 고칠 수 없게 되고 글에서 SRID가 빠진다([swing-data-transfer.md](swing-data-transfer.md) "H2의 기하 열"). 그래서 보기 쪽을 넓혔다.
+  표의 글, 편집, 복사, 내보내기는 그대로다. `GEOMETRY ARRAY` 열은 그리지 않는다.
+- **H2의 칸에 쳐 넣고 저장하지 않은 글:** 값이 아직 글이므로 WKT로 읽는다(`SRID=…;` 앞말도 됨). 읽지 못하면 읽지 못한 값으로 센다. SQL Server의 칸에 쳐 넣은 WKT는 전처럼 읽지 못한 값으로 센다.
 - **수신기가 값을 남긴다:** 수신기는 값 객체(`DBDValue`)를 표시 문자열로 바꾼 뒤 놓아 주었다. `DBGeometry`는 DB 자원을 잡지 않는 값이라(`release()`가 빈 메서드)
   칸 값에 그대로 남긴다. 열은 지금처럼 편집하지 않는다(값 객체 열). 편집할 수 있는 결과에서도 값 패널·공간 보기가 이 값을 읽도록 `getCellValue`가
   LOB 내용처럼 칸 값을 돌려준다. 그래서 기하 칸의 값 패널은 표시 문자열 대신 열의 값 처리기가 만든 편집 형식(WKT)을 보인다.
@@ -146,3 +150,4 @@ ResultSetViewerPanel (결과 하나)
 - 2026-12-15 PNG 저장 대화상자·쓰기를 대시보드 차트와 같이 쓰는 `ChartImages`로 옮김(동작은 그대로, 앱 변경 364).
 - 2026-12-28 앱의 시간대에 없는 시각이 있는 가로축도 비례한 위치로 그림(작업 1015, [missing-times.md](missing-times.md) "차트"). 회귀 테스트는 실행하지 않았다.
 - 2026-12-28 선 차트의 가로축에 시차가 있는 날짜와 하루의 시각도 비례한 위치로 그림(작업 1022). 전에는 행 순서의 범주였고, SQL Server의 `time`은 눈금이 `01-01 09:00`이었다. MySQL `YEAR`의 눈금도 그랬고, 이제 연도다. 회귀 테스트는 실행하지 않았다. 영향받을 수 있는 기능: 가로축이 날짜와 시각인 결과 표의 선 차트.
+- 2027-01-02 작업 1323(`chromite/task-1323-h2-spatial`): H2의 기하 열에도 공간 보기를 줌. 그 칸에 쳐 넣고 저장하지 않은 글도 그림("기하 값 읽기"). H2, MySQL, MariaDB, SQLite, SQL Server에서 고치기 전과 뒤의 보기, 글, 복사를 견줌. 회귀 테스트는 실행하지 않았다. 영향받을 수 있는 기능: 결과 표의 공간 보기.
