@@ -2089,16 +2089,18 @@ MySQL이 원본이면 이 인덱스를 전처럼 대상에 만든다. 다른 DB�
 
 | 대상 | 같게 보는 것 |
 |---|---|
-| Oracle | `INTEGER`, `SMALLINT` = `NUMBER(38,0)`. `DECIMAL(p,s)` = `NUMBER(p,s)`. `NUMBER(p)` = `NUMBER(p,0)` |
+| Oracle | `INTEGER`, `SMALLINT` = `NUMBER(38,0)`. `DOUBLE PRECISION` = `FLOAT`. `DECIMAL(p,s)` = `NUMBER(p,s)`. `NUMBER(p)` = `NUMBER(p,0)` |
 | PostgreSQL | `numeric(p,0)` = `numeric(p)` |
 | MySQL, MariaDB, TiDB | `BOOLEAN` = `tinyint(1)`, `BIT` = `bit(1)`, `INTEGER` = `int`. 표시 너비가 한쪽에만 있는 정수(`int` = `int(11)`)와 `year` = `year(4)` |
-| SQLite | `NUMERIC(p,s)` = `NUMERIC`. SQLite는 이 자릿수로 값을 제한하지 않는다 |
+| SQLite | `NUMERIC(p,s)` = `NUMERIC`. `TINYTEXT(255)` = `TINYTEXT`처럼 길이가 한쪽에만 있는 형식. SQLite는 자릿수와 길이로 값을 제한하지 않는다 |
 | SQL Server | `datetime2`, `datetimeoffset`, `time`에서 한쪽에만 자릿수가 있고, 대상의 자릿수가 원본 열의 것 이상일 때 |
 
 - 너비는 클라이언트가 수를 채워 보이는 폭이고 담는 값과 관계없다. MySQL 8은 저장하지 않는다. 같은 종류 DB 사이(MySQL과 MariaDB)에도 이 줄은 적용된다. 그대로 다르게 보는 것:
   - `tinyint(1)`과 `tinyint`: 드라이버가 앞의 것만 참·거짓으로 읽는다.
   - `ZEROFILL`이 있는 열, 너비가 양쪽에 있고 서로 다른 열(`int(4) | int(11)`).
   - MariaDB의 `tinyint(1) unsigned`: MySQL 8은 이 너비를 저장하지 않아 차이가 계속 나온다.
+- 정밀도 없이 소수 자릿수만 아는 수는 새 열에 자릿수를 주지 않는다(`DBStructUtils.copyDigits`, 2027-01-02, 작업 1045). SQLite의 드라이버는 `NUMERIC` 열의 소수 자릿수를 10이라고 말한다. 26.6.0까지는 비교와 데이터
+  옮기기가 Oracle에 `NUMBER(38,10)`을 만들어 소수가 더 긴 값이 반올림될 수 있었다. 이제 `NUMBER`를 만든다.
 - SQL Server에서 대상의 자릿수가 원본보다 적거나, 원본의 자릿수를 모르면 전처럼 다르다고 한다.
 - 알려진 한계: MySQL과 MariaDB는 외래 키를 만들 때 그 열의 인덱스를 스스로 만든다. 다른 종류의 원본에는 없으므로 다시 비교하면 `INDEX P`가 "대상에만 있음"으로 나온다. 서버가
   외래 키에 쓰는 것이라 그대로 둔다. 대상에만 있는 것은 고르지 않는 한 스크립트에 들어가지 않는다.
@@ -2577,3 +2579,5 @@ SQL Server 2022(`chr_schema_compare` DB의 `cmp_ms` 스키마). 화면 문구는
   영향받을 수 있는 기능: 모든 데이터베이스의 스키마 비교
 - 2027-01-02 작업 1385(`chromite/task-1385-default-on-null`): Oracle의 `DEFAULT ON NULL`을 읽고 비교하고 쓴다. Oracle 열의 기본값을 지우는 변경이 실제로 지운다("Oracle의 DEFAULT ON NULL"). 회귀 테스트는 실행하지 않았다.
   영향받을 수 있는 기능: Oracle의 스키마 비교, 테이블 디자이너, 테이블 복사, 같은 코드를 쓰는 YashanDB(서버가 없어서 확인하지 못했다)
+- 2027-01-02 작업 1045(`chromite/task-1045-same-types`): SQLite와 Oracle, MySQL·MariaDB와 SQLite 사이에서 스크립트를 실행한 뒤에도 나오던 형식 차이가 나오지 않는다. 정밀도 없는 수의 새 열에 자릿수를 주지 않는다("서버가 바꿔 저장하는
+  형식 이름"). 회귀 테스트는 실행하지 않았다. 영향받을 수 있는 기능: 다른 종류의 DB와의 스키마 비교, 데이터 옮기기가 만드는 새 테이블의 숫자 열

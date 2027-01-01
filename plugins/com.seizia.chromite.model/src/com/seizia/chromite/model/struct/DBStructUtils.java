@@ -1,7 +1,7 @@
 /*
  * DBeaver - Universal Database Manager
  * Copyright (C) 2010-2026 DBeaver Corp and others
- * Modifications Copyright (C) 2026 Chromite contributors
+ * Modifications Copyright (C) 2026-2027 Chromite contributors
  *
  * Licensed under the Apache License, Version 2.0 (the "License");
  * you may not use this file except in compliance with the License.
@@ -145,6 +145,8 @@ import java.util.stream.Stream;
  *   docs/chromite/script-comments.md)
  * - 2026-12-30 Chromite: {@link #isNumberKept} for columns that ignore their declared digits (task 1360,
  *   docs/chromite/sqlite-type-mapping.md "SQLite가 담지 못하는 수")
+ * - 2027-01-02 Chromite: {@link #copyDigits} gives a number without precision no scale either. Oracle made NUMBER(38,10) of a NUMERIC
+ *   of SQLite, whose driver tells a scale of 10 for it (task 1045, docs/chromite/schema-compare.md "서버가 바꿔 저장하는 형식 이름")
  */
 public final class DBStructUtils {
 
@@ -1163,12 +1165,14 @@ public final class DBStructUtils {
     }
 
     /**
-     * Gives a new column the digits of its source, for a target type that was found without them.
+     * Gives a new column the digits of its source, for a target type that was found without them. A scale without a precision is
+     * left out: the driver of SQLite tells 10 for NUMERIC, which limits nothing. Oracle does hold NUMBER(*,2) to its scale, but
+     * such a column comes with the digits in the name of the target type ({@link DBSEntityAttribute#getImpliedPrecision}).
      *
      * @param maxLength the length of the source as the mapping has it
      */
     public static void copyDigits(@NotNull DBSTypedObject source, long maxLength, @NotNull DBSTypedObjectExt2 newColumn) {
-        boolean noDigits = isDecimalFloat(source);
+        boolean noDigits = isDecimalWithoutPrecision(source);
         newColumn.setMaxLength(noDigits ? 0 : maxLength);
         newColumn.setPrecision(noDigits ? null : source.getPrecision());
         newColumn.setScale(noDigits ? null : source.getScale());
