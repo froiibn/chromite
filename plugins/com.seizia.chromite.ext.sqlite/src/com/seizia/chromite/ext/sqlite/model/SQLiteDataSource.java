@@ -86,6 +86,8 @@ import java.util.regex.Pattern;
  *   docs/chromite/sqlite-untyped-columns.md "쿼리 결과의 새 열")
  * - 2027-01-02 {@link #getLocalDataType}: {@code BIGINT}처럼 INT로 시작하지 않는 정수 형식도 정수. 새 PostgreSQL·Oracle 테이블에서 실수 열이 되어 큰 정수가
  *   말없이 바뀌었다 (작업 1402, docs/chromite/sqlite-type-mapping.md "SQLite의 정수 열")
+ * - 2027-01-02 {@link #getLocalDataType}: 낱말의 일부가 INT인 형식({@code POINT}, {@code INTERVAL})과 배열은 글. 다른 DB의 새 테이블에서 수 열이 되어 모든 행이
+ *   거절되었다 (작업 1408, docs/chromite/sqlite-type-mapping.md "이름에 INT가 든 글자 열")
  */
 public class SQLiteDataSource extends GenericDataSource {
 
@@ -93,6 +95,13 @@ public class SQLiteDataSource extends GenericDataSource {
 
     /** The schema name SQLite gives the database opened by the connection */
     private static final String MAIN_DATABASE_NAME = "main";
+
+    /**
+     * INT as a word of a type name, also as INT64, INT_ID, INTUNSIGNED and with the sizes that databases put before it (HUGEINT of
+     * DuckDB, LARGEINT of Doris, BYTEINT of Teradata, VARINT of Cassandra), but not in POINT, INTERVAL and INT4RANGE
+     */
+    private static final Pattern INTEGER_WORD = Pattern.compile("(?<![A-Z])(U|(UN)?SIGNED)?"
+        + "(TINY|BYTE|SMALL|SHORT|MEDIUM|MIDDLE|BIG|LONG|LARGE|HUGE|VAR)?U?INT(EGER)?\\d*((UN)?SIGNED)?(?![A-Z\\d])");
 
     /** SQLITE_INTERRUPT: the statement was stopped by {@code Statement.cancel} */
     private static final int EC_INTERRUPT = 9;
@@ -220,10 +229,14 @@ public class SQLiteDataSource extends GenericDataSource {
             return super.getLocalDataType(defaultAffinity().name());
         }
         // Resolve type name according to https://www.sqlite.org/datatype3.html
-        // except for the GUID type name considered as BLOB to allow its conversion to UUID
+        // except for the GUID type name considered as BLOB to allow its conversion to UUID, and for names with INT inside another
+        // word and arrays, whose values are texts: a column of another database is made of the type found here
         typeName = typeName.toUpperCase(Locale.ENGLISH);
         SQLiteAffinity affinity;
-        if (typeName.startsWith(SQLConstants.DATA_TYPE_INT) || SQLiteTableColumn.isIntegerType(typeName)) {
+        boolean integerWord = INTEGER_WORD.matcher(typeName).find();
+        if (SQLiteTableColumn.isArrayType(typeName)) {
+            affinity = SQLiteAffinity.TEXT;
+        } else if (integerWord && typeName.startsWith(SQLConstants.DATA_TYPE_INT) || SQLiteTableColumn.isIntegerType(typeName)) {
             affinity = SQLiteAffinity.INTEGER;
         } else if (typeName.contains("CHAR") || typeName.contains("CLOB") || typeName.contains("TEXT") || typeName.startsWith("DATE") || typeName.startsWith("TIME")) {
             affinity = SQLiteAffinity.TEXT;
@@ -231,7 +244,7 @@ public class SQLiteDataSource extends GenericDataSource {
             affinity = SQLiteAffinity.BLOB;
         } else if (typeName.startsWith("REAL") || typeName.startsWith("FLOA") || typeName.startsWith("DOUB")) {
             affinity = SQLiteAffinity.REAL;
-        } else if (typeName.contains(SQLConstants.DATA_TYPE_INT) || typeName.contains("NUMERIC") || typeName.contains("DECIMAL") ||
+        } else if (integerWord || typeName.contains("NUMERIC") || typeName.contains("DECIMAL") ||
             typeName.contains("BOOL")) {
             affinity = SQLiteAffinity.NUMERIC;
         } else {

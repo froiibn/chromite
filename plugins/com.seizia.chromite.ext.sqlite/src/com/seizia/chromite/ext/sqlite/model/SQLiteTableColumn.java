@@ -66,6 +66,8 @@ import java.util.regex.Pattern;
  * - 2026-12-30 수 열의 NaN을 데이터 전송에 알려 줌({@link #isStoredAsAnother}) (작업 1354, docs/chromite/sqlite-type-mapping.md "NaN과 값이 없는 기하")
  * - 2026-12-30 정수 열만이 아니라 SQLite가 수로 저장하는 모든 열에서, 가까운 실수로 바뀔 수를 거절함({@link #isStoredAsAnother}) (작업 1360,
  *   docs/chromite/sqlite-type-mapping.md "SQLite가 담지 못하는 수")
+ * - 2027-01-02 정수의 배열은 정수 형식이 아님({@link #isIntegerType}): {@code INT[]} 열에 {@code {1,2}}를 넣는 것을 거절했다 (작업 1408,
+ *   docs/chromite/sqlite-type-mapping.md "이름에 INT가 든 글자 열")
  */
 public class SQLiteTableColumn extends GenericTableColumn implements DBPNamedObject2, DBSAttributeValueGuard, DBSAttributeCollation,
     DBSLimitedDecimal, DBSAttributeGenerated {
@@ -82,6 +84,8 @@ public class SQLiteTableColumn extends GenericTableColumn implements DBPNamedObj
 
     // SQLite takes POINT and INTERVAL for integers too, but their values are texts
     private static final Pattern INTEGER_TYPE = Pattern.compile("(?i).*\\b(tiny|small|medium|big)?int(eger|\\d)?\\b.*");
+    // INT[], NUMERIC[3], INT ARRAY, ARRAY<INT>. SQL Server's [int] is none
+    private static final Pattern ARRAY_TYPE = Pattern.compile("(?i).+\\[\\d*]|.+\\sarray|array\\b.*");
     // What SQLite itself makes a number of
     private static final Pattern NUMERIC_TEXT = Pattern.compile("\\s*[+-]?(\\d+(\\.\\d*)?|\\.\\d+)([eE][+-]?\\d+)?\\s*");
 
@@ -195,10 +199,17 @@ public class SQLiteTableColumn extends GenericTableColumn implements DBPNamedObj
 
     /**
      * Whether a declared type is one of integers by its name: BIGINT, UNSIGNED BIG INT. SQLite's own rule, any name with INT in it,
-     * takes POINT too.
+     * takes POINT and INT[] too.
      */
     static boolean isIntegerType(@NotNull String typeName) {
-        return INTEGER_TYPE.matcher(typeName).matches();
+        return INTEGER_TYPE.matcher(typeName).matches() && !isArrayType(typeName);
+    }
+
+    /**
+     * Whether a declared type is one of arrays by its name. Their values are texts in SQLite, as {1,2}.
+     */
+    static boolean isArrayType(@NotNull String typeName) {
+        return ARRAY_TYPE.matcher(typeName).matches();
     }
 
     /**
