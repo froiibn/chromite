@@ -1,7 +1,7 @@
 /*
  * DBeaver - Universal Database Manager
  * Copyright (C) 2010-2026 DBeaver Corp and others
- * Modifications Copyright (C) 2026 Chromite contributors
+ * Modifications Copyright (C) 2026-2027 Chromite contributors
  *
  * Licensed under the Apache License, Version 2.0 (the "License");
  * you may not use this file except in compliance with the License.
@@ -44,6 +44,8 @@ import java.util.stream.Collectors;
  * 설계: 바꾸지 않고 새 맥락을 만들어 넘긴다. 같은 맥락을 쿼리의 여러 부분이 함께 쓰기 때문이다.
  * <p>
  * 변경 이력:
+ * - 2027-01-02 Chromite: 레코드 변수와 이름이 같은 테이블이 FROM에 있으면 테이블이 앞섬 (작업 1387,
+ *   docs/chromite/swing-sql-completion.md "선언한 레코드와 반복문의 행")
  * - 2026-12-30 Chromite: {@code excluded.}처럼 행을 가리키는 이름 바로 뒤의 점에서도 그 열을 찾음
  *   (작업 1348, docs/chromite/swing-sql-completion.md "이미 있는 행을 만난 INSERT")
  * - 2026-12-30 Chromite: WITH의 이름을 뺀 맥락 (작업 1340, docs/chromite/swing-sql-completion.md "INSERT, UPDATE, DELETE, MERGE 앞의 WITH")
@@ -308,7 +310,8 @@ public class SQLQueryRowsSourceContext {
             SQLQueryLocalVariableInfo local = this.localVariables.findLocalVariable(entry, SQLDialectFeatures.LocalVariableCapability.FIELDS);
             if (local != null && local.rows() != null) {
                 SQLQueryComplexName key = new SQLQueryComplexName(entry.getSyntaxNode(), List.of(entry), 0, endingPeriod);
-                return new SourceResolutionInfo(new SourceResolutionResult(
+                SourceResolutionResult table = this.rowsSources.get(key);
+                return new SourceResolutionInfo(table != null ? table : new SourceResolutionResult(
                     local.rows(), key, null, local.declaration().getSymbol()), key);
             }
         }

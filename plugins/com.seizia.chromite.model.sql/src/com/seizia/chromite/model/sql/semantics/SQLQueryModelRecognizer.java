@@ -1,7 +1,7 @@
 /*
  * DBeaver - Universal Database Manager
  * Copyright (C) 2010-2026 DBeaver Corp and others
- * Modifications Copyright (C) 2026 Chromite contributors
+ * Modifications Copyright (C) 2026-2027 Chromite contributors
  *
  * Licensed under the Apache License, Version 2.0 (the "License");
  * you may not use this file except in compliance with the License.
@@ -72,6 +72,8 @@ import java.util.stream.Stream;
  * 변경 이력:
  * - 2026-12-30 Chromite: CREATE INDEX의 모델 (작업 1363, docs/chromite/swing-sql-completion.md "비어 있는 값과 열 목록")
  * - 2026-12-30 Chromite: 쿼리 밖에 쓴 WITH를 모으는 메서드를 뺌 (작업 1348, docs/chromite/swing-sql-completion.md)
+ * - 2027-01-02 Chromite: 문장의 한 부분을 문장에서의 위치 그대로 따로 분석함
+ *   (작업 1387, docs/chromite/swing-sql-completion.md "선언한 레코드와 반복문의 행")
  * - 2026-12-30 Chromite: INSERT, UPDATE, DELETE, MERGE 앞의 WITH를 읽음
  *   (작업 1340, docs/chromite/swing-sql-completion.md "INSERT, UPDATE, DELETE, MERGE 앞의 WITH")
  * - 2026-12-30 Chromite: MERGE의 모델 (작업 1277, docs/chromite/swing-sql-completion.md "MERGE 문장")
@@ -107,12 +109,11 @@ public class SQLQueryModelRecognizer {
      */
     @Nullable
     private SQLQueryModel recognizeQuery(
-        @NotNull String text,
+        @NotNull STMSource querySource,
         @NotNull SQLQueryVariablesSubset variables,
         @NotNull List<SQLQueryLocalVariableInfo> relations,
         boolean forVariablesTracking
     ) {
-        STMSource querySource = STMSource.fromString(text);
         LSMAnalyzer analyzer = LSMDialectRegistry.getInstance().getAnalyzerFactoryForDialect(this.dialect)
             .createAnalyzer(LSMAnalyzerParameters.forDialect(this.dialect, this.recognitionContext.getSyntaxManager()));
         STMTreeRuleNode tree = analyzer.parseSqlQueryTree(
@@ -1347,7 +1348,19 @@ public class SQLQueryModelRecognizer {
         @NotNull List<SQLQueryLocalVariableInfo> relations
     ) {
         SQLQueryModelRecognizer recognizer = new SQLQueryModelRecognizer(recognitionContext);
-        return recognizer.recognizeQuery(queryText, variables, relations, false);
+        return recognizer.recognizeQuery(STMSource.fromString(queryText), variables, relations, false);
+    }
+
+    /**
+     * Provides the semantic model for a query inside a statement, with the positions it has there
+     */
+    @Nullable
+    public static SQLQueryModel recognizeQueryPart(
+        @NotNull SQLQueryRecognitionContext recognitionContext, @NotNull String queryText, int offset
+    ) {
+        SQLQueryModelRecognizer recognizer = new SQLQueryModelRecognizer(recognitionContext);
+        return recognizer.recognizeQuery(
+            () -> new SQLQueryPartStream(queryText, offset), SQLQueryVariablesSubset.EMPTY, List.of(), false);
     }
 
     @Nullable
@@ -1357,6 +1370,6 @@ public class SQLQueryModelRecognizer {
         @NotNull SQLQueryVariablesSubset variables
     ) {
         SQLQueryModelRecognizer recognizer = new SQLQueryModelRecognizer(recognitionContext);
-        return recognizer.recognizeQuery(queryText, variables, List.of(), true);
+        return recognizer.recognizeQuery(STMSource.fromString(queryText), variables, List.of(), true);
     }
 }

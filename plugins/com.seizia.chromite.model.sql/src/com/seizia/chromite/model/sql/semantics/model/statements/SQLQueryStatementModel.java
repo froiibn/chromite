@@ -33,11 +33,15 @@ import com.seizia.chromite.model.sql.semantics.SQLQueryRecognitionContext;
 import com.seizia.chromite.model.sql.semantics.SQLQuerySymbolClass;
 import com.seizia.chromite.model.sql.semantics.SQLQuerySymbolEntry;
 import com.seizia.chromite.model.sql.semantics.SQLQuerySymbolOrigin;
+import com.seizia.chromite.model.sql.semantics.context.SQLQueryLocalVariableInfo;
 import com.seizia.chromite.model.sql.semantics.context.SQLQueryRowsDataContext;
 import com.seizia.chromite.model.sql.semantics.context.SQLQueryRowsSourceContext;
+import com.seizia.chromite.model.sql.semantics.model.SQLQueryMemberAccessEntry;
+import com.seizia.chromite.model.sql.semantics.model.SQLQueryModel;
 import com.seizia.chromite.model.sql.semantics.model.SQLQueryModelContent;
 import com.seizia.chromite.model.sql.semantics.model.SQLQueryNodeModel;
 import com.seizia.chromite.model.sql.semantics.model.SQLQueryNodeModelVisitor;
+import com.seizia.chromite.model.sql.semantics.model.select.SQLQueryRowsSourceModel;
 import com.seizia.chromite.model.stm.STMTreeNode;
 
 import java.util.ArrayList;
@@ -49,6 +53,8 @@ import java.util.List;
  * 설계: 문법 규칙마다 모델 하나를 고른다. 같은 뜻의 선언이 문법에서 다른 규칙이면(PL/SQL의 {@code CURSOR c IS}) 같은 모델로 보낸다.
  * <p>
  * 변경 이력:
+ * - 2027-01-02 Chromite: 레코드와 반복문의 행을 커서와 질의에서 얻음 (작업 1387,
+ *   docs/chromite/swing-sql-completion.md "선언한 레코드와 반복문의 행")
  * - 2027-01-02 Chromite: 문법이 식으로 읽지 않는 조건, 대입, 호출에서도 행 이름의 점 뒤에 열을 제안함 (작업 1381,
  *   docs/chromite/swing-sql-completion.md "SQL 문장 밖의 행 이름")
  * - 2026-12-15 PL/SQL 커서 선언({@code proceduralCursorDeclaration})도 커서 선언 모델로. 문법이 그 형태를 선언부 전용 규칙으로
@@ -170,9 +176,7 @@ public abstract class SQLQueryStatementModel extends SQLQueryModelContent {
             if (!isPeriod(period) || !(rowName.getPayload() instanceof Token) || i > 1 && isPeriod(words.getChildNode(i - 2))) {
                 continue;
             }
-            String rawName = rowName.getTextContent();
-            SQLQuerySymbolEntry name = new SQLQuerySymbolEntry(
-                rowName, SQLUtils.identifierToCanonicalForm(dialect, rawName, false, false), rawName, null);
+            SQLQuerySymbolEntry name = makeUnregisteredName(rowName, dialect);
             if (context.getLocalVariables().findLocalVariable(name, SQLDialectFeatures.LocalVariableCapability.FIELDS) == null) {
                 continue;
             }
@@ -181,15 +185,17 @@ public abstract class SQLQueryStatementModel extends SQLQueryModelContent {
             if (row != null) {
                 SQLQuerySymbolOrigin columns = new SQLQuerySymbolOrigin.ColumnRefFromReferencedContext(row.target());
                 SQLQueryLexicalScope scope = new SQLQueryLexicalScope();
+                // The period itself: behind a name that is no keyword, completion looks for it before the origin of the scope
+                SQLQueryMemberAccessEntry access = new SQLQueryMemberAccessEntry(period);
+                access.setOrigin(columns);
+                scope.registerItem(access);
                 int start = period.getRealInterval().b + 1;
                 int end = start;
                 STMTreeNode next = i + 1 < words.getChildCount() ? words.getChildNode(i + 1) : null;
                 if (next != null && next.getRealInterval().a == start && isName(dialect, next.getTextContent())) {
-                    String rawColumn = next.getTextContent();
                     // Only completion sees this entry: whether the row has the column is not checked, so nothing may highlight it.
                     // The class keeps keywords out of the list.
-                    SQLQuerySymbolEntry column = new SQLQuerySymbolEntry(
-                        next, SQLUtils.identifierToCanonicalForm(dialect, rawColumn, false, false), rawColumn, null);
+                    SQLQuerySymbolEntry column = makeUnregisteredName(next, dialect);
                     column.getSymbol().setSymbolClass(SQLQuerySymbolClass.COLUMN);
                     column.setOrigin(columns);
                     scope.registerItem(column);
@@ -200,6 +206,48 @@ public abstract class SQLQueryStatementModel extends SQLQueryModelContent {
                 this.registerLexicalScope(scope);
             }
         }
+    }
+
+    /**
+     * The row a cursor declared before gives, or null when there is no such cursor or its query is not known.
+     */
+    @Nullable
+    protected static SQLQueryRowsSourceModel findCursorRow(@NotNull STMTreeNode cursorName, @NotNull SQLQueryRowsSourceContext context) {
+        SQLQueryLocalVariableInfo cursor = context.getLocalVariables().findLocalVariable(
+            makeUnregisteredName(cursorName, context.getDialect()), SQLDialectFeatures.LocalVariableCapability.CURSOR);
+        return cursor == null ? null : cursor.rows();
+    }
+
+    /**
+     * The row of a query that is not in the syntax tree as one, or null when it has no known columns. It is analyzed on its own:
+     * neither its names nor its errors get into the analysis of this statement.
+     *
+     * @param offset where the query stands in this statement, as Ctrl+click goes to the place that names a column
+     */
+    @Nullable
+    protected static SQLQueryRowsSourceModel resolveQueryRow(
+        @NotNull String query,
+        int offset,
+        @NotNull SQLQueryRowsSourceContext context,
+        @NotNull SQLQueryRecognitionContext statistics
+    ) {
+        if (!statistics.useRealMetadata() || context.getConnectionInfo().isDummy()) {
+            return null;
+        }
+        SQLQueryModel model = SQLQueryModelRecognizer.recognizeQueryPart(new SQLQueryRecognitionContext(
+            statistics.getMonitor(), statistics.getExecutionContext(), true, false, statistics.getSyntaxManager(), context.getDialect()
+        ), query, offset);
+        return model != null && model.getQueryModel() instanceof SQLQueryRowsSourceModel rows
+            && !rows.getRowsDataContext().getColumnsList().isEmpty() ? rows : null;
+    }
+
+    /**
+     * A name only this model knows: it is not highlighted, and completion and navigation don't find it.
+     */
+    @NotNull
+    protected static SQLQuerySymbolEntry makeUnregisteredName(@NotNull STMTreeNode node, @NotNull SQLDialect dialect) {
+        String rawName = node.getTextContent();
+        return new SQLQuerySymbolEntry(node, SQLUtils.identifierToCanonicalForm(dialect, rawName, false, false), rawName, null);
     }
 
     private static boolean isPeriod(@NotNull STMTreeNode node) {

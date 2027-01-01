@@ -1,7 +1,7 @@
 /*
  * DBeaver - Universal Database Manager
  * Copyright (C) 2010-2026 DBeaver Corp and others
- * Modifications Copyright (C) 2026 Chromite contributors
+ * Modifications Copyright (C) 2026-2027 Chromite contributors
  *
  * Licensed under the Apache License, Version 2.0 (the "License");
  * you may not use this file except in compliance with the License.
@@ -37,6 +37,8 @@ import java.util.List;
  * Describes a certain value in the query value expression represented with a compound name
  *
  * 변경 이력:
+ * - 2027-01-02 Chromite: 한정 이름의 첫 부분이 열을 아는 레코드 변수이면 값이 아니라 그 행의 열로 풂 (작업 1387,
+ *   docs/chromite/swing-sql-completion.md "선언한 레코드와 반복문의 행")
  * - 2026-12-15 Chromite: 풀리지 않은 행 원본이 있을 때(FROM 없는 {@code SELECT dbo.fn}) 아무 원본에도 맞지 않는 한정 이름을
  *   알려진 원본이 있을 때처럼 데이터베이스 객체로 풀어 본다(오류 분류 없이). 값 자리의 스키마 이름 뒤 완성이 FROM이 없으면
  *   스키마를 몰라 아무것도 제안하지 않았다 (앱 변경 359, docs/chromite/swing-sql-completion.md)
@@ -117,6 +119,7 @@ public class SQLQueryValueReferenceExpression extends SQLQueryValueExpression {
         SQLQueryResultPseudoColumn resultPseudoColumn;
         SQLQueryVariableInfo resultVariable;
         SQLQueryLocalVariableInfo resultLocalVariable;
+        SQLQueryLocalVariableInfo localRecord = null;
         boolean isLocalVariableAmbiguous = false;
         SQLQuerySymbolEntry columnRefEntry;
         SQLQueryRowsDataContext columnContext;
@@ -147,6 +150,12 @@ public class SQLQueryValueReferenceExpression extends SQLQueryValueExpression {
                 }
                 resultLocalVariable = context.getRowsSources().getLocalVariables().findLocalVariable(
                     columnRefEntry, SQLDialectFeatures.LocalVariableCapability.VALUE);
+                if (resultLocalVariable != null && resultLocalVariable.rows() != null
+                    && (this.name.parts.size() > 1 || this.name.endingPeriodNode != null)) {
+                    // The name behind the record is one of its columns, found below like the column of a row source
+                    localRecord = resultLocalVariable;
+                    resultLocalVariable = null;
+                }
                 if (resultLocalVariable != null) {
                     // FIXME: Selecting a local value by the first name part can preclude the qualified row-source
                     // lookup below when names overlap. Revisit precedence for a reported, reproducible conflict;
@@ -191,6 +200,9 @@ public class SQLQueryValueReferenceExpression extends SQLQueryValueExpression {
                     columnContext = tableRef.target().source.getRowsDataContext();
                     restParts = this.name.parts.subList(tableRef.key().parts.size(), restParts.size());
                     SQLQuerySemanticUtils.setNamePartsDefinition(tableRef.key(), tableRef.target(), columnRefOrigin);
+                    if (localRecord != null && tableRef.target().source == localRecord.rows()) {
+                        tableRef.key().parts.getFirst().setDefinition(localRecord.declaration());
+                    }
                     columnRefOrigin = new SQLQuerySymbolOrigin.ColumnRefFromReferencedContext(tableRef.target());
                     // resolve rowset's column
                     if (!restParts.isEmpty()) {

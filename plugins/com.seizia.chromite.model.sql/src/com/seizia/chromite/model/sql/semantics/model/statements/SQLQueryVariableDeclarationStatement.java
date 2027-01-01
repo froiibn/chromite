@@ -1,7 +1,7 @@
 /*
  * DBeaver - Universal Database Manager
  * Copyright (C) 2010-2026 DBeaver Corp and others
- * Modifications Copyright (C) 2026 Chromite contributors
+ * Modifications Copyright (C) 2026-2027 Chromite contributors
  *
  * Licensed under the Apache License, Version 2.0 (the "License");
  * you may not use this file except in compliance with the License.
@@ -25,14 +25,23 @@ import com.seizia.chromite.model.sql.semantics.*;
 import com.seizia.chromite.model.sql.semantics.context.*;
 import com.seizia.chromite.model.sql.semantics.model.SQLQueryNodeModelVisitor;
 import com.seizia.chromite.model.sql.semantics.model.expressions.SQLQueryValueExpression;
+import com.seizia.chromite.model.sql.semantics.model.select.SQLQueryRowsSourceModel;
 import com.seizia.chromite.model.stm.STMKnownRuleNames;
 import com.seizia.chromite.model.stm.STMTreeNode;
 
 import java.util.ArrayList;
 import java.util.List;
 
-/** Declares one or more local variables, or a routine parameter with its explicit type. */
+/**
+ * Declares one or more local variables, or a routine parameter with its explicit type.
+ * <p>
+ * 변경 이력:
+ * - 2027-01-02 Chromite: {@code r t%ROWTYPE}와 {@code r c%ROWTYPE}를 행으로 둠 (작업 1387,
+ *   docs/chromite/swing-sql-completion.md "선언한 레코드와 반복문의 행")
+ */
 public final class SQLQueryVariableDeclarationStatement extends SQLQueryStatementModel {
+    private static final String ROWTYPE = "ROWTYPE"; //$NON-NLS-1$
+
     public static final class Declaration {
         @NotNull
         private final SQLQuerySymbolEntry name;
@@ -49,6 +58,9 @@ public final class SQLQueryVariableDeclarationStatement extends SQLQueryStatemen
         private final SQLQueryModelRecognizer.TypeReference typeReference;
         @NotNull
         private final List<String> modifiers;
+        // The table or cursor before %ROWTYPE
+        @Nullable
+        private final STMTreeNode rowTypeOwner;
 
         @NotNull
         public List<String> getModifiers() {
@@ -56,14 +68,15 @@ public final class SQLQueryVariableDeclarationStatement extends SQLQueryStatemen
         }
 
         public Declaration(@NotNull SQLQuerySymbolEntry name, boolean parameter, @Nullable String typeRefString) {
-            this(name, parameter, typeRefString, null, null, List.of());
+            this(name, parameter, typeRefString, null, null, List.of(), null);
         }
 
         private Declaration(
             @NotNull SQLQuerySymbolEntry name, boolean parameter, @Nullable String typeRefString,
             @Nullable SQLQueryValueExpression initializer,
             @Nullable SQLQueryModelRecognizer.TypeReference typeReference,
-            @NotNull List<String> modifiers
+            @NotNull List<String> modifiers,
+            @Nullable STMTreeNode rowTypeOwner
         ) {
             this.name = name;
             this.parameter = parameter;
@@ -71,6 +84,7 @@ public final class SQLQueryVariableDeclarationStatement extends SQLQueryStatemen
             this.initializer = initializer;
             this.typeReference = typeReference;
             this.modifiers = List.copyOf(modifiers);
+            this.rowTypeOwner = rowTypeOwner;
         }
 
         @NotNull
@@ -133,7 +147,7 @@ public final class SQLQueryVariableDeclarationStatement extends SQLQueryStatemen
                     SQLQueryModelRecognizer.TypeReference typeReference = recognizer.collectTypeReference(node);
                     Declaration declaration = new Declaration(name, true, typeReference.spelling(),
                         value == null ? null : recognizer.collectValueExpression(value, null), typeReference,
-                        recognizer.collectSignatureModifiers(node));
+                        recognizer.collectSignatureModifiers(node), null);
                     declarations.add(declaration);
                 }
             }
@@ -149,7 +163,7 @@ public final class SQLQueryVariableDeclarationStatement extends SQLQueryStatemen
                     SQLQueryModelRecognizer.TypeReference typeReference = type == null ? null : recognizer.collectTypeReference(type);
                     declarations.add(new Declaration(name, false, typeReference == null ? null : typeReference.spelling(),
                         value == null ? null : recognizer.collectValueExpression(value, null),
-                        typeReference, List.of()));
+                        typeReference, List.of(), findRowTypeOwner(type)));
                 }
             }
             if (typed.isEmpty()) {
@@ -164,13 +178,31 @@ public final class SQLQueryVariableDeclarationStatement extends SQLQueryStatemen
                     if (name != null) {
                         // A shared DEFAULT expression belongs to the declaration group, not to every name.
                         declarations.add(new Declaration(name, false, typeReference == null ? null : typeReference.spelling(),
-                            initializer, typeReference, List.of()));
+                            initializer, typeReference, List.of(), findRowTypeOwner(type)));
                         initializer = null;
                     }
                 }
             }
         }
         return new SQLQueryVariableDeclarationStatement(node, declarations, individuallyTyped, sharedType);
+    }
+
+    @Nullable
+    private static STMTreeNode findRowTypeOwner(@Nullable STMTreeNode type) {
+        STMTreeNode anchor = type == null ? null : type.findNonErrorChildren().stream()
+            .filter(child -> child.getNodeKindId() == SQLStandardParser.RULE_anchoredTypeReference).findFirst().orElse(null);
+        STMTreeNode word = anchor == null ? null : anchor.findLastNonErrorChild();
+        return word == null || !ROWTYPE.equalsIgnoreCase(word.getTextContent())
+            ? null : anchor.findFirstChildOfName(STMKnownRuleNames.qualifiedName);
+    }
+
+    @Nullable
+    private static SQLQueryRowsSourceModel resolveRowType(
+        @NotNull STMTreeNode owner, @NotNull SQLQueryRowsSourceContext context, @NotNull SQLQueryRecognitionContext statistics
+    ) {
+        SQLQueryRowsSourceModel cursorRow = findCursorRow(owner, context);
+        return cursorRow != null
+            ? cursorRow : resolveQueryRow("SELECT * FROM " + owner.getTextContent(), 0, context, statistics); //$NON-NLS-1$
     }
 
     @NotNull
@@ -203,10 +235,13 @@ public final class SQLQueryVariableDeclarationStatement extends SQLQueryStatemen
                 : SQLQuerySemanticUtils.resolveTypeReference(
                     context, statistics, declaration.getName().getSyntaxNode(), typeRefString);
             declaration.setType(type);
-            SQLDialectFeatures.LocalVariableKind kind = "refcursor".equalsIgnoreCase(typeRefString)
+            SQLQueryRowsSourceModel row = declaration.rowTypeOwner == null
+                ? null : resolveRowType(declaration.rowTypeOwner, context, statistics);
+            SQLDialectFeatures.LocalVariableKind kind = row != null ? SQLDialectFeatures.LocalVariableKind.ROW_VALUE
+                : "refcursor".equalsIgnoreCase(typeRefString)
                 ? SQLDialectFeatures.LocalVariableKind.CURSOR_VALUE : SQLDialectFeatures.LocalVariableKind.VALUE;
             SQLQueryLocalVariableInfo binding = new SQLQueryLocalVariableInfo(
-                declaration.getName(), kind, declaration.getType(), null, declaration.isParameter());
+                declaration.getName(), kind, declaration.getType(), row, declaration.isParameter());
             SQLQueryLocalVariablesContext next = context.getLocalVariables().withLocalVariable(binding);
             if (next == context.getLocalVariables()) {
                 statistics.appendError(declaration.getName().getSyntaxNode(), "Local variable is already declared in this scope");
