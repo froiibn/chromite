@@ -105,6 +105,7 @@ import java.util.TreeMap;
  *   실행되었다 (작업 987, docs/chromite/swing-sql-exec-safety.md "블록 안의 문장과 이어 쓴 T-SQL 문장")
  * - 2026-12-28 SQL Server의 세션 임시 테이블({@code #t})만 지우거나 비우는 문장은 묻지 않음(사용자 결정, 같은 문서
  *   "임시 표만 지우거나 비우는 문장")
+ * - 2026-12-30 다른 문장 뒤에 이어 쓴 T-SQL의 DROP 하나를 두 개로 세지 않음 (작업 1303, 같은 문서 "블록 안의 문장과 이어 쓴 T-SQL 문장")
  */
 final class SqlExecutionSafety {
 
@@ -189,13 +190,18 @@ final class SqlExecutionSafety {
         Map<Integer, Finding> findings = new TreeMap<>();
         LineCounter lines = new LineCounter(text);
         SQLQuery updateOrDelete = null;
+        // Where the statement of the run starts whose inner statements follow, when it is a DROP, else -1
+        int dropHead = -1;
         for (SQLQuestionedStatements.Candidate statement : statements) {
             SQLQuery query = statement.query();
+            int head = statement.getHeadOffset();
+            dropHead = statement.inner() ? dropHead : -1;
             if (SQLQuestionedStatements.losesOnlyTemporaryTables(syntaxManager.getDialect(), query.getText())) {
                 continue;
             }
             String kind;
-            if (drop && SQLReadOnlyCheck.isDrop(dataSource, syntaxManager, query)) {
+            boolean isDrop = drop && SQLReadOnlyCheck.isDrop(dataSource, syntaxManager, query);
+            if (isDrop) {
                 kind = NLS.bind(EditorMessages.editor_sql_danger_drop, lines.getLine(statement.offset()));
             } else if (deleteUpdate && query.isDeleteUpdateDangerous()) {
                 kind = NLS.bind(EditorMessages.editor_sql_danger_no_where, lines.getLine(statement.offset()),
@@ -209,7 +215,16 @@ final class SqlExecutionSafety {
             if (fileName != null) {
                 kind = NLS.bind(QueryCommandMessages.query_include_location, fileName, kind);
             }
-            findings.putIfAbsent(statement.getHeadOffset(), new Finding(kind, statement.offset(), statement.text()));
+            if (!statement.inner()) {
+                dropHead = isDrop ? head : -1;
+            } else if (isDrop && dropHead >= 0) {
+                // SET NOCOUNT ON DROP TABLE t is a DROP only because of the one inside it, which has its own line
+                if (head != dropHead) {
+                    findings.remove(dropHead);
+                }
+                dropHead = -1;
+            }
+            findings.putIfAbsent(head, new Finding(kind, statement.offset(), statement.text()));
         }
         if (findings.isEmpty()) {
             return SqlConfirmDialog.Answer.EXECUTE;
