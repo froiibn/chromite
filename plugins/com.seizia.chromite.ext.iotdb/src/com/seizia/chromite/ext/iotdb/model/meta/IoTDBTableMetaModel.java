@@ -38,6 +38,7 @@ import java.util.List;
 /**
  * 변경 이력:
  * - 2026-12-30 Chromite: 테이블의 DDL을 읽는 문장이 이름을 패턴이 아니라 따옴표로 싼 값과 식별자로 씀 (작업 1119, docs/chromite/model-fixes.md "패턴으로 읽히는 이름")
+ * - 2027-01-02 Chromite: {@code show tables details}의 TTL도 그 테이블의 것. DROP TABLE의 이름을 CREATE TABLE의 이름과 같게 씀 (작업 1382, 같은 문서 같은 절)
  */
 public class IoTDBTableMetaModel extends GenericMetaModel {
 
@@ -158,8 +159,11 @@ public class IoTDBTableMetaModel extends GenericMetaModel {
                 String sql = String.format("show tables details from %s", DBUtils.getQuotedIdentifier(((DBSEntity)sourceObject).getDataSource(), databaseName, true, true));
                 try (JDBCStatement stmt = session.createStatement()) {
                     try (JDBCResultSet rs = stmt.executeQuery(sql)) {
-                        if (rs != null && rs.next()) {
-                            ttl = rs.getString("TTL(ms)");
+                        while (rs != null && rs.next()) {
+                            if (sourceObject.getName().equals(rs.getString("TableName"))) {
+                                ttl = rs.getString("TTL(ms)");
+                                break;
+                            }
                         }
                     }
                 }
@@ -208,7 +212,7 @@ public class IoTDBTableMetaModel extends GenericMetaModel {
         StringBuilder toAppend = new StringBuilder(200);
         try (JDBCStatement stmt = session.createStatement()) {
             try (JDBCResultSet rs = stmt.executeQuery(sql)) {
-                toAppend.append("CREATE TABLE ").append(DBUtils.getQuotedIdentifier(((DBSEntity)sourceObject).getDataSource(), insertTableName)).append(" (\n");
+                toAppend.append("CREATE TABLE ").append(insertTableName).append(" (\n");
                 boolean hasColumn = false;
                 while (rs.next()) {
                     hasColumn = true;
@@ -251,7 +255,7 @@ public class IoTDBTableMetaModel extends GenericMetaModel {
 
         String databaseName = ((DBSEntity) sourceObject).getParentObject().getName();
         String tableName = ((DBSEntity) sourceObject).getName();
-        String insertTableName = getInsertTableName(tableName);
+        String insertTableName = DBUtils.getQuotedIdentifier(sourceObject.getDataSource(), getInsertTableName(tableName));
 
         StringBuilder ddl = new StringBuilder(200);
         ddl.append("DROP TABLE IF EXISTS ").append(insertTableName).append(";\n\n");
