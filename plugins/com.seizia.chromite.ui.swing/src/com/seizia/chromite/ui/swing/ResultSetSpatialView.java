@@ -21,8 +21,11 @@ import com.formdev.flatlaf.util.UIScale;
 import com.seizia.chromite.Log;
 import com.seizia.chromite.ext.mssql.SQLServerConstants;
 import com.seizia.chromite.ext.mssql.model.SQLServerDataSource;
+import com.seizia.chromite.ext.oracle.data.OracleGeometryReader;
+import com.seizia.chromite.ext.oracle.data.OracleObjectValueHandler;
 import com.seizia.chromite.model.data.DBDAttributeBinding;
 import com.seizia.chromite.model.gis.DBGeometry;
+import com.seizia.chromite.model.impl.jdbc.data.JDBCComposite;
 import com.seizia.chromite.model.runtime.AbstractJob;
 import com.seizia.chromite.model.runtime.DBRProgressMonitor;
 import com.seizia.chromite.ui.swing.internal.EditorMessages;
@@ -54,15 +57,15 @@ import java.util.Set;
 import java.util.TreeSet;
 
 /**
- * 결과 표의 공간 보기: 기하 열(PostGIS·MySQL 등 {@code data.gis}의 {@link DBGeometry}, H2의 JTS 기하, SQL Server {@code geometry}/{@code geography})의
- * 값을 평면에 그린다. 밑그림 지도(타일)는 쓰지 않는다.
+ * 결과 표의 공간 보기: 기하 열(PostGIS·MySQL 등 {@code data.gis}의 {@link DBGeometry}, H2의 JTS 기하, SQL Server {@code geometry}/{@code geography},
+ * Oracle {@code SDO_GEOMETRY})의 값을 평면에 그린다. 밑그림 지도(타일)는 쓰지 않는다.
  *
  * 설계:
  * <ul>
  *     <li>폐쇄망에서 쓰는 제품이라 온라인 타일 서비스(SWT GIS 보기의 Leaflet 지도)를 쓰지 않는다. 좌표를 그대로 x는 가로, y는 위로 그리고,
  *     격자와 좌표 눈금만 둔다. 경위도(SRID 4326 등)는 경도를 가로, 위도를 세로로 그린 등장방형이다.</li>
  *     <li>기하 값은 모델의 값 처리기가 만든 {@link DBGeometry}(JTS 기하, 곡선은 {@link DBGeometry#linearize()})를 쓴다. 값 처리기가 없는
- *     SQL Server는 드라이버가 준 바이트를 {@link SqlServerSpatialReader}로 읽는다. 그리기는 JTS의 {@link ShapeWriter}다.
+ *     SQL Server는 드라이버가 준 바이트를 {@link SqlServerSpatialReader}로, Oracle은 칸이 지닌 객체를 {@link OracleGeometryReader}로 읽는다. 그리기는 JTS의 {@link ShapeWriter}다.
  *     JTS·WKG는 이미 제품에 있는 {@code org.jkiss.bundle.gis}에 들어 있어 새 라이브러리가 없다.</li>
  *     <li>표에 읽혀 있는 행만 그린다. 값 해석(LOB 읽기 포함)은 백그라운드 Job에서 하고, 마지막 요청의 결과만 보인다.</li>
  *     <li>점은 8px 원(바탕색 테두리), 선은 2px, 면은 옅게 칠하고 테두리를 그린다. 색은 결과 차트와 같은 계열 색의 첫 색이고,
@@ -73,6 +76,7 @@ import java.util.TreeSet;
  * 변경 이력:
  * - 2026-11-08 최초 작성 (docs/chromite/swing-result-charts-spatial.md)
  * - 2027-01-02 값이 {@link DBGeometry}가 아니라 JTS 기하인 열(H2)과, 그 칸에 쳐 넣고 아직 저장하지 않은 글도 그림 (작업 1323, 같은 문서 "기하 값 읽기")
+ * - 2027-01-02 Oracle {@code SDO_GEOMETRY}도 그림 (작업 1384, 같은 문서 "Oracle의 SDO_GEOMETRY")
  */
 final class ResultSetSpatialView extends JPanel {
 
@@ -91,7 +95,8 @@ final class ResultSetSpatialView extends JPanel {
         int getRowCount();
 
         /**
-         * The kept value of a cell: a {@link DBGeometry}, a JTS geometry, bytes, LOB content, a typed text, or null.
+         * The kept value of a cell: a {@link DBGeometry}, a JTS geometry, a structure (Oracle), bytes, LOB content, a
+         * typed text, or null.
          */
         @Nullable
         Object getSpatialValue(int row, int column);
@@ -157,7 +162,8 @@ final class ResultSetSpatialView extends JPanel {
 
     /**
      * Whether the column holds geometries this view can draw: the value handler makes {@link DBGeometry} values (the
-     * model's spatial support) or JTS geometries (H2), or it is a SQL Server {@code geometry}/{@code geography} column.
+     * model's spatial support) or JTS geometries (H2), or it is a SQL Server {@code geometry}/{@code geography} or an
+     * Oracle {@code SDO_GEOMETRY} column.
      */
     static boolean isSpatialColumn(@NotNull DBDAttributeBinding binding) {
         try {
@@ -168,7 +174,8 @@ final class ResultSetSpatialView extends JPanel {
         } catch (RuntimeException e) {
             log.debug("Can't get the value type of '" + binding.getName() + "'", e);
         }
-        return isSqlServerSpatial(binding) != null;
+        return isSqlServerSpatial(binding) != null
+            || binding.getValueHandler() instanceof OracleObjectValueHandler && OracleGeometryReader.isGeometryType(binding);
     }
 
     /**
@@ -309,6 +316,9 @@ final class ResultSetSpatialView extends JPanel {
         }
         if (value instanceof Geometry geometry) {
             return geometry;
+        }
+        if (value instanceof JDBCComposite composite) {
+            return composite.isNull() ? null : OracleGeometryReader.read(composite);
         }
         if (value instanceof String text) {
             return readTypedText(text.trim());

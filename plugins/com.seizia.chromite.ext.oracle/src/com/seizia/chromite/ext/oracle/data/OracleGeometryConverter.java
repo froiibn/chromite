@@ -51,6 +51,7 @@ import java.util.List;
  * <p>
  * 변경 이력:
  * - 2026-12-30 처음 만듦 (작업 1263, docs/chromite/swing-data-transfer.md "Oracle의 SDO_GEOMETRY 열")
+ * - 2027-01-02 도형과 요소의 번호를 {@link OracleGeometryReader}와 함께 씀 (작업 1384)
  */
 final class OracleGeometryConverter {
 
@@ -59,21 +60,21 @@ final class OracleGeometryConverter {
     private static final String TYPE_ORDINATES = "MDSYS.SDO_ORDINATE_ARRAY"; //$NON-NLS-1$
 
     // The last two digits of SDO_GTYPE
-    private static final int SHAPE_POINT = 1;
+    static final int SHAPE_POINT = 1;
     private static final int SHAPE_LINE = 2;
     private static final int SHAPE_POLYGON = 3;
     private static final int SHAPE_COLLECTION = 4;
     private static final int SHAPE_MULTIPOINT = 5;
     private static final int SHAPE_MULTILINE = 6;
-    private static final int SHAPE_MULTIPOLYGON = 7;
+    static final int SHAPE_MULTIPOLYGON = 7;
 
     // SDO_ETYPE of SDO_ELEM_INFO
-    private static final int ELEMENT_POINT = 1;
-    private static final int ELEMENT_LINE = 2;
-    private static final int ELEMENT_OUTER_RING = 1003;
-    private static final int ELEMENT_INNER_RING = 2003;
+    static final int ELEMENT_POINT = 1;
+    static final int ELEMENT_LINE = 2;
+    static final int ELEMENT_OUTER_RING = 1003;
+    static final int ELEMENT_INNER_RING = 2003;
     // SDO_INTERPRETATION: one point, or straight lines between the points
-    private static final int INTERPRETATION_SIMPLE = 1;
+    static final int INTERPRETATION_SIMPLE = 1;
 
     private static final int MAX_ERROR_VALUE_LENGTH = 100;
 
