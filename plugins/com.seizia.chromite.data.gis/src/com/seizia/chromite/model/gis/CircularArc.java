@@ -1,7 +1,7 @@
 /*
  * DBeaver - Universal Database Manager
  * Copyright (C) 2010-2024 DBeaver Corp and others
- * Modifications Copyright (C) 2026 Chromite contributors
+ * Modifications Copyright (C) 2026-2027 Chromite contributors
  *
  * Licensed under the Apache License, Version 2.0 (the "License");
  * you may not use this file except in compliance with the License.
@@ -29,6 +29,11 @@ import java.util.List;
 
 /**
  * Taken from the GeoTools library, with small adjustments
+ *
+ * 변경 이력:
+ * - 2027-01-02 한 호로 쓴 온전한 원(시작과 끝이 같은 점)이 시작점에 따라 선으로 나오던 것을 고침. 허용 오차가 반지름에 견줘 커도 사분원당
+ *   {@link #DEFAULT_SEGMENTS_QUADRANT}조각보다 적게 나누지 않음: 단위가 도(度)인 작은 호가 선 몇 개가 되었다
+ *   (작업 1389, docs/chromite/swing-result-charts-spatial.md "기하 값 읽기")
  *
  * @see <a href="https://github.com/geotools/geotools/blob/main/modules/library/main/src/main/java/org/geotools/geometry/jts/CircularArc.java">CircularArc.java</a>
  */
@@ -80,7 +85,7 @@ public class CircularArc {
         double ey = controlPoints[2].getY();
         double sa = Math.atan2(sy - centerY, sx - centerX);
         double ma = Math.atan2(my - centerY, mx - centerX);
-        double ea = Math.atan2(ey - centerY, ex - centerX);
+        double ea = isFullCircle() ? sa : Math.atan2(ey - centerY, ex - centerX);
         boolean clockwise = sa > ma && ma > ea || sa > ma && sa < ea || ma > ea && sa < ea;
 
         if (clockwise) {
@@ -99,7 +104,8 @@ public class CircularArc {
         if (ma < sa) {
             ma += DOUBLE_PI;
             ea += DOUBLE_PI;
-        } else if (ea < sa) {
+        } else if (ea <= sa) {
+            // Equal for a full circle
             ea += DOUBLE_PI;
         }
 
@@ -161,21 +167,12 @@ public class CircularArc {
             segmentsPerQuadrant = 2;
             chordDistance = computeChordCircleDistance(segmentsPerQuadrant);
 
-            if (chordDistance >= tolerance) {
-                while (chordDistance > tolerance && segmentsPerQuadrant < MAXIMUM_SEGMENTS_QUADRANT) {
-                    segmentsPerQuadrant *= 2;
-                    chordDistance = computeChordCircleDistance(segmentsPerQuadrant);
-                }
-            } else {
-                while (chordDistance < tolerance && segmentsPerQuadrant > 1) {
-                    segmentsPerQuadrant /= 2;
-                    chordDistance = computeChordCircleDistance(segmentsPerQuadrant);
-                }
-
-                if (chordDistance > tolerance) {
-                    segmentsPerQuadrant *= 2;
-                }
+            while (chordDistance > tolerance && segmentsPerQuadrant < MAXIMUM_SEGMENTS_QUADRANT) {
+                segmentsPerQuadrant *= 2;
+                chordDistance = computeChordCircleDistance(segmentsPerQuadrant);
             }
+            // The tolerance says nothing about an arc that is not much larger than it
+            segmentsPerQuadrant = Math.max(segmentsPerQuadrant, DEFAULT_SEGMENTS_QUADRANT);
         }
 
         return segmentsPerQuadrant;
@@ -208,7 +205,7 @@ public class CircularArc {
         double sqs2;
         double re;
 
-        if (equals(sx, ex) && equals(sy, ey)) {
+        if (isFullCircle()) {
             centerX = sx + (mx - sx) / 2.0D;
             centerY = sy + (my - sy) / 2.0D;
         } else {
@@ -262,6 +259,13 @@ public class CircularArc {
         rm = Math.sqrt(Math.pow(centerX - mx, 2) + Math.pow(centerY - my, 2));
         re = Math.sqrt(Math.pow(centerX - ex, 2) + Math.pow(centerY - ey, 2));
         radius = Math.min(Math.max(rs, rm), re);
+    }
+
+    /**
+     * Whether the arc ends where it starts: the middle point is then the one opposite.
+     */
+    private boolean isFullCircle() {
+        return equals(controlPoints[0].getX(), controlPoints[2].getX()) && equals(controlPoints[0].getY(), controlPoints[2].getY());
     }
 
     private static boolean equals(double a, double b) {

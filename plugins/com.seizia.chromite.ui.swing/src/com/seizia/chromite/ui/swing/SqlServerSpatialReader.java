@@ -78,7 +78,7 @@ final class SqlServerSpatialReader {
     private static final int SEGMENT_ARC = 1;
     private static final int SEGMENT_FIRST_LINE = 2;
 
-    // As data.gis WKGUtils.linearize: about 32 segments per quadrant
+    // As data.gis WKGUtils.linearize: 32 segments per quadrant for a radius of 1
     private static final double ARC_TOLERANCE = 0.001;
 
     private record Figure(int attribute, int pointOffset) {

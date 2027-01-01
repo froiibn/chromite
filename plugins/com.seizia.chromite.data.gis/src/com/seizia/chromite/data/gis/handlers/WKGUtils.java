@@ -1,7 +1,7 @@
 /*
  * DBeaver - Universal Database Manager
  * Copyright (C) 2010-2024 DBeaver Corp and others
- * Modifications Copyright (C) 2026 Chromite contributors
+ * Modifications Copyright (C) 2026-2027 Chromite contributors
  *
  * Licensed under the Apache License, Version 2.0 (the "License");
  * you may not use this file except in compliance with the License.
@@ -88,7 +88,7 @@ public class WKGUtils {
 
     @NotNull
     public static Object linearize(@NotNull Geometry value) {
-        // This value results in 32 segments per quadrant, the default tolerance for ST_CurveToLine
+        // This value results in 32 segments per quadrant for a radius of 1, the default of ST_CurveToLine
         return linearize(value, 0.001);
     }
 
