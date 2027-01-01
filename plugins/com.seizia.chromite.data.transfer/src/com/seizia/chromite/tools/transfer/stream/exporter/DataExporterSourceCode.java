@@ -61,6 +61,7 @@ import java.util.regex.Pattern;
  *   이진 값이 있거나 쿼리를 내보낸({@code $SELECT * FROM t = array(}) 파일은 PHP가 읽지 못했고, 글의 {@code /} 앞에는 역슬래시가 남았다 (작업 1181, docs/chromite/swing-data-transfer.md "PHP 내보내기의 문자열")
  * - 2026-12-30 Chromite: Oracle의 WITH LOCAL TIME ZONE을 값의 순간으로 씀. 1908년 전의 서울 시각이 32분 달랐다
  *   (작업 1362, docs/chromite/exact-times.md "파일로 내보내는 순간")
+ * - 2026-12-30 Chromite: NaN과 무한대를 PHP의 상수로 씀. Java의 이름은 PHP가 모른다 (작업 1366, docs/chromite/swing-data-transfer.md "JSON과 PHP의 NaN과 무한대")
  */
 public class DataExporterSourceCode extends StreamExporterAbstract implements IDocumentDataExporter {
 
@@ -71,6 +72,9 @@ public class DataExporterSourceCode extends StreamExporterAbstract implements ID
 
     private static final String ROW_DELIMITER_DEFAULT = "default";
     private static final String DEF_QUOTE_CHAR = "\"";
+    // The constants of PHP for these numbers
+    private static final String PHP_NAN = "NAN";
+    private static final String PHP_INFINITY = "INF";
     private static final Pattern NOT_IN_VARIABLE_NAME = Pattern.compile("[^a-zA-Z0-9_\\x{80}-\\x{10FFFF}]+");
 
     private DBDAttributeBinding[] columns;
@@ -179,7 +183,11 @@ public class DataExporterSourceCode extends StreamExporterAbstract implements ID
                     DTUtils.closeContents(resultSet, content);
                 }
             } else {
-                if (cellValue instanceof Number || cellValue instanceof Boolean) {
+                if (CommonUtils.isNaN(cellValue)) {
+                    out.write(PHP_NAN);
+                } else if (CommonUtils.isInfinite(cellValue)) {
+                    out.write(((Number) cellValue).doubleValue() > 0 ? PHP_INFINITY : "-" + PHP_INFINITY);
+                } else if (cellValue instanceof Number || cellValue instanceof Boolean) {
                     out.write(cellValue.toString());
                 } else if (formatDateISO && getInstant(column, cellValue) instanceof OffsetDateTime instant) {
                     writeTextCell(JSONUtils.formatDate(DateTimeDataFormatter.toTimestamp(instant)));

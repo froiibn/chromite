@@ -60,6 +60,7 @@ import java.util.Locale;
  * - 2026-12-28 Chromite: 오프셋이 있는 시각도 소수 초의 모든 자리를 씀 (작업 1025, docs/chromite/exact-times.md)
  * - 2026-12-30 Chromite: Oracle의 WITH LOCAL TIME ZONE을 값의 순간으로 씀. 1908년 전의 서울 시각이 32분 달랐다
  *   (작업 1362, docs/chromite/exact-times.md "파일로 내보내는 순간")
+ * - 2026-12-30 Chromite: NaN과 무한대를 따옴표 있는 글로 씀. 따옴표가 없으면 JSON이 아니다 (작업 1366, docs/chromite/swing-data-transfer.md "JSON과 PHP의 NaN과 무한대")
  */
 public class DataExporterJSON extends StreamExporterAbstract implements IDocumentDataExporter {
 
@@ -125,6 +126,9 @@ public class DataExporterJSON extends StreamExporterAbstract implements IDocumen
                     writeTextCell(null, true);
                 } else if (cellValue instanceof DBDContent content) {
                     writeContentValue(session, resultSet, content);
+                } else if (CommonUtils.isNaN(cellValue) || CommonUtils.isInfinite(cellValue)) {
+                    // JSON has no such numbers
+                    writeTextCell(cellValue.toString(), true);
                 } else if (cellValue instanceof Number || cellValue instanceof Boolean) {
                     out.write(cellValue.toString());
                 } else if (formatDateISO && getInstant(column, cellValue) instanceof OffsetDateTime instant) {
