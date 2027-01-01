@@ -83,6 +83,8 @@ import java.util.concurrent.ConcurrentHashMap;
  * - 2026-12-29 모델에 없는 열을 쓰는 키와 인덱스를 테이블에 적음 (작업 1083, docs/chromite/unread-table-parts.md)
  * - 2026-12-29 Chromite: CHECK의 조회가 ENFORCED와 LEVEL도 받음({@link MySQLTableConstraint#getCheckState}) (작업 1154,
  *   docs/chromite/schema-compare.md "CHECK 제약 조건")
+ * - 2026-12-30 Chromite: 새로 고치면 로그인의 권한도 다시 읽음({@link MySQLLoginGrants}) (작업 1370, docs/chromite/unread-table-parts.md
+ *   "권한으로 가려진 열과 CHECK")
  */
 public class MySQLCatalog implements
     DBSCatalog, DBPSaveableObject, DBPRefreshableObject, DBPSystemObject,
@@ -595,6 +597,7 @@ public class MySQLCatalog implements
         hasStatistics = false;
         tableAdditionalInfoCached = false;
         databaseDDL = null;
+        getDataSource().resetLoginGrants();
         getTableCache().clearCache();
         indexCache.clearCache();
         uniqueKeyCache.clearCache();

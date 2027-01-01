@@ -33,6 +33,7 @@ import com.seizia.chromite.model.struct.rdb.DBSIndexType;
  * - 2026-12-27 고유 키 위반 {@link #ER_DUP_ENTRY}, {@link #ER_DUP_ENTRY_WITH_KEY_NAME} (작업 915,
  *   docs/chromite/swing-data-transfer.md "고유 키를 어기는 행만 건너뛰기")
  * - 2026-12-30 {@link #TYPE_VECTOR} (작업 1333, docs/chromite/swing-data-transfer.md "MariaDB의 VECTOR 열")
+ * - 2026-12-30 {@link #ER_OPTION_PREVENTS_STATEMENT} (작업 1370, docs/chromite/unread-table-parts.md)
  */
 public class MySQLConstants {
     public static final int DEFAULT_PORT = 3306;
@@ -269,6 +270,8 @@ public class MySQLConstants {
     public static final int ER_MUST_CHANGE_PASSWORD_LOGIN = 1862;
     /** The password is expired: the login is let in, all statements but the change of the password are refused. */
     public static final int ER_MUST_CHANGE_PASSWORD = 1820;
+    /** "The MySQL server is running with the %s option so it cannot execute this statement": SHOW GRANTS with --skip-grant-tables. */
+    public static final int ER_OPTION_PREVENTS_STATEMENT = 1290;
     /** "Query execution was interrupted": the statement's KILL QUERY, sent by the driver's Statement.cancel or by another session. */
     public static final int ER_QUERY_INTERRUPTED = 1317;
     /** "Duplicate entry '%s' for key %d". */

@@ -25,12 +25,14 @@ import org.eclipse.osgi.util.NLS;
  * - 2026-11-12 SSL 서버 인증서 확인에 CA 인증서가 없을 때의 안내(앱 변경 #81)
  * - 2026-12-28 좁아진 열에 들어가지 않는 값의 안내(작업 1071)
  * - 2026-12-29 {@code column_check_*}: MariaDB 열의 CHECK를 읽지 못해 열을 바꾸지 않음(작업 1149)
+ * - 2026-12-30 {@link #columns_hidden}: 권한이 없어 가려진 열(작업 1370)
  */
 public class MySQLMessages extends NLS {
     private static final String BUNDLE_NAME = "com.seizia.chromite.ext.mysql.MySQLMessages";
 
     public static String column_check_no_column;
     public static String column_check_unread;
+    public static String columns_hidden;
     public static String exception_direct_database_rename;
     public static String narrowed_column_character;
     public static String narrowed_column_comment;

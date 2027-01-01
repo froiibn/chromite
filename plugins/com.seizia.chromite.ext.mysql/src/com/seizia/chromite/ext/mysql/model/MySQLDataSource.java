@@ -123,6 +123,8 @@ import java.util.regex.Pattern;
  *   docs/chromite/swing-grid-editing.md "다른 연결이 만든 테이블의 결과")
  * - 2026-12-30 세션의 시간대를 읽는 어댑터({@link DBDSessionZone.Reader})와 {@link #supportsTimestampOffsets} (작업 1359,
  *   docs/chromite/swing-data-transfer.md "MySQL과 MariaDB의 TIMESTAMP")
+ * - 2026-12-30 {@link #getLoginGrants}: 로그인이 볼 수 있는 것을 연결마다 한 번 읽음 (작업 1370, docs/chromite/unread-table-parts.md
+ *   "권한으로 가려진 열과 CHECK")
  */
 public class MySQLDataSource extends JDBCDataSource implements DBPObjectStatisticsCollector {
     private static final Log log = Log.getLog(MySQLDataSource.class);
@@ -145,6 +147,7 @@ public class MySQLDataSource extends JDBCDataSource implements DBPObjectStatisti
     private boolean containsCheckConstraintTable;
     // The MariaDB driver is connected to a server that runs MySQL's code
     private volatile boolean mySQLCode;
+    private volatile MySQLLoginGrants loginGrants;
 
     private transient boolean inServerTimezoneHandle;
 
@@ -533,11 +536,33 @@ public class MySQLDataSource extends JDBCDataSource implements DBPObjectStatisti
     public DBSObject refreshObject(@NotNull DBRProgressMonitor monitor)
         throws DBException {
         super.refreshObject(monitor);
+        resetLoginGrants();
 
         // Replaces what it has read at the end; if that fails, the old lists stay
         this.initialize(monitor);
 
         return this;
+    }
+
+    /**
+     * What the login may see, read once until the data source, a database or a table is refreshed.
+     */
+    @NotNull
+    MySQLLoginGrants getLoginGrants(@NotNull DBRProgressMonitor monitor) throws DBException {
+        MySQLLoginGrants grants = loginGrants;
+        if (grants == null) {
+            try (JDBCSession session = DBUtils.openMetaSession(monitor, this, "Read the grants of the login")) {
+                grants = MySQLLoginGrants.read(session);
+            }
+            if (!monitor.isCanceled()) {
+                loginGrants = grants;
+            }
+        }
+        return grants;
+    }
+
+    void resetLoginGrants() {
+        loginGrants = null;
     }
 
     public void resetUsers() {
