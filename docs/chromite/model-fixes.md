@@ -3850,6 +3850,14 @@ SQL Server 세션의 문맥(`SQLServerExecutionContext`)은 현재 데이터베�
 - 원인: `PostgreTablePolicyManager`의 이름 바꾸기만 테이블을 스키마 없이 썼다(`ALTER POLICY p1 ON t RENAME TO p2`). 만들기, 고치기, 지우기는 전부터 스키마를 쓴다.
 - 고친 것: 이름 바꾸기도 테이블의 전체 이름을 쓴다.
 
+## 행 보안 정책의 역할 (2027-01-02, 작업 1396)
+
+- 정책의 역할은 서버가 `pg_policies`에 준 이름이 기준이다. Chromite의 역할 목록에 없는 역할도 그 이름으로 보이고 DDL에 쓴다(`PostgreTablePolicy`).
+- `CREATE POLICY`에서 `TO`가 없으면 모두(PUBLIC)에게 적용된다. 그래서 역할을 읽지 못한 정책은 정의를 만들지 않고 오류로 알린다. 테이블과 스키마의 DDL에는 그 정책 자리에 읽지 못했다는 주석이 남고
+  나머지 정책은 그대로 쓴다(`PostgreTableManagerBase.addPolicyActions`). 새로 만드는 정책은 사용자가 고른 역할을 쓴다.
+- 저장된 정책의 역할은 Chromite에서 고칠 수 없다. 조건을 고치는 `ALTER POLICY`는 `TO`를 쓰지 않아 서버의 역할을 그대로 둔다(`PostgreTablePolicyManager`).
+- 역할을 쓰는 곳은 이 셋뿐이다(검색으로 확인). Agent의 도구는 테이블 DDL을 쓴다.
+
 ## 읽지 못한 권한 행의 로그 (2026-12-30, 작업 1377)
 
 - `MySQLUser.getGrants`가 읽지 못한 `SHOW GRANTS`의 행과 모르는 권한의 이름을 26.6.0까지 로그에 그대로 썼다. 행에는 권한 말고 다른 것도 들 수 있으므로 이제 읽지 못했다는 것만 쓴다.
@@ -4762,3 +4770,5 @@ Hive에는 열 하나를 지우는 문장이 없어 `HiveTableColumnManager`가 
   영향받을 수 있는 기능: IoTDB 테이블의 DDL
 - 2027-01-02 "행 보안 정책의 이름 바꾸기"(작업 1390, `chromite/task-1390-policy-rename-schema`): 테이블의 스키마를 씀. 회귀 테스트는 실행하지 않았다.
   영향받을 수 있는 기능: PostgreSQL 계열 정책의 이름 바꾸기.
+- 2027-01-02 "행 보안 정책의 역할"(작업 1396, `chromite/task-1396-policy-roles`): 서버가 준 역할 이름을 쓰고, 고칠 때는 역할을 쓰지 않음. 회귀 테스트는 실행하지 않았다.
+  영향받을 수 있는 기능: PostgreSQL 계열 정책의 속성과 DDL, 테이블과 스키마의 DDL, 정책의 조건 고치기.

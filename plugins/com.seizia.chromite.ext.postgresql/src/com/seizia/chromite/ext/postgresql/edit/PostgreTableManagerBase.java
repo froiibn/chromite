@@ -1,7 +1,7 @@
 /*
  * DBeaver - Universal Database Manager
  * Copyright (C) 2010-2024 DBeaver Corp and others
- * Modifications Copyright (C) 2026 Chromite contributors
+ * Modifications Copyright (C) 2026-2027 Chromite contributors
  *
  * Licensed under the Apache License, Version 2.0 (the "License");
  * you may not use this file except in compliance with the License.
@@ -78,6 +78,8 @@ import java.util.Map;
  * - 2026-12-20 Chromite: the DDL of a table writes {@code ALTER SEQUENCE … OWNED BY} for each sequence a column owns without making
  *   it ({@link PostgreSequence#getSequencesOwnedBy}); the schema DDL lost that ownership (defect 563,
  *   docs/chromite/postgresql-schema-ddl.md).
+ * - 2027-01-02 Chromite: a policy without a definition is a read error comment, the other policies are still written (task 1396,
+ *   docs/chromite/model-fixes.md "행 보안 정책의 역할").
  */
 public abstract class PostgreTableManagerBase extends SQLTableManager<PostgreTableBase, PostgreSchema> {
 
@@ -421,7 +423,7 @@ public abstract class PostgreTableManagerBase extends SQLTableManager<PostgreTab
 
     /**
      * The policy part of a table's DDL: the heading (with the connection's "extra DDL info" option) and each policy's
-     * definition. The policy list that can't be read is the read error comment in its place.
+     * definition. The policy list or a policy that can't be read is the read error comment in its place.
      */
     public static void addPolicyActions(
         @NotNull DBRProgressMonitor monitor,
@@ -444,10 +446,14 @@ public abstract class PostgreTableManagerBase extends SQLTableManager<PostgreTab
                     actions.add(new SQLDatabasePersistActionComment(dataSource, PART_POLICIES));
                 }
                 for (PostgreTablePolicy policy : policies) {
-                    actions.add(new SQLDatabasePersistAction(
-                        "Create policy",
-                        policy.getObjectDefinitionText(monitor, options)
-                    ));
+                    try {
+                        actions.add(new SQLDatabasePersistAction(
+                            "Create policy",
+                            policy.getObjectDefinitionText(monitor, options)
+                        ));
+                    } catch (DBException e) {
+                        addReadError(actions, dataSource, PART_POLICIES, e);
+                    }
                 }
             }
         } catch (DBException e) {
