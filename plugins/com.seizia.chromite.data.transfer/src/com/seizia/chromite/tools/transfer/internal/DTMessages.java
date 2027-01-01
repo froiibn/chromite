@@ -1,7 +1,7 @@
 /*
  * DBeaver - Universal Database Manager
  * Copyright (C) 2010-2026 DBeaver Corp and others
- * Modifications Copyright (C) 2026 Chromite contributors
+ * Modifications Copyright (C) 2026-2027 Chromite contributors
  *
  * Licensed under the Apache License, Version 2.0 (the "License");
  * you may not use this file except in compliance with the License.
@@ -75,6 +75,8 @@ import org.eclipse.osgi.util.NLS;
  * - 2026-12-30 DbUnit이 읽지 못하는 해의 오류(data_exporter_dbunit_no_year) 추가 (작업 1337)
  * - 2026-12-30 세션의 시간대에 두 번 있는 시각의 거절 문구(database_transfer_consumer_repeated_time) 추가 (작업 1359)
  * - 2026-12-30 SRID를 적어 열보다 길어진 기하의 거절 문구(database_transfer_consumer_geometry_too_long) 추가 (작업 1355)
+ * - 2027-01-02 복사하는 테이블의 행 보안(data_transfer_row_security_*) 추가
+ *   (작업 1399, docs/chromite/swing-data-transfer.md "행 보안이 있는 테이블의 복사")
  */
 public class DTMessages extends NLS {
     static final String BUNDLE_NAME = "com.seizia.chromite.tools.transfer.internal.DTMessages"; //$NON-NLS-1$
@@ -195,6 +197,9 @@ public class DTMessages extends NLS {
 
     public static String database_transfer_consumer_duplicates_skipped;
     public static String database_transfer_consumer_emptied;
+    public static String data_transfer_row_security_lost;
+    public static String data_transfer_row_security_hides;
+    public static String data_transfer_row_security_unknown;
     public static String database_transfer_consumer_left_out;
     public static String database_transfer_consumer_left_out_partial;
     public static String database_transfer_consumer_columns_not_mapped;

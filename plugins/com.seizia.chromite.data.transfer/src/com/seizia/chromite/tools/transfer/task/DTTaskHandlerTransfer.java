@@ -1,7 +1,7 @@
 /*
  * DBeaver - Universal Database Manager
  * Copyright (C) 2010-2026 DBeaver Corp and others
- * Modifications Copyright (C) 2026 Chromite contributors
+ * Modifications Copyright (C) 2026-2027 Chromite contributors
  *
  * Licensed under the Apache License, Version 2.0 (the "License");
  * you may not use this file except in compliance with the License.
@@ -34,11 +34,13 @@ import com.seizia.chromite.model.runtime.DBRProgressMonitor;
 import com.seizia.chromite.model.runtime.DBRRunnableContext;
 import com.seizia.chromite.model.runtime.DBRRunnableWithProgress;
 import com.seizia.chromite.model.runtime.ProxyProgressMonitor;
+import com.seizia.chromite.model.struct.DBSDataContainer;
 import com.seizia.chromite.model.struct.DBSObject;
 import com.seizia.chromite.model.task.*;
 import com.seizia.chromite.runtime.DBInterruptedException;
 import com.seizia.chromite.runtime.DBWorkbench;
 import com.seizia.chromite.tools.transfer.*;
+import com.seizia.chromite.tools.transfer.database.CopiedRowSecurity;
 import com.seizia.chromite.tools.transfer.database.DatabaseConsumerSettings;
 import com.seizia.chromite.tools.transfer.database.DatabaseMappingContainer;
 import com.seizia.chromite.tools.transfer.database.DatabaseMappingType;
@@ -99,6 +101,7 @@ import java.util.stream.Collectors;
  * - 2026-12-29 결과의 글에서 카운터를 옮기는 문장을 다른 글과 줄로 나눔 (작업 1275, docs/chromite/swing-data-transfer.md "번호를 매기는 카운터")
  * - 2026-12-29 저장한 매핑에 없는 원본 열을 이미 있는 대상 테이블에 더하지 않고 알림({@link #skipUnknownColumns}) (작업 1256, docs/chromite/swing-data-transfer.md "저장한 작업이 모르는 열")
  * - 2026-12-29 저장한 매핑이 옮기는 열이 원본에 없으면 아무것도 쓰기 전에 거절함({@link #checkSavedColumns}) (작업 1302, 같은 문서 "원본에서 사라진 열")
+ * - 2027-01-02 원본의 행 보안을 대상을 준비하기 전에 읽어 로그와 결과에 적음 (작업 1399, 같은 문서 "행 보안이 있는 테이블의 복사")
  */
 public class DTTaskHandlerTransfer implements DBTTaskHandler, DBTTaskInfoCollector, DBTTaskImportTransformer {
     private static final Log log = Log.getLog(DTTaskHandlerTransfer.class);
@@ -204,6 +207,13 @@ public class DTTaskHandlerTransfer implements DBTTaskHandler, DBTTaskInfoCollect
         int indexOfLastPipeWithDisabledReferentialIntegrity = -1;
         try {
             indexOfLastPipeWithDisabledReferentialIntegrity = initializePipes(runnableContext, settings, task);
+            // Before the run, so that the log of a failed one has it too
+            List<CopiedRowSecurity> rowSecurity = settings.getDataPipes().stream().flatMap(pipe -> pipe.getRowSecurity().stream()).toList();
+            CopiedRowSecurity.describe(rowSecurity).forEach(log::warn);
+            String unknownRowSecurity = CopiedRowSecurity.describeUnknown(rowSecurity);
+            if (unknownRowSecurity != null) {
+                log.warn(unknownRowSecurity);
+            }
             Throwable error = runDataTransferJobs(runnableContext, task, locale, log, logStream, listener, settings);
             listener.taskFinished(task, null, error, settings);
         } catch (InvocationTargetException e) {
@@ -346,6 +356,14 @@ public class DTTaskHandlerTransfer implements DBTTaskHandler, DBTTaskInfoCollect
                     }
                     if (pipe.getConsumer() instanceof DatabaseTransferConsumer consumer) {
                         consumer.checkMappedColumns(monitor);
+                    }
+                }
+                if (settings.getNodeSettings(settings.getConsumer()) instanceof DatabaseConsumerSettings consumerSettings) {
+                    for (DataTransferPipe pipe : dataPipes) {
+                        DatabaseMappingContainer mapping = pipe.getProducer() != null
+                            && pipe.getProducer().getDatabaseObject() instanceof DBSDataContainer source
+                            ? consumerSettings.getDataMapping(source) : null;
+                        pipe.setRowSecurity(mapping == null ? List.of() : CopiedRowSecurity.read(monitor, List.of(mapping)));
                     }
                 }
                 for (int i = 0; i < dataPipes.size(); i++) {

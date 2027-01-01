@@ -5252,6 +5252,14 @@ SQL Server와 PostgreSQL의 문장은 스키마까지만 말한다. 26.5.1까지
   - `insertRows`, `updateRows`, `importCsv`에 준 글은 전처럼 적힌 시각이 들어간다("시간대가 있는 시각"). 모델이 그 글로 시각을 고르는 것이라 도구가 바꾸지 않는다.
 - 남은 것: 앱의 시간대에 서머타임이 있으면, 끝나는 날 두 번 있는 시각의 두 순간은 시간대 없는 열에서 같은 값이 된다. 데이터 전송도 같다. 다른 DB의 `uuid`와 하루를 넘는 MySQL `TIME`은 `sql_variant` 열에서 전처럼 글이다.
 
+## copyTable과 행 보안 (작업 1399, 2027-01-02)
+
+원본 테이블에 행 보안이 있으면 답에 `rowSecurityNote`가 있다.
+
+- `createTarget`으로 만든 테이블에는 행 보안이 없다고 말한다. 도구는 열만 옮긴다.
+- 행 보안이 이 로그인에게 행을 숨길 수 있으면 그렇게 말한다. SQL Server에서 정책을 볼 권한이 없는 로그인은 이를 알 수 없고, 답도 말하지 않는다. 서버는 숨긴 행을 오류 없이 빼므로 `copied`의 수만으로는 모자란 행을 알 수 없다.
+- 무엇을 보고 정하는지는 데이터 전송과 같다([swing-data-transfer.md](swing-data-transfer.md) "행 보안이 있는 테이블의 복사"). 원본을 읽는 연결에서 읽기 전에 묻는다.
+
 ## MySQL과 MariaDB의 TIMESTAMP를 복사할 때 (작업 1375)
 
 `TIMESTAMP`는 순간을 저장하지만 서버와 드라이버는 세션의 시간대의 시각으로 주고받는다. 26.6.0까지 `copyTable`은 그 시각을 앱의 시간대의 시각으로 보거나, 앱의 시각을 세션의 시각으로 보내 다른 순간을 저장했다. 오류도 알림도 없었다.
@@ -5272,6 +5280,7 @@ SQL Server와 PostgreSQL의 문장은 스키마까지만 말한다. 26.5.1까지
   이제 보낼 글을 다시 읽어 확인한다(`AgentValues.toSessionTime`). `insertRows`, `updateRows`, `importCsv`에 오프셋이 있는 글을 줄 때도 이 확인을 쓴다.
 
 ## 변경 이력
+- 2027-01-02 작업 1399(`chromite/task-1399b-copy-notes`): `copyTable`의 답이 원본의 행 보안을 말함(위 "copyTable과 행 보안"). 회귀 테스트는 실행하지 않았다. 영향받을 수 있는 기능: `copyTable`.
 - 2027-01-02 작업 1355(`chromite/task-1355c-rowversion`): SQL Server 사이의 `copyTable`이 `createTarget`에서 `rowversion` 대신 `binary(8)` 열을 만듦([swing-data-transfer.md](swing-data-transfer.md) "rowversion의 복사"). `model.ai.tools`의 `TransferTools`. 새 회귀 테스트는 쓰지 않았고 기존 테스트는 전체를 실행했다.
   영향받을 수 있는 기능: SQL Server 사이의 `copyTable`.
 - 2027-01-02 작업 1380(`chromite/task-1356b-local-zone-target`): `copyTable`이 PostgreSQL `timestamptz`를 `sql_variant` 열에 `datetimeoffset`으로 넣음(위 "copyTable이 말없이 바꾸던 값"). `model.ai.tools`의 `CopiedObjects`. 새 회귀 테스트는 쓰지 않았고 기존 테스트는 전체를 실행했다.

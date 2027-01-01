@@ -1,7 +1,7 @@
 /*
  * DBeaver - Universal Database Manager
  * Copyright (C) 2010-2025 DBeaver Corp and others
- * Modifications Copyright (C) 2026 Chromite contributors
+ * Modifications Copyright (C) 2026-2027 Chromite contributors
  *
  * Licensed under the Apache License, Version 2.0 (the "License");
  * you may not use this file except in compliance with the License.
@@ -40,6 +40,7 @@ import com.seizia.chromite.model.sql.exec.SQLQueryRecovery;
 import com.seizia.chromite.model.struct.*;
 import com.seizia.chromite.model.task.DBTTask;
 import com.seizia.chromite.model.task.DBTTaskInfoCollector;
+import com.seizia.chromite.tools.transfer.database.CopiedRowSecurity;
 import com.seizia.chromite.tools.transfer.database.DatabaseTransferConsumer;
 import com.seizia.chromite.tools.transfer.database.SavedTransferQuery;
 import com.seizia.chromite.tools.transfer.internal.DTMessages;
@@ -73,6 +74,7 @@ import java.util.*;
  * - 2026-12-29 Chromite: {@link #describeLosses}에 넣은 번호에 뒤처진 카운터를 더함 (작업 1275, docs/chromite/swing-data-transfer.md "번호를 매기는 카운터")
  * - 2026-12-29 Chromite: {@link #describeLosses}에 저장한 작업이 옮기지 않은 원본 열을 더함 (작업 1256, docs/chromite/swing-data-transfer.md "저장한 작업이 모르는 열")
  * - 2026-12-30 Chromite: {@link #describeLosses}에 비우고 행을 넣지 않은 테이블을 더함 (작업 1311, docs/chromite/swing-data-transfer.md "행이 없는 원본과 비우기")
+ * - 2027-01-02 Chromite: {@link #describeLosses}에 원본의 행 보안을 더함 (작업 1399, docs/chromite/swing-data-transfer.md "행 보안이 있는 테이블의 복사")
  */
 public class DTUtils {
 
@@ -506,7 +508,8 @@ public class DTUtils {
      * ({@link DatabaseTransferConsumer#describeColumnsNotMapped}), rows left out ({@link DatabaseTransferConsumer#describeRowsLeftOut}),
      * cells written as NULL because of an error, and cells whose values the result grid had not read. Also what the target
      * didn't follow: counters behind the numbers written ({@link DatabaseTransferConsumer#describeCountersBehind}), and the
-     * tables that were emptied and got no rows ({@link DatabaseTransferConsumer#describeEmptied}).
+     * tables that were emptied and got no rows ({@link DatabaseTransferConsumer#describeEmptied}). And what the row security of
+     * the source means for the copy ({@link CopiedRowSecurity}).
      *
      * @return null when there is nothing to say
      */
@@ -537,6 +540,7 @@ public class DTUtils {
         if (emptied != null) {
             losses.add(emptied);
         }
+        CopiedRowSecurity.describe(pipes.stream().flatMap(pipe -> pipe.getRowSecurity().stream()).toList()).forEach(losses::add);
         List<String> lines = new ArrayList<>(DatabaseTransferConsumer.describeCountersBehind(pipes));
         if (losses.length() > 0) {
             lines.addFirst(losses.toString());
