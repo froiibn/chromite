@@ -24,6 +24,7 @@ import com.seizia.chromite.model.DBPDataSourceContainer;
 import com.seizia.chromite.model.DBUtils;
 import com.seizia.chromite.model.ai.agent.AIToolArgumentException;
 import com.seizia.chromite.model.ai.agent.AIToolCallContext;
+import com.seizia.chromite.model.impl.jdbc.JDBCUtils;
 import com.seizia.chromite.model.runtime.DBRProgressMonitor;
 
 import java.sql.Connection;
@@ -51,6 +52,8 @@ import java.util.regex.Pattern;
  * - 2026-12-29 {@link #describeTable}, {@link #describeTarget}: 확인 요청이 문장이 쓸 이름을 DB와 함께 보임 (작업 1216, 같은 문서 같은 절)
  * - 2026-12-29 {@link #describeDatabase}: SQL Server와 PostgreSQL의 확인 요청이 문장이 실행될 DB를 보임 (작업 1231,
  *   docs/chromite/ai-agent.md "질문의 데이터베이스")
+ * - 2027-01-02 {@link #pattern}이 이스케이프 문자를 {@link JDBCUtils#escapeWildCards}와 같은 규칙으로 가림 (작업 1382, docs/chromite/model-fixes.md
+ *   "패턴으로 읽히는 이름")
  */
 public final class AgentNames {
 
@@ -294,7 +297,7 @@ public final class AgentNames {
         if (escape == null || escape.isEmpty()) {
             return name;
         }
-        return name.replace(escape, escape + escape).replace("_", escape + "_").replace("%", escape + "%");
+        return JDBCUtils.escapeWildCards(meta, name, escape);
     }
 
     /**

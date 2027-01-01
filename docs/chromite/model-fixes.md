@@ -4031,6 +4031,7 @@ SQL Server 세션의 문맥(`SQLServerExecutionContext`)은 현재 데이터베�
 - 일반 방언(`GenericSQLDialect`)을 쓰는 다른 드라이버는 이 매개변수가 없으면 이름의 `_`와 `%`를 가리지 않는다. 드라이버가 이스케이프를 어떻게 읽는지 확인한 뒤에 켠다.
 - **이스케이프 문자를 두 번 쓰는 것은 확인한 드라이버에서만 한다**(`DOUBLED_ESCAPE_DRIVERS`). JDBC는 와일드카드 앞에 쓴다고만 정한다. 패턴을 읽는 것은 드라이버라 방언이 아니라 드라이버의 이름으로 정한다.
   다른 드라이버에는 전과 같은 글이 간다.
+- **Chromite Agent**의 메타데이터 도구도 같은 규칙을 쓴다(`AgentNames.pattern`). 그 글도 드라이버의 메서드(`getTables`, `getColumns`, `getProcedures`, `getFunctions`)로만 간다. 이스케이프는 방언이 아니라 드라이버에 묻는다.
 - **Redshift**는 드라이버가 이스케이프를 어떻게 읽는지 확인하지 못해 패턴은 그대로 두고 받은 행을 가려낸다.
 - IoTDB의 `information_schema`를 읽을 수 없을 때 쓰는 `desc … details`는 열 이름 넷을 하나의 글로 찾아 늘 실패했다. 따로 찾는다. 이 길의 TTL(`show tables details`)은 아직 첫 테이블의 것이다.
 
@@ -4744,3 +4745,5 @@ Hive에는 열 하나를 지우는 문장이 없어 `HiveTableColumnManager`가 
   실행하지 않았다. 영향받을 수 있는 기능: SQLite 테이블과 뷰의 열, 일반 공급자로 읽는 테이블·열·프로시저 매개변수, MySQL과 MariaDB의 프로시저 매개변수, Redshift 외부 테이블, IoTDB의 DDL, Exasol의 열 검색.
 - 2027-01-02 "패턴으로 읽히는 이름"(작업 1382, `chromite/task-1382-h2-name-patterns`): H2의 이름과 MySQL Connector/J의 이스케이프 문자. `ext.h2`, `model.jdbc`. 회귀 테스트는 실행하지 않았다.
   영향받을 수 있는 기능: H2의 테이블, 뷰, 열, 인덱스, 키 읽기, Connector/J로 읽는 프로시저 매개변수
+- 2027-01-02 "패턴으로 읽히는 이름"(작업 1382, `chromite/task-1382-h2-name-patterns`): Agent의 이름 패턴이 `JDBCUtils.escapeWildCards`와 같은 규칙을 씀. `model.ai.tools`, `model.jdbc`. 회귀 테스트는 실행하지 않았다.
+  영향받을 수 있는 기능: Agent의 테이블·열·프로시저 목록과 테이블 설명

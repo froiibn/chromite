@@ -829,10 +829,7 @@ public class JDBCUtils {
             if (CommonUtils.isEmpty(escapeStr) || escapeStr.equals(" ")) {
                 return string;
             }
-            if (string.contains(escapeStr) && readsDoubledEscape(session)) {
-                string = string.replace(escapeStr, escapeStr + escapeStr);
-            }
-            return string.replace("%", escapeStr + "%").replace("_", escapeStr + "_");
+            return escapeWildCards(session.getMetaData(), string, escapeStr);
         } catch (Throwable e) {
             log.debug("Error escaping wildcard string", e);
             return string;
@@ -840,10 +837,25 @@ public class JDBCUtils {
     }
 
     /**
+     * The name as a pattern of this metadata that only this name matches, with an escape the caller knows.
+     */
+    @NotNull
+    public static String escapeWildCards(
+        @NotNull DatabaseMetaData metaData,
+        @NotNull String string,
+        @NotNull String escape
+    ) throws SQLException {
+        if (string.contains(escape) && readsDoubledEscape(metaData)) {
+            string = string.replace(escape, escape + escape);
+        }
+        return string.replace("%", escape + "%").replace("_", escape + "_");
+    }
+
+    /**
      * By the driver, since it is the driver that reads the pattern. JDBC says only that the escape goes before a wildcard.
      */
-    private static boolean readsDoubledEscape(@NotNull JDBCSession session) throws SQLException {
-        String driverName = CommonUtils.notEmpty(session.getMetaData().getDriverName());
+    private static boolean readsDoubledEscape(@NotNull DatabaseMetaData metaData) throws SQLException {
+        String driverName = CommonUtils.notEmpty(metaData.getDriverName());
         return DOUBLED_ESCAPE_DRIVERS.stream().anyMatch(driverName::startsWith);
     }
 
