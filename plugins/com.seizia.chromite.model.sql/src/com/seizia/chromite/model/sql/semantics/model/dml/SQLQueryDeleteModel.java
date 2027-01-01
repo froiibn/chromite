@@ -1,7 +1,7 @@
 /*
  * DBeaver - Universal Database Manager
  * Copyright (C) 2010-2026 DBeaver Corp and others
- * Modifications Copyright (C) 2026 Chromite contributors
+ * Modifications Copyright (C) 2026-2027 Chromite contributors
  *
  * Licensed under the Apache License, Version 2.0 (the "License");
  * you may not use this file except in compliance with the License.
@@ -45,6 +45,8 @@ import java.util.stream.Stream;
  * 아니므로 {@code getRowsSource()}에 넣지 않고 따로 두어, 조건의 이름을 풀 때만 함께 본다.
  * <p>
  * 변경 이력:
+ * - 2027-01-02 Chromite: 조건의 괄호 안에도 지우는 테이블의 열을 보임. 범위를 등록하지 않아 문장 끝에서만 나왔다 (작업 1388, 같은 문서
+ *   "비어 있는 값과 열 목록")
  * - 2026-12-30 Chromite: RETURNING을 읽음 (작업 1364, docs/chromite/swing-sql-completion.md "RETURNING과 괄호로 묶은 INSERT의 쿼리")
  * - 2026-12-30 Chromite: 조건을 하위 노드로 등록함: 그 안의 쿼리에도 자리마다 제 이름이 있음
  *   (작업 1347, docs/chromite/swing-sql-completion.md "INSERT, UPDATE, DELETE 안의 쿼리")
@@ -91,6 +93,10 @@ public class SQLQueryDeleteModel extends SQLQueryModelContent {
         this.conditionsScope = conditionsScope;
         this.tailScope = tailScope;
         this.returning = returning;
+
+        if (conditionsScope != null) {
+            this.registerLexicalScope(conditionsScope);
+        }
     }
 
     @NotNull

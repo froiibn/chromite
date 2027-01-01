@@ -320,7 +320,7 @@ likePredicate: matchValue (NOT)? (LIKE|ILIKE) pattern? (ESCAPE escapeCharacter)?
 matchValue: characterValueExpression;
 pattern: characterValueExpression;
 escapeCharacter: characterValueExpression;
-inPredicateValue: (tableSubquery|(LeftParen (valueExpression (Comma valueExpression)*) RightParen));
+inPredicateValue: (tableSubquery|(LeftParen valueExpression? (Comma valueExpression?)* RightParen));
 
 rowValueConstructor: (rowValueConstructorElement|LeftParen rowValueConstructorList unexpectedValueTail?? RightParen|rowSubquery);
 rowValueConstructorElement: (valueExpression|defaultSpecification);
@@ -411,7 +411,7 @@ result: valueExpression|searchCondition;
 elseClause: ELSE result?;
 searchedCase: CASE (searchedWhenClause)* (elseClause)? END;
 searchedWhenClause: WHEN searchCondition? THEN result?;
-castSpecification: CAST LeftParen castOperand AS dataType typeModifier* RightParen;
+castSpecification: CAST LeftParen (castOperand AS|unfinishedCast) dataType typeModifier* RightParen;
 castOperand: valueExpression;
 
 overClause: OVER LeftParen (PARTITION BY valueExpression (Comma valueExpression)*)? orderByClause? ((ROWS|RANGE) anyUnexpected)? RightParen;
@@ -878,3 +878,6 @@ indexColumnOptions: (~(Comma|LeftParen|RightParen|Semicolon))+;
 // INSERT INTO t AS x (…) of PostgreSQL and SQLite, VALUES (…) AS new of MySQL
 insertAlias: AS identifier?;
 insertRowAlias: AS (identifier (LeftParen columnNameList RightParen)?)?;
+
+// CAST( AS int): the value is not written yet. A rule of its own, so that no AS is proposed where the value goes
+unfinishedCast: AS;
