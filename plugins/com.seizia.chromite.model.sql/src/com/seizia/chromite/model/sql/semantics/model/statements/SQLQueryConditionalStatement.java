@@ -1,7 +1,7 @@
 /*
  * DBeaver - Universal Database Manager
  * Copyright (C) 2010-2026 DBeaver Corp and others
- * Modifications Copyright (C) 2026 Chromite contributors
+ * Modifications Copyright (C) 2026-2027 Chromite contributors
  *
  * Licensed under the Apache License, Version 2.0 (the "License");
  * you may not use this file except in compliance with the License.
@@ -29,7 +29,12 @@ import com.seizia.chromite.model.stm.STMTreeNode;
 import java.util.ArrayList;
 import java.util.List;
 
-/** Control-flow bodies are resolved in source order without leaking lexical branch declarations. */
+/**
+ * Control-flow bodies are resolved in source order without leaking lexical branch declarations.
+ * <p>
+ * 변경 이력:
+ * - 2027-01-02 Chromite: 조건에서 행 이름의 점 뒤에 열을 제안함 (작업 1381, docs/chromite/swing-sql-completion.md "SQL 문장 밖의 행 이름")
+ */
 public final class SQLQueryConditionalStatement extends SQLQueryStatementModel {
     public enum Kind { IF, CASE, LOOP, REPEAT, TRY_CATCH, EXCEPTION }
 
@@ -79,6 +84,15 @@ public final class SQLQueryConditionalStatement extends SQLQueryStatementModel {
     protected SQLQueryRowsSourceContext resolveStatementImpl(
         @NotNull SQLQueryRowsSourceContext context, @NotNull SQLQueryRecognitionContext statistics
     ) {
+        for (STMTreeNode child : this.getSyntaxNode().findNonErrorChildren()) {
+            switch (child.getNodeKindId()) {
+                case SQLStandardParser.RULE_proceduralCondition, SQLStandardParser.RULE_proceduralCaseCondition,
+                    SQLStandardParser.RULE_proceduralRepeatCondition -> this.resolveLooseRowNames(child, context);
+                default -> {
+                    // A branch or a word
+                }
+            }
+        }
         SQLQueryRowsSourceContext result = context;
         for (SQLQueryStatementModel branch : this.branches) {
             if (statistics.getMonitor().isCanceled()) {
