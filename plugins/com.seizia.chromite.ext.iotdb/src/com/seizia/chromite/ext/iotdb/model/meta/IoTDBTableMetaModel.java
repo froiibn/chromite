@@ -34,15 +34,19 @@ import com.seizia.chromite.model.struct.DBSObject;
 import java.sql.SQLException;
 import java.util.Map;
 import java.util.List;
+import java.util.regex.Pattern;
 
 /**
  * 변경 이력:
  * - 2026-12-30 Chromite: 테이블의 DDL을 읽는 문장이 이름을 패턴이 아니라 따옴표로 싼 값과 식별자로 씀 (작업 1119, docs/chromite/model-fixes.md "패턴으로 읽히는 이름")
  * - 2027-01-02 Chromite: {@code show tables details}의 TTL도 그 테이블의 것. DROP TABLE의 이름을 CREATE TABLE의 이름과 같게 씀 (작업 1382, 같은 문서 같은 절)
+ * - 2027-01-02 Chromite: DDL의 열 이름도 필요하면 따옴표로 쌈 (작업 1382, 같은 문서 같은 절)
  */
 public class IoTDBTableMetaModel extends GenericMetaModel {
 
     private static final Log log = Log.getLog(IoTDBTableMetaModel.class);
+
+    private static final Pattern PLAIN_NAME = Pattern.compile("[A-Za-z_][A-Za-z0-9_]*");
 
     private static final String[] allIotdbTableSQLKeywords = {
         "ALTER",
@@ -128,15 +132,23 @@ public class IoTDBTableMetaModel extends GenericMetaModel {
         "FILL"
     };
 
-    private String getInsertTableName(String tb) {
-        String insertTableName = tb;
+    private String quoteKeyword(String name) {
+        String quotedName = name;
         for (String keyword : allIotdbTableSQLKeywords) {
-            if (tb.equalsIgnoreCase(keyword)) {
-                insertTableName = "\"" + tb + "\"";
+            if (name.equalsIgnoreCase(keyword)) {
+                quotedName = "\"" + name + "\"";
                 break;
             }
         }
-        return insertTableName;
+        return quotedName;
+    }
+
+    /**
+     * The dialect doesn't decide whether to quote: it knows TIME as a type and would quote the time column every table has.
+     */
+    @NotNull
+    private String quoteColumnName(@NotNull GenericTableBase table, @NotNull String name) {
+        return PLAIN_NAME.matcher(name).matches() ? quoteKeyword(name) : DBUtils.getQuotedIdentifier(table.getDataSource(), name, true, true);
     }
 
     private String getTTL(DBRProgressMonitor monitor,
@@ -216,7 +228,7 @@ public class IoTDBTableMetaModel extends GenericMetaModel {
                 boolean hasColumn = false;
                 while (rs.next()) {
                     hasColumn = true;
-                    toAppend.append("\t").append(rs.getString(columnTitles.get(0))).append(" ");
+                    toAppend.append("\t").append(quoteColumnName(sourceObject, rs.getString(columnTitles.get(0)))).append(" ");
                     toAppend.append(rs.getString(columnTitles.get(1))).append(" ");
                     toAppend.append(rs.getString(columnTitles.get(2)));
                     String columnComment = rs.getString(columnTitles.get(3));
@@ -255,7 +267,7 @@ public class IoTDBTableMetaModel extends GenericMetaModel {
 
         String databaseName = ((DBSEntity) sourceObject).getParentObject().getName();
         String tableName = ((DBSEntity) sourceObject).getName();
-        String insertTableName = DBUtils.getQuotedIdentifier(sourceObject.getDataSource(), getInsertTableName(tableName));
+        String insertTableName = DBUtils.getQuotedIdentifier(sourceObject.getDataSource(), quoteKeyword(tableName));
 
         StringBuilder ddl = new StringBuilder(200);
         ddl.append("DROP TABLE IF EXISTS ").append(insertTableName).append(";\n\n");
