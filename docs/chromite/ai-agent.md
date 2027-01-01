@@ -4517,6 +4517,19 @@ origin/command 빌드(전)와 이 변경의 빌드(후)를 각각 빈 작업 공
   - 있는 테이블에 복사할 때는 서버가 열의 자릿수로 반올림한다. 사용자가 고른 형식이다.
   - SQLite의 `DECIMAL(10,2)`처럼 자릿수를 지키지 않는 원본 열의 값이 새 열에 들어가지 않으면 거절한다.
 
+## SQLite에서 옮기는 수 열 (작업 1406, 2027-01-02)
+
+- 증상(26.6.0까지): `createTarget`으로 SQLite의 테이블을 다른 DB에 복사하면
+  - `REAL`과 `FLOAT` 열이 4바이트 실수 열이 되어 1.123456789012345가 1.1234568이 되고, 도구는 성공이라고 답했다(PostgreSQL, SQL Server, Oracle).
+  - 첫 행이 정수인 `DECIMAL` 열이 정수 열이 되고, 뒤의 행에 소수나 큰 정수가 있으면 복사를 거절했다. MySQL, MariaDB, Oracle에는 빈 테이블이 남았다.
+  - 첫 행이 1인 `BOOLEAN` 열의 2가 PostgreSQL과 SQL Server에서 참이 되었다.
+- 원인: SQLite는 값마다 형식이 다르고, 드라이버는 첫 행의 형식을 열의 형식이라고 말한다. 8바이트 실수의 이름도 다른 DB의 4바이트 실수와 같다.
+- 고침(`CopyTypes.getSQLiteNumberType`): 행을 모두 읽은 뒤에 모든 값을 담는 형식을 고른다.
+  - 실수만 있거나 선언이 실수인 열은 대상의 8바이트 실수가 된다. 소수가 있는 `DECIMAL`·`NUMERIC` 열과, 실수와 2^53을 넘는 정수가 함께 있는 열은 십진수가 된다.
+  - 정수만 있는 열은 선언과 관계없이 전처럼 정수 열이 되고, 값이 넘치면 더 큰 정수가 된다.
+  - 수의 열에 글이나 바이트가 섞여 있으면 테이블을 만들기 전에 거절하고 행과 열을 말한다.
+- SQLite끼리는 전처럼 선언된 형식을 쓴다. 데이터 전송은 첫 행이 아니라 선언된 형식을 본다([sqlite-type-mapping.md](sqlite-type-mapping.md)).
+
 ## SQL Server의 varchar 열 (작업 1059, 2026-12-29)
 
 - 증상(26.5.1까지): `insertRows`, `updateRows`, `importCsv`, `copyTable`이 SQL Server의 `varchar`, `char`, `text` 열에 그 코드 페이지에 없는 글자를 `?`로 저장하고 성공이라고 답했다.
@@ -5357,6 +5370,8 @@ SQL Server와 PostgreSQL의 문장은 스키마까지만 말한다. 26.5.1까지
 ## 변경 이력
 - 2027-01-02 작업 1418(`chromite/task-1418-array-fractions`): `insertRows`·`updateRows`·`importCsv`·`copyTable`이 정수의 배열에 넣는 소수를 거절함("배열 열에 주는 값"의 규칙). `model.ai.tools`의 `AgentValues`, `model`의 `WholeNumberColumns`. 회귀 테스트는 실행하지 않았다.
   영향받을 수 있는 기능: 수의 배열 열에 쓰는 네 도구.
+- 2027-01-02 작업 1406(`chromite/task-1406-sqlite-copy-numbers`): `copyTable`의 `createTarget`이 SQLite의 수 열을 모든 행의 값으로 정함(위 "SQLite에서 옮기는 수 열"). `model.ai.tools`의 `CopyTypes`, `TransferTools`. 회귀 테스트는 실행하지 않았다.
+  영향받을 수 있는 기능: `createTarget`을 쓰는 `copyTable`.
 - 2027-01-02 작업 1414(`chromite/task-1414-h2-read-tools`): 읽기 도구와 `exportData`가 H2의 `JSON`, `ROW`, `UUID`를 글로 보이고, `DECFLOAT`의 `NaN`이 질의를 실패시키지 않음(위 "H2의 JSON과 ROW"). `model.ai.tools`의 `AgentJson`, `TransferTools`와 `ext.h2`. 회귀 테스트는 실행하지 않았다.
   영향받을 수 있는 기능: H2 연결의 읽기 도구와 `exportData`, H2가 원본인 `copyTable`.
 - 2027-01-02 작업 1409(`chromite/task-1409-copytable-bytes`): `copyTable`이 SQLite의 기하 열에 있는 기하가 아닌 바이트를 글자 열에 넣지 않고 거절함(위 "기하 열에 있는 기하가 아닌 바이트"). `model.ai.tools`의 `CopiedObjects`. 새 회귀 테스트는 쓰지 않았고 기존 테스트는 전체를 실행했다.

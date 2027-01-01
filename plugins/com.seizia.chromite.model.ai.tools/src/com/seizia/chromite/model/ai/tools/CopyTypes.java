@@ -1,6 +1,6 @@
 /*
  * Chromite - Database Workbench
- * Copyright (C) 2026 Chromite contributors
+ * Copyright (C) 2026-2027 Chromite contributors
  *
  * Licensed under the Apache License, Version 2.0 (the "License");
  * you may not use this file except in compliance with the License.
@@ -18,7 +18,9 @@ package com.seizia.chromite.model.ai.tools;
 
 import com.seizia.chromite.ext.oracle.model.OracleConstants;
 import com.seizia.chromite.ext.oracle.model.OracleTableColumn;
+import com.seizia.chromite.ext.sqlite.model.SQLiteAffinity;
 import com.seizia.chromite.ext.sqlite.model.SQLiteDataSource;
+import com.seizia.chromite.ext.sqlite.model.SQLiteDataType;
 import com.seizia.chromite.ext.sqlite.model.SQLiteTableColumn;
 import com.seizia.chromite.data.gis.handlers.GISGeometryLimits;
 import com.seizia.chromite.model.DBPDataKind;
@@ -37,6 +39,7 @@ import java.math.BigDecimal;
 import java.math.RoundingMode;
 import java.sql.Types;
 import java.util.List;
+import java.util.Set;
 import java.util.function.Function;
 import java.util.regex.Matcher;
 import java.util.regex.Pattern;
@@ -54,6 +57,8 @@ import java.util.regex.Pattern;
  * - 2026-12-30 이미 있는 SQLite 열에도 같은 규칙을 씀({@link #isHeldBySQLite}) (작업 1353, 같은 문서 "copyTable이 말없이 바꾸던 값")
  * - 2027-01-02 다른 DB의 기하를 옮길 새 열을 데이터 전송과 같은 형식으로 만듦({@link #getGeometryType}) (작업 1355,
  *   docs/chromite/ai-agent.md "copyTable이 만드는 기하 열")
+ * - 2027-01-02 SQLite의 수 열을 첫 행이 아니라 모든 행으로 정함({@link #getSQLiteNumberType}): REAL이 4바이트 실수가 되어 자릿수를 잃었다 (작업 1406,
+ *   docs/chromite/ai-agent.md "SQLite에서 옮기는 수 열")
  */
 final class CopyTypes {
 
@@ -61,6 +66,9 @@ final class CopyTypes {
     static final int ORACLE_NO_SCALE = -127;
     private static final int COMMON_FRACTION_DIGITS = 6;
     private static final int SQLSERVER_FRACTION_DIGITS = 7;
+    private static final Set<Integer> INTEGER_TYPES = Set.of(Types.TINYINT, Types.SMALLINT, Types.INTEGER, Types.BIGINT);
+    // A double holds every whole number up to this one
+    private static final long MAX_EXACT_DOUBLE = 1L << 53;
     private static final Pattern DIGITS = Pattern.compile("\\((\\d+)(?:\\s*,\\s*(\\d+))?\\)");
     private static final Pattern TIME_TYPE = Pattern.compile("(?i)(TIMESTAMP|DATETIME|TIME)\\b.*|DATETIME2\\b.*");
     private static final Pattern FRACTION = Pattern.compile("\\.(\\d+)");
@@ -97,6 +105,58 @@ final class CopyTypes {
         }
         // The name under which every database knows a decimal whose digits are the value's own
         return map(target, new SourceType(source, "DECFLOAT", Types.NUMERIC, DBPDataKind.NUMERIC, null, null));
+    }
+
+    /**
+     * The JDBC type that holds every number of a column of SQLite, whose type says nothing of its values. The driver tells the type
+     * of the first row only, and calls numbers of 8 bytes REAL and FLOAT, which are 4 bytes elsewhere.
+     *
+     * @return the given type for a column of other values
+     * @throws AIToolArgumentException a value is no number
+     */
+    static int getSQLiteNumberType(
+        @NotNull SQLiteDataSource source,
+        @NotNull List<List<Object>> rows,
+        int column,
+        @NotNull String name,
+        int type,
+        @NotNull String typeName
+    ) throws AIToolArgumentException {
+        boolean real = type == Types.REAL || type == Types.FLOAT || type == Types.DOUBLE;
+        boolean decimal = type == Types.DECIMAL || type == Types.NUMERIC;
+        boolean truth = type == Types.BOOLEAN;
+        if (!real && !decimal && !truth && !INTEGER_TYPES.contains(type)) {
+            return type;
+        }
+        long min = 0;
+        long max = 0;
+        boolean fraction = false;
+        for (int r = 0; r < rows.size(); r++) {
+            Object value = rows.get(r).get(column);
+            if (value instanceof Double) {
+                fraction = true;
+            } else if (value instanceof Number number) {
+                min = Math.min(min, number.longValue());
+                max = Math.max(max, number.longValue());
+            } else if (value != null && !(value instanceof Boolean)) {
+                throw new AIToolArgumentException("Row " + (r + 1) + ", column '" + name + "': the value is no number, but this SQLite" +
+                    " column has the type of numbers. No table was created. Create the target table with a type that holds both (such" +
+                    " as a text type), then copy with createTarget false.");
+            }
+        }
+        if (decimal) {
+            return type;
+        }
+        if (real || fraction) {
+            boolean exact = min < -MAX_EXACT_DOUBLE || max > MAX_EXACT_DOUBLE || !real &&
+                source.getLocalDataType(typeName) instanceof SQLiteDataType dataType && dataType.getAffinity() == SQLiteAffinity.NUMERIC;
+            return exact ? Types.NUMERIC : Types.DOUBLE;
+        }
+        if (min < Integer.MIN_VALUE || max > Integer.MAX_VALUE) {
+            return Types.BIGINT;
+        }
+        boolean small = truth ? min == 0 && max <= 1 : min >= Short.MIN_VALUE && max <= Short.MAX_VALUE;
+        return small || type == Types.BIGINT ? type : Types.INTEGER;
     }
 
     /**
