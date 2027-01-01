@@ -69,6 +69,8 @@ DDL 뒤 탐색기 갱신이 있었다. Swing 쿼리 창에는 이것들이 없�
 
 - 쿼리 창에서 CREATE / ALTER / DROP / RENAME이 성공하면 실행이 끝난 뒤 Object Explorer가 바뀐 개체의 스키마(또는 DB, 연결)를 다시 읽는다.
   F5로 새로 고칠 필요가 없다.
+- 색인의 종류(SQL Server `CLUSTERED`, `NONCLUSTERED`, `COLUMNSTORE`, `FULLTEXT`, `SPATIAL`, `PRIMARY XML`, Oracle `BITMAP`), PostgreSQL의 `CONCURRENTLY`와 이름 없는 색인(`CREATE INDEX ON t`)도 읽는다(작업 1415).
+  이름 없는 색인은 테이블이 바뀐 것으로 본다.
 - 수동 커밋 세션이면 커밋하거나 롤백해 트랜잭션이 끝난 뒤 다시 읽는다(커밋 전 DDL은 탐색기의 메타데이터 세션에서 보이지 않는다).
 - 탐색기에서 아직 펼치지 않은 가지는 서버를 부르지 않고 모델 캐시만 비운다. 펼칠 때 새로 읽는다.
 - 두 부분 이름(`a.t`)의 `a`는 엔진의 이름 구조로 읽는다. SQL Server·PostgreSQL·Oracle에서는 스키마, MySQL/MariaDB에서는 DB다
@@ -1133,3 +1135,4 @@ MySQL·MariaDB·Oracle은 실행해 보지 않았다(인식 결과만 확인).
   실행하지 않았다. 영향받을 수 있는 기능: T-SQL을 뺀 모든 DB의 스크립트 실행, 현재 문장, 커서부터, 이전·다음 문장, 위험한 문 질문, 읽기 전용 판단, SQL 스크립트 작업, Agent
 - 2026-12-30 `@include` 파일의 줄바꿈을 그대로 실행함(작업 1325, `chromite/task-1325c-line-ends-modify`), "`@include`". 전에는 CRLF를 LF로 바꾸었다. 회귀 테스트는 실행하지 않았다. 영향받을 수 있는 기능: `@include`를
   쓰는 쿼리 창, SQL 스크립트 작업, 예약 실행.
+- 2027-01-02 종류가 있는 색인, `CONCURRENTLY`, 이름 없는 색인을 만든 뒤에도 탐색기를 다시 읽음(작업 1415, `chromite/task-1415-index-kinds`, 위 "DDL 뒤 탐색기 갱신"). 영향받을 수 있는 기능: 쿼리 창의 DDL 뒤 탐색기 갱신, `CREATE INDEX`의 자동 완성. 회귀 테스트는 실행하지 않았다
