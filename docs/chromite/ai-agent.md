@@ -5250,9 +5250,29 @@ SQL Server와 PostgreSQL의 문장은 스키마까지만 말한다. 26.5.1까지
   - 순간을 담는 MySQL·MariaDB `TIMESTAMP`와 오프셋을 글로 지키는 SQLite는 전과 같다.
   - `insertRows`, `updateRows`, `importCsv`에 준 글은 전처럼 적힌 시각이 들어간다("시간대가 있는 시각"). 모델이 그 글로 시각을 고르는 것이라 도구가 바꾸지 않는다.
 - 남은 것: 앱의 시간대에 서머타임이 있으면, 끝나는 날 두 번 있는 시각의 두 순간은 시간대 없는 열에서 같은 값이 된다. 데이터 전송도 같다. 다른 DB의 `uuid`와 하루를 넘는 MySQL `TIME`은 `sql_variant` 열에서 전처럼 글이다.
-  MySQL·MariaDB `TIMESTAMP`를 다른 DB의 순간을 담는 열로 옮기면 세션의 시각을 앱의 시간대의 시각으로 본다. 데이터 전송은 세션의 시간대로 읽는다([swing-data-transfer.md](swing-data-transfer.md) "MySQL과 MariaDB의 TIMESTAMP").
+
+## MySQL과 MariaDB의 TIMESTAMP를 복사할 때 (작업 1375)
+
+`TIMESTAMP`는 순간을 저장하지만 서버와 드라이버는 세션의 시간대의 시각으로 주고받는다. 26.6.0까지 `copyTable`은 그 시각을 앱의 시간대의 시각으로 보거나, 앱의 시각을 세션의 시각으로 보내 다른 순간을 저장했다. 오류도 알림도 없었다.
+
+앱이 서울에 있을 때의 값이다.
+
+| 원본 | 대상 | 26.6.0까지 | 지금 |
+|---|---|---|---|
+| 세션이 UTC인 서버의 `TIMESTAMP` | PostgreSQL `timestamptz`, SQL Server `datetimeoffset`, Oracle과 H2의 시간대가 있는 형식 | 9시간 이른 순간 | 같은 순간 |
+| 세션이 UTC인 서버의 `TIMESTAMP` | 세션이 뉴욕인 서버의 `TIMESTAMP` | 4~5시간 늦은 순간 | 같은 순간 |
+| PostgreSQL `timestamptz` | 세션이 UTC, 뉴욕인 서버의 `TIMESTAMP` | 9시간, 13~14시간 늦은 순간 | 같은 순간 |
+
+- 세션의 시간대는 데이터 전송처럼 서버에 물어 읽는다(`DBDSessionZone`, [swing-data-transfer.md](swing-data-transfer.md) "MySQL과 MariaDB의 TIMESTAMP"). `CopiedObjects.readSourceZone`이 원본에, `setInstants`가 대상이 MySQL·MariaDB이면 대상에도 묻는다.
+- 원본에 `TIMESTAMP` 열이 있을 때만 묻는다(문장 2개, 서머타임이 있는 시간대는 5개). 원본에는 대상 열을 알기 전에 묻는다. 시간대를 읽지 못하면 순간을 담는 열로 가는 복사만 까닭을 말하며 멈춘다.
+- 순간을 담지 않는 열(`timestamp`, `datetime2`, `DATETIME`, 글자 열, `sql_variant`, SQLite)에는 전처럼 세션의 시각이 들어간다. 같은 연결 안의 복사도 전과 같다.
+- 서머타임이 끝나는 날 세션에 두 번 있는 시각은 읽을 때 첫째 순간으로 본다. 데이터 전송도 같다.
+- 대상의 세션에 두 번 있는 시각의 둘째 순간은 거절한다. MySQL에서는 전부터 그랬지만 MariaDB에서는 말없이 1시간 이른 순간이 저장되었다: MariaDB는 `UNIX_TIMESTAMP(FROM_UNIXTIME(n))`을 시각으로 바꾸지 않고 그대로 돌려줘 확인이 늘 맞았다.
+  이제 보낼 글을 다시 읽어 확인한다(`AgentValues.toSessionTime`). `insertRows`, `updateRows`, `importCsv`에 오프셋이 있는 글을 줄 때도 이 확인을 쓴다.
 
 ## 변경 이력
+- 2027-01-02 작업 1375(`chromite/task-1375-copy-from-timestamp`): `copyTable`이 MySQL·MariaDB `TIMESTAMP`를 순간을 담는 열에 넣을 때와 다른 DB의 순간을 `TIMESTAMP`에 넣을 때 세션의 시간대를 씀. MariaDB에서도 세션에 두 번 있는 시각의 둘째 순간을 거절함(위 "MySQL과 MariaDB의 TIMESTAMP를 복사할 때").
+  `model.ai.tools`의 `CopiedObjects`, `AgentValues`, `TransferTools`. 새 회귀 테스트는 쓰지 않았고 기존 테스트는 전체를 실행했다. 영향받을 수 있는 기능: MySQL·MariaDB `TIMESTAMP` 열이 있는 `copyTable`, 그 열에 오프셋이 있는 글을 쓰는 `insertRows`, `updateRows`, `importCsv`.
 - 2026-12-30 작업 1355(`chromite/task-1355b-srid-text`): `copyTable`이 글자 열에 넣는 기하의 글에 SRID를 적고, 그 글을 MySQL·MariaDB·SQL Server의 기하 열에 넣음(위 "copyTable의 기하와 객체", [swing-data-transfer.md](swing-data-transfer.md) "글자 열에 넣는 기하").
   `model.ai.tools`의 `CopiedObjects`. 새 회귀 테스트는 쓰지 않았고 기존 테스트는 전체를 실행했다. 영향받을 수 있는 기능: 기하가 있는 `copyTable`.
 - 2026-12-30 작업 1353(`chromite/task-1353-agent-copy-values`): `copyTable`이 말없이 바꾸던 세 값을 고침(위 "copyTable이 말없이 바꾸던 값"). SQLite의 큰 수는 `insertRows`, `updateRows`, `importCsv`도 거절한다.

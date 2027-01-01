@@ -182,6 +182,8 @@ import java.util.regex.Pattern;
  * - 2026-12-29 두 이름이 한 열을 뜻하면 거절함({@link TableColumns#columns}): SQLite는 값 하나를 말없이 버렸다 (작업 1282)
  * - 2026-12-30 SQLite가 다른 수로 저장할 수를 거절하고({@link #checkSQLiteNumber}), 복사하는 순간을 시간대 없는 열에 앱의 시간대로 넣음
  *   ({@link #toAppTime}) (작업 1353, docs/chromite/ai-agent.md "copyTable이 말없이 바꾸던 값")
+ * - 2027-01-02 MariaDB에서도 세션에 두 번 있는 시각의 둘째 순간을 {@code TIMESTAMP}에 넣는 것을 거절함({@link #toSessionTime}): 말없이 1시간
+ *   이른 순간을 저장했다 (작업 1375, docs/chromite/ai-agent.md "MySQL과 MariaDB의 TIMESTAMP를 복사할 때")
  */
 final class AgentValues {
 
@@ -874,6 +876,17 @@ final class AgentValues {
     }
 
     /**
+     * Whether the column holds instants, so a time without an offset would be taken for one in some zone.
+     */
+    static boolean holdsInstants(@NotNull ColumnType type) {
+        return switch (type.jdbcType()) {
+            case Types.TIMESTAMP_WITH_TIMEZONE, AgentJson.SQL_SERVER_DATETIMEOFFSET, AgentJson.ORACLE_TIMESTAMPTZ,
+                AgentJson.ORACLE_TIMESTAMPLTZ -> true;
+            default -> MYSQL_TIMESTAMP.equalsIgnoreCase(type.mysqlType());
+        };
+    }
+
+    /**
      * The text of a time with a zone as a time in the zone of the app. All rows of a copy are then in one zone, the one in which the
      * read tools show a PostgreSQL timestamptz and a data transfer writes every instant.
      */
@@ -1411,11 +1424,12 @@ final class AgentValues {
             .setScale(MYSQL_FRACTION_DIGITS, RoundingMode.HALF_UP);
         String local = "FROM_UNIXTIME(" + seconds.toPlainString() + ")";
         try (Statement statement = connection.createStatement();
-             ResultSet rs = statement.executeQuery("SELECT CAST(" + local + " AS CHAR), UNIX_TIMESTAMP(" + local + ")")) {
+             ResultSet rs = statement.executeQuery("SELECT CAST(" + local + " AS CHAR), UNIX_TIMESTAMP(CAST(" + local + " AS CHAR))")) {
             String text = rs.next() ? rs.getString(1) : null;
             if (text == null) {
                 throw new DateTimeException("Out of the range of " + MYSQL_TIMESTAMP);
             }
+            // The text, as it is sent: MariaDB keeps the instant of FROM_UNIXTIME and would give it back
             if (rs.getBigDecimal(2).compareTo(seconds) != 0) {
                 throw new DateTimeException("The session's time zone has the local time " + text + " twice, and the server takes the other one");
             }
