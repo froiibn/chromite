@@ -45,6 +45,7 @@ import com.seizia.chromite.model.struct.DBSObject;
 import com.seizia.chromite.model.struct.DBSObjectLazy;
 import com.seizia.chromite.model.struct.DBStructUtils;
 import com.seizia.chromite.model.struct.cache.DBSObjectCache;
+import com.seizia.chromite.model.struct.rdb.DBSTableIndex;
 import com.seizia.chromite.runtime.DBInterruptedException;
 import org.jkiss.utils.CommonUtils;
 import org.jkiss.utils.IOUtils;
@@ -129,6 +130,8 @@ import java.util.regex.Pattern;
  * - 2026-12-30 Chromite: {@code DBMS_METADATA}가 LF로 쓴 줄바꿈을 사전의 글로 되돌림: 뷰와 구체화된 뷰의 질의({@link #restoreLineBreaks}, {@code OracleView}에서
  *   옮김), DDL에 딸린 트리거({@link #restoreTriggerLineBreaks}). 고치지 않은 Modify가 INSTEAD OF 트리거를 LF로 만들었다 (작업 1357,
  *   docs/chromite/swing-sql-editor-plus.md "줄바꿈")
+ * - 2027-01-02 Chromite: 열의 기본값과 가상 열의 식, CHECK, 식 인덱스의 줄바꿈도 되돌림({@link #restoreTableLineBreaks},
+ *   {@link #restoreIndexLineBreaks}). DDL로 다시 만든 테이블의 기본값과 CHECK가 다른 글자를 가졌다 (작업 1365, 같은 문서)
  */
 public class OracleUtils {
 
@@ -141,6 +144,10 @@ public class OracleUtils {
      * letter (or a space, {@code $}, {@code #} at the start of a quoted name). YashanDB (Oracle syntax) uses it too.
      */
     public static final String SOURCE_IDENTIFIER = "(?:\"[^\"]+\"|[\\p{L}\\p{M}\\p{N}_$#]+)";
+
+    // What DBMS_METADATA writes between the name of a column and its default or virtual expression: its type, on the same line
+    private static final String DEFAULT_PREFIX =
+        " [^\\n]*?(?:DEFAULT (?:ON NULL (?:FOR INSERT (?:ONLY|AND UPDATE) )?)?|AS \\()";
 
     private static final Pattern TRIGGER_NAME = Pattern.compile(
         "^\\s*TRIGGER\\s+" + SOURCE_IDENTIFIER + "(?:\\s*\\.\\s*" + SOURCE_IDENTIFIER + ")?", Pattern.CASE_INSENSITIVE);
@@ -258,6 +265,10 @@ public class OracleUtils {
             }
 
             if (monitor.isCanceled()) return ddl;
+
+            if (!(object instanceof OracleView)) {
+                ddl = restoreTableLineBreaks(monitor, object, ddl);
+            }
 
             if (ddlFormat == OracleDDLFormat.FULL) {
                 // Add grants info to main DDL
@@ -530,6 +541,86 @@ public class OracleUtils {
     }
 
     /**
+     * The DDL of a table with the defaults and virtual expressions of its columns, its CHECK conditions and its index
+     * expressions as the dictionary has them. Each is looked for only where the DDL writes that part: two parts may differ in
+     * their line breaks only.
+     */
+    @NotNull
+    private static String restoreTableLineBreaks(@NotNull DBRProgressMonitor monitor, @NotNull OracleTableBase table, @NotNull String ddl) {
+        String result = ddl;
+        try {
+            for (OracleTableColumn column : CommonUtils.safeCollection(table.getAttributes(monitor))) {
+                // A line of the DDL begins with the column's name
+                result = restoreLineBreaks(result, "\t" + Pattern.quote('"' + column.getName() + '"') + DEFAULT_PREFIX, column.getDefaultValue());
+            }
+            for (OracleTableConstraint constraint : CommonUtils.safeCollection(table.getConstraints(monitor))) {
+                String condition = constraint.getSearchCondition();
+                String restored = restoreLineBreaks(
+                    result, "CONSTRAINT " + Pattern.quote('"' + constraint.getName() + '"') + " CHECK \\(", condition);
+                // The DDL leaves out a name the server made
+                result = restored.equals(result) ? restoreLineBreaks(result, "(?<!\" )CHECK \\(", condition) : restored;
+            }
+            for (DBSTableIndex index : CommonUtils.safeCollection(table.getIndexes(monitor))) {
+                if (index instanceof OracleTableIndex oracleIndex) {
+                    result = restoreIndexLineBreaks(monitor, oracleIndex, result);
+                }
+            }
+        } catch (DBException e) {
+            log.debug("Can't restore the line breaks in the DDL of " + table.getName(), e);
+        }
+        return result;
+    }
+
+    /**
+     * The DDL with the expressions of the index as the dictionary has them.
+     */
+    @NotNull
+    static String restoreIndexLineBreaks(@NotNull DBRProgressMonitor monitor, @NotNull OracleTableIndex index, @NotNull String ddl)
+        throws DBException {
+        String result = ddl;
+        Matcher header = Pattern.compile("INDEX (?:\"[^\"]*\"\\.)?" + Pattern.quote('"' + index.getName() + '"') + " ON ").matcher(ddl);
+        int position = header.find() ? header.end() : -1;
+        for (OracleTableIndexColumn column : CommonUtils.safeCollection(index.getAttributeReferences(monitor))) {
+            String expression = column.getColumnExpression();
+            if (position < 0 || CommonUtils.isEmpty(expression)) {
+                continue;
+            }
+            // In their order, those without a line break too: one expression can be a part of another
+            String written = toWrittenLineBreaks(expression);
+            position = result.indexOf(written, position);
+            if (position >= 0) {
+                result = result.substring(0, position) + expression + result.substring(position + written.length());
+                position += expression.length();
+            }
+        }
+        return result;
+    }
+
+    /**
+     * @param prefix the regular expression of what the DDL writes before the text
+     * @param text   a part of the DDL as the dictionary has it
+     */
+    @NotNull
+    private static String restoreLineBreaks(@NotNull String ddl, @NotNull String prefix, @Nullable String text) {
+        if (text == null || text.indexOf('\r') < 0) {
+            return ddl;
+        }
+        String stored = text.strip();
+        String written = toWrittenLineBreaks(stored);
+        Matcher matcher = Pattern.compile(prefix + "\\s*" + Pattern.quote(written)).matcher(ddl);
+        return matcher.find()
+            ? ddl.substring(0, matcher.end() - written.length()) + stored + ddl.substring(matcher.end()) : ddl;
+    }
+
+    /**
+     * The text as {@code DBMS_METADATA} writes it.
+     */
+    @NotNull
+    private static String toWrittenLineBreaks(@NotNull String stored) {
+        return stored.replace("\r\n", "\n").replace('\r', '\n');
+    }
+
+    /**
      * @param start where the text can begin in the DDL
      * @param text  a part of the DDL as the dictionary has it
      */
@@ -539,7 +630,7 @@ public class OracleUtils {
         if (stored.indexOf('\r') < 0) {
             return ddl;
         }
-        String written = stored.replace("\r\n", "\n").replace('\r', '\n');
+        String written = toWrittenLineBreaks(stored);
         int position = ddl.indexOf(written, start);
         return position < 0 ? ddl : ddl.substring(0, position) + stored + ddl.substring(position + written.length());
     }

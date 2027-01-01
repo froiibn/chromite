@@ -53,6 +53,8 @@ import java.util.Map;
  *   DDL 탭이 옛 글이었다 (결함 708, docs/chromite/swing-routines.md "DDL 권한과 취소")
  * - 2026-12-30 Chromite: 앱이 만드는 정의의 테이블스페이스 이름을 필요하면 따옴표로 쌈 (작업 1334,
  *   docs/chromite/quoted-names.md)
+ * - 2027-01-02 Chromite: 식의 줄바꿈을 사전의 것으로 되돌림({@link OracleUtils#restoreIndexLineBreaks}) (작업 1365,
+ *   docs/chromite/swing-sql-editor-plus.md "줄바꿈")
  */
 public class OracleTableIndex extends JDBCTableIndex<OracleSchema, OracleTableBase>
     implements DBSObjectLazy, DBPScriptObject, DBPNamedObject2 {
@@ -181,6 +183,9 @@ public class OracleTableIndex extends JDBCTableIndex<OracleSchema, OracleTableBa
                         getName(),
                         getTable().getSchema().getName()
                     );
+                    if (indexDDL != null) {
+                        indexDDL = OracleUtils.restoreIndexLineBreaks(monitor, this, indexDDL);
+                    }
                 } catch (SQLException e) {
                     OracleUtils.checkObjectExists(monitor, this, getTable().getSchema().getName(), "INDEX",
                         getFullyQualifiedName(DBPEvaluationContext.DDL), e);

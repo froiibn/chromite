@@ -1941,14 +1941,13 @@ MySQL이 원본이면 이 인덱스를 전처럼 대상에 만든다. 다른 DB�
   - 문장은 가진 줄바꿈 그대로다. 줄바꿈이 섞인 정의도 그렇다. 앱이 붙이는 줄(`GO`, `DELIMITER`, 빈 줄)은 그 문장에 CRLF가 있으면 CRLF, 없으면 LF다. 나머지 줄은 LF다.
   - 드라이버가 만든 문장(`CREATE TABLE`, `ALTER TABLE …`)은 문자열과 따옴표로 싼 이름 밖의 CRLF만 LF로 쓴다(`DefinitionText.withLineFeeds`). 그러지 않으면 Windows에서 저장한 스크립트의 줄바꿈이 섞인다.
     루틴, 뷰, 트리거의 정의에는 하지 않는다. 서버가 코드의 줄바꿈도 저장한다.
-  - Oracle은 `DBMS_METADATA`가 CRLF를 LF로 바꾸어 준다. 뷰와 딸린 트리거의 줄바꿈을 사전의 글로 되돌린다([swing-sql-editor-plus.md](swing-sql-editor-plus.md) "줄바꿈").
+  - Oracle은 `DBMS_METADATA`가 CRLF를 LF로 바꾸어 준다. 뷰, 딸린 트리거, 식 인덱스(작업 1365)의 줄바꿈을 사전의 글로 되돌린다([swing-sql-editor-plus.md](swing-sql-editor-plus.md) "줄바꿈").
 - 줄 끝만 다른 정의는 전처럼 같다고 나오고 스크립트에 없다.
 - 확인: PostgreSQL 17, SQL Server, MySQL 8.4, MariaDB 11.8의 두 스키마에서 CRLF, LF, 둘이 섞인 루틴, 뷰, 트리거와 기본값, CHECK, 설명을 옮겼다. 저장된 글이 원본과 같고(SQL Server는 정의의 끝 말고), 다시
   비교하면 차이가 없다. Oracle은 만든 스크립트의 글을 보았고 실행하지 않았다.
 - 남은 것
   - MySQL과 MariaDB의 뷰는 드라이버가 서식한 글이라 Windows에서는 원본과 관계없이 CRLF다. 서버가 뷰의 줄바꿈을 저장하지 않고 문자열 안의 것은 `\r\n`으로 주므로 값은 같다.
   - 정의의 맨 앞과 맨 뒤의 빈 줄은 없어진다. SQL Server에는 정의의 끝에 줄바꿈이 하나 붙는다. 전과 같다.
-  - Oracle의 식 인덱스는 식 안의 CRLF가 LF가 된다. 인덱스의 정의도 `DBMS_METADATA`가 준 글이다.
 
 ### ENUM과 SET의 값 (2026-12-30, 작업 1349)
 
@@ -2551,3 +2550,4 @@ SQL Server 2022(`chr_schema_compare` DB의 `cmp_ms` 스키마). 화면 문구는
 - 2026-12-30 작업 1369(`chromite/task-1369-hidden-references`): SQL Server에서 로그인이 볼 수 없는 테이블을 참조하는 외래 키를 없는 것으로 보지 않는다("다른 스키마의 테이블을 가리키는 외래 키"). 회귀 테스트는 실행하지 않았다. 영향받을 수 있는 기능: SQL Server의 외래 키 목록, DDL 탭, 스키마 비교, ER 다이어그램.
 - 2026-12-30 작업 1066(`chromite/task-1066-nested-tables`): Oracle이 중첩 테이블과 도메인 인덱스에 만든 테이블을 비교하지 않고, 중첩 테이블인 열을 만든다("Oracle의 중첩 테이블"). `ext.oracle`. 회귀 테스트는 실행하지 않았다. 영향받을 수 있는 기능: Oracle의
   스키마 비교, 테이블 디자이너의 새 테이블과 새 열, Oracle로 새 테이블을 만드는 데이터 옮기기, 탐색기의 제약 조건
+- 2027-01-02 Oracle 식 인덱스의 CRLF를 스크립트가 지킴(작업 1365, `chromite/task-1365-oracle-ddl-line-ends`), "줄바꿈". 회귀 테스트는 실행하지 않았다.

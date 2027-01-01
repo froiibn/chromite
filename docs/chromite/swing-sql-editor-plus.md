@@ -894,6 +894,9 @@ read it again." 결과 표의 행은 그대로 남고, DB 선택에서 A로 돌�
 - Oracle: `DBMS_METADATA`는 CRLF를 LF로 바꾸어 준다(문자열 안도). 뷰와 구체화된 뷰의 질의를 `ALL_VIEWS`, `ALL_MVIEWS`의 글로 되돌리고(`OracleUtils.restoreLineBreaks`, 하나에 조회 한 번 더), DDL에 딸린
   트리거를 `ALL_SOURCE`의 글로 되돌린다(`restoreTriggerLineBreaks`, 트리거가 있는 개체만). 트리거를 되돌리지 않으면 뷰의 정의를 고치지 않고 실행해도 `INSTEAD OF` 트리거가 LF로 바뀐다(작업 1357).
   서버가 덧붙이는 머리글의 줄바꿈은 LF다. 사전에서 글을 찾지 못하면 `DBMS_METADATA`의 글을 그대로 쓴다.
+  테이블의 DDL에서는 열의 기본값, 가상 열의 식, CHECK, 식 인덱스도 되돌린다(`restoreTableLineBreaks`, `restoreIndexLineBreaks`, 작업 1365). 26.6.0까지는 DDL로 다시 만든 테이블의 기본값과
+  CHECK가 LF를 가졌다. 줄바꿈만 다른 두 기본값이 있을 수 있으므로 그 열, 그 제약, 그 인덱스의 자리에서만 찾는다. 앱이 이미 읽어 둔 열과 제약의 글을 쓰므로 조회가 늘지 않는다(Compact 형식에서 열을 아직 읽지 않았으면 한 번). 그래서 다른
+  세션이 그 뒤에 바꾼 기본값은 테이블을 새로 고쳐야 줄바꿈이 맞는다(열의 설명도 전부터 그렇다).
 
 한계:
 
@@ -1194,3 +1197,5 @@ SQL Server는 통계를 다시 계산하지 않는 `chr_plan_stale`)이다.
   쿼리 창·SQL 스크립트 작업·예약 실행, Oracle 뷰의 정의.
 - 2026-12-30 Oracle의 구체화된 뷰와 DDL에 딸린 트리거의 줄바꿈도 되돌리고, 스키마 비교의 스크립트가 줄바꿈을 지킴(작업 1357, `chromite/task-1357-compare-line-ends`), "줄바꿈". 회귀 테스트는 실행하지 않았다.
   영향받을 수 있는 기능: Oracle 뷰·구체화된 뷰·트리거가 있는 테이블의 DDL과 수정, 스키마 비교의 스크립트.
+- 2027-01-02 Oracle 테이블 DDL의 기본값, 가상 열의 식, CHECK, 식 인덱스의 줄바꿈도 되돌림(작업 1365, `chromite/task-1365-oracle-ddl-line-ends`), "줄바꿈". 회귀 테스트는 실행하지 않았다.
+  영향받을 수 있는 기능: Oracle 테이블과 인덱스의 DDL 탭, CREATE 대상, 스키마 DDL, 스키마 비교의 인덱스.
