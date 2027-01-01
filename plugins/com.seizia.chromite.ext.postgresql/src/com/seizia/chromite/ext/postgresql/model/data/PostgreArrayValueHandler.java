@@ -76,6 +76,8 @@ import java.util.StringJoiner;
  *   text of the array. {@link #getServerText} for COPY (task 1063, docs/chromite/swing-data-transfer.md "PostgreSQL 값의 글").
  * - 2026-12-29 Chromite: true and false are t and f in the server's text and the SQL text, as the server writes them (task 1199,
  *   the same document, "글자 열에 넣는 배열과 복합 값").
+ * - 2026-12-30 Chromite: an empty text is NULL, as for numbers and dates. It became an array of one empty text: the import of an
+ *   empty CSV cell stopped, or stored that array in text[] (task 1372, docs/chromite/array-text.md "빈 글").
  */
 public class PostgreArrayValueHandler extends JDBCArrayValueHandler {
     public static final PostgreArrayValueHandler INSTANCE = new PostgreArrayValueHandler();
@@ -94,6 +96,10 @@ public class PostgreArrayValueHandler extends JDBCArrayValueHandler {
         boolean copy,
         boolean validateValue
     ) throws DBCException {
+        if (object instanceof String text && text.isEmpty()) {
+            // No array has this text: the server writes {} for an empty one and {""} for one with an empty text
+            object = null;
+        }
         if (object != null) {
             PostgreDataSource dataSource = (PostgreDataSource) session.getDataSource();
             final PostgreDataType arrayType = PostgreUtils.findDataType(session, dataSource, type);
