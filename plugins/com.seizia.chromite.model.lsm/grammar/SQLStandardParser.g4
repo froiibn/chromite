@@ -579,15 +579,15 @@ selectStatementSingleRow: SELECT (setQuantifier)? (topExpression)? selectList se
 selectIntoClause: INTO selectTargetList;
 selectTargetList: selectTargetItem (Comma selectTargetItem)* Comma*;
 selectTargetItem: parameterSpecification|tableName|anyUnexpected??;
-deleteStatement: DELETE ((deleteTargets? FROM (deleteJoin|tableName? ((AS)? correlationName)?)|deleteTable) deleteSources? whereClause?|unfinishedStatement);
-insertStatement: INSERT (INTO (tableName insertHints? insertColumnsAndSource? insertConflict?)?
-    |insertTable insertHints? insertColumnsAndSource? insertConflict?|unfinishedStatement);
-insertColumnsAndSource: LeftParen (insertColumnList | Asterisk)? (RightParen (queryExpression | insertWithQuery | DEFAULT VALUES)?)? | insertQuery;
+deleteStatement: DELETE ((deleteTargets? FROM (deleteJoin|tableName? ((AS)? correlationName)?)|deleteTable) deleteSources? whereClause? returningClause?|unfinishedStatement);
+insertStatement: INSERT (INTO (tableName insertHints? insertColumnsAndSource? insertConflict? returningClause?)?
+    |insertTable insertHints? insertColumnsAndSource? insertConflict? returningClause?|unfinishedStatement);
+insertColumnsAndSource: insertBracketQuery | LeftParen (insertColumnList | Asterisk)? (RightParen (queryExpression | insertWithQuery | DEFAULT VALUES)?)? | insertQuery;
 insertColumnList: columnNameList;
 topExpression: TOP anyValue PERCENT? (WITH TIES)?;
 
 // UPDATE
-updateStatement: UPDATE anyWordsWithProperty?? tableReference? (SET setClauseList? fromClause? whereClause? orderByClause? limitClause? anyWordsWithProperty??)?;
+updateStatement: UPDATE anyWordsWithProperty?? tableReference? (SET setClauseList? fromClause? whereClause? orderByClause? limitClause? anyWordsWithProperty?? returningClause?)?;
 setClauseList: setClause (Comma setClause)*;
 setClause: ((setTarget | setTargetList) (EqualsOperator updateSource?)?)|anyUnexpected??;
 setTarget: columnName|qualifiedName;
@@ -640,7 +640,7 @@ MATCH path = (a:RuleEnd)-[r:BeginAlternative|EndAlternativeBranch|EnterRule|Exit
 WHERE f.payload in ['naturalJoinTerm','searchCondition','selectSublist','tableReference'] return distinct t.payload
 */
 anyUnexpected: ((~(LeftParen|RightParen|Period|Semicolon|Comma|
-THEN|GROUP|HAVING|UNION|EXCEPT|WITH|INTERSECT|ORDER|ON|USING|WHERE|INTO|FROM|END|INSERT|LooseControlWord|MERGE|INSERT_CONFLICT|INSERT_DUPLICATE
+THEN|GROUP|HAVING|UNION|EXCEPT|WITH|INTERSECT|ORDER|ON|USING|WHERE|INTO|FROM|END|INSERT|LooseControlWord|MERGE|INSERT_CONFLICT|INSERT_DUPLICATE|RETURNING
 ))|unexpectedCase|(identifier Period)|(LeftParen anyUnexpected* RightParen))+;
 
 tableHintKeywords: WITH | UPDATE | IN | KEY | JOIN | ORDER BY | GROUP BY;
@@ -848,10 +848,14 @@ insertHints: WITH anyProperty;
 // token of its own, because the ON of a join can stand in the same place
 insertConflict: INSERT_CONFLICT anyWord insertConflictTarget? (DO (insertConflictUpdate|insertConflictNothing)?)?
     |INSERT_DUPLICATE anyWord (KEY insertDuplicateUpdate?)?;
-insertDuplicateUpdate: UPDATE (setClauseList insertReturning?)?;
+insertDuplicateUpdate: UPDATE setClauseList?;
 insertConflictTarget: LeftParen (insertConflictKey (Comma insertConflictKey?)*)? RightParen? whereClause?|ON CONSTRAINT constraintName?;
 insertConflictKey: valueExpression anyWordsWithProperty??;
 insertConflictNothing: anyWord;
-insertConflictUpdate: UPDATE (SET (setClauseList whereClause? insertReturning?)?)?;
-// Read here only to end the SET list before it
-insertReturning: anyWord selectList;
+insertConflictUpdate: UPDATE (SET (setClauseList whereClause?)?)?;
+
+// The rows an INSERT, UPDATE or DELETE gives back. The word has a token of its own, as in mergeTail
+returningClause: RETURNING selectList? mergeTailTarget?;
+
+// INSERT INTO t (SELECT …). A rule of its own, so that no tables are proposed where the first column goes
+insertBracketQuery: LeftParen insertWithQuery RightParen?|{this.getInputStream().LA(1) == SQLStandardLexer.LeftParen}? queryExpression;

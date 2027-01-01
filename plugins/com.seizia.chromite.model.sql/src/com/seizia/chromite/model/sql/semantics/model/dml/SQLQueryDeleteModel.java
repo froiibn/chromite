@@ -45,6 +45,7 @@ import java.util.stream.Stream;
  * 아니므로 {@code getRowsSource()}에 넣지 않고 따로 두어, 조건의 이름을 풀 때만 함께 본다.
  * <p>
  * 변경 이력:
+ * - 2026-12-30 Chromite: RETURNING을 읽음 (작업 1364, docs/chromite/swing-sql-completion.md "RETURNING과 괄호로 묶은 INSERT의 쿼리")
  * - 2026-12-30 Chromite: 조건을 하위 노드로 등록함: 그 안의 쿼리에도 자리마다 제 이름이 있음
  *   (작업 1347, docs/chromite/swing-sql-completion.md "INSERT, UPDATE, DELETE 안의 쿼리")
  * - 2026-12-30 Chromite: 지울 테이블 자리에 WITH의 이름을 내놓지 않음
@@ -65,6 +66,8 @@ public class SQLQueryDeleteModel extends SQLQueryModelContent {
     private final SQLQueryLexicalScope conditionsScope;
     @Nullable
     private final SQLQueryLexicalScope tailScope;
+    @Nullable
+    private final SQLQueryReturningModel returning;
 
     private SQLQueryDeleteModel(
         @NotNull STMTreeNode syntaxNode,
@@ -73,12 +76,13 @@ public class SQLQueryDeleteModel extends SQLQueryModelContent {
         @Nullable SQLQueryValueExpression whereClause,
         @Nullable SQLQueryLexicalScope sourceScope,
         @Nullable SQLQueryLexicalScope conditionsScope,
-        @Nullable SQLQueryLexicalScope tailScope
+        @Nullable SQLQueryLexicalScope tailScope,
+        @Nullable SQLQueryReturningModel returning
     ) {
         super(
             syntaxNode.getRealInterval(),
             syntaxNode,
-            Stream.concat(Stream.of(rowsSource, whereClause), otherSources.stream()).toArray(SQLQueryNodeModel[]::new)
+            Stream.concat(Stream.of(rowsSource, whereClause, returning), otherSources.stream()).toArray(SQLQueryNodeModel[]::new)
         );
         this.whereClause = whereClause;
         this.rowsSource = rowsSource;
@@ -86,6 +90,7 @@ public class SQLQueryDeleteModel extends SQLQueryModelContent {
         this.sourceScope = sourceScope;
         this.conditionsScope = conditionsScope;
         this.tailScope = tailScope;
+        this.returning = returning;
     }
 
     @NotNull
@@ -150,7 +155,10 @@ public class SQLQueryDeleteModel extends SQLQueryModelContent {
             tailScope = sourceScope;
         }
 
-        return new SQLQueryDeleteModel(node, rowsSource, otherSources, whereClauseExpr, sourceScope, conditionsScope, tailScope);
+        return new SQLQueryDeleteModel(
+            node, rowsSource, otherSources, whereClauseExpr, sourceScope, conditionsScope, tailScope,
+            SQLQueryReturningModel.recognize(recognizer, node)
+        );
     }
 
     @Nullable
@@ -184,6 +192,9 @@ public class SQLQueryDeleteModel extends SQLQueryModelContent {
         if (this.whereClause != null) {
             this.whereClause.resolveRowSources(context, statistics);
         }
+        if (this.returning != null) {
+            this.returning.resolveRowSources(context, statistics);
+        }
     }
 
     @Override
@@ -214,7 +225,12 @@ public class SQLQueryDeleteModel extends SQLQueryModelContent {
             this.conditionsScope.setSymbolsOrigin(new SQLQuerySymbolOrigin.RowsDataRef(rowsContext));
         }
 
-        if (this.tailScope != null) {
+        if (this.returning != null) {
+            if (!this.returning.tryResolveValueRelations(rowsContext, statistics)) {
+                return false;
+            }
+            this.setTailOrigin(this.returning.getTailOrigin());
+        } else if (this.tailScope != null) {
             SQLQueryRowsSourceModel lastSource = this.otherSources.isEmpty() ? this.rowsSource : this.otherSources.getLast();
             // At the end of a join the names of its condition come next
             SQLQuerySymbolOrigin joinTail = this.tailScope == this.sourceScope && lastSource != null ? lastSource.getTailOrigin() : null;

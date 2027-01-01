@@ -37,7 +37,7 @@ import java.util.Set;
  * {@code INSERT} of a column ({@code SELECT start, end FROM t}, {@code t.end}) and the privileges of a {@code GRANT}.
  * And the other way round: the words of a {@code MERGE} statement that the lexer reads as names ({@code MERGE},
  * {@code MATCHED}, {@code OUTPUT}) as keywords there. The {@code ON} of {@code ON CONFLICT} and the one of
- * {@code ON DUPLICATE KEY} get tokens of their own.
+ * {@code ON DUPLICATE KEY} get tokens of their own, and so does the {@code RETURNING} of a statement that changes rows.
  * <p>
  * 설계: 문법은 {@code ;} 없이 이어진 문장을 {@code END}, {@code INSERT}, {@code SELECT} 같은 낱말에서 끊는다. 이 낱말은 이름이기도 한데 문법은
  * 앞뒤를 보고 고르지 못한다. 미리 읽는 동안에는 술어를 계산하지 않아, 끝까지 읽어 보고 나서 고르기 때문이다. 그래서 파서에 주기 전에
@@ -47,6 +47,8 @@ import java.util.Set;
  * 이름인 문장은 전과 같이 읽혀야 하고, 조인 힌트({@code INNER MERGE JOIN})로도 쓰이기 때문이다.
  * <p>
  * 변경 이력:
+ * - 2026-12-30 {@code INSERT}, {@code UPDATE}, {@code DELETE}의 {@code RETURNING} (작업 1364, docs/chromite/swing-sql-completion.md
+ *   "RETURNING과 괄호로 묶은 INSERT의 쿼리")
  * - 2026-12-30 {@code INSERT}의 {@code ON CONFLICT}와 {@code ON DUPLICATE KEY} (작업 1348, docs/chromite/swing-sql-completion.md
  *   "이미 있는 행을 만난 INSERT")
  * - 2026-12-30 {@code MERGE} 문장의 낱말 (작업 1277, docs/chromite/swing-sql-completion.md "MERGE 문장")
@@ -126,6 +128,17 @@ class KeywordNameTokenSource implements TokenSource {
         Token.EOF, SQLStandardLexer.ON, SQLStandardLexer.OR, SQLStandardLexer.Comma, SQLStandardLexer.AS, SQLStandardLexer.Semicolon
     );
 
+    private static final String RETURNING_WORD = "RETURNING";
+
+    // What the list of a RETURNING starts with, or what stands behind it before its first value is written
+    private static final Set<Integer> AFTER_RETURNING = Set.of(
+        Token.EOF, SQLStandardLexer.Semicolon, SQLStandardLexer.Comma, SQLStandardLexer.Identifier,
+        SQLStandardLexer.DelimitedIdentifier, SQLStandardLexer.Quotted, SQLStandardLexer.BatchVariableName,
+        SQLStandardLexer.Asterisk, SQLStandardLexer.LeftParen,
+        SQLStandardLexer.UnsignedInteger, SQLStandardLexer.CASE, SQLStandardLexer.CAST, SQLStandardLexer.COALESCE,
+        SQLStandardLexer.COUNT, SQLStandardLexer.NULL
+    );
+
     private final Lexer lexer;
     private final Deque<Token> readAhead = new ArrayDeque<>();
     @Nullable
@@ -138,6 +151,7 @@ class KeywordNameTokenSource implements TokenSource {
     private boolean afterWhen; // WHEN or WHEN NOT of a MERGE
     private boolean afterMatched;
     private boolean inInsert;
+    private boolean inChange; // INSERT, UPDATE or DELETE
     private boolean inDuplicate; // behind the ON DUPLICATE KEY of an INSERT
 
     KeywordNameTokenSource(@NotNull Lexer lexer) {
@@ -159,11 +173,19 @@ class KeywordNameTokenSource implements TokenSource {
                 } else {
                     this.inInsert = !NOT_AFTER_INSERT.contains(peek().getType());
                     this.inDuplicate = false;
+                    this.inChange = this.openParentheses == 0;
                 }
             }
-            case SQLStandardLexer.SELECT, SQLStandardLexer.UPDATE, SQLStandardLexer.DELETE -> {
+            case SQLStandardLexer.SELECT -> {
                 if (isPrivilege()) {
                     makeName(token);
+                }
+            }
+            case SQLStandardLexer.UPDATE, SQLStandardLexer.DELETE -> {
+                if (isPrivilege()) {
+                    makeName(token);
+                } else if (this.openParentheses == 0) {
+                    this.inChange = true;
                 }
             }
             case SQLStandardLexer.ON -> {
@@ -206,6 +228,7 @@ class KeywordNameTokenSource implements TokenSource {
                 this.inMerge = false;
                 this.inInsert = false;
                 this.inDuplicate = false;
+                this.inChange = false;
             }
             default -> {
             }
@@ -246,6 +269,10 @@ class KeywordNameTokenSource implements TokenSource {
         } else if (this.inMerge && this.afterMatched && MERGE_TAIL_WORDS.contains(word) && this.openCases == 0
             && this.openParentheses == this.mergeParentheses && !BEFORE_NAME.contains(this.previous.getType())) {
             ((WritableToken) token).setType(SQLStandardLexer.MERGE_TAIL);
+        } else if (this.inChange && !this.inMerge && word.equals(RETURNING_WORD) && this.openCases == 0 && this.openParentheses == 0
+            && !BEFORE_NAME.contains(this.previous.getType()) && !BEFORE_TABLE.contains(this.previous.getType())
+            && AFTER_RETURNING.contains(peek().getType())) {
+            ((WritableToken) token).setType(SQLStandardLexer.RETURNING);
         }
     }
 

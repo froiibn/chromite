@@ -211,6 +211,14 @@ public interface SQLQueryNodeModelVisitor<T, R> {
     R visitTableStatementInsertConflict(@NotNull SQLQueryInsertConflictModel conflict, T arg);
 
     /**
+     * Visit RETURNING of an INSERT, UPDATE or DELETE
+     */
+    @Nullable
+    default R visitTableStatementReturning(@NotNull SQLQueryReturningModel returning, T arg) {
+        return null;
+    }
+
+    /**
      * Visit UPDATE statement
      */
     @Nullable

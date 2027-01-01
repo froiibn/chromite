@@ -46,6 +46,7 @@ import java.util.stream.Stream;
  * SET의 값은 FROM의 원본도 볼 수 있어서, FROM이 있으면 값의 자리가 대상의 자리와 따로 범위를 가진다.
  * <p>
  * 변경 이력:
+ * - 2026-12-30 Chromite: RETURNING을 읽음 (작업 1364, docs/chromite/swing-sql-completion.md "RETURNING과 괄호로 묶은 INSERT의 쿼리")
  * - 2026-12-30 Chromite: 테이블과 식을 하위 노드로 등록함: 그 안의 쿼리에도 자리마다 제 이름이 있음. SET의 값에서 FROM의 열도 제안함
  *   (작업 1347, docs/chromite/swing-sql-completion.md "INSERT, UPDATE, DELETE 안의 쿼리")
  * - 2026-12-29 Chromite: SET의 대상에 붙은 테이블·별칭과 괄호로 묶은 대상 목록을 읽음 (작업 1250,
@@ -71,6 +72,8 @@ public class SQLQueryUpdateModel extends SQLQueryModelContent {
     private final SQLQueryLexicalScope conditionsScope;
     @Nullable
     private final SQLQueryLexicalScope tailScope;
+    @Nullable
+    private final SQLQueryReturningModel returning;
 
     public SQLQueryUpdateModel(
         @NotNull STMTreeNode syntaxNode,
@@ -82,14 +85,15 @@ public class SQLQueryUpdateModel extends SQLQueryModelContent {
         @NotNull List<SQLQueryLexicalScope> valueScopes,
         @Nullable SQLQueryLexicalScope targetsScope,
         @Nullable SQLQueryLexicalScope conditionsScope,
-        @Nullable SQLQueryLexicalScope tailScope
+        @Nullable SQLQueryLexicalScope tailScope,
+        @Nullable SQLQueryReturningModel returning
     ) {
         super(
             syntaxNode.getRealInterval(),
             syntaxNode,
             Stream.concat(
                 setClauseList == null ? Stream.empty() : setClauseList.stream(),
-                Stream.of(targetRows, sourceRows, whereClause, orderByClause)
+                Stream.of(targetRows, sourceRows, whereClause, orderByClause, returning)
             ).toArray(SQLQueryNodeModel[]::new)
         );
         this.targetRows = targetRows;
@@ -101,6 +105,7 @@ public class SQLQueryUpdateModel extends SQLQueryModelContent {
         this.targetsScope = targetsScope;
         this.conditionsScope = conditionsScope;
         this.tailScope = tailScope;
+        this.returning = returning;
 
         valueScopes.forEach(this::registerLexicalScope); // before targetsScope, which covers the same places
         if (targetsScope != null) {
@@ -136,7 +141,7 @@ public class SQLQueryUpdateModel extends SQLQueryModelContent {
             targetsScope = null;
         }
 
-        // updateStatement: UPDATE anyWordsWithProperty?? tableReference? (SET setClauseList? fromClause? whereClause? orderByClause? limitClause? anyWordsWithProperty??)?;
+        // updateStatement: UPDATE anyWordsWithProperty?? tableReference? (SET setClauseList? fromClause? whereClause? orderByClause? limitClause? anyWordsWithProperty?? returningClause?)?;
 
         STMTreeNode fromClauseNode = node.findFirstChildOfName(STMKnownRuleNames.fromClause);
         SQLQueryRowsSourceModel sourceSet = fromClauseNode == null ? null : recognizer.collectQueryExpression(fromClauseNode);
@@ -188,7 +193,8 @@ public class SQLQueryUpdateModel extends SQLQueryModelContent {
         }
 
         return new SQLQueryUpdateModel(
-            node, targetSet, setClauseList, sourceSet, whereClauseExpr, orderByExpr, valueScopes, targetsScope, conditionsScope, tailScope
+            node, targetSet, setClauseList, sourceSet, whereClauseExpr, orderByExpr, valueScopes, targetsScope, conditionsScope, tailScope,
+            SQLQueryReturningModel.recognize(recognizer, node)
         );
     }
 
@@ -342,6 +348,9 @@ public class SQLQueryUpdateModel extends SQLQueryModelContent {
         if (this.orderByClause != null) {
             this.orderByClause.resolveRowSources(context, statistics);
         }
+        if (this.returning != null) {
+            this.returning.resolveRowSources(context, statistics);
+        }
     }
 
     @Override
@@ -421,7 +430,12 @@ public class SQLQueryUpdateModel extends SQLQueryModelContent {
             this.conditionsScope.setSymbolsOrigin(new SQLQuerySymbolOrigin.RowsDataRef(context));
         }
 
-        if (this.tailScope != null) {
+        if (this.returning != null) {
+            if (!this.returning.tryResolveValueRelations(context, statistics)) {
+                return false;
+            }
+            this.setTailOrigin(this.returning.getTailOrigin());
+        } else if (this.tailScope != null) {
             this.setTailOrigin(this.tailScope.getSymbolsOrigin());
         }
         return true;
