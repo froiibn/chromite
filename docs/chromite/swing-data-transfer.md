@@ -1750,9 +1750,9 @@ XLSX로 내보낸 파일을 열어 바로 읽고, 거르고, 인쇄할 수 있�
 - 고침(`DatabaseTransferConsumer.refuseFraction`): 값을 대상 형식으로 바꾸기 전에 확인한다. 한 행씩, 묶음, 여러 행 INSERT, 값을 글로 쓰기, 대량 적재가 모두 이 길을 지난다. 열 변환기가 있으면 그 결과를 확인한다.
 - **정수 열**(`DBStructUtils.isWholeNumberType`): `TINYINT`부터 `BIGINT`까지, 비트 두 개 이상의 비트 열, 그리고 소수 자리가 0 이하인 십진수(`numeric(10,0)`, Oracle `NUMBER(10)`과 `INTEGER`)다. 십진수도 넣은 것은
   Oracle에는 그 밖의 정수 형식이 없고, 다른 서버도 말없이 반올림하기 때문이다.
-- **정수의 배열**(작업 1411, `DatabaseTransferConsumer.findFraction`): 요소에 소수가 있으면 그 행을 같은 글로 거절한다. 배열의 배열도 본다. 26.6.0까지 H2의 `INT ARRAY`, `BIGINT ARRAY`, `NUMERIC(10, 0) ARRAY`와 PostgreSQL `numeric(10,0)[]`에
+- **정수의 배열**(작업 1411, `WholeNumberColumns.findFraction`): 요소에 소수가 있으면 그 행을 같은 글로 거절한다. 배열의 배열도 본다. 26.6.0까지 H2의 `INT ARRAY`, `BIGINT ARRAY`, `NUMERIC(10, 0) ARRAY`와 PostgreSQL `numeric(10,0)[]`에
   1.5가 말없이 2로 들어갔다. PostgreSQL `int[]`는 서버가 거절했다. 모델에는 요소의 형식이 없어 열의 형식 이름(`INTEGER ARRAY`, `_int4`, `numeric(10)[]`)으로 안다. 정수를 바탕으로 한 도메인의 배열은 알지 못한다.
-  결과 표에서 배열을 고쳐 저장하는 것과 Agent의 도구는 바꾸지 않았다. PostgreSQL `int[]`에 넣는 `1.0`은 전처럼 서버가 거절한다.
+  결과 표의 저장과 Agent의 도구도 같은 규칙을 쓴다(작업 1418, [swing-grid-editing.md](swing-grid-editing.md) "정수 열에 넣은 소수"). PostgreSQL `int[]`에 넣는 `1.0`은 전처럼 서버가 거절한다.
 - 그대로 둔 것
   - 참거짓 열(`boolean`, 비트 하나): 0이 아닌 수는 모두 참이다.
   - SQLite의 정수 열은 2.7을 그대로 저장하므로 받는다. 잃는 것이 없다.

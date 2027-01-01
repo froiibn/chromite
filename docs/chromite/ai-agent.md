@@ -1775,9 +1775,11 @@ aborted it at the error"라고 적어, 커밋할 수 있는 트랜잭션을 롤�
   - 원소는 글로 보내고 서버가 열의 형식으로 읽는다. H2는 수로 받은 2.7을 `INTEGER` 원소에서 3으로 반올림하지만 글은 거절한다.
   - NULL, 빈 글, 쉼표·따옴표·역빗금이 든 글, 배열의 배열, 빈 배열을 그대로 넣는다. `bytea`와 `BINARY VARYING`의 원소는 `0x00FF`로 주고, 다른 글은 거절한다.
   - 글로 준 JSON 배열도 같다. `importCsv`의 칸과 `copyTable`이 넘기는 배열에는 다른 표현이 없다. PostgreSQL에는 전처럼 `{1,2}`도 줄 수 있다. H2에서 JSON 배열이 아닌 글은 거절한다.
+  - 정수의 배열에 넣는 소수는 한 값일 때처럼 쓰기 전에 거절한다(작업 1418, `AgentValues.checkWholeNumber`): `Value '1.5' does not fit column type 1111: Rounding necessary, the elements of this array are whole numbers`.
+    26.6.0까지 PostgreSQL `numeric(10,0)[]`과 H2 `NUMERIC(10, 0) ARRAY`에는 서버가 2로 반올림해 저장했다. `int[]`와 `INT ARRAY`는 서버가 거절했다. 배열의 배열, `{1.5,2}`라는 글, `copyTable`이 옮기는 배열도 본다.
+    PostgreSQL 15부터 있는 음수 자릿수(`numeric(10,-1)`)는 드라이버가 다른 수로 알려 주어 한 열도 배열도 알지 못하고, 서버가 반올림한다.
   - H2의 배열은 `copyTable`과 `exportData`에서 JSON 배열이 된다. 글자 열로 복사하면 그 글이 들어간다.
 - 남은 것
-  - 원소의 소수: `numeric(10,0)[]`에 넣는 2.7은 서버가 3으로 반올림한다.
   - `copyTable`이 H2와 PostgreSQL의 배열을 옮기는 규칙은 아래 "copyTable이 옮기는 배열"에 있다.
   - 다른 DB의 배열 열(DuckDB의 `LIST`, ClickHouse의 `Array`)은 전처럼 JSON 글을 보내고 서버가 읽는다. DuckDB 드라이버가 없어 확인하지 못했다.
 
@@ -5353,6 +5355,8 @@ SQL Server와 PostgreSQL의 문장은 스키마까지만 말한다. 26.5.1까지
   이제 보낼 글을 다시 읽어 확인한다(`AgentValues.toSessionTime`). `insertRows`, `updateRows`, `importCsv`에 오프셋이 있는 글을 줄 때도 이 확인을 쓴다.
 
 ## 변경 이력
+- 2027-01-02 작업 1418(`chromite/task-1418-array-fractions`): `insertRows`·`updateRows`·`importCsv`·`copyTable`이 정수의 배열에 넣는 소수를 거절함("배열 열에 주는 값"의 규칙). `model.ai.tools`의 `AgentValues`, `model`의 `WholeNumberColumns`. 회귀 테스트는 실행하지 않았다.
+  영향받을 수 있는 기능: 수의 배열 열에 쓰는 네 도구.
 - 2027-01-02 작업 1414(`chromite/task-1414-h2-read-tools`): 읽기 도구와 `exportData`가 H2의 `JSON`, `ROW`, `UUID`를 글로 보이고, `DECFLOAT`의 `NaN`이 질의를 실패시키지 않음(위 "H2의 JSON과 ROW"). `model.ai.tools`의 `AgentJson`, `TransferTools`와 `ext.h2`. 회귀 테스트는 실행하지 않았다.
   영향받을 수 있는 기능: H2 연결의 읽기 도구와 `exportData`, H2가 원본인 `copyTable`.
 - 2027-01-02 작업 1409(`chromite/task-1409-copytable-bytes`): `copyTable`이 SQLite의 기하 열에 있는 기하가 아닌 바이트를 글자 열에 넣지 않고 거절함(위 "기하 열에 있는 기하가 아닌 바이트"). `model.ai.tools`의 `CopiedObjects`. 새 회귀 테스트는 쓰지 않았고 기존 테스트는 전체를 실행했다.
