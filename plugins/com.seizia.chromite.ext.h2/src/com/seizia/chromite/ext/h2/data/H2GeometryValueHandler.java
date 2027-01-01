@@ -46,6 +46,8 @@ import java.sql.SQLException;
  * 변경 이력:
  * - 2026-12-29 최초 작성 (작업 1315, docs/chromite/swing-data-transfer.md "H2의 기하 열")
  * - 2026-12-29 SRID, Z, M을 칸을 고칠 때만이 아니라 모든 글에 씀. 배열 요소의 처리기({@code H2ElementValueHandler})를 합침 (작업 1315)
+ * - 2027-01-02 값의 형식을 기하라고 답함: 결과 표의 공간 보기가 이것으로 기하 열을 안다 (작업 1323,
+ *   docs/chromite/swing-result-charts-spatial.md "기하 값 읽기")
  */
 public class H2GeometryValueHandler extends JDBCAbstractValueHandler {
 
@@ -56,7 +58,7 @@ public class H2GeometryValueHandler extends JDBCAbstractValueHandler {
     @NotNull
     @Override
     public Class<?> getValueObjectType(@NotNull DBSTypedObject attribute) {
-        return Object.class;
+        return Geometry.class;
     }
 
     @Nullable
