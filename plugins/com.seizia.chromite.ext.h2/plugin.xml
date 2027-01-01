@@ -64,6 +64,7 @@
                     <parameter name="query-set-active-db" value="SET SCHEMA = ?"/>
                     <parameter name="active-entity-type" value="schema"/>
                     <parameter name="omit-catalog" value="true"/>
+                    <parameter name="use-search-string-escape" value="true"/>
                 </driver>
                 <driver
                         id="h2_embedded"
@@ -139,6 +140,7 @@
                     <parameter name="active-entity-type" value="schema"/>
                     <parameter name="query-shutdown" value="shutdown"/>
                     <parameter name="omit-catalog" value="true"/>
+                    <parameter name="use-search-string-escape" value="true"/>
                 </driver>
             </drivers>
         </datasource>
