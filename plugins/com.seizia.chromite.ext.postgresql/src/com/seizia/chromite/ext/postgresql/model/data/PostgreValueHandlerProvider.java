@@ -45,6 +45,8 @@ import java.sql.Types;
  * 변경 이력:
  * - 2026-12-28 Chromite: 도메인의 처리기를 바탕 형식으로 고름. bytea 도메인에 넣는 바이트가 글로 바뀌어 다른 값이 저장되고, bit 도메인은
  *   거절되었다 (작업 1063, docs/chromite/swing-data-transfer.md "PostgreSQL 값의 글")
+ * - 2026-12-30 Chromite: xml의 글을 행과 함께 가짐({@link PostgreXMLValueHandler}) (작업 1193, docs/chromite/swing-data-transfer.md
+ *   "읽지 않은 값")
  */
 public class PostgreValueHandlerProvider extends JDBCStandardValueHandlerProvider {
     @Nullable
@@ -102,6 +104,8 @@ public class PostgreValueHandlerProvider extends JDBCStandardValueHandlerProvide
                     case PostgreConstants.TYPE_JSONB:
                     case PostgreConstants.TYPE_JSON:
                         return PostgreJSONValueHandler.INSTANCE;
+                    case PostgreConstants.TYPE_XML:
+                        return PostgreXMLValueHandler.INSTANCE;
                     case PostgreConstants.TYPE_HSTORE:
                         return PostgreHStoreValueHandler.INSTANCE;
                     case PostgreConstants.TYPE_BIT:
