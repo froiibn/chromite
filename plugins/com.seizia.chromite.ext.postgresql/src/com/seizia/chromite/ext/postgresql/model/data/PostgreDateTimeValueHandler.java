@@ -1,7 +1,7 @@
 /*
  * DBeaver - Universal Database Manager
  * Copyright (C) 2010-2026 DBeaver Corp and others
- * Modifications Copyright (C) 2026 Chromite contributors
+ * Modifications Copyright (C) 2026-2027 Chromite contributors
  *
  * Licensed under the Apache License, Version 2.0 (the "License");
  * you may not use this file except in compliance with the License.
@@ -97,6 +97,7 @@ import java.util.Date;
  *   docs/chromite/swing-data-transfer.md "PostgreSQL 값의 글").
  * - 2026-12-28 Chromite: a typed text without an offset is an instant of the zone that the app names also in the form with a T
  *   (task 977, docs/chromite/date-input.md "순간을 담는 열").
+ * - 2027-01-02 Chromite: the column itself drops the offset of a time ({@link #isTimeWithoutZone}, task 1411).
  */
 public class PostgreDateTimeValueHandler extends JDBCDateTimeValueHandler {
     private static final String POSITIVE_INFINITY_STRING_REPRESENTATION = "infinity";
@@ -192,6 +193,14 @@ public class PostgreDateTimeValueHandler extends JDBCDateTimeValueHandler {
             return POSITIVE_INFINITY_STRING_REPRESENTATION;
         }
         return super.getValueFromObject(session, type, object, copy, validateValue);
+    }
+
+    /**
+     * The driver calls a timetz a TIME too, and the name of a domain doesn't tell. The server drops the offset for a time.
+     */
+    @Override
+    protected boolean isTimeWithoutZone(@NotNull DBSTypedObject type) {
+        return false;
     }
 
     /**

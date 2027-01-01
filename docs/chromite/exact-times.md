@@ -226,6 +226,24 @@ PostgreSQL에서 다른 데이터베이스로 복사할 때도 `23:59:59`가 되
 
 값을 글자로 넣는 전송은 전부터 `'24:00:00'`을 보낸다. MySQL과 MariaDB의 `time`은 받고, SQL Server는 오류를 낸다.
 
+## 오프셋이 있는 시각 (작업 1411)
+
+`10:11:12.5+05:30`(PostgreSQL `timetz`, H2 `TIME WITH TIME ZONE`)을 시간대 없는 `TIME` 열에 옮기면 넣는 방법과 DB에 따라 달랐다. 앱의 시간대는 서울이다.
+
+| 대상 | 매개 변수, 대량 적재 | 값을 SQL에 직접 쓰기(26.6.0까지) | 지금, 모든 방법 |
+|---|---|---|---|
+| H2 `TIME` | `10:11:12.5` | `13:41:12.5` | `10:11:12.5` |
+| H2 `TIME ARRAY` | `13:41:12.5` | `13:41:12.5` | `10:11:12.5` |
+| MySQL·MariaDB `time` | `10:11:12.5` | 서버가 거절 | `10:11:12.5` |
+| PostgreSQL `time`과 `time[]`, SQL Server `time` | `10:11:12.5` | `10:11:12.5` | 같음 |
+
+- **규칙**(결정 2027-01-02): 적힌 시각을 오프셋 없이 넣는다. 날짜가 없으므로 순간이 아니고, 다른 시간대의 시각으로 옮길 근거가 없다.
+- 날짜와 오프셋이 함께 있는 값(`datetimeoffset`, `TIMESTAMP WITH TIME ZONE`)은 순간이므로 전처럼 앱의 시간대의 시각이 된다([date-input.md](date-input.md)).
+- 원인: SQL에 오프셋이 있는 글자를 썼고, H2는 그것을 세션의 시간대로 옮겼다. H2의 배열은 드라이버가 같은 일을 했다.
+- 구현: `JDBCDateTimeValueHandler.isTimeWithoutZone`인 열이면 값을 만들 때 오프셋을 뺀다. PostgreSQL은 드라이버가 `timetz`도 `TIME`이라고 하고 서버가 오프셋을 버리므로 거기서는 그대로 보낸다. 배열은 `H2ArrayValueHandler.convertElement`가 한다.
+- `timetz`끼리, `TIME WITH TIME ZONE`끼리 옮기면 오프셋이 그대로 있다.
+- Agent의 `copyTable`, `insertRows`, `importCsv`는 `TIME` 열에 오프셋이 있는 시각을 거절한다(다섯 DB 모두, 전과 같음).
+
 ## 한계
 
 - JSON과 소스 코드는 시간대 없는 날짜와 시각(`datetime2(7)`, `timestamp(6)`, `datetime(6)`)도 UTC의 순간으로 쓴다. 바꾸면 지금까지 내보낸 모든 파일의 모양이 달라져 그대로 두었다.
@@ -248,6 +266,8 @@ PostgreSQL에서 다른 데이터베이스로 복사할 때도 `23:59:59`가 되
 
 ## 변경 이력
 
+- 2027-01-02 작업 1411(`chromite/task-1411-h2-written-values`): 오프셋이 있는 시각을 시간대 없는 열에 적힌 그대로 넣음. "오프셋이 있는 시각" 절. 번들 `model.jdbc`, `ext.h2`, `ext.postgresql`.
+  회귀 테스트는 실행하지 않았다. 영향받을 수 있는 기능: `timetz`와 `TIME WITH TIME ZONE`을 `TIME` 열에 넣는 데이터 전송, 붙여넣기, 생성한 SQL.
 - 2027-01-02 작업 1373(`chromite/task-1373b-grid-files`): 표 메뉴의 CSV와 Excel 파일도 시간대 없는 시각을 그대로 씀. "표 메뉴의 파일" 절. 번들 `model`. 회귀 테스트는 실행하지 않았다.
   영향받을 수 있는 기능: 옵션에 시간대를 정한 사용자의 표 메뉴 CSV와 Excel.
 - 2027-01-02 작업 1373(`chromite/task-1373-file-times`): 파일로 내보낼 때 시간대 없는 시각을 옵션의 시간대로 옮기지 않음. "파일에 쓰는 시간대 없는 시각" 절. 번들 `model`, `data.transfer`, `ext.mysql`.

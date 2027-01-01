@@ -1,7 +1,7 @@
 /*
  * DBeaver - Universal Database Manager
  * Copyright (C) 2010-2026 DBeaver Corp and others
- * Modifications Copyright (C) 2026 Chromite contributors
+ * Modifications Copyright (C) 2026-2027 Chromite contributors
  *
  * Licensed under the Apache License, Version 2.0 (the "License");
  * you may not use this file except in compliance with the License.
@@ -35,6 +35,7 @@ import com.seizia.chromite.model.messages.ModelMessages;
 import com.seizia.chromite.model.sql.SQLState;
 import com.seizia.chromite.model.sql.SQLUtils;
 import com.seizia.chromite.model.struct.DBSTypedObject;
+import org.jkiss.utils.CommonUtils;
 
 import java.sql.ResultSet;
 import java.sql.SQLException;
@@ -52,6 +53,7 @@ import java.time.temporal.ChronoField;
 import java.time.temporal.Temporal;
 import java.util.Date;
 import java.util.GregorianCalendar;
+import java.util.Locale;
 import java.util.TimeZone;
 import java.util.regex.Matcher;
 import java.util.regex.Pattern;
@@ -95,6 +97,9 @@ import java.util.regex.Pattern;
  * - 2026-12-28 Chromite: every value with an offset that goes into a TIMESTAMP column becomes the Timestamp of its instant, not
  *   only a typed one: a bulk load wrote the display text, without microseconds. A value that is read stays as the driver gives it
  *   (task 977, docs/chromite/date-input.md "파일과 글 열의 글").
+ * - 2027-01-02 Chromite: a time of day with an offset goes into a column without a zone as it is written, also with the values in the
+ *   statement. The literal had the offset: H2 stored another time, MySQL and MariaDB refused it (task 1411,
+ *   docs/chromite/exact-times.md "오프셋이 있는 시각").
  */
 public class JDBCDateTimeValueHandler extends DateTimeCustomValueHandler {
 
@@ -146,6 +151,9 @@ public class JDBCDateTimeValueHandler extends DateTimeCustomValueHandler {
                 case Types.DATE -> getDateValue(value);
                 default -> getTimestampValue(value);
             };
+        }
+        if (value instanceof OffsetTime && isTimeWithoutZone(type)) {
+            return getTimeValue(value);
         }
         if (hasOffset(value) && type.getTypeID() == Types.TIMESTAMP) {
             // The column has the value of the driver, not an offset
@@ -231,6 +239,15 @@ public class JDBCDateTimeValueHandler extends DateTimeCustomValueHandler {
             }
             throw new DBCException(e, session.getExecutionContext());
         }
+    }
+
+    /**
+     * Whether a time of day with an offset loses the offset in the column. Without a date it is no instant, so no other time of
+     * day is right for it.
+     */
+    protected boolean isTimeWithoutZone(@NotNull DBSTypedObject type) {
+        String typeName = CommonUtils.notEmpty(type.getTypeName()).toUpperCase(Locale.ENGLISH);
+        return type.getTypeID() == Types.TIME && !typeName.contains("ZONE") && !typeName.contains("TIMETZ"); //$NON-NLS-1$ //$NON-NLS-2$
     }
 
     private static boolean hasOffset(@Nullable Object value) {

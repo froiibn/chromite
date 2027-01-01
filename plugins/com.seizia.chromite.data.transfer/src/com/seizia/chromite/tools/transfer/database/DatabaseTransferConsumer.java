@@ -27,6 +27,7 @@ import com.seizia.chromite.model.app.DBPProject;
 import com.seizia.chromite.model.data.DBDAttributeBinding;
 import com.seizia.chromite.model.data.DBDAttributeBindingCustom;
 import com.seizia.chromite.model.data.DBDBitStringValueHandler;
+import com.seizia.chromite.model.data.DBDCollection;
 import com.seizia.chromite.model.data.DBDContent;
 import com.seizia.chromite.model.data.DBDContentStorage;
 import com.seizia.chromite.model.data.DBDContentValueHandler;
@@ -260,6 +261,8 @@ import java.util.regex.Pattern;
  *   docs/chromite/swing-data-transfer.md "원본 열의 형식을 아는 값")
  * - 2027-01-02 앱이 기하 형식으로 만든 새 열이 담지 못하는 기하를 행과 열, 피할 방법을 말하며 거절함({@link #refuseGeometry}). 전에 만들던 글자 열은
  *   모든 기하를 받았다 (작업 1355, docs/chromite/swing-data-transfer.md "다른 DB의 기하를 옮길 새 열")
+ * - 2027-01-02 배열의 요소도 정수 열로 가는 소수를 거절함({@link #findFraction}). {@code INT ARRAY}와 {@code numeric(10,0)[]}에서 1.5가 말없이 2가 되었다
+ *   (작업 1411, docs/chromite/swing-data-transfer.md "정수 열로 옮기는 소수")
  */
 @DBSerializable(DatabaseTransferConsumer.NODE_ID)
 public class DatabaseTransferConsumer implements IDataTransferConsumer<DatabaseConsumerSettings, IDataTransferProcessor>,
@@ -268,6 +271,12 @@ public class DatabaseTransferConsumer implements IDataTransferConsumer<DatabaseC
 
     public static final String NODE_ID = "databaseTransferConsumer";
     private static final Set<String> BIT_STRING_TYPES = Set.of("bit", "varbit", "bit varying");
+    // The model has the type of the elements only as a part of the name: INTEGER ARRAY, NUMERIC(10, 0) ARRAY[5], _int4, numeric(10)[].
+    // Brackets and ARRAY are separate rounds, so that a text can be read in one way only. With ++ a long one takes no stack
+    private static final Pattern WHOLE_NUMBER_ARRAY = Pattern.compile(
+        "_int[248]|(?:(?:TINY|SMALL|BIG)INT|INTEGER|INT[248]?|(?:NUMERIC|DECIMAL)\\s*\\(\\s*\\d+\\s*(?:,\\s*(?:0|-\\d+)\\s*)?\\))" +
+            "(?:\\s*\\[\\s*(?:\\d+\\s*)?]|\\s+ARRAY)++",
+        Pattern.CASE_INSENSITIVE);
     private static final Pattern BIT_STRING = Pattern.compile("[01]+");
     // Also with words between, as CREATE COLUMN TABLE of SAP HANA
     private static final Pattern CREATE_TABLE_PATTERN = Pattern.compile("\\s*CREATE\\s+(\\w+\\s+){0,3}TABLE\\s", Pattern.CASE_INSENSITIVE);
@@ -369,7 +378,7 @@ public class DatabaseTransferConsumer implements IDataTransferConsumer<DatabaseC
         public boolean fileZone;
 
         private final boolean sourceBits;
-        // The target holds no fraction, and its server or value handler would drop one
+        // The target or the elements of its arrays hold no fraction, and the server, its driver or the value handler would drop one
         private boolean wholeNumbers;
         // Of a source whose numbers are texts, null as long as no value was read
         @Nullable
@@ -584,8 +593,9 @@ public class DatabaseTransferConsumer implements IDataTransferConsumer<DatabaseC
             columnMapping.targetSessionTime = isSessionTime(targetContext.getDataSource(), targetAttr);
             columnMapping.targetInstant = isInstantColumn(targetContext.getDataSource(), targetAttr);
             // SQLite keeps a fraction in any column, its handler sends every object
-            columnMapping.wholeNumbers = columnMapping.targetAttr.getTarget() != null && DBStructUtils.isWholeNumberType(targetAttr)
-                && Number.class.isAssignableFrom(columnMapping.targetValueHandler.getValueObjectType(targetAttr));
+            columnMapping.wholeNumbers = columnMapping.targetAttr.getTarget() != null && (DBStructUtils.isWholeNumberType(targetAttr)
+                && Number.class.isAssignableFrom(columnMapping.targetValueHandler.getValueObjectType(targetAttr))
+                || targetAttr.getDataKind() == DBPDataKind.ARRAY && WHOLE_NUMBER_ARRAY.matcher(targetAttr.getFullTypeName()).matches());
             columnMapping.targetIndex = targetAttributes.size();
 
             columnMappings[i] = columnMapping;
@@ -1469,6 +1479,11 @@ public class DatabaseTransferConsumer implements IDataTransferConsumer<DatabaseC
         } catch (DBCException | RuntimeException e) {
             return refuseValue(column, value, e);
         }
+        if (number instanceof DBDCollection collection) {
+            Number element = findFraction(collection);
+            return element == null ? value
+                : refuseNumber(column, targetType, element.toString(), DTMessages.database_transfer_consumer_whole_number);
+        }
         boolean fraction;
         if (number instanceof Double || number instanceof Float) {
             double floating = ((Number) number).doubleValue();
@@ -1489,6 +1504,19 @@ public class DatabaseTransferConsumer implements IDataTransferConsumer<DatabaseC
             return whole.longValue();
         }
         return value;
+    }
+
+    @Nullable
+    private static Number findFraction(@NotNull DBDCollection collection) {
+        for (int i = 0; i < collection.getItemCount(); i++) {
+            Object item = collection.getItem(i);
+            Number fraction = item instanceof DBDCollection inner ? findFraction(inner)
+                : item instanceof Number number && Double.isFinite(number.doubleValue()) && WholeNumberColumns.hasFraction(number) ? number : null;
+            if (fraction != null) {
+                return fraction;
+            }
+        }
+        return null;
     }
 
     private static boolean isHeldExactly(@NotNull Number number, @NotNull DBSTypedObject type) {

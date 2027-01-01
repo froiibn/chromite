@@ -82,6 +82,8 @@ import java.util.regex.Pattern;
  * - 2026-12-30 빈 글은 거절하지 않고 NULL로 읽음: 내보내기가 NULL인 배열을 빈 칸으로 쓴다 (작업 1378, docs/chromite/array-text.md "빈 글")
  * - 2027-01-02 다른 데이터베이스의 배열은 요소를 이 배열의 요소 형식으로 바꿈({@link #convertCollection}). 공통 코드는 원본의 연결로 배열을 만들어, PostgreSQL의 옛 날짜와
  *   시각의 마이크로초, JSON이 말없이 달라지고 나머지는 멈췄다 (작업 1215, docs/chromite/swing-data-transfer.md "H2와 PostgreSQL 사이의 배열")
+ * - 2027-01-02 오프셋이 있는 시각을 {@code TIME ARRAY}에 적힌 그대로 넣음. 드라이버는 세션의 시간대로 옮겼다 (작업 1411, docs/chromite/exact-times.md
+ *   "오프셋이 있는 시각")
  */
 public class H2ArrayValueHandler extends JDBCArrayValueHandler {
 
@@ -97,6 +99,7 @@ public class H2ArrayValueHandler extends JDBCArrayValueHandler {
     // INTEGER ARRAY, CHARACTER VARYING(20) ARRAY[5] ARRAY: the type of the elements is before the last ARRAY
     private static final Pattern ARRAY_TYPE = Pattern.compile("(.+)\\sARRAY(?:\\s*\\[\\s*\\d+\\s*])?", Pattern.CASE_INSENSITIVE | Pattern.DOTALL);
     private static final Pattern TYPE_MODIFIERS = Pattern.compile("\\s*\\(.*?\\)", Pattern.DOTALL);
+    private static final Pattern TIME_WITH_ZONE = Pattern.compile("TIME\\s*(?:\\(.*?\\)\\s*)?WITH TIME ZONE", Pattern.CASE_INSENSITIVE);
     private static final Pattern BINARY_TEXT = Pattern.compile("(?:0x((?:[0-9a-f]{2})*)|x'((?:[0-9a-f]{2})*)')", Pattern.CASE_INSENSITIVE);
     private static final Set<String> NOT_FINITE_NUMBERS = Set.of("NaN", "Infinity", "-Infinity");
     // A date, a time or both, as H2 itself makes a text of them
@@ -119,7 +122,10 @@ public class H2ArrayValueHandler extends JDBCArrayValueHandler {
         if (object instanceof String text && !text.isEmpty()) {
             return makeCollection((JDBCSession) session, type.getFullTypeName(), H2ArrayTextReader.read(text));
         }
-        if (object instanceof JDBCCollection source && !source.isNull() && isOfAnotherDatabase(source)) {
+        if (object instanceof JDBCCollection source && !source.isNull()
+            // The driver would move the times of H2 itself to the zone of the session in a TIME ARRAY
+            && (isOfAnotherDatabase(source) || TIME_WITH_ZONE.matcher(source.getComponentType().getFullTypeName()).lookingAt())
+        ) {
             JDBCCollection converted = convertCollection((JDBCSession) session, type.getFullTypeName(), source);
             if (converted != null) {
                 return converted;
@@ -276,6 +282,10 @@ public class H2ArrayValueHandler extends JDBCArrayValueHandler {
         ) {
             // The driver would drop the time or the date
             throw getElementError(type, value.toString(), null);
+        }
+        if (value instanceof OffsetTime time && type.getTypeID() == Types.TIME) {
+            // As a single value
+            return time.toLocalTime();
         }
         if (value instanceof Temporal temporal && type.getDataKind() == DBPDataKind.STRING) {
             return TEXT_FORMAT.format(temporal).trim();
