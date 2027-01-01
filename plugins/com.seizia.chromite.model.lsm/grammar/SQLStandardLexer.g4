@@ -604,3 +604,4 @@ MERGE_TAIL: [\uFDD3]; // the word that starts what follows the branches
 INSERT_CONFLICT: [\uFDD4]; // the ON of ON CONFLICT
 INSERT_DUPLICATE: [\uFDD5]; // the ON of ON DUPLICATE KEY
 RETURNING: [\uFDD6]; // the RETURNING of an INSERT, UPDATE or DELETE
+UNFINISHED_ROW: [\uFDD7]; // the bracket of a row of VALUES that has no first value

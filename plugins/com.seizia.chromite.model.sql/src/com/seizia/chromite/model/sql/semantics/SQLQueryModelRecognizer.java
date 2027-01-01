@@ -40,6 +40,7 @@ import com.seizia.chromite.model.sql.SQLUtils;
 import com.seizia.chromite.model.sql.parser.SQLIdentifierDetector;
 import com.seizia.chromite.model.sql.semantics.context.*;
 import com.seizia.chromite.model.sql.semantics.model.*;
+import com.seizia.chromite.model.sql.semantics.model.ddl.SQLQueryIndexCreateModel;
 import com.seizia.chromite.model.sql.semantics.model.ddl.SQLQueryTableAlterModel;
 import com.seizia.chromite.model.sql.semantics.model.ddl.SQLQueryTableCreateModel;
 import com.seizia.chromite.model.sql.semantics.model.ddl.SQLQueryTableDropModel;
@@ -69,6 +70,7 @@ import java.util.stream.Stream;
  * Responsible for semantics model preparation based on the parsing result
  * <p>
  * 변경 이력:
+ * - 2026-12-30 Chromite: CREATE INDEX의 모델 (작업 1363, docs/chromite/swing-sql-completion.md "비어 있는 값과 열 목록")
  * - 2026-12-30 Chromite: 쿼리 밖에 쓴 WITH를 모으는 메서드를 뺌 (작업 1348, docs/chromite/swing-sql-completion.md)
  * - 2026-12-30 Chromite: INSERT, UPDATE, DELETE, MERGE 앞의 WITH를 읽음
  *   (작업 1340, docs/chromite/swing-sql-completion.md "INSERT, UPDATE, DELETE, MERGE 앞의 WITH")
@@ -209,6 +211,7 @@ public class SQLQueryModelRecognizer {
                         SQLStandardParser.RULE_dropNamedObjectStatement ->
                         SQLQueryProgrammaticalStatementModel.recognize(this, stmtBodyNode);
                     case SQLStandardParser.RULE_alterTableStatement -> SQLQueryTableAlterModel.recognize(this, stmtBodyNode);
+                    case SQLStandardParser.RULE_createIndexStatement -> SQLQueryIndexCreateModel.recognize(this, stmtBodyNode);
                     case SQLStandardParser.RULE_createTriggerStatement, SQLStandardParser.RULE_alterTriggerStatement,
                         SQLStandardParser.RULE_createNamedObjectStatement, SQLStandardParser.RULE_alterNamedObjectStatement ->
                         SQLQueryProgrammaticalStatementModel.recognize(this, stmtBodyNode);

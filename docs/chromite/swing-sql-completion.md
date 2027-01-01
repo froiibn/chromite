@@ -640,7 +640,7 @@ T-SQL에서 `BEGIN` 없이 `IF 조건`이나 `WHILE 조건` 바로 뒤에 쓴 �
   커서 뒤의 짝 없는 `)`는 거기까지 갈 수 있는 가장 안쪽 괄호의 것이다.
 - **어느 목록을 쓰나.** 점 뒤에서는 닫은 글을 먼저 읽고, 이름이 나오면 그것만 쓴다. 다른 자리에서는 쓴 그대로 읽은 목록을 두고, 닫은 글에 새 이름이 있을 때만 바꾼다. 닫은 글이 언제나 낫지는 않다(`IN (|`의 `()`는 문법에 없다).
 - `AS` 뒤에서는 닫지 않는다. `CAST(x AS |`에는 형식이, `WITH w AS (|`에는 문장이 온다. 30겹보다 깊으면 닫지 않는다. 문법이 겹친 괄호를 읽는 데 200겹이면 8초가 들고, 3,000겹이면 메모리가 모자란다.
-- 남은 것: `CREATE INDEX i ON t (|`에는 전처럼 테이블이 나온다. `OVER (ORDER BY t.|)`와 `SUBSTRING(t.| FROM 2)`는 괄호가 닫혀도 문법이 읽지 못한다.
+- 남은 것: `OVER (ORDER BY t.|)`와 `SUBSTRING(t.| FROM 2)`는 괄호가 닫혀도 문법이 읽지 못한다.
 
 - **시간.** 분석은 전과 같이 백그라운드에서 하고 다음 키가 취소한다. 닫지 않은 괄호가 없으면 한 번만 읽는다. SQL Server에서 잰 것(두세 번의 범위):
 
@@ -673,7 +673,7 @@ T-SQL에서 `BEGIN` 없이 `IF 조건`이나 `WHILE 조건` 바로 뒤에 쓴 �
 - **까닭.** 이 자리에는 열 이름만 온다. 의미 모델은 친 낱말이 어느 테이블의 열인지 알지만(`ColumnNameFromRowsData`), 완성은 문법에도 "여기서 열 이름이 시작할 수 있나"를 물었다. 이름 안에서는 새 이름이 시작할 수 없으므로 답은 언제나 아니오였다.
 - **고침.** 친 낱말의 출처가 그런 열 이름이면 문법에 묻지 않는다(`isColumnNameTyped`). 문법의 답은 고치지 않는다. `SELECT id AS i|`처럼 새 이름을 짓는 자리도 문법에서는 같은 열 이름이라, 거기에 있는 열을 내놓게 되기 때문이다. 이름 뒤에 넣는 빈칸도 빈 자리와 같다.
 - 같은 출처를 쓰는 `ALTER TABLE t DROP COLUMN i|`(`ALTER`, `RENAME`)과 `REFERENCES u (u|)`에서도 열이 나온다. `ALTER TABLE t ADD COLUMN i|`는 새 이름이라 나오지 않는다.
-- 남은 것: 이 두 자리는 글자를 치기 전에는 비어 있다. `CREATE INDEX i ON t (|)`, `CREATE TRIGGER … UPDATE OF |`에는 칠 때도 열이 나오지 않는다.
+- 남은 것: `CREATE TRIGGER … UPDATE OF |`에는 칠 때도 열이 나오지 않는다.
 
 ### INSERT, UPDATE, DELETE, MERGE 앞의 WITH
 
@@ -699,7 +699,6 @@ T-SQL에서 `BEGIN` 없이 `IF 조건`이나 `WHILE 조건` 바로 뒤에 쓴 �
 
 - **문법.** `insertQuery`가 열 목록 없는 쿼리와 `DEFAULT VALUES`를, `insertWithQuery`가 `WITH`가 앞에 온 쿼리를 읽는다. `insertQuery`는 테이블이나 괄호로 시작하지 않는다. 그렇게 하면 `INSERT INTO t |`에 쓸 수 없는 테이블 이름이 제안된다. SQL Server의 `INSERT INTO t WITH (TABLOCK)`도 읽는다(`insertHints`).
 - **블록 안.** `INSERT INTO t ⏎ SELECT …`는 이제 한 문장이다. 전에는 `INSERT`와 `SELECT` 두 문장으로 읽었다. 스크립트를 문장으로 나누는 일은 이 문법을 쓰지 않으므로 실행은 그대로다.
-- 남은 것: `VALUES (|)`처럼 값이 비어 있는 자리에는 테이블과 문장의 낱말이 나온다.
 
 ### 비어 있는 ORDER BY
 
@@ -720,7 +719,7 @@ T-SQL에서 `BEGIN` 없이 `IF 조건`이나 `WHILE 조건` 바로 뒤에 쓴 �
 - `ALTER TABLE t DROP COLUMN |`과 `DROP COLUMN IF EXISTS |`에 `t`의 열이 나온다. 전에는 첫 글자를 친 뒤에만 나왔고, `IF EXISTS` 뒤에는 친 뒤에도 나오지 않았다.
 - 26.6.0까지 문법은 `DROP COLUMN` 뒤에 `CASCADE`나 `RESTRICT`가 꼭 있어야 했다. 그래서 그것이 없는 `ALTER TABLE t DROP COLUMN c`를 객체를 바꾸는 문장으로 알아보지 못해, 실행한 뒤 테이블의 열을 다시 읽지 않았다. 이제 다른 `ALTER TABLE`처럼 다시 읽는다. 읽기 전용 판단은 전부터 이 문장을 쓰기로 보았고 그대로다.
 - `SET (id, nm) = (|, 1) FROM u`, `SET (id, nm) = (1, |)`, `SET nm = (|)`처럼 괄호 안의 값이 비어 있어도 읽어, `FROM`의 테이블까지 보인다.
-- 남은 것: `REFERENCES u (|)`, `CREATE INDEX i ON t (|)`, `MERGE INTO |` 앞에 `WITH`가 온 글.
+- 남은 것: `MERGE INTO |` 앞에 `WITH`가 온 글.
 
 ### 블록 안의 JOIN
 
@@ -749,6 +748,16 @@ T-SQL에서 `BEGIN` 없이 `IF 조건`이나 `WHILE 조건` 바로 뒤에 쓴 �
 - `SELECT RAISE(ABORT, '…') WHERE NEW.|`처럼 `FROM` 없는 `SELECT`의 `WHERE`도 읽는다(`selectCondition`). `INSERT INTO t (id) SELECT 1 WHERE NOT EXISTS (…)`에도 쓰인다.
 - 두 행의 이름 자체(`NEW`, `OLD`)는 제안하지 않는다.
 - 남은 것: PL/SQL의 `IF :new.|`, `:new.| := …`, `x := :new.|`. 문법은 SQL 문장 밖의 식을 읽지 않는다. SQL Server에서 `BEGIN` 없이 쓴 트리거 본문도 읽지 않는다.
+
+### 비어 있는 값과 열 목록
+
+쉼표 앞이나 괄호 안이 아직 비어 있는 자리. 26.6.0까지 문법은 값이 하나는 있어야 읽어, 목록이 비어 있거나 테이블이 나왔다.
+
+- **함수의 인자.** `coalesce(|, 1)`, `f(1, |, 2)`에 `f(|)`와 같은 열과 낱말이 나온다.
+- **`VALUES (|)`.** 값으로 쓸 수 있는 낱말만 나온다. 전에는 거기에 쓸 수 없는 테이블과 문장의 낱말이 나왔다. `KeywordNameTokenSource`가 첫 값이 빈 괄호에만 따로 둔 토큰(`UNFINISHED_ROW`)을 준다. 여는 괄호가 같으면 행이 많은 `INSERT`를 읽을 때 행마다 두 갈래를 견주어야 한다. MySQL의 함수 `VALUES(열)`과 `MERGE`의 `VALUES`는 그대로 둔다.
+- **제약 조건.** `REFERENCES u (|)`에 `u`의 열이, `ALTER TABLE t ADD FOREIGN KEY (|)`, `PRIMARY KEY (|)`, `UNIQUE (|)`에 `t`의 열이 나온다. `CREATE TABLE`에서는 그 글이 만드는 열이 나온다.
+- **`CREATE INDEX i ON t (|)`.** `t`의 열과 식에 쓸 낱말이 나온다(`SQLQueryIndexCreateModel`). 전에는 괄호부터 읽지 않았다. 이제 다른 문장처럼 괄호 안의 이름을 찾으려고 그 테이블의 열을 읽는다.
+- 남은 것: `CREATE INDEX i ON t USING btree (|)`, `CREATE INDEX … WHERE |`, `x IN (1, |)`, `CAST(| AS int)`, 닫히지 않은 `VALUES (|`.
 
 ### 이 문법을 읽는 곳
 
@@ -786,6 +795,7 @@ T-SQL에서 `BEGIN` 없이 `IF 조건`이나 `WHILE 조건` 바로 뒤에 쓴 �
 | 블록 안의 `JOIN` | 블록 안에 `JOIN`을 쓴 자리 161곳 중 문장만 쓴 것과 이름이 다른 곳이 70곳에서 16곳으로 줄어듦 | DB마다 1개. 괄호 뒤에 조인이 이어진 글이고 오류는 그대로 | 읽는 이름, 별칭 목록, Outline에 조인한 테이블이 더 나옴. 문장 나누기, 읽기 전용·`DROP` 판단, DDL 작업은 글 730개와 저장소·시험의 글 2,902개에서 같음 |
 | `RETURNING`, 괄호로 묶은 `INSERT`의 쿼리 | 비어 있거나 틀린 목록이던 자리에 열이 나옴. 이전에 잰 자리 약 8,700곳은 `INSERT … RETURNING \|` 하나 말고는 같음 | 위의 것 말고는 없음 | `UPDATE … RETURNING`의 Outline이 바꾸는 열만 보임. 나머지 답은 위와 같은 글에서 같음. 2,000줄 본문을 읽는 시간은 같음 |
 | 트리거의 `NEW`와 `OLD` | 트리거의 빈 자리 32곳과 글자를 친 45곳(로컬 SQLite 파일), PostgreSQL 3곳, Oracle 13곳. `NEW.`과 `OLD.` 뒤의 자리에 트리거를 건 테이블의 열이 나옴. Oracle은 위의 남은 것 말고 모두 나옴. 트리거가 아닌 자리는 같음 | 트리거의 머리에 `WHEN`이 있는 글, `FROM` 없는 `SELECT`에 `WHERE`가 있는 글. 오류는 늘지 않음 | 읽기 전용·`DROP` 판단, 문장 나누기, DDL 작업은 글 731개(SQLite·SQL Server·PostgreSQL·Oracle 방언)와 저장소·시험의 글 2,903개에서 같음. 읽는 이름과 Outline은 트리거의 조건과 두 행에서 늘어남 |
+| 비어 있는 값과 열 목록 | 함수의 인자, `VALUES`, 제약 조건, `CREATE INDEX`의 빈 자리 72곳과 글자를 친 117곳(로컬 SQLite 파일), PostgreSQL 6곳. 비어 있거나 테이블이 나오던 자리에 열이나 값의 낱말이 나옴. 앞의 자리 약 8,700곳은 같은 모양의 글(`VALUES`의 빈 값, 함수의 빈 인자, `CREATE INDEX`의 괄호) 말고는 같음 | DB마다 4개. `CREATE INDEX`가 있는 글과 여러 문장을 이어 쓴 글 하나이고 오류는 늘지 않음 | 읽기 전용·`DROP` 판단, 문장 나누기, DDL 작업은 위와 같은 글에서 같음. 읽는 이름에 `CREATE INDEX`의 열이 더 있음. 2,000줄 본문과 행 300개의 `INSERT`를 읽는 시간은 같음 |
 
 회귀 테스트는 실행하지 않았다.
 
@@ -839,3 +849,4 @@ T-SQL에서 `BEGIN` 없이 `IF 조건`이나 `WHILE 조건` 바로 뒤에 쓴 �
 - 2026-12-30 블록 안의 `JOIN`에서 조인한 테이블을 읽음(작업 1364, `chromite/task-1364-block-join`, 위 "블록 안의 JOIN"). 영향받을 수 있는 기능: 위 "이 문법을 읽는 곳"의 자동 완성, 이름 이동, 별칭 목록, Outline. 회귀 테스트는 실행하지 않았다
 - 2026-12-30 `INSERT`, `UPDATE`, `DELETE`의 `RETURNING`과 괄호로 묶은 `INSERT`의 쿼리를 읽음(작업 1364, `chromite/task-1364-block-join`, 위 "RETURNING과 괄호로 묶은 INSERT의 쿼리"). 영향받을 수 있는 기능: 위 "이 문법을 읽는 곳"의 자동 완성, 이름 이동, 별칭 목록, Outline. 회귀 테스트는 실행하지 않았다
 - 2026-12-30 트리거의 `NEW.`, `OLD.`, `:new.`, `:old.` 뒤에 열이 나오고 `WHEN`의 조건을 읽음(작업 1363, `chromite/task-1363-trigger-rows`, 위 "트리거의 NEW와 OLD"). 영향받을 수 있는 기능: 위 "이 문법을 읽는 곳"의 자동 완성, 이름 이동, Outline. 회귀 테스트는 실행하지 않았다
+- 2026-12-30 비어 있는 함수 인자와 `VALUES (|)`, `REFERENCES u (|)`, `PRIMARY KEY (|)`, `CREATE INDEX i ON t (|)`를 읽음(작업 1363, `chromite/task-1363-trigger-rows`, 위 "비어 있는 값과 열 목록"). 영향받을 수 있는 기능: 위 "이 문법을 읽는 곳"의 자동 완성, 이름 이동, Outline. 회귀 테스트는 실행하지 않았다

@@ -260,6 +260,11 @@ public interface SQLQueryNodeModelVisitor<T, R> {
 
     R visitAlterTable(SQLQueryTableAlterModel alterTable, T arg);
 
+    @Nullable
+    default R visitCreateIndex(@NotNull SQLQueryIndexCreateModel createIndex, T arg) {
+        return null;
+    }
+
     R visitAlterTableAction(SQLQueryTableAlterActionSpec actionSpec, T arg);
 
     @Nullable

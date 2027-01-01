@@ -326,7 +326,7 @@ rowValueConstructor: (rowValueConstructorElement|LeftParen rowValueConstructorLi
 rowValueConstructorElement: (valueExpression|defaultSpecification);
 nullSpecification: NULL;
 defaultSpecification: DEFAULT;
-rowValueConstructorList: rowValueConstructorElement (Comma rowValueConstructorElement)*;
+rowValueConstructorList: rowValueConstructorElement (Comma rowValueConstructorElement?)*;
 rowSubquery: subquery;
 generalValueSpecification: (parameterSpecification|dynamicParameterSpecification|USER|CURRENT_USER|SESSION_USER|SYSTEM_USER|VALUE);
 parameterSpecification: parameterName (indicatorParameter)?;
@@ -399,7 +399,7 @@ groupByClause: GROUP BY groupingColumnReferenceList?;
 groupingColumnReferenceList: groupingColumnReference (Comma groupingColumnReference)*;
 groupingColumnReference: columnIndex | valueReference | anyWordsWithProperty;
 havingClause: HAVING searchCondition?;
-tableValueConstructor: VALUES (rowValueConstructor (Comma rowValueConstructor)*);
+tableValueConstructor: VALUES ((rowValueConstructor|unfinishedRow) (Comma (rowValueConstructor|unfinishedRow))*);
 explicitTable: TABLE tableName?;
 correspondingSpec: CORRESPONDING (BY LeftParen correspondingColumnList RightParen)?;
 correspondingColumnList: columnNameList;
@@ -528,7 +528,7 @@ viewColumnList: columnNameList;
 levelsClause: (CASCADED|LOCAL);
 
 // schema ddl
-createIndexStatement: CREATE (OR REPLACE)? UNIQUE? INDEX (IF NOT EXISTS)? qualifiedName ON tableName ddlStatementTail?;
+createIndexStatement: CREATE (OR REPLACE)? UNIQUE? INDEX (IF NOT EXISTS)? qualifiedName ON tableName indexColumns? ddlStatementTail?;
 createNamedObjectStatement: (CREATE (OR (REPLACE|ALTER))?|RECREATE) routineCreateModifier* createObjectKind (IF NOT EXISTS)? qualifiedName
     (routineDefinition|ddlStatementTail)?;
 createObjectKind: FUNCTION|PROCEDURE|PROC|TABLE FUNCTION|SEQUENCE|SYNONYM|ROLE|USER;
@@ -626,7 +626,8 @@ anyValue: rowValueConstructor|searchCondition;
 anyWordWithAnyValue: anyWord anyValue;
 anyProperty: LeftParen (anyValue (Comma anyValue)*) RightParen;
 anyWordsWithProperty: anyWord+ anyProperty?;
-functionCallExpression: functionCallTargetName LeftParen (functionCallOperand ((Comma|anyWord) functionCallOperand)*)? RightParen overClause?;
+// An argument can still be missing. aggregateExpression reads such a call as well, but proposes no words
+functionCallExpression: functionCallTargetName LeftParen functionCallOperand? (Comma functionCallOperand?|anyWord functionCallOperand)* RightParen overClause?;
 functionCallTargetName: qualifiedName|IF;
 functionCallOperand: anyValue;
 
@@ -865,3 +866,11 @@ triggerCondition: WHEN searchCondition?;
 
 // SELECT raise(abort, '…') WHERE new.a IS NULL: a condition without FROM. A rule of its own, because not every database takes it
 selectCondition: whereClause orderByClause? limitClause?;
+
+// VALUES () and VALUES (, 1): the first value is not written yet. The bracket has a token of its own, so that the rows of a long INSERT
+// are not read twice to tell the two apart. The value behind it is never there: it says what can be written at this place
+unfinishedRow: UNFINISHED_ROW rowValueConstructorElement? (Comma rowValueConstructorElement?)* RightParen;
+
+indexColumns: LeftParen indexColumn? (Comma indexColumn?)* RightParen;
+indexColumn: valueExpression indexColumnOptions?;
+indexColumnOptions: (~(Comma|LeftParen|RightParen|Semicolon))+;

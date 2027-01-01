@@ -35,6 +35,12 @@ import java.util.List;
 import java.util.Map;
 import java.util.Optional;
 
+/**
+ * Describes the definition of a column
+ * <p>
+ * 변경 이력:
+ * - 2026-12-30 Chromite: 괄호 안이 비어 있어도 열을 제안함 (작업 1363, docs/chromite/swing-sql-completion.md "비어 있는 값과 열 목록")
+ */
 public class SQLQueryColumnSpec extends SQLQueryNodeModel {
 
     private static final Map<String, SQLQueryColumnConstraintKind> constraintKindByNodeName = Map.of(
@@ -177,6 +183,7 @@ public class SQLQueryColumnSpec extends SQLQueryNodeModel {
             SQLQueryRowsTableDataModel referencedTable = null;
             List<SQLQuerySymbolEntry> referencedColumns = null;
             SQLQueryValueExpression checkExpression = null;
+            SQLQueryLexicalScope referencedColumnsScope = null;
             if (constraintNode != null) {
                 constraintKind = constraintKindByNodeName.get(constraintNode.getNodeName());
                 switch (constraintKind) {
@@ -187,13 +194,15 @@ public class SQLQueryColumnSpec extends SQLQueryNodeModel {
                         if (refNode != null) {
                             referencedTable = recognizer.collectTableReference(refNode, true);
                             referencedColumns = recognizer.collectColumnNameList(refNode);
+                            referencedColumnsScope = SQLQueryColumnConstraintSpec.findColumnsPlace(refNode);
                         }
                     }
                 }
             } else {
                 constraintKind = SQLQueryColumnConstraintKind.UNKNOWN;
             }
-            constraints.addLast(new SQLQueryColumnConstraintSpec(subnode, constraintName, constraintKind, referencedTable, referencedColumns, checkExpression));
+            constraints.addLast(new SQLQueryColumnConstraintSpec(
+                subnode, constraintName, constraintKind, referencedTable, referencedColumns, checkExpression, referencedColumnsScope));
         }
 
         return new SQLQueryColumnSpec(node, columnName, typeReference, defaultValueExpr, constraints);
