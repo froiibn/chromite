@@ -1,6 +1,6 @@
 /*
  * Chromite - Database Workbench
- * Copyright (C) 2026 Chromite contributors
+ * Copyright (C) 2026-2027 Chromite contributors
  *
  * Licensed under the Apache License, Version 2.0 (the "License");
  * you may not use this file except in compliance with the License.
@@ -29,6 +29,7 @@ import org.jkiss.utils.CommonUtils;
 
 import java.math.BigDecimal;
 import java.math.BigInteger;
+import java.math.RoundingMode;
 import java.sql.SQLException;
 import java.sql.Types;
 
@@ -43,6 +44,8 @@ import java.sql.Types;
  *
  * 변경 이력:
  * - 2026-12-29 새로 만듦 (작업 1255, docs/chromite/swing-data-transfer.md "SQL Server에서 반올림되던 소수")
+ * - 2027-01-02 실수도 십진수로 보냄: 서버는 0.1을 decimal(38,18)에 0.100000000000000006으로 저장했다. 드라이버는 소수 자리를 38자리까지만 받으므로
+ *   열의 자리에서 반올림한다. 서버가 하는 반올림과 같다 (작업 1413, 같은 문서 "십진수 열로 옮기는 실수")
  */
 public class SQLServerDecimalValueHandler extends JDBCNumberValueHandler {
 
@@ -64,11 +67,11 @@ public class SQLServerDecimalValueHandler extends JDBCNumberValueHandler {
         @Nullable Object value
     ) throws SQLException, DBCException {
         Object number = value instanceof String text ? getValueFromObject(session, paramType, text, false, true) : value;
-        BigDecimal decimal = toExactDecimal(number);
+        BigDecimal decimal = toColumnDecimal(number, paramType.getScale());
         if (number == null) {
             statement.setNull(paramIndex, Types.VARCHAR);
         } else if (decimal != null) {
-            statement.setBigDecimal(paramIndex, raiseScale(decimal, paramType.getScale()));
+            statement.setBigDecimal(paramIndex, decimal);
         } else {
             super.bindParameter(session, statement, paramType, paramIndex, number);
         }
@@ -85,7 +88,23 @@ public class SQLServerDecimalValueHandler extends JDBCNumberValueHandler {
     }
 
     /**
-     * Not of binary fractions: the server converts them.
+     * @return null for what is no number, NaN and Infinity
+     */
+    @Nullable
+    private static BigDecimal toColumnDecimal(@Nullable Object value, @Nullable Integer scale) {
+        BigDecimal exact = toExactDecimal(value);
+        if (exact != null) {
+            return raiseScale(exact, scale);
+        }
+        if (value instanceof Number binary && toShortestDecimal(binary) instanceof BigDecimal decimal) {
+            int maxScale = scale == null ? MAX_DIGITS : scale;
+            return decimal.scale() > maxScale ? decimal.setScale(maxScale, RoundingMode.HALF_UP) : raiseScale(decimal, scale);
+        }
+        return null;
+    }
+
+    /**
+     * Not of binary fractions: they have no scale of their own.
      */
     @Nullable
     private static BigDecimal toExactDecimal(@Nullable Object value) {
