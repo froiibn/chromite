@@ -4391,7 +4391,7 @@ origin/command 빌드(전)와 이 변경의 빌드(후)를 각각 빈 작업 공
 - 남은 것:
   - Oracle은 길이가 0인 이진 값을 NULL로 저장한다.
   - 다른 DB의 숫자, 날짜, 참거짓 열로 가는 빈 글(SQLite의 숫자 열에는 있을 수 있다)은 전처럼 NULL이 된다. `geometry`, `hierarchyid`처럼 드라이버만 이진이라고 하는 열도 같다.
-  - Oracle 사이의 `INTERVAL` 열과 SQL Server 사이의 `rowversion` 열은 서버가 거절한다.
+  - Oracle 사이의 `INTERVAL` 열은 서버가 거절한다. SQL Server의 `rowversion`은 이미 있는 `rowversion` 열에는 들어가지 않고, `createTarget`은 `binary(8)` 열을 만든다([swing-data-transfer.md](swing-data-transfer.md) "rowversion의 복사").
 
 ## 배열과 객체 (작업 1257, 2026-12-29)
 
@@ -5272,6 +5272,8 @@ SQL Server와 PostgreSQL의 문장은 스키마까지만 말한다. 26.5.1까지
   이제 보낼 글을 다시 읽어 확인한다(`AgentValues.toSessionTime`). `insertRows`, `updateRows`, `importCsv`에 오프셋이 있는 글을 줄 때도 이 확인을 쓴다.
 
 ## 변경 이력
+- 2027-01-02 작업 1355(`chromite/task-1355c-rowversion`): SQL Server 사이의 `copyTable`이 `createTarget`에서 `rowversion` 대신 `binary(8)` 열을 만듦([swing-data-transfer.md](swing-data-transfer.md) "rowversion의 복사"). `model.ai.tools`의 `TransferTools`. 새 회귀 테스트는 쓰지 않았고 기존 테스트는 전체를 실행했다.
+  영향받을 수 있는 기능: SQL Server 사이의 `copyTable`.
 - 2027-01-02 작업 1380(`chromite/task-1356b-local-zone-target`): `copyTable`이 PostgreSQL `timestamptz`를 `sql_variant` 열에 `datetimeoffset`으로 넣음(위 "copyTable이 말없이 바꾸던 값"). `model.ai.tools`의 `CopiedObjects`. 새 회귀 테스트는 쓰지 않았고 기존 테스트는 전체를 실행했다.
   영향받을 수 있는 기능: `sql_variant` 열로 가는 `copyTable`.
 - 2027-01-02 작업 1375(`chromite/task-1375-copy-from-timestamp`): `copyTable`이 MySQL·MariaDB `TIMESTAMP`를 순간을 담는 열에 넣을 때와 다른 DB의 순간을 `TIMESTAMP`에 넣을 때 세션의 시간대를 씀. MariaDB에서도 세션에 두 번 있는 시각의 둘째 순간을 거절함(위 "MySQL과 MariaDB의 TIMESTAMP를 복사할 때").

@@ -1,7 +1,7 @@
 /*
  * DBeaver - Universal Database Manager
  * Copyright (C) 2010-2024 DBeaver Corp and others
- * Modifications Copyright (C) 2026 Chromite contributors
+ * Modifications Copyright (C) 2026-2027 Chromite contributors
  *
  * Licensed under the Apache License, Version 2.0 (the "License");
  * you may not use this file except in compliance with the License.
@@ -28,6 +28,7 @@ import com.seizia.chromite.model.struct.DBSTypedObject;
  *
  * 변경 이력:
  * - 2026-12-29 Chromite: {@link #getUnlimitedDecimalType} (작업 914, docs/chromite/swing-data-transfer.md "정밀도 없는 수")
+ * - 2027-01-02 Chromite: {@link #getCopiedType} (작업 1355, docs/chromite/swing-data-transfer.md "rowversion의 복사")
  */
 public interface SQLDataTypeConverter {
 
@@ -43,6 +44,17 @@ public interface SQLDataTypeConverter {
      */
     @Nullable
     default String getUnlimitedDecimalType() {
+        return null;
+    }
+
+    /**
+     * The type of a new column for copies of the values of this database's own type that only the server writes: a column of the
+     * type itself would refuse them.
+     *
+     * @return null if a column of the type takes the values
+     */
+    @Nullable
+    default String getCopiedType(@NotNull DBSTypedObject type) {
         return null;
     }
 
