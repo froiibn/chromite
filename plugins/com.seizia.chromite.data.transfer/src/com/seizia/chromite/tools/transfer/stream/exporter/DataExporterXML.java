@@ -19,10 +19,12 @@ package com.seizia.chromite.tools.transfer.stream.exporter;
 
 import org.jkiss.code.Nullable;
 import org.jkiss.dbeaver.DBException;
+import com.seizia.chromite.model.DBPDataKind;
 import com.seizia.chromite.model.DBUtils;
 import com.seizia.chromite.model.data.DBDAttributeBinding;
 import com.seizia.chromite.model.data.DBDContent;
 import com.seizia.chromite.model.data.DBDContentStorage;
+import com.seizia.chromite.model.data.DBDDisplayFormat;
 import com.seizia.chromite.model.exec.DBCResultSet;
 import com.seizia.chromite.model.exec.DBCSession;
 import com.seizia.chromite.model.runtime.DBRProgressMonitor;
@@ -41,20 +43,30 @@ import java.io.Reader;
  *
  * 변경 이력:
  * - 2026-12-29 Chromite: 시각의 소수 초를 모든 자리로 씀 (작업 1184, docs/chromite/exact-times.md "CSV와 XML")
+ * - 2026-12-30 Chromite: 숫자를 화면의 글이 아니라 모든 자리로 씀 (작업 1376, docs/chromite/swing-data-transfer.md "XML의 숫자")
  */
 public class DataExporterXML extends StreamExporterAbstract {
 
     private static final String PROP_INCLUDE_DOCTYPE_DECLARATION = "includeDoctype";
+    private static final String PROP_FORMAT_NUMBERS = "formatNumbers";
 
     private DBDAttributeBinding[] columns;
     private String tableName;
     private boolean includeDoctype;
+    private boolean formatNumbers;
 
     @Override
     public void init(IStreamDataExporterSite site) throws DBException
     {
         super.init(site);
         includeDoctype = CommonUtils.getBoolean(site.getProperties().get(PROP_INCLUDE_DOCTYPE_DECLARATION), false);
+        formatNumbers = CommonUtils.getBoolean(site.getProperties().get(PROP_FORMAT_NUMBERS), false);
+    }
+
+    @Override
+    protected DBDDisplayFormat getValueExportFormat(DBDAttributeBinding column) {
+        // The text of the grid leaves out digits, and a program can't read its separators
+        return column.getDataKind() == DBPDataKind.NUMERIC && !formatNumbers ? DBDDisplayFormat.NATIVE : super.getValueExportFormat(column);
     }
 
     @Override
