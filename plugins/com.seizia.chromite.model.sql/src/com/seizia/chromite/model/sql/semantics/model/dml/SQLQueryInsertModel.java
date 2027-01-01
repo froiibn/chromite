@@ -20,7 +20,10 @@ package com.seizia.chromite.model.sql.semantics.model.dml;
 import org.antlr.v4.runtime.misc.Interval;
 import org.jkiss.code.NotNull;
 import org.jkiss.code.Nullable;
+import com.seizia.chromite.model.sql.SQLDialectFeatures;
 import com.seizia.chromite.model.sql.semantics.*;
+import com.seizia.chromite.model.sql.semantics.context.SQLQueryExprType;
+import com.seizia.chromite.model.sql.semantics.context.SQLQueryLocalVariableInfo;
 import com.seizia.chromite.model.sql.semantics.context.SQLQueryResultColumn;
 import com.seizia.chromite.model.sql.semantics.context.SQLQueryRowsDataContext;
 import com.seizia.chromite.model.sql.semantics.context.SQLQueryRowsSourceContext;
@@ -34,11 +37,14 @@ import com.seizia.chromite.model.stm.STMTreeNode;
 
 import java.util.Collections;
 import java.util.List;
+import java.util.Objects;
+import java.util.stream.Stream;
 
 /**
  * Describes INSERT statement
  * <p>
  * 변경 이력:
+ * - 2026-12-30 Chromite: 테이블과 넣을 행의 별칭을 읽음 (작업 1363, docs/chromite/swing-sql-completion.md "INSERT의 별칭")
  * - 2026-12-30 Chromite: 괄호로 묶은 쿼리와 RETURNING을 읽음
  *   (작업 1364, docs/chromite/swing-sql-completion.md "RETURNING과 괄호로 묶은 INSERT의 쿼리")
  * - 2026-12-30 Chromite: ON CONFLICT와 ON DUPLICATE KEY UPDATE를 읽음
@@ -60,6 +66,10 @@ public class SQLQueryInsertModel extends SQLQueryDMLStatementModel {
     private final SQLQueryInsertConflictModel conflict;
     @Nullable
     private final SQLQueryReturningModel returning;
+    @NotNull
+    private final List<SQLQuerySymbolEntry> rowNames; // the aliases of the table and of the new row
+    @Nullable
+    private SQLQueryRowsSourceContext namedRows;
 
     @NotNull
     public static SQLQueryModelContent recognize(@NotNull SQLQueryModelRecognizer recognizer, @NotNull STMTreeNode node) {
@@ -102,7 +112,24 @@ public class SQLQueryInsertModel extends SQLQueryDMLStatementModel {
         SQLQueryInsertConflictModel conflict = conflictNode == null ? null : SQLQueryInsertConflictModel.recognize(recognizer, conflictNode);
 
         return new SQLQueryInsertModel(
-            node, tableModel, columnNames, valuesRows, insertColumnsScope, conflict, SQLQueryReturningModel.recognize(recognizer, node));
+            node, tableModel, columnNames, valuesRows, insertColumnsScope, conflict,
+            SQLQueryReturningModel.recognize(recognizer, node), collectRowNames(recognizer, node)
+        );
+    }
+
+    /**
+     * An alias with names for its columns is left out: they are not those of the table.
+     */
+    @NotNull
+    private static List<SQLQuerySymbolEntry> collectRowNames(@NotNull SQLQueryModelRecognizer recognizer, @NotNull STMTreeNode node) {
+        return Stream.of(STMKnownRuleNames.insertAlias, STMKnownRuleNames.insertRowAlias)
+            .map(node::findFirstChildOfName)
+            .filter(alias -> alias != null && alias.findFirstChildOfName(STMKnownRuleNames.columnNameList) == null)
+            .map(alias -> alias.findFirstChildOfName(STMKnownRuleNames.identifier))
+            .filter(Objects::nonNull)
+            .map(name -> recognizer.collectIdentifier(name, null))
+            .filter(Objects::nonNull)
+            .toList();
     }
 
     /**
@@ -140,13 +167,15 @@ public class SQLQueryInsertModel extends SQLQueryDMLStatementModel {
         @Nullable SQLQueryRowsSourceModel valuesRows,
         @Nullable SQLQueryLexicalScope columnsScope,
         @Nullable SQLQueryInsertConflictModel conflict,
-        @Nullable SQLQueryReturningModel returning) {
+        @Nullable SQLQueryReturningModel returning,
+        @NotNull List<SQLQuerySymbolEntry> rowNames) {
         super(syntaxNode, tableModel);
         this.columnNames = columnNames;
         this.valuesRows = valuesRows;
         this.columnsScope = columnsScope;
         this.conflict = conflict;
         this.returning = returning;
+        this.rowNames = rowNames;
         if (valuesRows != null) {
             this.registerSubnode(valuesRows);
         }
@@ -181,12 +210,30 @@ public class SQLQueryInsertModel extends SQLQueryDMLStatementModel {
         if (this.valuesRows != null) {
             this.valuesRows.resolveRowSources(context, statistics);
         }
+        SQLQueryRowsSourceContext rows = this.bindRowNames(context);
+        this.namedRows = rows;
         if (this.conflict != null && this.getTableModel() != null) {
-            this.conflict.resolveRowSources(this.getTableModel(), context, statistics);
+            this.conflict.resolveRowSources(this.getTableModel(), rows, statistics);
         }
         if (this.returning != null) {
-            this.returning.resolveRowSources(context, statistics);
+            this.returning.resolveRowSources(rows, statistics);
         }
+    }
+
+    @NotNull
+    private SQLQueryRowsSourceContext bindRowNames(@NotNull SQLQueryRowsSourceContext context) {
+        SQLQueryRowsSourceContext rows = context;
+        if (this.getTableModel() != null) {
+            for (SQLQuerySymbolEntry name : this.rowNames) {
+                SQLQueryLocalVariableInfo row = new SQLQueryLocalVariableInfo(
+                    name, SQLDialectFeatures.LocalVariableKind.ROW_REFERENCE, SQLQueryExprType.UNKNOWN, this.getTableModel(), false);
+                if (name.isNotClassified()) {
+                    name.setDefinition(row);
+                }
+                rows = rows.withLocalVariables(rows.getLocalVariables().withLocalVariable(row));
+            }
+        }
+        return rows;
     }
 
     @Override
@@ -221,8 +268,12 @@ public class SQLQueryInsertModel extends SQLQueryDMLStatementModel {
             if (this.conflict != null && !this.conflict.tryResolveValueRelations(columnsContext, statistics)) {
                 return false;
             }
-            if (this.returning != null && !this.returning.tryResolveValueRelations(columnsContext, statistics)) {
-                return false;
+            if (this.returning != null) {
+                SQLQueryRowsDataContext returned = this.namedRows == null || this.rowNames.isEmpty() ? columnsContext
+                    : this.namedRows.makeTuple(columnsContext.getColumnsList(), columnsContext.getPseudoColumnsList());
+                if (!this.returning.tryResolveValueRelations(returned, statistics)) {
+                    return false;
+                }
             }
         }
         return true;

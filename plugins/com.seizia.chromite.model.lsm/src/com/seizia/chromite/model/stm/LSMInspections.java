@@ -44,6 +44,7 @@ import java.util.stream.StreamSupport;
  * 앞의 토큰으로 ATN을 돌린다.
  *
  * 변경 이력:
+ * - 2026-12-30 Chromite: INSERT의 별칭 앞에 {@code AS}를 제안하지 않음 (작업 1363, docs/chromite/swing-sql-completion.md)
  * - 2026-12-30 Chromite: 트리거의 {@code WHEN}과 {@code FROM} 없는 {@code SELECT}의 {@code WHERE}를 그 앞에 제안하지 않음 (작업 1363, docs/chromite/swing-sql-completion.md)
  * - 2026-12-30 Chromite: {@code RETURNING}과 괄호로 묶은 INSERT의 쿼리를 그 앞에 제안하지 않음 (작업 1364, docs/chromite/swing-sql-completion.md)
  * - 2026-12-30 Chromite: {@code INSERT … ON CONFLICT}의 낱말을 INSERT 뒤에 제안하지 않음 (작업 1348, docs/chromite/swing-sql-completion.md)
@@ -176,6 +177,8 @@ public class LSMInspections {
         SQLStandardParser.RULE_insertConflict,
         SQLStandardParser.RULE_returningClause,
         SQLStandardParser.RULE_insertBracketQuery,
+        SQLStandardParser.RULE_insertAlias,
+        SQLStandardParser.RULE_insertRowAlias,
 
         // Conditions that not every database takes there
         SQLStandardParser.RULE_triggerCondition,
