@@ -83,8 +83,11 @@ import java.util.Set;
  *     그 경계다: T-SQL 본문은 {@code ;} 없이 빈 줄로 문장을 나누는 일이 흔하고, 파서는 본문의 빈 줄에서 끊지 않는다. 실행은 문장 전체를 보낸다.</li>
  *     <li>T-SQL 모듈은 이름을 얻으려고 전체를 읽지 않는다: 문법이 긴 본문을 읽는 데 몇 초가 들고, {@code BEGIN} 없는 본문에서는 이름을 읽지도
  *     못한다. 매개변수는 머리에서({@link #findHeading}), 변수는 앞의 {@code DECLARE}에서 얻어 둘 다 스크립트의 {@code DECLARE}처럼 읽게 한다.
- *     {@code ;} 없이 이어 쓴 문장과 {@code FROM} 뒤의 테이블 변수는 문법이 블록 안에서만 읽으므로 앞의 {@code DECLARE}와 떼어 낸 문장을 블록으로
+ *     {@code FROM} 뒤의 테이블 변수는 문법이 블록 안에서만 읽으므로 앞의 {@code DECLARE}와 떼어 낸 문장을 블록으로
  *     만들어 한 번 더 읽는다({@link #asBlock}).</li>
+ *     <li>T-SQL에서는 {@code ;} 없이 문장을 이어 쓰는 일이 흔하다. 문장을 시작하는 낱말은 T-SQL의 예약어라서, 낱말의 차례만 보고 다음 문장의
+ *     시작을 정한다({@link BatchStatement}). 구문 트리로 정하면 문법이 블록 안에서만 문장을 나누고, {@code ;} 없는 2,000문장에서 완성
+ *     한 번에 몇 초가 들었다.</li>
  *     <li>커서가 블록 밖이면 아무것도 하지 않는다(일반 SQL과 다른 방언은 전과 같음). 알 수 없는 구조(복합 트리거)도 전과 같이 둔다.</li>
  * </ul>
  *
@@ -105,6 +108,8 @@ import java.util.Set;
  * - 2026-12-29 형식 앞의 {@code AS}도 같은 까닭으로 글에서 지움. {@link #findTableVariables}: 테이블 변수의 선언을 하나씩 줌
  *   (작업 1239, docs/chromite/swing-sql-completion.md "본문 안의 문장")
  * - 2026-12-29 {@link Tokens}를 {@link SqlOpenBrackets}도 씀 (작업 1250)
+ * - 2027-01-02 {@link #findInnerStatement}, {@link BatchStatement}: T-SQL 본문에서 {@code ;} 없이 이어 쓴 문장도 뗌. 커서 앞 문장의 이름이
+ *   나왔다 (작업 1401, docs/chromite/swing-sql-completion.md "본문 안의 문장")
  */
 final class SqlProceduralBlockText {
 
@@ -270,7 +275,8 @@ final class SqlProceduralBlockText {
      * The statement holding the caret inside the body of a routine, trigger or block: from the ";" or BEGIN before the caret
      * to the ";" after it. The statement itself when it has no body before the caret. In a dialect with batches the parser's
      * statement is the whole module, and its body often has no ";": where the settings let a blank line end a statement, it
-     * bounds the inner one too, and the body's first statement starts after the heading.
+     * bounds the inner one too, and the body's first statement starts after the heading. Statements with nothing between them
+     * are told apart by their words ({@link BatchStatement}).
      */
     @NotNull
     static InnerStatement findInnerStatement(@NotNull SQLParserContext context, @NotNull SQLQuery statement, int caret) {
@@ -311,6 +317,8 @@ final class SqlProceduralBlockText {
         int cases = 0;
         // The first DECLARE of the part being read: in front of it may stand the heading of the module
         int declareStart = -1;
+        // The statements of a T-SQL body need no ";" between them
+        BatchStatement batchStatement = batches && start >= 0 ? new BatchStatement("") : null;
         List<SQLQuery> declarations = new ArrayList<>();
         try {
             int offset = Math.max(statement.getOffset(), start);
@@ -320,10 +328,20 @@ final class SqlProceduralBlockText {
                 if (regionEnd <= offset) {
                     break;
                 }
+                if (batchStatement != null && !IDocument.DEFAULT_CONTENT_TYPE.equals(region.getType())
+                    && !SQLParserPartitions.CONTENT_TYPE_SQL_COMMENT.equals(region.getType())
+                    && !SQLParserPartitions.CONTENT_TYPE_SQL_MULTILINE_COMMENT.equals(region.getType())) {
+                    batchStatement.previous = "'";
+                }
                 // Strings, comments and quoted names hold no word and no ";" of the statement
                 for (int i = IDocument.DEFAULT_CONTENT_TYPE.equals(region.getType()) ? offset : regionEnd; i < regionEnd; i++) {
                     char c = text.charAt(i);
                     int newStart = -1;
+                    // The word that starts the new part, where it is one of the part
+                    String opening = "";
+                    if (batchStatement != null && !Scan.isWordPart(c) && !Character.isWhitespace(c)) {
+                        batchStatement.previous = String.valueOf(c);
+                    }
                     if (c == ';') {
                         if (i >= caret) {
                             end = i;
@@ -353,6 +371,20 @@ final class SqlProceduralBlockText {
                         while (i + 1 < regionEnd && Scan.isWordPart(text.charAt(i + 1))) {
                             i++;
                         }
+                        if (batchStatement != null && brackets == 0 && (i + 1 < caret || wordStart >= caret)) {
+                            String word = text.substring(wordStart, i + 1).toUpperCase(Locale.ENGLISH);
+                            boolean opens = batchStatement.isEndedBy(word, text, i + 1);
+                            if (opens && wordStart > caret) {
+                                end = wordStart;
+                                break;
+                            }
+                            // The code below reads what follows a BEGIN
+                            if (opens && !(word.equals(SQLConstants.BLOCK_BEGIN) && i + 1 < caret)) {
+                                boolean separator = BatchStatement.SEPARATORS.contains(word);
+                                newStart = separator ? i + 1 : wordStart;
+                                opening = separator ? "" : word;
+                            }
+                        }
                         // The word at the caret is being typed
                         if (i + 1 < caret) {
                             String word = text.substring(wordStart, i + 1).toUpperCase(Locale.ENGLISH);
@@ -376,7 +408,7 @@ final class SqlProceduralBlockText {
                             } else if (!batches && opensStatements(word, firstWord, cases)) {
                                 newStart = i + 1;
                             }
-                            if (batches && declareStart < 0 && word.equals(SQLConstants.KEYWORD_DECLARE)) {
+                            if (batches && newStart < 0 && declareStart < 0 && word.equals(SQLConstants.KEYWORD_DECLARE)) {
                                 declareStart = wordStart;
                             }
                         }
@@ -391,8 +423,17 @@ final class SqlProceduralBlockText {
                         start = newStart;
                         declareStart = -1;
                         brackets = 0;
-                        firstWord = "";
+                        firstWord = opening;
+                        if (!opening.isEmpty()) {
+                            firstWordEnd = i + 1;
+                        }
                         cases = 0;
+                        if (opening.equals(SQLConstants.KEYWORD_DECLARE)) {
+                            declareStart = newStart;
+                        }
+                        if (batches && opening.isEmpty()) {
+                            batchStatement = new BatchStatement(batchStatement == null ? "" : batchStatement.previous);
+                        }
                     }
                 }
                 offset = regionEnd;
@@ -421,6 +462,124 @@ final class SqlProceduralBlockText {
         SQLQuery query = new SQLQuery(context.getDataSource(), text.substring(start, end), start, end - start + (closed ? 1 : 0));
         query.setEndsWithDelimiter(closed);
         return new InnerStatement(query, inBlock, declarations);
+    }
+
+    /**
+     * The statement of a T-SQL body being read word by word, to find where the next one starts without a ";". The words that
+     * start a statement are reserved in T-SQL, so each one starts a new statement unless the one before still lacks it
+     * (the SELECT of an INSERT, the SET of an UPDATE) or the words around it make it a part of a clause.
+     */
+    private static final class BatchStatement {
+        /**
+         * Words between two statements
+         */
+        static final Set<String> SEPARATORS = Set.of(WORD_ELSE, SQLConstants.BLOCK_END, "TRY", "CATCH");
+        private static final Set<String> STARTS = Set.of(
+            SQLConstants.KEYWORD_DECLARE, SQLConstants.BLOCK_BEGIN, "WHILE", "PRINT", "RETURN", "THROW", "RAISERROR", "WAITFOR", "GOTO",
+            "BREAK", "CONTINUE", "COMMIT", "ROLLBACK", "TRUNCATE", "OPEN", "CLOSE", "DEALLOCATE");
+        private static final Set<String> QUERIES = Set.of("SELECT", "INSERT", "UPDATE", "DELETE", "MERGE");
+        private static final Set<String> BEFORE_SELECT = Set.of("UNION", "ALL", "EXCEPT", "INTERSECT", "FOR");
+        // FOR UPDATE, the branches of a MERGE, BULK INSERT
+        private static final Set<String> BEFORE_CHANGE = Set.of("FOR", "THEN", "BULK");
+        private static final Set<String> PERMISSIONS = Set.of("GRANT", "DENY", "REVOKE");
+        private static final Set<String> INSERT_ROWS = Set.of("VALUES", "DEFAULT", "SELECT", "EXEC", "EXECUTE");
+        private static final Set<String> CHANGED_KINDS = Set.of(
+            "TABLE", "VIEW", "INDEX", "PROC", "PROCEDURE", "FUNCTION", "TRIGGER", "SEQUENCE", "SYNONYM", "TYPE", "STATISTICS");
+
+        // The word that says what the statement is; of a WITH the one behind its list
+        private String kind = "";
+        // The word, character or string read last
+        private String previous;
+        // Whether the INSERT has its rows, the UPDATE its SET, the GRANT its names
+        private boolean complete;
+        private int cases;
+
+        BatchStatement(@NotNull String previous) {
+            this.previous = previous;
+        }
+
+        /**
+         * Reads a word outside brackets.
+         *
+         * @return whether the statement ends before it: it starts the next one, or is one of the {@link #SEPARATORS}
+         */
+        boolean isEndedBy(@NotNull String word, @NotNull String text, int end) {
+            boolean ended = !previous.equals(".") && !previous.equals("@") && startsNext(word, text, skipBlanks(text, end));
+            boolean first = kind.isEmpty();
+            if (ended || first || kind.equals("WITH") && QUERIES.contains(word)) {
+                kind = word;
+                complete = false;
+                cases = 0;
+            } else if (word.equals(SQLConstants.KEYWORD_CASE)) {
+                cases++;
+            } else if (word.equals(SQLConstants.BLOCK_END)) {
+                cases = Math.max(0, cases - 1);
+            } else if (kind.equals("INSERT")) {
+                complete |= INSERT_ROWS.contains(word);
+            } else if (PERMISSIONS.contains(kind)) {
+                complete |= word.equals("TO") || word.equals("FROM");
+            } else {
+                complete |= word.equals("SET");
+            }
+            previous = word;
+            return ended && (!first || SEPARATORS.contains(word));
+        }
+
+        private boolean startsNext(@NotNull String word, @NotNull String text, int behind) {
+            if (isWaiting(PERMISSIONS)) {
+                return false;
+            }
+            String next = text.substring(behind, skipWord(text, behind)).toUpperCase(Locale.ENGLISH);
+            return switch (word) {
+                case WORD_ELSE -> cases == 0;
+                case SQLConstants.BLOCK_END -> cases == 0 && !next.equals("CONVERSATION");
+                // Not WITH GRANT OPTION
+                case "GRANT", "DENY", "REVOKE" -> !previous.equals("WITH");
+                case "TRY", "CATCH" -> previous.equals(SQLConstants.BLOCK_END);
+                // Not DROP TABLE IF EXISTS t
+                case "IF" -> !next.equals("EXISTS") || isBracketAt(text, skipBlanks(text, behind + next.length()));
+                // A list of queries, not WITH (NOLOCK) or WITH RECOMPILE
+                case "WITH" -> {
+                    int nameEnd = skipBlanks(text, skipWord(text, behind));
+                    yield nameEnd > behind && (isBracketAt(text, nameEnd) && !isBracketAt(text, behind)
+                        || text.substring(nameEnd, skipWord(text, nameEnd)).equalsIgnoreCase(SQLConstants.KEYWORD_AS));
+                }
+                case "SELECT" -> !BEFORE_SELECT.contains(previous) && !isWaiting(Set.of("INSERT", "WITH"));
+                case "EXEC", "EXECUTE" -> !isWaiting(Set.of("INSERT"));
+                case "INSERT", "MERGE" -> !BEFORE_CHANGE.contains(previous) && !kind.equals("WITH");
+                // Not ON DELETE CASCADE, not IF UPDATE(column) of a trigger
+                case "UPDATE", "DELETE" -> !BEFORE_CHANGE.contains(previous) && !kind.equals("WITH") && !isBracketAt(text, behind)
+                    && !(previous.equals("ON") && (kind.equals(WORD_CREATE) || kind.equals("ALTER")));
+                case "SET" -> !previous.equals("UPDATE") && !isWaiting(Set.of("UPDATE")) && !kind.equals("ALTER");
+                // ALTER TABLE t ALTER COLUMN c, ALTER TABLE t DROP CONSTRAINT c
+                case WORD_CREATE, "ALTER", "DROP" -> !kind.equals("ALTER") || CHANGED_KINDS.contains(next);
+                // OFFSET 5 ROWS FETCH NEXT 5 ROWS ONLY
+                case "FETCH" -> !previous.equals("ROWS") && !previous.equals("ROW");
+                default -> STARTS.contains(word);
+            };
+        }
+
+        private static boolean isBracketAt(@NotNull String text, int offset) {
+            return offset < text.length() && text.charAt(offset) == '(';
+        }
+
+        private boolean isWaiting(@NotNull Set<String> kinds) {
+            return kinds.contains(kind) && !complete;
+        }
+
+        private static int skipBlanks(@NotNull String text, int offset) {
+            while (offset < text.length() && Character.isWhitespace(text.charAt(offset))) {
+                offset++;
+            }
+            return offset;
+        }
+
+        private static int skipWord(@NotNull String text, int offset) {
+            while (offset < text.length() && Scan.isWordPart(text.charAt(offset))) {
+                offset++;
+            }
+            return offset;
+        }
     }
 
     /**
@@ -689,7 +848,7 @@ final class SqlProceduralBlockText {
 
     /**
      * The inner statement of a T-SQL block behind the statements that declare names before it, in a block of its own: only in
-     * a block does the grammar read statements without a ";" between them, and the whole module takes seconds for a long body.
+     * a block does the grammar read a table variable, and the whole module takes seconds for a long body.
      * Each stands at its own offset with blanks between them, or in front of it where a DECLARE takes more room than in the
      * script ({@link #addPieces}). An END whose BEGIN is not in the text gets one in front, and the block stays open where more
      * than its END follows.
