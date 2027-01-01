@@ -242,7 +242,8 @@ PostgreSQL에서 다른 데이터베이스로 복사할 때도 `23:59:59`가 되
 - 원인: SQL에 오프셋이 있는 글자를 썼고, H2는 그것을 세션의 시간대로 옮겼다. H2의 배열은 드라이버가 같은 일을 했다.
 - 구현: `JDBCDateTimeValueHandler.isTimeWithoutZone`인 열이면 값을 만들 때 오프셋을 뺀다. PostgreSQL은 드라이버가 `timetz`도 `TIME`이라고 하고 서버가 오프셋을 버리므로 거기서는 그대로 보낸다. 배열은 `H2ArrayValueHandler.convertElement`가 한다.
 - `timetz`끼리, `TIME WITH TIME ZONE`끼리 옮기면 오프셋이 그대로 있다.
-- Agent의 `copyTable`, `insertRows`, `importCsv`는 `TIME` 열에 오프셋이 있는 시각을 거절한다(다섯 DB 모두, 전과 같음).
+- Agent의 `copyTable`도 같은 규칙이다(작업 1420, `CopiedObjects.removeOffsets`). 26.6.0까지는 거절했다. `24:00:00+05:30`은 그 시각을 담는 PostgreSQL, MySQL, MariaDB에만 들어가고 H2와 SQL Server에는 거절한다.
+- Agent의 `insertRows`, `updateRows`, `importCsv`는 `TIME` 열에 오프셋이 있는 글을 거절한다. 사용자나 모델이 적은 오프셋을 말없이 버리지 않는다.
 
 ## 한계
 
@@ -266,6 +267,8 @@ PostgreSQL에서 다른 데이터베이스로 복사할 때도 `23:59:59`가 되
 
 ## 변경 이력
 
+- 2027-01-02 작업 1420(`chromite/task-1420-copied-values`): Agent의 `copyTable`도 오프셋이 있는 시각을 시간대 없는 열에 적힌 그대로 넣음. "오프셋이 있는 시각" 절. 번들 `model.ai.tools`.
+  회귀 테스트는 실행하지 않았다. 영향받을 수 있는 기능: `timetz`와 `TIME WITH TIME ZONE`이 원본인 `copyTable`.
 - 2027-01-02 작업 1411(`chromite/task-1411-h2-written-values`): 오프셋이 있는 시각을 시간대 없는 열에 적힌 그대로 넣음. "오프셋이 있는 시각" 절. 번들 `model.jdbc`, `ext.h2`, `ext.postgresql`.
   회귀 테스트는 실행하지 않았다. 영향받을 수 있는 기능: `timetz`와 `TIME WITH TIME ZONE`을 `TIME` 열에 넣는 데이터 전송, 붙여넣기, 생성한 SQL.
 - 2027-01-02 작업 1373(`chromite/task-1373b-grid-files`): 표 메뉴의 CSV와 Excel 파일도 시간대 없는 시각을 그대로 씀. "표 메뉴의 파일" 절. 번들 `model`. 회귀 테스트는 실행하지 않았다.

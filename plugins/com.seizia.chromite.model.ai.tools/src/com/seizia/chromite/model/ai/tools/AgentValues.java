@@ -189,6 +189,8 @@ import java.util.regex.Pattern;
  * - 2027-01-02 PostgreSQL 배열의 요소가 글인지 {@link ArrayForm}에 담음: 날짜와 시각의 배열을 글로 받는 배열은 이것뿐임 (작업 1410)
  * - 2027-01-02 정수의 배열에 넣는 소수도 거절함({@link #checkWholeNumber}). 서버가 {@code numeric(10,0)[]}의 1.5를 알림 없이 2로 저장했다 (작업 1418,
  *   docs/chromite/ai-agent.md "배열 열에 주는 값")
+ * - 2027-01-02 {@code NaN}과 무한대를 PostgreSQL {@code numeric}과 H2 {@code DECFLOAT}에 글로 보냄({@link #isNoNumber}). 그 열이 담는 값인데 거절했다 (작업 1420,
+ *   docs/chromite/ai-agent.md "NaN과 무한대")
  */
 final class AgentValues {
 
@@ -763,7 +765,15 @@ final class AgentValues {
                         statement.setLong(index, decimal.longValueExact());
                     }
                 }
-                case Types.DECIMAL, Types.NUMERIC -> statement.setBigDecimal(index, new BigDecimal(text.trim()));
+                case Types.DECIMAL, Types.NUMERIC -> {
+                    if (isNoNumber(text.trim()) && type.postgresql()) {
+                        statement.setObject(index, text.trim(), Types.OTHER);
+                    } else if (isNoNumber(text.trim()) && AgentJson.isH2(statement.getConnection())) {
+                        statement.setString(index, text.trim());
+                    } else {
+                        statement.setBigDecimal(index, new BigDecimal(text.trim()));
+                    }
+                }
                 case Types.REAL, Types.FLOAT, Types.DOUBLE -> statement.setDouble(index, Double.parseDouble(text.trim()));
                 case Types.BIT, Types.BOOLEAN -> {
                     if (number) {
@@ -1533,6 +1543,13 @@ final class AgentValues {
             case Types.TIMESTAMP -> MYSQL_DATETIME.matcher(text).matches();
             default -> false;
         } && MySQLUtils.isNoCalendarDate(text);
+    }
+
+    /**
+     * Whether the text is NaN or an infinity, as the read tools show them. The server knows which of them the digits of a column take.
+     */
+    private static boolean isNoNumber(@NotNull String text) {
+        return text.equals("NaN") || text.equals("Infinity") || text.equals("-Infinity"); //$NON-NLS-1$ //$NON-NLS-2$ //$NON-NLS-3$
     }
 
     private static boolean isInfinity(@NotNull String text) {

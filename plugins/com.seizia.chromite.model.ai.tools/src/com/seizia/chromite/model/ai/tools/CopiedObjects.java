@@ -22,6 +22,7 @@ import org.jkiss.dbeaver.DBException;
 import com.seizia.chromite.Log;
 import com.seizia.chromite.data.gis.handlers.GISGeometryLimits;
 import com.seizia.chromite.ext.mssql.model.data.SQLServerSpatialValueHandler;
+import com.seizia.chromite.ext.postgresql.PostgreConstants;
 import com.seizia.chromite.ext.sqlite.model.SQLiteDataSource;
 import com.seizia.chromite.model.DBPDataKind;
 import com.seizia.chromite.model.DBPDataSource;
@@ -75,6 +76,7 @@ import java.util.HashMap;
 import java.util.List;
 import java.util.Map;
 import java.util.UUID;
+import java.util.regex.Pattern;
 
 /**
  * The values that {@code copyTable} copies by the handlers of their columns or by the column's type, not as the row tools do.
@@ -101,6 +103,8 @@ import java.util.UUID;
  *   그대로 저장되었고, 시간대가 있는 시각의 배열은 {@code timestamp[]}에 오프셋 없이 들어갔다 (작업 1410, docs/chromite/ai-agent.md "copyTable이 옮기는 배열")
  * - 2027-01-02 SQLite의 기하 열에 있는 기하가 아닌 바이트를 이진이 아닌 열에 넣기 전에 거절함({@link #isLostBytes}). 글로 읽혀 알 수 없는 바이트가 말없이 U+FFFD가
  *   되었다 (작업 1409, docs/chromite/ai-agent.md "기하 열에 있는 기하가 아닌 바이트")
+ * - 2027-01-02 오프셋이 있는 시각을 {@code TIME} 열에 적힌 그대로 넣음({@link #removeOffsets}). 데이터 전송과 배열은 그렇게 하는데 거절했다 (작업 1420,
+ *   docs/chromite/exact-times.md "오프셋이 있는 시각")
  */
 final class CopiedObjects {
 
@@ -111,7 +115,9 @@ final class CopiedObjects {
      */
     private static final long POINT_SIZE = 64;
     private static final int MAX_ERROR_VALUE_LENGTH = 100;
-    private static final String H2_PRODUCT = "H2";
+    static final String H2_PRODUCT = "H2";
+    // The driver of H2 writes UTC as Z
+    private static final Pattern TIME_OFFSET = Pattern.compile("(?:Z|[+-]\\d{2}(?::?\\d{2}){0,2})$");
 
     private final Map<Integer, SourceColumn> sourceColumns = new HashMap<>();
     // The values of each sql_variant column with the types that they have there, in the order of the rows
@@ -433,6 +439,9 @@ final class CopiedObjects {
                     }
                 }
             }
+            if (type.jdbcType() == Types.TIME && type.sqliteType() == null) {
+                removeOffsets(column, rows);
+            }
             // The server reads no such text, or only one without an SRID
             boolean ownForm = type.sqliteType() == null && AgentValues.holdsBytes(type) && type.ownText();
             Map<Integer, Object> columnInstants = variant ? Map.of() : instants.getOrDefault(i, Map.of());
@@ -475,6 +484,21 @@ final class CopiedObjects {
                         throw new DBException(place + ": " + AIToolExecutor.getMessage(e), e);
                     }
                 }
+            }
+        }
+    }
+
+    /**
+     * A time of day with an offset has no date, so it is no instant, and a column without a zone takes it as it is written.
+     */
+    private void removeOffsets(int column, @NotNull List<List<Object>> rows) {
+        SourceColumn source = sourceColumns.get(column);
+        if (source.typeId() != Types.TIME_WITH_TIMEZONE && !PostgreConstants.TYPE_TIMETZ.equals(source.attribute().getTypeName())) {
+            return;
+        }
+        for (List<Object> row : rows) {
+            if (row.get(column) instanceof String time) {
+                row.set(column, TIME_OFFSET.matcher(time).replaceFirst(""));
             }
         }
     }

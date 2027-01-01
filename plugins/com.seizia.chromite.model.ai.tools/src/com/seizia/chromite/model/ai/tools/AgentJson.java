@@ -23,6 +23,7 @@ import com.google.gson.JsonElement;
 import com.google.gson.JsonNull;
 import com.google.gson.JsonObject;
 import com.google.gson.JsonPrimitive;
+import com.seizia.chromite.ext.h2.data.H2GeometryValueHandler;
 import com.seizia.chromite.ext.h2.data.H2RowValueHandler;
 import com.seizia.chromite.ext.mssql.model.data.SQLServerDateTimeOffsetHandler;
 import com.seizia.chromite.ext.mysql.MySQLConstants;
@@ -34,6 +35,7 @@ import com.seizia.chromite.model.impl.data.formatters.DateTimeDataFormatter;
 import com.seizia.chromite.model.impl.jdbc.data.handlers.JDBCDateTimeValueHandler;
 import org.jkiss.code.NotNull;
 import org.jkiss.code.Nullable;
+import org.locationtech.jts.geom.Geometry;
 
 import java.io.Reader;
 import java.math.BigDecimal;
@@ -122,6 +124,7 @@ import java.util.regex.Pattern;
  * - 2027-01-02 {@code copyTable}이 PostgreSQL 드라이버의 배열을 알아보게 함({@link #isPostgreSQLArray}) (작업 1410)
  * - 2027-01-02 H2의 {@code JSON}, {@code ROW}, {@code UUID}를 글로 읽음({@link #readShownObject}): 16진수와 드라이버 객체의 이름이 나갔다. {@code DECFLOAT}의 {@code NaN}이
  *   질의 전체를 실패시키던 것도 고침 (작업 1414, docs/chromite/ai-agent.md "H2의 JSON과 ROW")
+ * - 2027-01-02 H2의 기하를 결과 표의 글로 읽음({@link #toH2Text}). SRID가 빠졌다 (작업 1420, 같은 절)
  */
 public final class AgentJson {
 
@@ -626,13 +629,14 @@ public final class AgentJson {
     }
 
     /**
-     * {@link #readObject} for a result or a file: a JSON of H2, which its driver gives as bytes, and a ROW, which it gives as a
-     * ResultSet, as text. copyTable needs the driver's objects of them.
+     * {@link #readObject} for a result or a file: a JSON of H2, which its driver gives as bytes, a ROW, which it gives as a
+     * ResultSet, and a geometry, whose own text has no SRID, as text. copyTable needs the driver's objects of them.
      */
     @Nullable
     static Object readShownObject(@NotNull ResultSet rs, int index, int sqlType) throws SQLException {
         Object value = readObject(rs, index, sqlType);
-        return (value instanceof byte[] || value instanceof ResultSet) && isH2(rs.getStatement().getConnection()) ? toH2Text(rs, index, value) : value;
+        return (value instanceof byte[] || value instanceof ResultSet || value instanceof Geometry) && isH2(rs.getStatement().getConnection())
+            ? toH2Text(rs, index, value) : value;
     }
 
     @Nullable
@@ -640,7 +644,8 @@ public final class AgentJson {
         if (value instanceof byte[] && H2_TYPE_JSON.equals(rs.getMetaData().getColumnTypeName(index))) {
             return rs.getString(index);
         }
-        return value instanceof ResultSet row ? H2RowValueHandler.getRowText(row) : value;
+        return value instanceof ResultSet row ? H2RowValueHandler.getRowText(row)
+            : value instanceof Geometry geometry ? H2GeometryValueHandler.getText(geometry) : value;
     }
 
     /**
@@ -746,7 +751,7 @@ public final class AgentJson {
         }
     }
 
-    private static boolean isH2(@NotNull Connection connection) throws SQLException {
+    static boolean isH2(@NotNull Connection connection) throws SQLException {
         return "H2".equals(connection.getMetaData().getDatabaseProductName());
     }
 
