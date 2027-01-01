@@ -1819,7 +1819,7 @@ SQLite의 기하 열은 글자(WKT)나 GeoPackage의 이진 값(머리말, 좌�
 - 확인
   - SQLite끼리 복사: 두 바이트 순서, 범위가 있는 값, Z가 있는 값, 짧은 이진 값, NULL이 같은 바이트다. WKT 열은 글자 그대로다.
   - MySQL과 MariaDB의 점(SRID 4326), 선(SRID 없음), NULL: SQLite의 빈 열, 글자 열, GeoPackage 열과 SQL Server, PostgreSQL, Oracle의 글자 열. 값을 글자로 쓰는 전송은 MySQL에서 SQLite의 글자 열과 GeoPackage 열로만 확인했다.
-  - 좌표 순서: MySQL에 `POINT(37.5 127)`(SRID 4326, 위도 먼저), MariaDB에 `POINT(127 37.5)`로 넣은 점은 GeoPackage 값에서 x가 127(경도), y가 37.5다. 글자 열에는 `POINT (127 37.5)`로 들어간다.
+  - 좌표 순서: MySQL에 `POINT(37.5 127)`(SRID 4326, 위도 먼저), MariaDB에 `POINT(127 37.5)`로 넣은 점은 GeoPackage 값에서 x가 127(경도), y가 37.5다. 글자 열에는 `SRID=4326;POINT (127 37.5)`로 들어간다.
   - PostgreSQL의 배열, `point`, `jsonb`와 그 NULL: SQL Server, MySQL, Oracle, SQLite의 글자 열. NULL 배열: MariaDB, SQL Server, Oracle의 숫자, 참거짓, UUID, 날짜, 시각, 이진 열.
   - 내보낸 SQL을 실행해 `typeof`와 `hex`를 원본과 맞췄다. SQL 생성과 Copy As SQL은 글을 읽어 확인했다.
   - CSV 가져오기: GeoPackage 열과 글자 열.
@@ -2865,6 +2865,33 @@ strict 모드의 서버에는 전과 똑같이 보낸다.
   - SQL 글(값을 문장에 쓰는 방식, SQL로 복사): 서버가 WKT에서 읽지 못하는 값은 서버의 바이트(`0x…`)로 쓴다. MariaDB는 빈 묶음이 든 묶음의 WKT를 `NULL`로 바꾼다. MySQL에서도 같은 글을 쓴다.
 - 남은 것: 16진수 글(`0101…`, `0x0101…`)과 빈 글은 전송과 CSV가 똑같이 거절한다. DuckDB, Exasol, H2GIS, Mimer의 기하 처리기도 큰 값과 글만 가진 기하를 거절한다(코드에서 확인, 서버가 없어 고치지 않았다).
 
+## 글자 열에 넣는 기하 (2026-12-30, 작업 1355)
+
+기하를 글자 열로 옮기면 26.6.0까지 `POINT (1 2)`만 남았다. 어느 좌표계의 값인지 알 수 없었고, 그 글을 기하 열로 되돌리면 SRID가 0이나 대상 열의 기본값이 되었다.
+이제 값의 SRID가 0이 아니면 글 앞에 적는다: `SRID=4326;POINT (1 2)`. SRID가 0이면 글은 전과 같다. SRID는 행마다 값의 것이다.
+
+| 원본 | 글자 열에 들어가는 글 |
+|---|---|
+| MySQL·MariaDB의 기하, SQLite의 GeoPackage 값 | `SRID=4326;POINT (1 2)` |
+| PostGIS | 같다(코드에서 확인. 시험 서버에 PostGIS가 없다) |
+| H2 | 전부터 SRID, Z, M이 있다("드라이버 객체의 글") |
+| SQLite의 글(WKT) | 담긴 글 그대로. SRID를 짐작하지 않는다 |
+| Oracle `SDO_GEOMETRY` | 전과 같은 `[2001, 4326, [1, 2, null], null, null]`. 둘째 값이 SRID다 |
+| SQL Server `geometry`, `geography` | 전처럼 거절한다("글자 열에 넣는 이진 값") |
+
+- **고친 곳:** `DatabaseTransferConsumer.getDriverObjectText`. Agent의 `copyTable`도 이 메서드를 쓰므로 같은 글이다. `DBGeometry`를 알아야 해서 `data.transfer`가 `data.gis`에 의존한다.
+- **형식을 이렇게 정한 까닭:** 앱의 기하 처리기가 모두 읽고, PostGIS, H2, Oracle은 서버도 읽는다.
+- **되돌리기:** 데이터 전송은 이 글을 MySQL, MariaDB, SQL Server(`geometry`, `geography`), Oracle, H2, GeoPackage의 기하 열에 SRID와 함께 넣는다. SRID가 없는 글은 전과 같다.
+  `copyTable`도 같다(`CopiedObjects`). MySQL과 MariaDB는 글을 기하로 받지 않고 SQL Server는 `SRID=`를 읽지 못해, 앱이 읽어서 보낸다.
+- **서버의 함수:** MySQL과 SQL Server의 WKT 함수는 `SRID=4326;`이 있는 글을 거절하고, MariaDB는 알리지 않고 NULL을 준다. 앞부분을 떼고 준다. MariaDB: `ST_GeomFromText(SUBSTRING_INDEX(t, ';', -1), 4326)`.
+  MySQL 8은 셋째 인수도 준다: `'axis-order=long-lat'`. 앱의 글은 경도가 먼저다. Oracle(23.26에서 확인)의 `SDO_UTIL.FROM_WKTGEOMETRY`와 `SDO_GEOMETRY`는 SRID까지 읽는다.
+- **길이:** 글이 10자쯤 길어져 꼭 맞던 `VARCHAR` 열에 들어가지 않을 수 있다. 자르지 않고 행과 열을 말하며 거절한다(`refuseTooLongGeometry`). SQLite는 선언한 길이를 지키지 않으므로 모두 저장한다.
+- **저장된 작업:** 이런 값을 글자 열로 옮기는 작업은 이제 다른 글을 쓴다. 26.6.0까지 쓴 행은 바뀌지 않아 한 테이블에 두 가지 글이 있을 수 있다.
+- 그대로인 것
+  - 파일과 결과 표: MySQL, MariaDB, SQLite의 글에는 SRID가 없다. SQL 내보내기는 전부터 SRID를 쓴다.
+  - 값이 글(WKT)인 SQLite의 기하 열로 옮긴 값은 그 열의 다른 값처럼 SRID가 없는 글이다("기하 값").
+- 확인: MySQL 8.4와 MariaDB 11.8의 점(SRID 0, 3857, 4269, 4326), 다각형, 빈 묶음, NULL과 SQLite의 GeoPackage 값, WKT를 PostgreSQL, SQL Server, Oracle, MariaDB, SQLite의 글자 열로. 전송과 `copyTable`의 결과가 같다.
+
 ## MariaDB의 VECTOR 열 (2026-12-30, 작업 1333)
 
 - 증상(작업 1333 전): `VECTOR` 열로 옮기면 "binding not supported"로 실패했다. 같은 서버의 `VECTOR` 열에서 온 값도 그랬고, 값을 문장에 쓰는 방식만 되었다.
@@ -3041,7 +3068,7 @@ strict 모드의 서버에는 전과 똑같이 보낸다.
 
 - 글의 길이는 형식의 규칙에서 센 가장 긴 값이다. `interval`은 서버의 출력 형식 가운데 가장 긴 것이 92자다.
 - **달라지는 점**: 범위 형식과 `sql_variant`가 키인 테이블은 MySQL·MariaDB, SQL Server, Oracle, H2에서 키가 만들어지지 않는다. 까닭과 방법은 위의 배열과 같다.
-- MySQL·MariaDB의 공간 형식은 그대로다. 앱이 읽는 글에는 SRID가 없고 좌표의 순서도 저장된 것과 다를 수 있어서(`POINT(1 2)`, SRID 4326이 `POINT (2 1)`), 긴 글 열을 만들지 않는다.
+- MySQL·MariaDB의 공간 형식은 그대로다. 앱이 읽는 글은 좌표의 순서가 저장된 것과 다를 수 있어서(`POINT(1 2)`, SRID 4326이 `POINT (2 1)`), 긴 글 열을 만들지 않는다.
 - H2 `JSON`의 값을 MySQL `JSON`(3144)과 PostgreSQL `jsonb`(42804)에 넣지 못하던 것은 고쳤다(아래 "H2의 JSON과 ROW").
 
 ### Oracle의 자릿수가 이름 안에 있는 형식
@@ -3115,7 +3142,7 @@ strict 모드의 서버에는 전과 똑같이 보낸다.
     사이는 전부터 그랬다.
   - 결과의 식은 드라이버의 이름에 자릿수를 붙인다(`getTypeNameWithDigits`): `DECIMAL(p,s) UNSIGNED`, 길이 없는 `MEDIUMTEXT`, 그대로인 `YEAR`, `JSON`, 기하.
   - MariaDB의 `UUID`, `INET4`, `INET6`은 TiDB에 없어 전처럼 글자 열이 된다.
-  - TiDB에는 공간 형식이 없다(TiDB 문서 "MySQL Compatibility"). 기하는 WKT를 담는 `LONGTEXT`가 된다(`TiDBDialect`). 좌표계 번호(SRID)는 남지 않는다.
+  - TiDB에는 공간 형식이 없다(TiDB 문서 "MySQL Compatibility"). 기하는 WKT를 담는 `LONGTEXT`가 된다(`TiDBDialect`). 좌표계 번호(SRID)는 글 앞에 적힌다("글자 열에 넣는 기하", TiDB 서버로는 확인하지 못했다).
   - TiDB의 `YEAR`를 MySQL처럼 수로 읽고 쓴다(`TiDBMySQLDataSource`).
 - **26.5.1까지 만든 복사본은 소수를 이미 잃었다.** 그 버전에서는 매핑에서 형식을 `DECIMAL(10,2) UNSIGNED`로 적거나 테이블을 먼저 만든다.
 - 스키마 비교는 MariaDB와 TiDB 사이에서도 `int(11) | int`처럼 표시 너비만 다른 열을 다르다고 보여 준다. MySQL과 MariaDB 사이는 전부터 그렇다.
@@ -3211,7 +3238,7 @@ strict 모드의 서버에는 전과 똑같이 보낸다.
 - 증상(26.5.1도 같다): H2의 기하 열을 글자 열로 복사하면 `SRID=4326;POINT ZM(1 2 3 4)`가 `POINT (1 2)`가 되었다. 알리지 않았다. SQL Server의 `geometry` 열로 복사해도 SRID, Z, M을 잃었다.
 - 원인: 글을 받는 열의 처리기는 드라이버가 준 객체의 `toString()`을 넣는다. 그 글이 값의 전부인지는 객체를 만든 드라이버에 달렸다.
 - 고침: 원본 열의 처리기에 자기 글이 있으면 그 글을 넣는다(`DatabaseTransferConsumer.getDriverObjectText`). 칸을 고칠 때의 글(`EDIT`)이라 따옴표가 없고 결과 표의 표시 형식을 따르지 않는다.
-  - 드라이버의 객체에만 쓴다. 수, 참거짓, 날짜와 시각 열, 자바 표준 값, 배열, 모델이 감싼 값(LOB, 배열, 다른 DB의 기하 `DBGeometry`)에는 저마다 규칙이 있다.
+  - 드라이버의 객체에만 쓴다. 수, 참거짓, 날짜와 시각 열, 자바 표준 값, 배열, 모델이 감싼 값(LOB, 배열, 다른 DB의 기하 `DBGeometry`)에는 저마다 규칙이 있다. 기하의 규칙은 "글자 열에 넣는 기하"에 있다.
   - 처리기의 글이 기본 글과 같으면 전처럼 객체를 넘긴다. 글이 없는 객체는 전처럼 거절한다.
   - 객체를 받는 열(H2·MySQL·PostGIS의 기하)은 객체를 그대로 받는다. 이진 열에는 전처럼 글의 UTF-8 바이트가 들어간다. SQLite의 `BLOB` 열에는 기하의 글이 글자로 들어갔고, 이제 다른 글처럼 바이트다.
 - 지금 이 규칙에 드는 값은 H2의 기하다. 값 처리기의 글을 모두 읽어 보니 다른 처리기는 모델이 감싼 값이나 자바 표준 값을 주거나, 드라이버 객체의 글을 그대로 보인다(H2와 Oracle의 `INTERVAL` 등).
@@ -3544,6 +3571,8 @@ MariaDB `items`·`tags`, SQL Server `dbo.customers`에 지울 행 2개). 한국�
 
 ## 변경 이력
 
+- 2026-12-30 작업 1355(`chromite/task-1355b-srid-text`): 글자 열에 넣는 기하의 글에 SRID를 적고, 길어진 글이 열에 들어가지 않으면 행과 열을 말하며 거절함("글자 열에 넣는 기하"). `DatabaseTransferConsumer`, `CopiedObjects`.
+  새 회귀 테스트는 쓰지 않았고 기존 테스트는 전체를 실행했다(`mvn -B verify`). 영향받을 수 있는 기능: 기하 열을 글자 열로 옮기는 데이터 전송과 저장된 작업, `copyTable`.
 - 2026-12-30 작업 1359(`chromite/task-1359-mysql-timestamp-instant`): MySQL과 MariaDB의 `TIMESTAMP`로 옮기거나 거기서 읽은 순간을 세션의 시간대로 바꿈("MySQL과 MariaDB의 TIMESTAMP"). `DBDSessionZone`, `MySQLSessionZone`, `MySQLDataSource`,
   `DatabaseTransferConsumer`, `DatabaseTransferProducer`, `StreamImporterAbstract`, `StreamTransferResultSet`. 새 회귀 테스트는 쓰지 않았고 기존 테스트는 전체를 실행했다(`mvn -B verify`).
   영향받을 수 있는 기능: 원본이나 대상이 MySQL·MariaDB의 `TIMESTAMP` 열인 데이터 전송, 저장된 작업, 가져오기.

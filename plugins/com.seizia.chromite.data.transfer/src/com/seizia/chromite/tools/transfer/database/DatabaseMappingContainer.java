@@ -75,7 +75,7 @@ public class DatabaseMappingContainer implements DatabaseMappingObject {
 
     private static final Log log = Log.getLog(DatabaseMappingContainer.class);
 
-    private static final String SQLITE_DIALECT_ID = "sqlite"; //$NON-NLS-1$
+    static final String SQLITE_DIALECT_ID = "sqlite"; //$NON-NLS-1$
 
     private final DatabaseConsumerSettings consumerSettings;
     private final DBSDataContainer source;

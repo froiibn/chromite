@@ -39,6 +39,7 @@ import com.seizia.chromite.model.data.DBDValueHandler;
 import com.seizia.chromite.model.data.resultset.WholeNumberColumns;
 import com.seizia.chromite.model.edit.DBEPersistAction;
 import com.seizia.chromite.model.exec.*;
+import com.seizia.chromite.model.gis.DBGeometry;
 import com.seizia.chromite.model.impl.AbstractExecutionSource;
 import com.seizia.chromite.model.impl.data.DateTimeCustomValueHandler;
 import com.seizia.chromite.model.impl.data.InstantReader;
@@ -250,6 +251,8 @@ import java.util.regex.Pattern;
  * - 2026-12-30 MySQL·MariaDB {@code TIMESTAMP}에 넣거나 거기서 읽은 순간을 세션의 시간대로 바꿈({@link #getSessionTime},
  *   {@link #getSourceInstant}). 세션의 시간대가 앱과 다르면 그 차이만큼 다른 순간이 되었다 (작업 1359, docs/chromite/swing-data-transfer.md
  *   "MySQL과 MariaDB의 TIMESTAMP")
+ * - 2026-12-30 글자 열에 넣는 기하의 글에 SRID를 적음({@link #getDriverObjectText}). 좌표만 남아 어느 좌표계의 값인지 알 수 없었다. 그 글이 열보다
+ *   길면 행과 열을 말하며 거절함({@link #refuseTooLongGeometry}) (작업 1355, docs/chromite/swing-data-transfer.md "글자 열에 넣는 기하")
  */
 @DBSerializable(DatabaseTransferConsumer.NODE_ID)
 public class DatabaseTransferConsumer implements IDataTransferConsumer<DatabaseConsumerSettings, IDataTransferProcessor>,
@@ -771,8 +774,10 @@ public class DatabaseTransferConsumer implements IDataTransferConsumer<DatabaseC
                     // Else the column refuses the text
                     attrValue = number == null ? text : number;
                 }
-                attrValue = getDriverObjectText(
+                Object objectText = getDriverObjectText(
                     column.sourceAttr, column.sourceValueHandler, targetType, column.targetValueHandler, attrValue);
+                attrValue = attrValue instanceof DBGeometry && objectText instanceof String text
+                    ? refuseTooLongGeometry(column, targetType, text) : objectText;
                 attrValue = checkDateText(column, targetType, attrValue);
                 if (column.sourceSessionTime && column.targetInstant && attrValue != null) {
                     attrValue = getSourceInstant(column, resultSet, attrValue);
@@ -967,9 +972,36 @@ public class DatabaseTransferConsumer implements IDataTransferConsumer<DatabaseC
     }
 
     /**
+     * A text that was just short enough without the SRID. The servers refuse it too, but not all of them name the row and the
+     * column, and none tells where the longer text comes from.
+     */
+    @NotNull
+    private Object refuseTooLongGeometry(
+        @NotNull ColumnMapping column,
+        @NotNull DBSTypedObject targetType,
+        @NotNull String text
+    ) throws DBCException {
+        if (column.valueTransformer != null || !DBStructUtils.isTextWithLength(targetType)
+            || text.codePointCount(0, text.length()) <= targetType.getMaxLength()
+            || DatabaseMappingContainer.SQLITE_DIALECT_ID.equals(targetContext.getDataSource().getSQLDialect().getDialectId())
+        ) {
+            return text;
+        }
+        DBCException error = new DBCException(NLS.bind(DTMessages.database_transfer_consumer_geometry_too_long, new Object[]{
+            String.valueOf(rowsExported + 1), column.targetAttr.getTargetName(), targetType.getFullTypeName(),
+            CommonUtils.truncateString(text, MAX_REFUSED_TEXT_LENGTH)}));
+        if (bulkLoadManager != null) {
+            // A bulk load binds nothing
+            throw error;
+        }
+        return new RefusedValue(text, error);
+    }
+
+    /**
      * The source handler's text of an object of the driver, for a column that takes texts. The text of the object itself may
-     * leave a part of the value out: that of an H2 geometry has no SRID, Z and M, and that of an instant no offset. Numbers, truth
-     * values and other times, standard Java values, arrays and the values that the model wraps have rules of their own.
+     * leave a part of the value out: that of an H2 geometry has no SRID, Z and M, and that of an instant no offset. The geometries
+     * that the model wraps keep their SRID beside the text, which gets it here in the form that every geometry handler reads.
+     * Numbers, truth values and other times, standard Java values, arrays and other wrapped values have rules of their own.
      *
      * @return the value itself if the handler has no text of its own for it
      */
@@ -988,6 +1020,12 @@ public class DatabaseTransferConsumer implements IDataTransferConsumer<DatabaseC
             if (text != null) {
                 return text;
             }
+        }
+        if (value instanceof DBGeometry geometry && !geometry.isNull() && geometry.getSRID() != 0
+            && !isPlainValue(targetType) && !isBinary(targetType) && takesTexts(targetType, targetValueHandler)
+        ) {
+            String text = geometry.toString();
+            return text.startsWith("SRID=") ? text : "SRID=" + geometry.getSRID() + ";" + text; //$NON-NLS-1$ //$NON-NLS-2$
         }
         if (value == null || value instanceof RefusedValue || value instanceof DBDValue || value.getClass().isArray()
             || value.getClass().getName().startsWith("java.")

@@ -20,6 +20,7 @@ Export-Package: com.seizia.chromite.tools.sql,
  com.seizia.chromite.tools.transfer.stream.importer,
  com.seizia.chromite.tools.transfer.stream.model,
  com.seizia.chromite.tools.transfer.task
-Require-Bundle: com.seizia.chromite.model.sql;visibility:=reexport,
+Require-Bundle: com.seizia.chromite.data.gis,
+ com.seizia.chromite.model.sql;visibility:=reexport,
  com.seizia.chromite.registry;visibility:=reexport
 Automatic-Module-Name: com.seizia.chromite.data.transfer

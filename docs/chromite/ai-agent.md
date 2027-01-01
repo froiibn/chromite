@@ -5179,7 +5179,8 @@ SQL Server와 PostgreSQL의 문장은 스키마까지만 말한다. 26.5.1까지
 | Oracle `SDO_GEOMETRY`, 객체, VARRAY | 글자 열 | `oracle.sql.STRUCT@4f2b…`이 저장되고 성공이라고 답함 | `[2001, 4326, [1, 2, null], null, null]` |
 | Oracle `SDO_GEOMETRY` | `SDO_GEOMETRY` | ORA-17068 | 같은 값 |
 | MySQL·MariaDB의 기하, WKT 글, NULL | Oracle `SDO_GEOMETRY` | ORA-17068 | 저장 |
-| MySQL·MariaDB의 기하 | 글자 열 | 서버 안의 바이트 `0xe6100000…` | `POINT (1 2)` |
+| MySQL·MariaDB의 기하 | 글자 열 | 서버 안의 바이트 `0xe6100000…` | `SRID=4326;POINT (1 2)`, SRID가 0이면 `POINT (1 2)` |
+| 글 `SRID=4326;POINT (1 2)` | MySQL·MariaDB의 기하 열, SQL Server `geometry`, `geography` | 서버가 거절 | SRID와 함께 저장 |
 | MySQL·MariaDB의 기하(SRID 4326) | SQL Server `geometry` | SRID가 바뀐다고 거절 | SRID와 함께 저장 |
 | MySQL·MariaDB의 기하 | SQLite의 기하 열 | 서버 안의 바이트가 그대로 저장됨 | 그 열의 형식(GeoPackage나 WKT) |
 | H2 `GEOMETRY` `SRID=4326;POINT Z (1 2 3)` | H2의 기하 열, 글자 열 | `POINT (1 2)`: SRID, Z, M이 말없이 빠짐 | 그대로 |
@@ -5252,6 +5253,8 @@ SQL Server와 PostgreSQL의 문장은 스키마까지만 말한다. 26.5.1까지
   MySQL·MariaDB `TIMESTAMP`를 다른 DB의 순간을 담는 열로 옮기면 세션의 시각을 앱의 시간대의 시각으로 본다. 데이터 전송은 세션의 시간대로 읽는다([swing-data-transfer.md](swing-data-transfer.md) "MySQL과 MariaDB의 TIMESTAMP").
 
 ## 변경 이력
+- 2026-12-30 작업 1355(`chromite/task-1355b-srid-text`): `copyTable`이 글자 열에 넣는 기하의 글에 SRID를 적고, 그 글을 MySQL·MariaDB·SQL Server의 기하 열에 넣음(위 "copyTable의 기하와 객체", [swing-data-transfer.md](swing-data-transfer.md) "글자 열에 넣는 기하").
+  `model.ai.tools`의 `CopiedObjects`. 새 회귀 테스트는 쓰지 않았고 기존 테스트는 전체를 실행했다. 영향받을 수 있는 기능: 기하가 있는 `copyTable`.
 - 2026-12-30 작업 1353(`chromite/task-1353-agent-copy-values`): `copyTable`이 말없이 바꾸던 세 값을 고침(위 "copyTable이 말없이 바꾸던 값"). SQLite의 큰 수는 `insertRows`, `updateRows`, `importCsv`도 거절한다.
   `model.ai.tools`의 `CopiedObjects`, `AgentValues`, `CopyTypes`, `TransferTools`, `DataTools`. 새 회귀 테스트는 쓰지 않았고 기존 테스트는 전체를 실행했다(`mvn -B verify`). 영향받을 수 있는 기능: SQLite 숫자 열에 쓰는 도구,
   `sql_variant` 열과 시간대 없는 열로 가는 `copyTable`.
