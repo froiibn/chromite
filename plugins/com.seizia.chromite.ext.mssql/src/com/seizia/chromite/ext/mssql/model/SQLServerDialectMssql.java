@@ -19,6 +19,7 @@ package com.seizia.chromite.ext.mssql.model;
 
 import org.jkiss.code.NotNull;
 import org.jkiss.code.Nullable;
+import com.seizia.chromite.data.gis.handlers.GISGeometryLimits;
 import com.seizia.chromite.ext.mssql.SQLServerConstants;
 import com.seizia.chromite.ext.mssql.model.generic.SQLServerGenericTableColumn;
 import com.seizia.chromite.model.DBPDataKind;
@@ -97,6 +98,8 @@ import java.util.regex.Pattern;
  *   decimal(38,18) column. float kept about 16 digits without a message (task 914, docs/chromite/swing-data-transfer.md "정밀도 없는 수").
  * - 2027-01-02 Chromite: {@link #getCopiedType}: the copies of a rowversion column go to a binary(8) column (task 1355,
  *   docs/chromite/swing-data-transfer.md "rowversion의 복사").
+ * - 2027-01-02 Chromite: {@link #convertExternalDataType}: the geometries of other databases become geometry. They were varbinary(max),
+ *   which refused the values, or varchar(100) (task 1355, docs/chromite/swing-data-transfer.md "다른 DB의 기하를 옮길 새 열").
  */
 public class SQLServerDialectMssql extends SQLServerDialectBase implements JDBCTransactionProbe, JDBCServerSessionIdReader {
 
@@ -396,6 +399,12 @@ public class SQLServerDialectMssql extends SQLServerDialectBase implements JDBCT
         }
         String typeName = SQLUtils.stripColumnTypeModifiers(CommonUtils.notEmpty(sourceTypedObject.getTypeName())).toLowerCase(Locale.ENGLISH);
         int typeID = sourceTypedObject.getTypeID();
+        if (GISGeometryLimits.isGeometryColumn(sourceTypedObject)
+            && (targetTypeProvider == null || targetTypeProvider.getLocalDataType(SQLServerConstants.TYPE_GEOMETRY) != null)
+        ) {
+            // Also for a geography of PostGIS: the one here takes the direction of a ring for its inside. Sybase has no such type
+            return SQLServerConstants.TYPE_GEOMETRY;
+        }
         switch (typeName) {
             case "uuid":
             case SQLServerConstants.TYPE_UNIQUEIDENTIFIER:

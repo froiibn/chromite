@@ -1,7 +1,7 @@
 /*
  * DBeaver - Universal Database Manager
  * Copyright (C) 2010-2024 DBeaver Corp and others
- * Modifications Copyright (C) 2026 Chromite contributors
+ * Modifications Copyright (C) 2026-2027 Chromite contributors
  *
  * Licensed under the Apache License, Version 2.0 (the "License");
  * you may not use this file except in compliance with the License.
@@ -19,6 +19,7 @@ package com.seizia.chromite.ext.oracle.data;
 
 import org.jkiss.code.NotNull;
 import org.jkiss.code.Nullable;
+import com.seizia.chromite.data.gis.handlers.GISGeometryLimits;
 import com.seizia.chromite.model.data.DBDContent;
 import com.seizia.chromite.model.exec.DBCException;
 import com.seizia.chromite.model.exec.DBCSession;
@@ -29,6 +30,7 @@ import com.seizia.chromite.model.impl.jdbc.data.JDBCCompositeUnknown;
 import com.seizia.chromite.model.impl.jdbc.data.handlers.JDBCStructValueHandler;
 import com.seizia.chromite.model.struct.DBSTypedObject;
 import com.seizia.chromite.utils.ContentUtils;
+import org.locationtech.jts.geom.Geometry;
 
 import java.sql.SQLException;
 import java.sql.Struct;
@@ -48,8 +50,10 @@ import java.sql.Types;
  * - 2026-12-30 다른 DB의 기하와 WKT를 {@code SDO_GEOMETRY}로 바꿔 저장함({@link OracleGeometryConverter}) (작업 1263,
  *   docs/chromite/swing-data-transfer.md "Oracle의 SDO_GEOMETRY 열"). 큰 값은 받을 때 읽음({@link #getValueFromObject}): 전송이 바로
  *   놓아 주어 객체 열에 말없이 NULL이 저장되었다
+ * - 2027-01-02 {@code SDO_GEOMETRY}가 담지 못하는 기하를 넣기 전에 답함({@link #getRefusedPart}) (작업 1355, 같은 문서
+ *   "다른 DB의 기하를 옮길 새 열")
  */
-public class OracleObjectValueHandler extends JDBCStructValueHandler {
+public class OracleObjectValueHandler extends JDBCStructValueHandler implements GISGeometryLimits {
 
     public static final OracleObjectValueHandler INSTANCE = new OracleObjectValueHandler();
 
@@ -73,6 +77,17 @@ public class OracleObjectValueHandler extends JDBCStructValueHandler {
                 : ContentUtils.getContentBinaryValue(session.getProgressMonitor(), content);
         }
         return super.getValueFromObject(session, type, value, copy, validateValue);
+    }
+
+    @Nullable
+    @Override
+    public String getRefusedPart(@NotNull Geometry geometry, int srid) {
+        return OracleGeometryConverter.getRefusedPart(geometry);
+    }
+
+    @Override
+    public boolean isWrittenInStatement() {
+        return false;
     }
 
     @Override

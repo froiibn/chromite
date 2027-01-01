@@ -21,6 +21,7 @@ import org.jkiss.code.NotNull;
 import org.jkiss.code.Nullable;
 import org.jkiss.dbeaver.DBException;
 import com.seizia.chromite.Log;
+import com.seizia.chromite.data.gis.handlers.GISGeometryLimits;
 import com.seizia.chromite.model.*;
 import com.seizia.chromite.model.data.DBDAttributeBinding;
 import com.seizia.chromite.model.impl.DBObjectNameCaseTransformer;
@@ -60,6 +61,8 @@ import java.util.stream.Collectors;
  *   (작업 979, docs/chromite/generic-keys.md "이름이 따옴표째인 열")
  * - 2027-01-02 Chromite: 서버만 쓰는 형식의 값을 같은 종류의 DB로 옮길 새 열은 값을 받는 형식({@link #getCopiedType}) (작업 1355,
  *   docs/chromite/swing-data-transfer.md "rowversion의 복사")
+ * - 2027-01-02 Chromite: 다른 DB의 기하를 옮길 새 열의 형식을 앱이 골랐는지 앎({@link #isChosenGeometryType}) (작업 1355, 같은 문서
+ *   "다른 DB의 기하를 옮길 새 열")
  */
 public class DatabaseMappingAttribute implements DatabaseMappingObject {
 
@@ -86,6 +89,7 @@ public class DatabaseMappingAttribute implements DatabaseMappingObject {
     private DatabaseMappingType mappingType;
     private boolean firstRowType;
     private boolean chosenDecimalType;
+    private boolean chosenGeometryType;
     private DataTransferAttributeTransformerDescriptor transformer;
     private final Map<String, Object> transformerProperties = new LinkedHashMap<>();
 
@@ -476,7 +480,7 @@ public class DatabaseMappingAttribute implements DatabaseMappingObject {
     }
 
     /**
-     * Keeps for {@link #isFirstRowType} and {@link #isChosenDecimalType} how the type of a new column was found, before its
+     * Keeps for {@link #isFirstRowType}, {@link #isChosenDecimalType} and {@link #isChosenGeometryType} how the type of a new column was found, before its
      * mapping becomes that of an existing one.
      */
     void keepTypeOrigin() {
@@ -488,14 +492,15 @@ public class DatabaseMappingAttribute implements DatabaseMappingObject {
             && CommonUtils.toBoolean(binding.getDataSource().getDataSourceFeature(DBPDataSource.FEATURE_RESULT_TYPES_BY_VALUE));
         DBPDataSource targetDataSource = parent.getSettings().getTargetDataSource(this);
         DBSEntityAttribute sourceColumn = getSourceTableColumn();
-        chosenDecimalType = mappingType == DatabaseMappingType.create
+        boolean chosenType = mappingType == DatabaseMappingType.create
             && CommonUtils.isEmpty(targetType)
             && targetDataSource != null
             && source instanceof DBSObject sourceObject
             && sourceObject.getDataSource() != null
-            && sourceObject.getDataSource().getClass() != targetDataSource.getClass()
-            && DBStructUtils.isDecimalWithoutPrecision(
-                sourceColumn == null ? source : DBStructUtils.resolveDomain(sourceColumn, targetDataSource));
+            && sourceObject.getDataSource().getClass() != targetDataSource.getClass();
+        chosenDecimalType = chosenType && DBStructUtils.isDecimalWithoutPrecision(
+            sourceColumn == null ? source : DBStructUtils.resolveDomain(sourceColumn, targetDataSource));
+        chosenGeometryType = chosenType && GISGeometryLimits.isGeometryColumn(source);
     }
 
     /**
@@ -511,6 +516,13 @@ public class DatabaseMappingAttribute implements DatabaseMappingObject {
      */
     boolean isChosenDecimalType() {
         return chosenDecimalType;
+    }
+
+    /**
+     * Whether this transfer chose the type of the new column for the geometries of another product. The type can be one for texts.
+     */
+    boolean isChosenGeometryType() {
+        return chosenGeometryType;
     }
 
     public void setTargetCollation(@Nullable String targetCollation) {

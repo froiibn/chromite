@@ -1,7 +1,7 @@
 /*
  * DBeaver - Universal Database Manager
  * Copyright (C) 2010-2026 DBeaver Corp and others
- * Modifications Copyright (C) 2026 Chromite contributors
+ * Modifications Copyright (C) 2026-2027 Chromite contributors
  *
  * Licensed under the Apache License, Version 2.0 (the "License");
  * you may not use this file except in compliance with the License.
@@ -20,6 +20,7 @@ package com.seizia.chromite.ext.postgresql.model;
 import org.jkiss.code.NotNull;
 import org.jkiss.code.Nullable;
 import com.seizia.chromite.ModelPreferences;
+import com.seizia.chromite.data.gis.handlers.GISGeometryLimits;
 import com.seizia.chromite.ext.postgresql.PostgreConstants;
 import com.seizia.chromite.ext.postgresql.PostgreUtils;
 import com.seizia.chromite.ext.postgresql.internal.PostgreSQLMessages;
@@ -133,6 +134,8 @@ import java.util.regex.Pattern;
  *   docs/chromite/swing-data-transfer.md "정밀도 없는 수").
  * - 2026-12-29 Chromite: {@link #isSameColumnName}: Redshift takes a and A for one column (task 1320,
  *   docs/chromite/swing-data-transfer.md "대상이 같은 이름으로 보는 두 열").
+ * - 2027-01-02 Chromite: {@link #convertExternalDataType}: the geometries of other databases become geometry, without PostGIS text.
+ *   MySQL's were bytea, point and polygon, which refused the values, or varchar(100) (task 1355, docs/chromite/swing-data-transfer.md "다른 DB의 기하를 옮길 새 열").
  */
 public class PostgreDialect extends JDBCSQLDialect implements TPRuleProvider, SQLDataTypeConverter,
     SQLDialectDDLExtension, SQLDialectSchemaController, JDBCTransactionProbe, JDBCServerSessionIdReader {
@@ -1704,10 +1707,15 @@ public class PostgreDialect extends JDBCSQLDialect implements TPRuleProvider, SQ
                 localDataType = PostgreConstants.TYPE_INT2;
                 break;
         }
+        // Point and polygon of MySQL are no types of the same name here
+        boolean geometry = !(sourceDialect instanceof PostgreDialect) && GISGeometryLimits.isGeometryColumn(sourceTypedObject);
+        if (geometry) {
+            localDataType = PostgreConstants.TYPE_GEOMETRY;
+        }
         if (PostgreConstants.TYPE_GEOMETRY.equals(localDataType) && targetTypeProvider != null
             && targetTypeProvider.getLocalDataType(PostgreConstants.TYPE_GEOMETRY) == null) {
-            // No PostGIS here
-            localDataType = null;
+            // No PostGIS here. The text of a geometry tells all of it, but the bytes of a server only that server reads
+            localDataType = geometry ? PostgreConstants.TYPE_TEXT : null;
         }
         if (localDataType == null && sourceTypedObject.getTypeID() == Types.BIT && CommonUtils.toInt(sourceTypedObject.getPrecision()) <= 1
             && !(sourceDialect instanceof PostgreDialect)) {
