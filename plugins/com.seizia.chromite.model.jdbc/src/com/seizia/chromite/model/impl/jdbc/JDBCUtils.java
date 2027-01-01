@@ -60,6 +60,7 @@ import java.util.function.Predicate;
  * - 2026-12-29 Chromite: {@link #getTypeIdFromValue}가 LOB와 바이트도 앎: 형식을 읽지 못한 구조체 안의 LOB는 읽을 수 없었다 (작업 1224,
  *   docs/chromite/oracle-new-types.md)
  * - 2026-12-30 Chromite: {@link #escapeWildCards}가 이름에 든 이스케이프 문자도 가림 (작업 1119, docs/chromite/model-fixes.md "패턴으로 읽히는 이름")
+ * - 2027-01-02 Chromite: MySQL Connector/J에서도 이스케이프 문자를 가림 (작업 1382, 같은 문서 같은 절)
  */
 public class JDBCUtils {
     public static boolean LOG_JDBC_WARNINGS = CommonUtils.toBoolean(System.getProperty("chromite.jdbc.log.warnings"));
@@ -70,7 +71,8 @@ public class JDBCUtils {
 
     // The start of the names of the drivers that were tried
     private static final List<String> DOUBLED_ESCAPE_DRIVERS = List.of(
-        "H2 JDBC Driver", "MariaDB Connector/J", "Microsoft JDBC Driver", "Oracle JDBC driver", "PostgreSQL JDBC Driver", "SQLite JDBC");
+        "H2 JDBC Driver", "MariaDB Connector/J", "Microsoft JDBC Driver", "MySQL Connector/J", "Oracle JDBC driver", "PostgreSQL JDBC Driver",
+        "SQLite JDBC");
 
     public static boolean matchesSQLException(
         @NotNull Throwable error,

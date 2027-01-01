@@ -4011,13 +4011,14 @@ SQL Server 세션의 문맥(`SQLServerExecutionContext`)은 현재 데이터베�
 - 비용은 같다. 테이블 2,000개인 데이터베이스에서 테이블 하나의 상태를 읽는 시간은 두 방법 모두 MySQL 약 60ms, MariaDB 약 40ms다.
 - 그대로인 것: 검색(`MySQLStructureAssistant`)의 `LIKE`는 사용자가 친 패턴이다. 개체 필터의 `_`는 서버와 앱이 모두 한 글자로 읽는다.
 
-## 패턴으로 읽히는 이름 (2026-12-30, 작업 1119)
+## 패턴으로 읽히는 이름 (2026-12-30, 작업 1119, 1382)
 
 위의 작업 1117과 같은 까닭이 다른 곳에도 있었다. JDBC의 `getTables`, `getColumns`, `getProcedureColumns`는 이름을 패턴으로 읽는다. `_`는 아무 글자 하나, `%`는 아무 글이다.
 
 | 곳 | 26.6.0까지 | 지금 |
 |---|---|---|
 | SQLite의 열 | `x_z`의 열에 `xaz`의 열도 있었다. 역슬래시가 든 이름은 다른 테이블의 열을 보였다 | 그 테이블의 열만 |
+| H2의 열(H2 Server, H2 Embedded) | 이름이 비슷한 테이블과 스키마의 열도 있었다. 역슬래시가 든 이름의 테이블은 하나만 찾을 때 없다고 나왔다 | 그 테이블의 열만 |
 | 이름에 든 이스케이프 문자(`JDBCUtils.escapeWildCards`) | 가리지 않았다. 다른 이름에 맞거나, Oracle에서는 ORA-01424로 실패했다 | 두 번 써서 가린다 |
 | Redshift 외부 테이블의 열 | 이름이 비슷한 테이블과 스키마의 열도 들어올 수 있었다 | 이름이 같은 행만 쓴다 |
 | IoTDB 테이블의 DDL | 이름을 따옴표 처리 없이 `LIKE`의 패턴에 넣었다. TTL은 데이터베이스의 첫 테이블의 것이었다 | `=`와 따옴표로 싼 값. TTL도 그 테이블의 것 |
@@ -4025,6 +4026,9 @@ SQL Server 세션의 문맥(`SQLServerExecutionContext`)은 현재 데이터베�
 
 - **SQLite:** 드라이버 `sqlite_jdbc`의 매개변수 `use-search-string-escape`를 켰다. 드라이버가 답하는 이스케이프(역슬래시)를 방언이 쓰게 된다. SQLite의 `LIKE`에는 정해진 이스케이프가 없지만, 이 값을 쓰는 곳은
   `escapeWildCards`뿐이고 그 글은 드라이버의 메타데이터 메서드로만 간다. 드라이버는 `ESCAPE`를 붙인다. LibSQL과 Cloudflare D1은 다른 드라이버라 그대로다.
+- **H2:** 드라이버 `h2_server`와 `h2_embedded_v3`에 같은 매개변수를 켰다. H2의 카탈로그를 직접 읽는 `H2MetaModel`의 문장은 `=`만 쓰므로 이 값과 관계없다. 옛 정의(`h2_embedded`, `h2_embedded_v2`)와 H2GIS는 그 버전으로
+  확인하지 못해 그대로다.
+- 일반 방언(`GenericSQLDialect`)을 쓰는 다른 드라이버는 이 매개변수가 없으면 이름의 `_`와 `%`를 가리지 않는다. 드라이버가 이스케이프를 어떻게 읽는지 확인한 뒤에 켠다.
 - **이스케이프 문자를 두 번 쓰는 것은 확인한 드라이버에서만 한다**(`DOUBLED_ESCAPE_DRIVERS`). JDBC는 와일드카드 앞에 쓴다고만 정한다. 패턴을 읽는 것은 드라이버라 방언이 아니라 드라이버의 이름으로 정한다.
   다른 드라이버에는 전과 같은 글이 간다.
 - **Redshift**는 드라이버가 이스케이프를 어떻게 읽는지 확인하지 못해 패턴은 그대로 두고 받은 행을 가려낸다.
@@ -4032,6 +4036,9 @@ SQL Server 세션의 문맥(`SQLServerExecutionContext`)은 현재 데이터베�
 
 확인(2026-12-30): 드라이버의 `getTables`와 `getColumns`에 이름 8개를 두 방법으로 물었다. PostgreSQL 42.7.14, SQL Server 13.4, MariaDB 3.5.10(MySQL과 MariaDB 서버, `getProcedureColumns`도), Oracle 23.2, SQLite 3.54.1, H2 2.2.220에서
 두 번 쓴 글이 모두 맞는 이름 하나만 찾았다. SQLite의 모델은 이름이 비슷한 테이블 7개에서 각자의 열만 읽었다. Redshift, IoTDB, Exasol은 서버가 없어 확인하지 못했다.
+
+확인(2027-01-02): MySQL Connector/J 8.2.0과 9.7.0도 두 번 쓴 글이 맞는 이름 하나만 찾았다(`getTables`, `getColumns`, `getProcedureColumns`). H2는 드라이버 2.2.220으로 두 정의 모두 이름이 비슷한 스키마 2개의 테이블과 뷰 18개에서 각자의 열만
+읽었다. H2 2.4.240은 소스만 읽었다. 일반 공급자의 PostgreSQL 정의는 PostgreSQL 방언을 써서 이 빈틈이 없다.
 
 ## 깊은 XML 계획 (2026-12-28, 작업 1135)
 
@@ -4735,3 +4742,5 @@ Hive에는 열 하나를 지우는 문장이 없어 `HiveTableColumnManager`가 
 - 2026-12-30 "읽지 못한 권한 행의 로그"(작업 1377, `chromite/task-1377-grant-log`): MySQL·MariaDB의 권한 행의 글을 로그에 쓰지 않음. 회귀 테스트는 실행하지 않았다.
 - 2026-12-30 "패턴으로 읽히는 이름"(작업 1119, `chromite/task-1119-name-patterns`): 이름의 `_`, `%`와 이스케이프 문자가 다른 이름에 맞지 않게 함. `model.jdbc`, `ext.sqlite`, `ext.postgresql`(Redshift), `ext.iotdb`, `ext.exasol`. 회귀 테스트는
   실행하지 않았다. 영향받을 수 있는 기능: SQLite 테이블과 뷰의 열, 일반 공급자로 읽는 테이블·열·프로시저 매개변수, MySQL과 MariaDB의 프로시저 매개변수, Redshift 외부 테이블, IoTDB의 DDL, Exasol의 열 검색.
+- 2027-01-02 "패턴으로 읽히는 이름"(작업 1382, `chromite/task-1382-h2-name-patterns`): H2의 이름과 MySQL Connector/J의 이스케이프 문자. `ext.h2`, `model.jdbc`. 회귀 테스트는 실행하지 않았다.
+  영향받을 수 있는 기능: H2의 테이블, 뷰, 열, 인덱스, 키 읽기, Connector/J로 읽는 프로시저 매개변수
