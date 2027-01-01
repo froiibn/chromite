@@ -67,7 +67,7 @@ public final class OracleGeometryReader {
     /**
      * 0 makes 12 segments per quadrant for every radius: they are never farther from the arc than 0.22 % of the radius, one
      * pixel for a radius of 450 pixels. A distance can't be given: the coordinates are degrees or metres, and a distance
-     * that suits metres makes a square of a small circle in degrees.
+     * that suits degrees makes tens of thousands of points of a large circle in metres.
      */
     private static final double ARC_TOLERANCE = 0;
 
