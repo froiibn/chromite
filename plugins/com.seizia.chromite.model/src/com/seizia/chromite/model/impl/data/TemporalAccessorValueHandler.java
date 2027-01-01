@@ -1,7 +1,7 @@
 /*
  * DBeaver - Universal Database Manager
  * Copyright (C) 2010-2026 DBeaver Corp and others
- * Modifications Copyright (C) 2026 Chromite contributors
+ * Modifications Copyright (C) 2026-2027 Chromite contributors
  *
  * Licensed under the Apache License, Version 2.0 (the "License");
  * you may not use this file except in compliance with the License.
@@ -66,6 +66,8 @@ import java.util.Date;
  * - 2026-12-28 Chromite: a text as servers write it, 2026-06-01 10:20:30.1234567 +03:00, is read; it was refused (task 974,
  *   docs/chromite/date-input.md).
  * - 2026-12-29 Chromite: tells whether the display format is the default one (task 1184, docs/chromite/exact-times.md "CSV와 XML").
+ * - 2027-01-02 Chromite: reads a text without an offset of a file or a text column in the zone that an export writes the column in
+ *   (task 1373, docs/chromite/date-input.md "파일과 글 열의 글").
  */
 public abstract class TemporalAccessorValueHandler extends BaseValueHandler implements DBDValueHandlerConfigurable, DBDInstantValueHandler {
 
@@ -150,8 +152,7 @@ public abstract class TemporalAccessorValueHandler extends BaseValueHandler impl
         if (!isZonedType(type) || !DBStructUtils.isTimestampWithTimeZone(type)) {
             return null;
         }
-        ZoneId zone = fileZone == null ? InstantReader.getOptionsZone(formatSettings) : fileZone;
-        return zone == null ? ZoneId.systemDefault() : zone;
+        return fileZone == null ? InstantReader.getShownZone(getFormatter(type)) : fileZone;
     }
 
     @Override

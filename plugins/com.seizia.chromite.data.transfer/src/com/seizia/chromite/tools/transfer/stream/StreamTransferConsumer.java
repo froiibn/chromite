@@ -1,7 +1,7 @@
 /*
  * DBeaver - Universal Database Manager
  * Copyright (C) 2010-2026 DBeaver Corp and others
- * Modifications Copyright (C) 2026 Chromite contributors
+ * Modifications Copyright (C) 2026-2027 Chromite contributors
  *
  * Licensed under the Apache License, Version 2.0 (the "License");
  * you may not use this file except in compliance with the License.
@@ -32,6 +32,7 @@ import com.seizia.chromite.model.exec.DBCSession;
 import com.seizia.chromite.model.exec.DBExecUtils;
 import com.seizia.chromite.model.fs.DBFUtils;
 import com.seizia.chromite.model.impl.data.DBDValueError;
+import com.seizia.chromite.model.impl.data.formatters.WallTimeFormatterProfile;
 import com.seizia.chromite.model.meta.DBSerializable;
 import com.seizia.chromite.model.preferences.DBPPreferenceStore;
 import com.seizia.chromite.model.runtime.DBRProgressMonitor;
@@ -112,6 +113,8 @@ import java.util.zip.ZipOutputStream;
  *   docs/chromite/oracle-new-types.md)
  * - 2026-12-29 따로 저장하는 LOB 파일도 다 쓴 것만 남김({@link #saveContentToFile}): 값을 읽다가 실패하거나 취소하면 덮어쓰려던 옛 파일이
  *   없어지고 잘린 파일이 남았다 (작업 1318, docs/chromite/swing-data-transfer.md "실패한 내보내기는 다 된 것처럼 보이지 않음")
+ * - 2027-01-02 시간대 없는 시각을 옵션의 시간대로 옮기지 않고 열에 있는 그대로 씀({@link WallTimeFormatterProfile}) (작업 1373,
+ *   docs/chromite/exact-times.md "파일에 쓰는 시간대 없는 시각")
  */
 @DBSerializable(StreamTransferConsumer.NODE_ID)
 public class StreamTransferConsumer implements IDataTransferConsumer<StreamConsumerSettings, IStreamDataExporter> {
@@ -527,8 +530,9 @@ public class StreamTransferConsumer implements IDataTransferConsumer<StreamConsu
     }
 
     private void initExporter(DBCSession session) throws DBCException {
-        if (settings.getFormatterProfile() != null && session instanceof DBDFormatSettingsExt) {
-            ((DBDFormatSettingsExt)session).setDataFormatterProfile(settings.getFormatterProfile());
+        if (session instanceof DBDFormatSettingsExt formatSettings) {
+            DBDDataFormatterProfile profile = settings.getFormatterProfile();
+            formatSettings.setDataFormatterProfile(new WallTimeFormatterProfile(profile == null ? session.getDataFormatterProfile() : profile));
         }
         try {
             exportSite = new StreamExportSite();

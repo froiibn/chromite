@@ -39,12 +39,14 @@ import java.time.ZoneId;
  *   docs/chromite/exact-times.md "글자 열로 복사하는 순간")
  * - 2026-12-30 Chromite: 파일에 쓸 순간({@link #getInstant}). Oracle의 WITH LOCAL TIME ZONE과 DbUnit의 timestamptz에 오프셋이 없었다
  *   (작업 1362, docs/chromite/exact-times.md "파일로 내보내는 순간")
+ * - 2027-01-02 Chromite: 파일의 글의 시간대는 그 열이 보이는 시간대({@link #getTextZone}) (작업 1373, docs/chromite/date-input.md
+ *   "파일과 글 열의 글")
  */
 public interface DBDInstantValueHandler {
 
     /**
-     * The time zone of a text without an offset in a file or a text column: the one of the file, else the one that the options show
-     * timestamps in, as an exported text has it, else the app's.
+     * The time zone of a text without an offset in a file or a text column: the one of the file, else the one that the column is
+     * shown in, as an exported text has it.
      *
      * @param fileZone the zone that the settings of the import name, null if they name none
      * @return null if the text goes into the column as it is: the column holds no instants, or the server tells the zone

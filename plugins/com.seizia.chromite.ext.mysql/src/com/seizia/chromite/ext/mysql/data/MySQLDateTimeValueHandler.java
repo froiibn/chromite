@@ -1,7 +1,7 @@
 /*
  * DBeaver - Universal Database Manager
  * Copyright (C) 2010-2026 DBeaver Corp and others
- * Modifications Copyright (C) 2026 Chromite contributors
+ * Modifications Copyright (C) 2026-2027 Chromite contributors
  *
  * Licensed under the Apache License, Version 2.0 (the "License");
  * you may not use this file except in compliance with the License.
@@ -31,7 +31,6 @@ import com.seizia.chromite.model.exec.DBCSession;
 import com.seizia.chromite.model.exec.DBCStatement;
 import com.seizia.chromite.model.exec.jdbc.JDBCPreparedStatement;
 import com.seizia.chromite.model.exec.jdbc.JDBCResultSet;
-import com.seizia.chromite.model.impl.data.InstantReader;
 import com.seizia.chromite.model.impl.data.formatters.DateTimeDataFormatter;
 import com.seizia.chromite.model.impl.jdbc.data.handlers.JDBCDateTimeValueHandler;
 import com.seizia.chromite.model.messages.ModelMessages;
@@ -65,6 +64,8 @@ import java.util.Date;
  * - 2026-12-28 옵션에 타임스탬프의 시간대가 있으면 TIMESTAMP에 입력한 {@code 2026-06-01T10:20:30}도 그 시간대의 시각으로 읽음
  *   ({@link #getTypedZone}, 작업 977, docs/chromite/date-input.md "순간을 담는 열").
  * - 2026-12-28 파일과 글 열의 글도 그렇게 읽음({@link #getTextZone}, 같은 작업). 그 시간대로 내보낸 파일이 다른 시각으로 들어갔다.
+ * - 2027-01-02 파일과 글 열의 글은 적힌 시각 그대로 넣음. 내보내기가 TIMESTAMP를 그렇게 쓴다 (작업 1373, docs/chromite/date-input.md
+ *   "파일과 글 열의 글").
  */
 public class MySQLDateTimeValueHandler extends JDBCDateTimeValueHandler {
 
@@ -173,13 +174,13 @@ public class MySQLDateTimeValueHandler extends JDBCDateTimeValueHandler {
             && getFormatter(type) instanceof DateTimeDataFormatter formatter ? formatter.getZone() : null;
     }
 
+    /**
+     * An exported TIMESTAMP is the wall time of the session, so only the zone of the file makes another time of it.
+     */
     @Nullable
     @Override
     public ZoneId getTextZone(@NotNull DBSTypedObject type, @Nullable ZoneId fileZone) {
-        if (!MySQLConstants.TYPE_TIMESTAMP.equalsIgnoreCase(type.getTypeName())) {
-            return null;
-        }
-        return fileZone == null ? InstantReader.getOptionsZone(formatSettings) : fileZone;
+        return MySQLConstants.TYPE_TIMESTAMP.equalsIgnoreCase(type.getTypeName()) ? fileZone : null;
     }
 
     @Override

@@ -18,10 +18,8 @@ package com.seizia.chromite.model.impl.data;
 
 import org.jkiss.code.NotNull;
 import org.jkiss.code.Nullable;
-import com.seizia.chromite.Log;
 import com.seizia.chromite.model.DBValueFormatting;
 import com.seizia.chromite.model.data.DBDDataFormatter;
-import com.seizia.chromite.model.data.DBDFormatSettings;
 import com.seizia.chromite.model.exec.DBCException;
 import com.seizia.chromite.model.impl.data.formatters.DateTimeDataFormatter;
 import com.seizia.chromite.model.impl.data.formatters.DateTimePattern;
@@ -56,10 +54,9 @@ import java.util.regex.Pattern;
  *
  * 변경 이력:
  * - 2026-12-28 Chromite: 만듦 (작업 977, docs/chromite/date-input.md "순간을 담는 열")
+ * - 2027-01-02 Chromite: 옵션의 시간대만 따로 읽던 메서드를 뺌. 파일의 글도 그 열의 형식을 따른다 (작업 1373, 같은 문서 "파일과 글 열의 글")
  */
 public final class InstantReader {
-
-    private static final Log log = Log.getLog(InstantReader.class);
 
     // Not a DateTimePattern: that one leaves a time that java.util.Date does not have to the server
     private static final DateTimeFormatter SERVER_FORMAT = new DateTimeFormatterBuilder()
@@ -86,20 +83,6 @@ public final class InstantReader {
     static ZoneId getShownZone(@NotNull DBDDataFormatter formatter) {
         return formatter instanceof DateTimeDataFormatter dateTimeFormatter && dateTimeFormatter.getZone() != null ?
             dateTimeFormatter.getZone() : ZoneId.systemDefault();
-    }
-
-    /**
-     * The time zone in which the options show timestamps, null if they are shown in the app's zone.
-     */
-    @Nullable
-    public static ZoneId getOptionsZone(@NotNull DBDFormatSettings settings) {
-        try {
-            return settings.getDataFormatterProfile().createFormatter(DBDDataFormatter.TYPE_NAME_TIMESTAMP, null)
-                instanceof DateTimeDataFormatter formatter ? formatter.getZone() : null;
-        } catch (Exception e) {
-            log.error("Can't read the time zone of timestamps", e);
-            return null;
-        }
     }
 
     /**

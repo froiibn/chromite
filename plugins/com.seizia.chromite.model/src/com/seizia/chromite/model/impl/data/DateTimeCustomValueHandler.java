@@ -1,7 +1,7 @@
 /*
  * DBeaver - Universal Database Manager
  * Copyright (C) 2010-2026 DBeaver Corp and others
- * Modifications Copyright (C) 2026 Chromite contributors
+ * Modifications Copyright (C) 2026-2027 Chromite contributors
  *
  * Licensed under the Apache License, Version 2.0 (the "License");
  * you may not use this file except in compliance with the License.
@@ -62,6 +62,8 @@ import java.util.regex.Pattern;
  * - 2026-12-29 Chromite: 화면 형식이 기본인지 답함 (작업 1184, docs/chromite/exact-times.md "CSV와 XML")
  * - 2026-12-30 Chromite: 글자 열에 넣을 순간의 글에 오프셋을 씀 (작업 1327, docs/chromite/exact-times.md "글자 열로 복사하는 순간")
  * - 2026-12-30 Chromite: 파일에 쓸 순간({@link #getInstant}) (작업 1362, 같은 문서 "파일로 내보내는 순간")
+ * - 2027-01-02 Chromite: 파일과 글 열의 시간대 없는 글을 그 열을 내보낼 때의 시간대로 읽음. 오프셋 없는 형식으로 내보낸 timestamptz가 다른
+ *   순간이 되었다 (작업 1373, docs/chromite/date-input.md "파일과 글 열의 글")
  */
 public abstract class DateTimeCustomValueHandler extends DateTimeValueHandler implements DBDValueHandlerConfigurable, DBDInstantValueHandler {
 
@@ -162,8 +164,7 @@ public abstract class DateTimeCustomValueHandler extends DateTimeValueHandler im
         if (!isInstant(type)) {
             return null;
         }
-        ZoneId zone = fileZone == null ? InstantReader.getOptionsZone(formatSettings) : fileZone;
-        return zone == null ? ZoneId.systemDefault() : zone;
+        return fileZone == null ? InstantReader.getShownZone(getFormatter(type)) : fileZone;
     }
 
     @Override
