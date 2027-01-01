@@ -4018,7 +4018,7 @@ SQL Server 세션의 문맥(`SQLServerExecutionContext`)은 현재 데이터베�
 | 곳 | 26.6.0까지 | 지금 |
 |---|---|---|
 | SQLite의 열 | `x_z`의 열에 `xaz`의 열도 있었다. 역슬래시가 든 이름은 다른 테이블의 열을 보였다 | 그 테이블의 열만 |
-| H2의 열(H2 Server, H2 Embedded) | 이름이 비슷한 테이블과 스키마의 열도 있었다. 역슬래시가 든 이름의 테이블은 하나만 찾을 때 없다고 나왔다 | 그 테이블의 열만 |
+| H2의 열 | 이름이 비슷한 테이블과 스키마의 열도 있었다. 역슬래시가 든 이름의 테이블은 하나만 찾을 때 없다고 나왔다 | 그 테이블의 열만 |
 | 이름에 든 이스케이프 문자(`JDBCUtils.escapeWildCards`) | 가리지 않았다. 다른 이름에 맞거나, Oracle에서는 ORA-01424로 실패했다 | 두 번 써서 가린다 |
 | Redshift 외부 테이블의 열 | 이름이 비슷한 테이블과 스키마의 열도 들어올 수 있었다 | 이름이 같은 행만 쓴다 |
 | IoTDB 테이블의 DDL | 이름을 따옴표 처리 없이 `LIKE`의 패턴에 넣었다. TTL은 데이터베이스의 첫 테이블의 것이었다 | `=`와 따옴표로 싼 값. TTL도 그 테이블의 것 |
@@ -4026,8 +4026,7 @@ SQL Server 세션의 문맥(`SQLServerExecutionContext`)은 현재 데이터베�
 
 - **SQLite:** 드라이버 `sqlite_jdbc`의 매개변수 `use-search-string-escape`를 켰다. 드라이버가 답하는 이스케이프(역슬래시)를 방언이 쓰게 된다. SQLite의 `LIKE`에는 정해진 이스케이프가 없지만, 이 값을 쓰는 곳은
   `escapeWildCards`뿐이고 그 글은 드라이버의 메타데이터 메서드로만 간다. 드라이버는 `ESCAPE`를 붙인다. LibSQL과 Cloudflare D1은 다른 드라이버라 그대로다.
-- **H2:** 드라이버 `h2_server`와 `h2_embedded_v3`에 같은 매개변수를 켰다. H2의 카탈로그를 직접 읽는 `H2MetaModel`의 문장은 `=`만 쓰므로 이 값과 관계없다. 옛 정의(`h2_embedded`, `h2_embedded_v2`)와 H2GIS는 그 버전으로
-  확인하지 못해 그대로다.
+- **H2:** 드라이버 `h2_server`, `h2_embedded_v3`, `h2_embedded_v2`, `h2_embedded`에 같은 매개변수를 켰다. H2의 카탈로그를 직접 읽는 `H2MetaModel`의 문장은 `=`만 쓰므로 이 값과 관계없다. H2GIS는 확인하지 못해 그대로다.
 - 일반 방언(`GenericSQLDialect`)을 쓰는 다른 드라이버는 이 매개변수가 없으면 이름의 `_`와 `%`를 가리지 않는다. 드라이버가 이스케이프를 어떻게 읽는지 확인한 뒤에 켠다.
 - **이스케이프 문자를 두 번 쓰는 것은 확인한 드라이버에서만 한다**(`DOUBLED_ESCAPE_DRIVERS`). JDBC는 와일드카드 앞에 쓴다고만 정한다. 패턴을 읽는 것은 드라이버라 방언이 아니라 드라이버의 이름으로 정한다.
   다른 드라이버에는 전과 같은 글이 간다.
@@ -4040,7 +4039,8 @@ SQL Server 세션의 문맥(`SQLServerExecutionContext`)은 현재 데이터베�
 두 번 쓴 글이 모두 맞는 이름 하나만 찾았다. SQLite의 모델은 이름이 비슷한 테이블 7개에서 각자의 열만 읽었다. Redshift, IoTDB, Exasol은 서버가 없어 확인하지 못했다.
 
 확인(2027-01-02): MySQL Connector/J 8.2.0과 9.7.0도 두 번 쓴 글이 맞는 이름 하나만 찾았다(`getTables`, `getColumns`, `getProcedureColumns`). H2는 드라이버 2.2.220으로 두 정의 모두 이름이 비슷한 스키마 2개의 테이블과 뷰 18개에서 각자의 열만
-읽었다. H2 2.4.240은 소스만 읽었다. 일반 공급자의 PostgreSQL 정의는 PostgreSQL 방언을 써서 이 빈틈이 없다.
+읽었다. H2 2.4.240, 2.1.210, 1.4.199는 공개된 소스만 읽었다.
+2.x는 패턴을 읽는 코드가 같고, 1.4.199는 `getSearchStringEscape`가 답하는 역슬래시를 `LIKE ? ESCAPE ?`에도 넘긴다. 일반 공급자의 PostgreSQL 정의는 PostgreSQL 방언을 써서 이 빈틈이 없다.
 
 ## 깊은 XML 계획 (2026-12-28, 작업 1135)
 
@@ -4750,3 +4750,5 @@ Hive에는 열 하나를 지우는 문장이 없어 `HiveTableColumnManager`가 
   영향받을 수 있는 기능: Agent의 테이블·열·프로시저 목록과 테이블 설명
 - 2027-01-02 "패턴으로 읽히는 이름"(작업 1382, `chromite/task-1382-h2-name-patterns`): IoTDB의 `show tables details`에서 그 테이블의 TTL을 읽고, `DROP TABLE`의 이름을 따옴표로 쌈. `ext.iotdb`. 서버 없이 코드만 읽었다.
   회귀 테스트는 실행하지 않았다. 영향받을 수 있는 기능: IoTDB 테이블의 DDL
+- 2027-01-02 "패턴으로 읽히는 이름"(작업 1382, `chromite/task-1382-h2-name-patterns`): H2 2.1과 1.4의 드라이버 정의도 이름의 `_`와 `%`를 가림. `ext.h2`. 실행하지 않고 드라이버의 소스로 확인했다.
+  회귀 테스트는 실행하지 않았다. 영향받을 수 있는 기능: 두 정의로 연 H2의 테이블, 뷰, 열 읽기
