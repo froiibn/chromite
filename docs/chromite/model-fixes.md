@@ -3844,6 +3844,12 @@ SQL Server 세션의 문맥(`SQLServerExecutionContext`)은 현재 데이터베�
 - 확인하지 못한 것: 그런 이름의 계정이 실제로 있을 때의 권한 목록. 보안 창은 `information_schema`의 `GRANTEE`를 이름을 그대로 싼 글과 비교하는데(`MySQLSecurityDialect.loadPrincipal`), 서버가 이 열에
   작은따옴표를 어떻게 쓰는지도 확인하지 못했다.
 
+## 행 보안 정책의 이름 바꾸기 (2027-01-02, 작업 1390)
+
+- 증상(26.6.0까지): PostgreSQL에서 스키마 `a`의 테이블 `t`에 있는 정책의 이름을 바꾸면 검색 경로에 있는 `public.t`의 같은 이름의 정책이 바뀌었다. 그런 정책이 없으면 서버가 거절했다.
+- 원인: `PostgreTablePolicyManager`의 이름 바꾸기만 테이블을 스키마 없이 썼다(`ALTER POLICY p1 ON t RENAME TO p2`). 만들기, 고치기, 지우기는 전부터 스키마를 쓴다.
+- 고친 것: 이름 바꾸기도 테이블의 전체 이름을 쓴다.
+
 ## 읽지 못한 권한 행의 로그 (2026-12-30, 작업 1377)
 
 - `MySQLUser.getGrants`가 읽지 못한 `SHOW GRANTS`의 행과 모르는 권한의 이름을 26.6.0까지 로그에 그대로 썼다. 행에는 권한 말고 다른 것도 들 수 있으므로 이제 읽지 못했다는 것만 쓴다.
@@ -4754,3 +4760,5 @@ Hive에는 열 하나를 지우는 문장이 없어 `HiveTableColumnManager`가 
   회귀 테스트는 실행하지 않았다. 영향받을 수 있는 기능: 두 정의로 연 H2의 테이블, 뷰, 열 읽기
 - 2027-01-02 "패턴으로 읽히는 이름"(작업 1382, `chromite/task-1382-h2-name-patterns`): IoTDB 테이블의 DDL이 열 이름을 필요할 때 따옴표로 쌈. `ext.iotdb`. 서버 없이 확인했다. 회귀 테스트는 실행하지 않았다.
   영향받을 수 있는 기능: IoTDB 테이블의 DDL
+- 2027-01-02 "행 보안 정책의 이름 바꾸기"(작업 1390, `chromite/task-1390-policy-rename-schema`): 테이블의 스키마를 씀. 회귀 테스트는 실행하지 않았다.
+  영향받을 수 있는 기능: PostgreSQL 계열 정책의 이름 바꾸기.

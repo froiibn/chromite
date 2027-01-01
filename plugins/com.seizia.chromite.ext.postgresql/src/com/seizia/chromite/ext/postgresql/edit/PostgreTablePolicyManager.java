@@ -1,7 +1,7 @@
 /*
  * DBeaver - Universal Database Manager
  * Copyright (C) 2010-2026 DBeaver Corp and others
- * Modifications Copyright (C) 2026 Chromite contributors
+ * Modifications Copyright (C) 2026-2027 Chromite contributors
  *
  * Licensed under the Apache License, Version 2.0 (the "License");
  * you may not use this file except in compliance with the License.
@@ -44,6 +44,8 @@ import java.util.stream.Collectors;
  * 변경 이력:
  * - 2026-12-29 Chromite: 이름을 바꿀 때 옛 이름을 서버의 이름으로 쌈. 따옴표로 싸인 것처럼 보이는 이름은 다른 객체를 가리켰다 (작업 869 PR 2,
  *   docs/chromite/model-fixes.md "따옴표로 싸인 것처럼 보이는 이름")
+ * - 2027-01-02 Chromite: 이름을 바꿀 때 테이블의 스키마도 씀. 검색 경로에 같은 이름의 테이블이 있으면 그 테이블의 정책 이름이 바뀌었다
+ *   (작업 1390, docs/chromite/model-fixes.md "행 보안 정책의 이름 바꾸기")
  */
 public class PostgreTablePolicyManager
     extends SQLObjectEditor<PostgreTablePolicy, PostgreTable>
@@ -156,7 +158,7 @@ public class PostgreTablePolicyManager
             "ALTER POLICY "
                 + dataSource.getSQLDialect().getQuotedObjectName(command.getOldName())
                 + " ON "
-                + DBUtils.getQuotedIdentifier(command.getObject().getParentObject())
+                + DBUtils.getObjectFullName(command.getObject().getParentObject(), DBPEvaluationContext.DDL)
                 + " RENAME TO " + DBUtils.getQuotedIdentifier(dataSource, command.getNewName())
         ));
     }
