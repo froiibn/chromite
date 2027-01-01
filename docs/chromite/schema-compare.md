@@ -7,7 +7,7 @@ SSMS·Visual Studio의 Schema Compare, DataGrip의 "Compare Content / Migrate"�
 
 - 열기: **Tools > Compare Schemas…**, 또는 Object Explorer 오른쪽 클릭 **Compare Schemas…**(Find Objects 아래). 고른 노드의 연결·데이터베이스·스키마가
   처음 원본이 된다. 명령마다 새 문서 탭을 연다(비교 두 개를 나란히 둘 수 있다).
-- 범위: 테이블, 열(형식·NULL 허용·기본값·자동 생성), 기본 키, UNIQUE 제약 조건, 외래 키, 인덱스, 뷰, 루틴(함수·프로시저, 정의 글), 트리거, PostgreSQL의 행 보안과 정책, 시퀀스.
+- 범위: 테이블, 열(형식·NULL 허용·기본값·자동 생성), 기본 키, UNIQUE 제약 조건, 외래 키, 인덱스, 뷰, 루틴(함수·프로시저, 정의 글), 트리거, PostgreSQL의 행 보안과 정책, SQL Server와 Oracle의 보안 정책(비교와 주석만), 시퀀스.
 - 안전: 스크립트는 대상 연결의 새 쿼리 창에 **열기만 하고 실행하지 않는다.** 대상에서 무언가 지우는 항목(대상에만 있음)은 처음에 꺼져 있다.
 
 ## upstream 대비
@@ -45,6 +45,7 @@ SSMS·Visual Studio의 Schema Compare, DataGrip의 "Compare Content / Migrate"�
 | `ext.oracle` | `OracleView` | `OPTION_OBJECT_ALTER`면 DDL 글 그대로(`CREATE OR REPLACE VIEW`와 뷰의 트리거·권한·주석). `CREATE OR REPLACE`로 시작하지 않는 글은 빈 글(아래 "뷰 바꾸기") |
 | | `OracleSchema.TableTriggerCache` | 스키마 전체를 읽을 때 뷰의 트리거도 읽어, 뷰의 DDL에 그 `INSTEAD OF` 트리거가 빠지지 않는다(아래 "뷰 바꾸기") |
 | | `OracleSQLDialect` | `isTableChangeUnderViewAllowed()` 참: 스크립트가 읽는 테이블을 바꾸는 뷰도 지우지 않고 그 자리에서 바꾼다(아래 "뷰 바꾸기") |
+| `model.sql` | `SQLSecurityPolicies` | 스키마에 있는 모든 테이블과 뷰의 보안 정책을 읽음(아래 "SQL Server와 Oracle의 보안 정책") |
 | `model` | `DBNDatabaseNode.readItemObjects`, `createDetachedNode` | 탐색기 노드의 항목이 주는 객체를 필터가 가린 것까지 읽음, 트리에 없는 스키마의 노드(아래 "읽지 못한 것과 없는 것") |
 | | `SQLDialect.isViewReplaceKeepingColumns()` | 방언의 뷰 바꾸기 문장이 열을 유지해야 하는지(기본 거짓) |
 | | `SQLDialect.isTableChangeUnderViewAllowed()` | 뷰를 둔 채 그 뷰가 읽는 테이블을 바꿀 수 있는지(기본 거짓) |
@@ -80,7 +81,7 @@ SSMS·Visual Studio의 Schema Compare, DataGrip의 "Compare Content / Migrate"�
   같은 종류 DB면 원본 DDL의 스키마 이름을 대상 이름으로 바꿔 보인다(머리글에 표시). 보기는 텍스트 비교와 함께 쓰는 `TextDiffView`다([text-compare.md](text-compare.md)):
   줄 앞뒤 공백을 무시한 Myers 줄 비교(EDT 밖), 좌우를 맞춘 빈 행, 바뀐 낱말의 진한 표시, 스크롤 맞춤, 오른쪽 개요 띠. 2026-11-12 전에는 줄 단위 최장 공통 부분열(LCS)이었고
   줄 수의 곱이 4백만을 넘으면 같은 위치끼리 비교했다.
-- 아래 상태 줄: `차이 n개, 같은 객체 m개`(다른 종류 DB면 비교하지 않은 정의 수도, 필터나 "테이블과 뷰만 표시" 설정으로 뺀 것이 있으면 그것과 어느 쪽인지도). CHECK를 비교하지 않은 제품이 있으면 그 아래 한 줄이 더 있다(아래 "CHECK 제약 조건"). 오른쪽 **Generate Script(스크립트 만들기)**.
+- 아래 상태 줄: `차이 n개, 같은 객체 m개`(다른 종류 DB면 비교하지 않은 정의 수도, 필터나 "테이블과 뷰만 표시" 설정으로 뺀 것이 있으면 그것과 어느 쪽인지도). CHECK를 비교하지 않은 제품이 있거나 로그인에 보안 정책이 다 보이지 않으면 그 아래 한 줄이 더 있다(아래 "CHECK 제약 조건"·"SQL Server와 Oracle의 보안 정책"). 오른쪽 **Generate Script(스크립트 만들기)**.
 
 ## 비교 (`SchemaComparer`)
 
@@ -1898,6 +1899,24 @@ MySQL이 원본이면 이 인덱스를 전처럼 대상에 만든다. 다른 DB�
 확인(PostgreSQL 17.12): 새 테이블, 켜고 끄기, 역할·조건·명령·종류의 변경, 대상에만 있는 정책, 꺼진 테이블의 정책, 공백과 `;`가 든 이름을 모두 골라 실행하고 다시 비교했다. 차이가 없고 두 스키마의 `pg_policies`와 `pg_class`가 같았다.
 `DO` 블록은 쿼리 창과 저장한 SQL 스크립트 작업에서 한 문장으로 서버에 갔다. 대상이 H2와 SQLite일 때는 주석만 나왔다. 없는 역할과 읽지 못한 정책은 읽은 값을 바꿔 넣어 확인했다.
 
+### SQL Server와 Oracle의 보안 정책 (2027-01-02, 작업 1400)
+
+SQL Server의 보안 정책(`CREATE SECURITY POLICY`)과 Oracle의 VPD 정책(`DBMS_RLS`)을 비교하고 차이를 알린다. 스크립트는 정책을 만들거나 바꾸거나 지우지 않고 주석만 쓴다.
+정책 하나가 여러 테이블에 걸치고 그 함수와 함께 만들어야 해서, 테이블 하나의 차이로는 옳은 문장을 정할 수 없다.
+
+- **항목:** 테이블이나 뷰마다 "행 보안" 하나다. `행 보안 orders — 옵션: 원본 sec.p: FILTER PREDICATE ([sec].[fn]([tenant])), 대상 (없음)`. 꺼진 정책은 이름 뒤에 `(OFF)`가 붙는다.
+- **비교:** 정책이 하는 일(조건 함수, 막는 문장, 열, 켜짐)만 본다. 이름은 보이기만 한다. 같은 데이터베이스의 두 스키마는 같은 이름의 정책을 가질 수 없다. 함수의 스키마 이름은 정의처럼 대상 이름으로 바꿔 비교한다.
+- **스크립트의 주석:** 새 테이블이나 뷰의 원본에 켜진 정책이 있을 때, 그리고 고른 항목마다. 문장을 쓰지 않는 항목이라 대상에만 정책이 있어도 처음에 켜져 있다.
+- **정의도 다른 뷰:** 뷰의 확인란은 뷰 자신의 차이(정의, 설명)를 가리키고 정책은 아래 항목이 따로 가리킨다. 정책만 고르면 스크립트에는 주석만 들어가고 뷰는 그대로다.
+- **다른 제품이 대상일 때:** 원본에 켜진 정책이 있으면 PostgreSQL의 행 보안과 같은 주석을 쓴다.
+- **로그인에 보이지 않는 정책:** SQL Server는 데이터베이스에 `VIEW DEFINITION`이나 `ALTER ANY SECURITY POLICY` 권한이 있는 로그인에게만 정책을 모두 보인다. 그 권한이 없거나 서버가 질의를 거절하면 정책을 비교하지 않고,
+  결과 아래 한 줄과 스크립트 머리말이 그렇다고 알린다. 테이블의 다른 비교는 그대로다.
+- **질의:** `SQLSecurityPolicies.read`가 한쪽에 작은 질의 둘을 보낸다. 첫째는 서버에 그 뷰가 있는지(Oracle은 로그인이 `DBA_POLICIES`를 볼 수 있는지), 둘째는 스키마의 모든 정책이다. 다른 제품에는 질의가 없다.
+- **한계:** SQL Server의 `NOT FOR REPLICATION`, Oracle의 정책 형식(`STATIC` 등)과 동의어의 정책은 비교하지 않는다.
+
+확인: SQL Server에서 `FILTER`와 `BLOCK` 정책의 같음·한쪽에만 있음·다름·꺼짐, 새 테이블, `]`가 든 이름을, Oracle에서 문장·열·`update_check`의 차이, 새 테이블과 뷰, 정책만 다른 뷰를 비교하고 스크립트를 실행했다.
+대상이 PostgreSQL일 때의 주석도 확인했다. 정책이 보이지 않는 로그인과 질의 거절은 읽기 클래스를 바꿔 넣어 확인했다: 비교는 끝까지 돌고 "읽지 못함"이 되는 테이블이 없다.
+
 ### SQL Server의 숨은 기본값과 식 (2026-12-30, 작업 1368)
 
 - 증상(26.6.0까지): 원본의 로그인에 테이블의 `VIEW DEFINITION` 권한이 없으면(`db_datareader`만 있는 로그인이 그렇다) 원본의 `DEFAULT`가 모두 없는 것으로 보였다. 열이 "다름"으로 나와 처음부터 골라져 있고, 스크립트가 대상의 기본값을 지웠다.
@@ -2621,3 +2640,5 @@ SQL Server 2022(`chr_schema_compare` DB의 `cmp_ms` 스키마). 화면 문구는
   형식 이름"). 회귀 테스트는 실행하지 않았다. 영향받을 수 있는 기능: 다른 종류의 DB와의 스키마 비교, 데이터 옮기기가 만드는 새 테이블의 숫자 열
 - 2027-01-02 작업 1399(`chromite/task-1399c-compare-row-security`): PostgreSQL 테이블의 행 보안과 정책을 비교하고 스크립트로 쓴다("PostgreSQL의 행 보안"). 회귀 테스트는 실행하지 않았다.
   영향받을 수 있는 기능: PostgreSQL의 스키마 비교, 테이블의 정책 목록
+- 2027-01-02 작업 1400(`chromite/task-1400-compare-security-policies`): SQL Server와 Oracle의 보안 정책을 비교하고 주석으로 알린다("SQL Server와 Oracle의 보안 정책"). 회귀 테스트는 실행하지 않았다.
+  영향받을 수 있는 기능: SQL Server와 Oracle의 스키마 비교, 이 두 제품이 원본인 다른 제품과의 비교

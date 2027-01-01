@@ -62,6 +62,7 @@ import org.eclipse.osgi.util.NLS;
  * - 2026-12-30 {@code script_default_hidden}, {@code script_expression_unread} (작업 1368, docs/chromite/schema-compare.md
  *   "SQL Server의 숨은 기본값과 식")
  * - 2027-01-02 {@code script_row_security_not_copied}, {@code script_polic*} (작업 1399, 같은 문서 "PostgreSQL의 행 보안")
+ * - 2027-01-02 {@code script_security_policies_*} (작업 1400, 같은 문서 "SQL Server와 Oracle의 보안 정책")
  */
 public class SchemaCompareMessages extends NLS {
     private static final String BUNDLE_NAME = "com.seizia.chromite.tools.compare.schema.SchemaCompareMessages"; //$NON-NLS-1$
@@ -158,6 +159,10 @@ public class SchemaCompareMessages extends NLS {
     public static String script_policies_unread;
     public static String script_policy_role_missing;
     public static String script_policy_held;
+    public static String script_security_policies_not_written;
+    public static String script_security_policies_extra;
+    public static String script_security_policies_differ;
+    public static String script_security_policies_unread;
     public static String script_object_unread;
     public static String script_description_unread;
     public static String script_history_table;

@@ -44,6 +44,7 @@ import com.seizia.chromite.model.preferences.DBPPropertySource;
 import com.seizia.chromite.model.runtime.DBRProgressMonitor;
 import com.seizia.chromite.model.sql.SQLDialect;
 import com.seizia.chromite.model.sql.SQLUtils;
+import com.seizia.chromite.model.sql.exec.SQLSecurityPolicies;
 import com.seizia.chromite.model.struct.DBSAttributeCollation;
 import com.seizia.chromite.model.struct.DBSAttributeGenerated;
 import com.seizia.chromite.model.struct.DBSDataType;
@@ -319,6 +320,8 @@ import java.util.stream.Stream;
  * - 2027-01-02 Oracle의 DEFAULT ON NULL을 기본값의 차이로 봄({@link #readDefaultOnNull}) (작업 1385, docs/chromite/schema-compare.md
  *   "Oracle의 DEFAULT ON NULL")
  * - 2027-01-02 테이블의 행 보안과 정책을 비교함({@link #compareRowSecurity}) (작업 1399, 같은 문서 "PostgreSQL의 행 보안")
+ * - 2027-01-02 SQL Server와 Oracle의 보안 정책을 비교함({@link #compareSecurityPolicies}) (작업 1400, 같은 문서
+ *   "SQL Server와 Oracle의 보안 정책")
  */
 public final class SchemaComparer {
 
@@ -578,6 +581,8 @@ public final class SchemaComparer {
     private boolean filteredByTarget;
     private int filtered;
     private final Set<String> productsWithoutChecks = new LinkedHashSet<>();
+    private SQLSecurityPolicies sourcePolicies = SQLSecurityPolicies.NONE;
+    private SQLSecurityPolicies targetPolicies = SQLSecurityPolicies.NONE;
     private int identical;
     private int notCompared;
 
@@ -627,6 +632,10 @@ public final class SchemaComparer {
             indexNames = new SchemaIndexNames(monitor, target, sourceObjects.get(SchemaCompareItem.Kind.TABLE), getRelations(sourceObjects),
                 targetObjects.get(SchemaCompareItem.Kind.TABLE), getRelations(targetObjects));
         }
+        sourcePolicies = readSecurityPolicies(source);
+        if (sameDialect) {
+            targetPolicies = readSecurityPolicies(target);
+        }
         monitor.worked(1);
 
         List<SchemaCompareItem> items = new ArrayList<>();
@@ -675,8 +684,21 @@ public final class SchemaComparer {
         monitor.worked(1);
         monitor.done();
         return new SchemaCompareResult(source, target, sameDialect, items, tablePairs, filteredTables, nameMapper, indexNames, identical, notCompared,
-            new SchemaCompareResult.LeftOut(filtered, filteredBySource, filteredByTarget, sourceSide.isOnlyTables(), targetSide.isOnlyTables(),
-                List.copyOf(productsWithoutChecks)));
+            sourcePolicies, new SchemaCompareResult.LeftOut(filtered, filteredBySource, filteredByTarget, sourceSide.isOnlyTables(), targetSide.isOnlyTables(),
+                List.copyOf(productsWithoutChecks), !sourcePolicies.complete(), !targetPolicies.complete()));
+    }
+
+    /**
+     * Not read is not the same as having none: the comparison goes on and says that they weren't compared.
+     */
+    @NotNull
+    private SQLSecurityPolicies readSecurityPolicies(@NotNull DBSObjectContainer container) throws DBException {
+        try {
+            return SQLSecurityPolicies.read(monitor, container);
+        } catch (DBException e) {
+            checkRefused(e);
+            return new SQLSecurityPolicies(false, Map.of());
+        }
     }
 
     /**
@@ -1291,6 +1313,7 @@ public final class SchemaComparer {
             compareIndexes(item, getViewIndexes(monitor, sourceView), getViewIndexes(monitor, targetView), Set.of(),
                 List.of(DBSObject::getName, i -> i.getName().toLowerCase(Locale.ROOT)), true);
         }
+        compareSecurityPolicies(item, sourceView, targetView);
         compareDescription(item, sourceView, targetView);
         if (Boolean.TRUE.equals(same) && item.getChildren().isEmpty() && item.getDifferences().isEmpty()) {
             identical++;
@@ -1456,6 +1479,7 @@ public final class SchemaComparer {
             compareTriggers(item, sourceRdb, targetRdb);
         }
         compareRowSecurity(item, sourceTable, targetTable);
+        compareSecurityPolicies(item, sourceTable, targetTable);
         if (sameDialect) {
             compareMemory(item, sourceTable, targetTable);
         }
@@ -4003,6 +4027,38 @@ public final class SchemaComparer {
                 item.addChild(child);
             }
         }
+    }
+
+    /**
+     * The security policies of SQL Server and Oracle by what they do: two schemas of one database can't have policies of one name. The
+     * script never changes them, so the item only brings a comment and is selected also where the target has more.
+     */
+    private void compareSecurityPolicies(@NotNull SchemaCompareItem item, @NotNull DBSObject sourceObject, @NotNull DBSObject targetObject) {
+        List<SQLSecurityPolicies.Policy> sources = sourcePolicies.getPolicies(sourceObject);
+        List<SQLSecurityPolicies.Policy> targets = targetPolicies.getPolicies(targetObject);
+        if (sameDialect ? !sourcePolicies.complete() || !targetPolicies.complete() || normalizePolicies(sources, true).equals(normalizePolicies(targets, false))
+            : sources.stream().noneMatch(SQLSecurityPolicies.Policy::enabled)) {
+            return;
+        }
+        SchemaCompareItem child = new SchemaCompareItem(SchemaCompareItem.Kind.ROW_SECURITY, targetObject.getName(),
+            SchemaCompareItem.Status.DIFFERENT, sourceObject, targetObject);
+        child.addDifference(SchemaCompareItem.Property.OPTIONS, describePolicies(sources), describePolicies(targets));
+        item.addChild(child);
+    }
+
+    @NotNull
+    private List<String> normalizePolicies(@NotNull List<SQLSecurityPolicies.Policy> policies, boolean ofSource) {
+        return policies.stream().map(policy -> policy.enabled() + " " //$NON-NLS-1$
+            + normalizeExpression(nameMapper.unqualify(ofSource ? nameMapper.remap(policy.text()) : policy.text()))).sorted().toList();
+    }
+
+    /**
+     * @return null for none
+     */
+    @Nullable
+    static String describePolicies(@NotNull List<SQLSecurityPolicies.Policy> policies) {
+        return policies.isEmpty() ? null : policies.stream().map(policy -> policy.name() + (policy.enabled() ? "" : " (OFF)") + ": " + policy.text()) //$NON-NLS-1$ //$NON-NLS-2$ //$NON-NLS-3$
+            .collect(Collectors.joining("; ")); //$NON-NLS-1$
     }
 
     private boolean isSamePolicyCondition(@NotNull String source, @NotNull String target) {

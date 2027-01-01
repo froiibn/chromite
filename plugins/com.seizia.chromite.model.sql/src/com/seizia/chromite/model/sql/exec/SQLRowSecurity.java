@@ -173,7 +173,7 @@ public record SQLRowSecurity(boolean enabled, @NotNull Hiding hiding) {
     }
 
     @NotNull
-    private static String bracket(@NotNull String name) {
+    static String bracket(@NotNull String name) {
         return "[" + name.replace("]", "]]") + "]";
     }
 

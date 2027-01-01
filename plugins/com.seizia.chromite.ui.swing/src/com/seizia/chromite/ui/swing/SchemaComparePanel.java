@@ -122,6 +122,7 @@ import java.util.Objects;
  * - 2026-12-29 CHECK 항목의 이름과 아이콘 (작업 1154, docs/chromite/schema-compare.md "CHECK 제약 조건")
  * - 2026-12-30 CHECK를 비교하지 않은 제품을 요약 아래 한 줄로 알림 (작업 1291, 같은 절)
  * - 2027-01-02 행 보안과 정책 항목의 이름과 아이콘 (작업 1399, docs/chromite/schema-compare.md "PostgreSQL의 행 보안")
+ * - 2027-01-02 보안 정책을 비교하지 못한 쪽을 상태 줄 아래에 알림 (작업 1400, 같은 문서 "SQL Server와 Oracle의 보안 정책")
  */
 final class SchemaComparePanel extends JPanel implements ToolDocument {
 
@@ -143,7 +144,7 @@ final class SchemaComparePanel extends JPanel implements ToolDocument {
     private final JButton generateButton = new JButton(CompareMessages.compare_generate);
     private final JLabel statusLabel = new JLabel(CompareMessages.compare_hint);
     // A line of its own: the end of a long summary is cut off
-    private final JLabel checksLabel = new JLabel();
+    private final JLabel notComparedLabel = new JLabel();
     private final DefaultMutableTreeNode treeRoot = new DefaultMutableTreeNode();
     private final DefaultTreeModel treeModel = new DefaultTreeModel(treeRoot);
     private final JTree tree = new JTree(treeModel);
@@ -227,11 +228,11 @@ final class SchemaComparePanel extends JPanel implements ToolDocument {
         statusLabel.putClientProperty(FlatClientProperties.STYLE, "foreground: $Label.disabledForeground"); //$NON-NLS-1$
         JPanel statusBar = new JPanel(new BorderLayout(UIScale.scale(8), 0));
         statusBar.setBorder(BorderFactory.createEmptyBorder(UIScale.scale(4), UIScale.scale(12), UIScale.scale(6), UIScale.scale(12)));
-        checksLabel.putClientProperty(FlatClientProperties.STYLE, "foreground: $Label.disabledForeground"); //$NON-NLS-1$
-        checksLabel.setVisible(false);
+        notComparedLabel.putClientProperty(FlatClientProperties.STYLE, "foreground: $Label.disabledForeground"); //$NON-NLS-1$
+        notComparedLabel.setVisible(false);
         JPanel statusLines = new JPanel(new BorderLayout());
         statusLines.add(statusLabel, BorderLayout.CENTER);
-        statusLines.add(checksLabel, BorderLayout.SOUTH);
+        statusLines.add(notComparedLabel, BorderLayout.SOUTH);
         statusBar.add(statusLines, BorderLayout.CENTER);
         statusBar.add(generateButton, BorderLayout.EAST);
 
@@ -296,7 +297,7 @@ final class SchemaComparePanel extends JPanel implements ToolDocument {
         treeRoot.removeAllChildren();
         treeModel.reload();
         generateButton.setEnabled(false);
-        checksLabel.setVisible(false);
+        notComparedLabel.setVisible(false);
         setHint(CompareMessages.compare_hint);
         showTexts(null, null, null, null);
     }
@@ -374,8 +375,16 @@ final class SchemaComparePanel extends JPanel implements ToolDocument {
                 getSideName(leftOut.onlyTablesSource(), leftOut.onlyTablesTarget()));
         }
         statusLabel.setText(summary);
-        checksLabel.setText(NLS.bind(CompareMessages.compare_checks_not_compared, String.join(", ", leftOut.productsWithoutChecks()))); //$NON-NLS-1$
-        checksLabel.setVisible(!leftOut.productsWithoutChecks().isEmpty());
+        List<String> notCompared = new ArrayList<>();
+        if (!leftOut.productsWithoutChecks().isEmpty()) {
+            notCompared.add(NLS.bind(CompareMessages.compare_checks_not_compared, String.join(", ", leftOut.productsWithoutChecks()))); //$NON-NLS-1$
+        }
+        if (leftOut.policiesUnreadSource() || leftOut.policiesUnreadTarget()) {
+            notCompared.add(NLS.bind(CompareMessages.compare_policies_not_compared,
+                getSideName(leftOut.policiesUnreadSource(), leftOut.policiesUnreadTarget())));
+        }
+        notComparedLabel.setText(String.join("; ", notCompared)); //$NON-NLS-1$
+        notComparedLabel.setVisible(!notCompared.isEmpty());
         generateButton.setEnabled(differences > 0);
         if (treeRoot.getChildCount() > 0) {
             tree.setSelectionRow(0);
@@ -420,6 +429,14 @@ final class SchemaComparePanel extends JPanel implements ToolDocument {
             return;
         }
         tree.repaint();
+    }
+
+    /**
+     * The check of the item's row. A view with a difference of its own shows that one: it is replaced only with it, not when just its
+     * security policies are checked.
+     */
+    private static boolean isChecked(@NotNull SchemaCompareItem item) {
+        return item.getKind() == SchemaCompareItem.Kind.VIEW && !item.getDifferences().isEmpty() ? item.isOwnSelected() : item.isSelected();
     }
 
     /**
@@ -611,7 +628,7 @@ final class SchemaComparePanel extends JPanel implements ToolDocument {
             Object userObject = value instanceof DefaultMutableTreeNode node ? node.getUserObject() : null;
             setToolTipText(null);
             if (userObject instanceof SchemaCompareItem item) {
-                check.setSelected(item.isSelected());
+                check.setSelected(isChecked(item));
                 label.setIcon(UiIcons.get(getIconId(item.getKind())));
                 label.setText(getItemText(item));
                 if (item.getStatus() == SchemaCompareItem.Status.ONLY_IN_TARGET) {

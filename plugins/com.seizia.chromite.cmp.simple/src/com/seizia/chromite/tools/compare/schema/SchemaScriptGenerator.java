@@ -53,6 +53,7 @@ import com.seizia.chromite.model.runtime.DBRProgressMonitor;
 import com.seizia.chromite.model.sql.SQLConstants;
 import com.seizia.chromite.model.sql.SQLDialect;
 import com.seizia.chromite.model.sql.SQLUtils;
+import com.seizia.chromite.model.sql.exec.SQLSecurityPolicies;
 import com.seizia.chromite.model.struct.DBSAttributeCollation;
 import com.seizia.chromite.model.struct.DBSAttributeGenerated;
 import com.seizia.chromite.model.struct.DBSCollationProvider;
@@ -367,6 +368,8 @@ import java.util.regex.Pattern;
  * - 2027-01-02 새 열과 바꾸는 열에 Oracle의 DEFAULT ON NULL을 정함 (작업 1385, 같은 문서 "Oracle의 DEFAULT ON NULL")
  * - 2027-01-02 행 보안과 정책을 씀({@link #writePolicies}). 스크립트가 중간에 멈춰도 원본보다 많은 행이 보이지 않는 순서다 (작업 1399,
  *   같은 문서 "PostgreSQL의 행 보안")
+ * - 2027-01-02 SQL Server와 Oracle의 보안 정책은 쓰지 않고 주석으로 알림({@link #changeSecurityPolicies}) (작업 1400, docs/chromite/schema-compare.md
+ *   "SQL Server와 Oracle의 보안 정책")
  */
 public final class SchemaScriptGenerator {
 
@@ -1010,7 +1013,13 @@ public final class SchemaScriptGenerator {
         }
         switch (item.getKind()) {
             case TABLE -> createTable((DBSEntity) source);
-            case VIEW, ROUTINE -> createFromDefinition(source, createCode);
+            case VIEW -> {
+                createFromDefinition(source, createCode);
+                if (result.isSameDialect()) {
+                    noteSecurityPolicies(source, createCode);
+                }
+            }
+            case ROUTINE -> createFromDefinition(source, createCode);
             case SEQUENCE -> createFromDefinition(source, sequences);
             case TRIGGER -> createFromDefinition(source, createCode);
             case COLUMN -> addColumn(getTargetTable(item), (DBSEntityAttribute) source);
@@ -1049,6 +1058,7 @@ public final class SchemaScriptGenerator {
                 }
             }
             changeRowSecurity(item);
+            changeSecurityPolicies(item);
             remakeIndexes(requireTarget(item), columns.subList(firstColumnChange, columns.size()));
             if (item.isOwnSelected()) {
                 noteTableDifferences(item);
@@ -1056,10 +1066,15 @@ public final class SchemaScriptGenerator {
             changeDescription(item, null);
             return;
         }
-        // A view with children has the same definition and only its indexes differ (SchemaComparer.compareView)
-        if (item.getKind() == SchemaCompareItem.Kind.VIEW && !item.getChildren().isEmpty()) {
+        changeSecurityPolicies(item);
+        // A view with such children has the same definition and only its indexes differ (SchemaComparer.compareView)
+        if (item.getKind() == SchemaCompareItem.Kind.VIEW && !item.getChildren().stream().allMatch(SchemaScriptGenerator::isRowSecurity)) {
             changeViewIndexes(item);
             changeDescription(item, null);
+            return;
+        }
+        if (!item.getChildren().isEmpty() && !item.isOwnSelected()) {
+            // Only its security policies are selected: the view itself stays
             return;
         }
         DBSObject source = requireSource(item);
@@ -1737,6 +1752,7 @@ public final class SchemaScriptGenerator {
             return;
         }
         String qualifiedName = names.qualify(tableName);
+        noteSecurityPolicies(sourceTable, notes);
         String memoryDurability = SchemaComparer.getMemoryDurability(monitor, sourceTable);
         if (memoryDurability != null && isBetweenSQLServers()) {
             createInMemory(sourceTable, versioning);
@@ -1998,7 +2014,7 @@ public final class SchemaScriptGenerator {
         String tableName = DBUtils.getObjectFullName(requireTarget(table), DBPEvaluationContext.DDL);
         List<PolicyChange> changes = new ArrayList<>();
         for (SchemaCompareItem item : table.getChildren()) {
-            if (!item.isSelected() || !isRowSecurity(item)) {
+            if (!item.isSelected() || !isRowSecurity(item) || isSecurityPolicies(item)) {
                 continue;
             }
             if (item.getKind() == SchemaCompareItem.Kind.ROW_SECURITY) {
@@ -2028,6 +2044,50 @@ public final class SchemaScriptGenerator {
             }
         }
         writePolicies(tableName, changes);
+    }
+
+    /**
+     * Whether the item is about policies that the script doesn't write (SQL Server, Oracle).
+     */
+    private boolean isSecurityPolicies(@NotNull SchemaCompareItem item) throws DBException {
+        return item.getKind() == SchemaCompareItem.Kind.ROW_SECURITY
+            && (!(item.getSource() instanceof DBSEntity source) || RowSecurity.readClauses(monitor, source) == null);
+    }
+
+    /**
+     * Says that a new table or view doesn't get the policies of the source. One that is off protects nothing there either.
+     */
+    private void noteSecurityPolicies(@NotNull DBSObject source, @NotNull List<DBEPersistAction> notes) throws DBException {
+        List<SQLSecurityPolicies.Policy> policies = result.getSourcePolicies(source);
+        if (policies.stream().anyMatch(SQLSecurityPolicies.Policy::enabled)) {
+            notes.add(comment(result.isSameDialect()
+                ? NLS.bind(SchemaCompareMessages.script_security_policies_not_written, getNoteName(source), SchemaComparer.describePolicies(policies))
+                : NLS.bind(SchemaCompareMessages.script_row_security_not_copied, getNoteName(source))));
+        }
+    }
+
+    /**
+     * Says how the policies of a table or view that is on both sides differ.
+     */
+    private void changeSecurityPolicies(@NotNull SchemaCompareItem object) throws DBException {
+        List<DBEPersistAction> notes = object.getKind() == SchemaCompareItem.Kind.TABLE ? columns : createCode;
+        for (SchemaCompareItem item : object.getChildren()) {
+            if (!item.isSelected() || !isSecurityPolicies(item)) {
+                continue;
+            }
+            SchemaCompareItem.Difference policies = item.getDifferences().getFirst();
+            if (!result.isSameDialect()) {
+                noteSecurityPolicies(requireSource(item), notes);
+            } else if (policies.sourceValue() == null) {
+                notes.add(comment(NLS.bind(SchemaCompareMessages.script_security_policies_extra, getNoteName(requireTarget(item)), policies.targetValue())));
+            } else if (policies.targetValue() == null) {
+                notes.add(comment(NLS.bind(SchemaCompareMessages.script_security_policies_not_written, getNoteName(requireTarget(item)),
+                    policies.sourceValue())));
+            } else {
+                notes.add(comment(NLS.bind(SchemaCompareMessages.script_security_policies_differ,
+                    new Object[] {getNoteName(requireTarget(item)), policies.sourceValue(), policies.targetValue()})));
+            }
+        }
     }
 
     /**
@@ -3693,11 +3753,15 @@ public final class SchemaScriptGenerator {
     }
 
     /**
-     * Whether the item's view or routine, which uses a table that changes, is dropped ({@link #replaceDefinition}).
+     * Whether the item's view or routine, which uses a table that changes, is dropped ({@link #replaceDefinition}). Not when its own
+     * difference isn't selected, or is one that {@link #change} sets in place.
      */
     private boolean isDroppedBefore(@NotNull SchemaCompareItem item) throws DBException {
         if (item.getStatus() == SchemaCompareItem.Status.ONLY_IN_TARGET) {
             return true;
+        }
+        if (!item.isOwnSelected() || item.getDifferences().stream().allMatch(SchemaScriptGenerator::isKeptWith)) {
+            return false;
         }
         DBSObject source = requireSource(item);
         String definition = readScriptDefinition(source);
@@ -5776,7 +5840,12 @@ public final class SchemaScriptGenerator {
 
     @NotNull
     private DBEPersistAction comment(@NotNull String text) {
-        return new SQLDatabasePersistAction("Note", SQLUtils.generateCommentLine(targetDataSource, text).strip(), //$NON-NLS-1$
+        return createNote(targetDataSource, text);
+    }
+
+    @NotNull
+    private static DBEPersistAction createNote(@Nullable DBPDataSource dataSource, @NotNull String text) {
+        return new SQLDatabasePersistAction("Note", SQLUtils.generateCommentLine(dataSource, text).strip(), //$NON-NLS-1$
             DBEPersistAction.ActionType.COMMENT);
     }
 
@@ -5791,8 +5860,13 @@ public final class SchemaScriptGenerator {
             NLS.bind(SchemaCompareMessages.script_header_source, describe(result.getSource())),
             NLS.bind(SchemaCompareMessages.script_header_target, describe(result.getTarget())),
             SchemaCompareMessages.script_header_review)) {
-            header.add(new SQLDatabasePersistAction("Note", SQLUtils.generateCommentLine(dataSource, line).strip(), //$NON-NLS-1$
-                DBEPersistAction.ActionType.COMMENT));
+            header.add(createNote(dataSource, line));
+        }
+        if (result.getLeftOut().policiesUnreadSource()) {
+            header.add(createNote(dataSource, NLS.bind(SchemaCompareMessages.script_security_policies_unread, describe(result.getSource()))));
+        }
+        if (result.getLeftOut().policiesUnreadTarget()) {
+            header.add(createNote(dataSource, NLS.bind(SchemaCompareMessages.script_security_policies_unread, describe(result.getTarget()))));
         }
         return header;
     }
