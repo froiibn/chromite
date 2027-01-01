@@ -48,10 +48,17 @@ import java.util.*;
 
 /**
  * OracleTable
+ *
+ * 변경 이력:
+ * - 2026-12-30 Chromite: 다른 테이블의 부분으로 Oracle이 만든 테이블인지 알려 줌({@link #isShadowTable}) (작업 1066,
+ *   docs/chromite/schema-compare.md "Oracle의 중첩 테이블")
  */
 public class OracleTable extends OracleTablePhysical implements DBPScriptObject, DBDPseudoAttributeContainer,
         DBPObjectStatistics, DBPImageProvider, DBPReferentialIntegrityController, DBPScriptObjectExt2 {
     private static final Log log = Log.getLog(OracleTable.class);
+
+    // The other value, IOT, is the table itself
+    private static final Set<String> IOT_PART_TYPES = Set.of("IOT_OVERFLOW", "IOT_MAPPING");
 
     private static final DBDPseudoAttribute ROWSCN_PSEUDO_ATTRIBUTE = new DBDPseudoAttribute(
         DBDPseudoAttributeType.OTHER,
@@ -305,6 +312,15 @@ public class OracleTable extends OracleTablePhysical implements DBPScriptObject,
     public boolean isNested()
     {
         return nested;
+    }
+
+    /**
+     * Whether Oracle made the table for a part of another one: for a column that is a nested table, for a domain index or for the
+     * overflow and the mapping of an index-organized table. It is made and dropped with that part.
+     */
+    @Property(hidden = true)
+    public boolean isShadowTable() {
+        return nested || secondary || IOT_PART_TYPES.contains(CommonUtils.notEmpty(iotType));
     }
 
     @Override

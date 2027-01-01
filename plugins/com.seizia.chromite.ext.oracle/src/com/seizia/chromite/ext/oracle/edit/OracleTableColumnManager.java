@@ -42,6 +42,8 @@ import com.seizia.chromite.model.struct.DBSObject;
 import com.seizia.chromite.model.struct.cache.DBSObjectCache;
 import org.jkiss.utils.CommonUtils;
 
+import java.nio.charset.StandardCharsets;
+import java.util.HashSet;
 import java.util.List;
 import java.util.Map;
 import java.util.Set;
@@ -64,12 +66,16 @@ import java.util.Set;
  *   거절했다 (작업 1152, docs/chromite/schema-compare.md "Oracle의 스키마에 속한 형식")
  * - 2026-12-29 가상 열을 {@code GENERATED ALWAYS AS (…) VIRTUAL}로 씀. 전에는 식을 기본값으로 써서 거절되거나(ORA-00904, ORA-54025) 상수 식은 기본값이 되었다
  *   (작업 853, docs/chromite/schema-compare.md "같은 제품의 생성 열")
+ * - 2026-12-30 중첩 테이블인 열을 더할 때 저장 테이블을 적음({@link #getNestedTableStorage}) (작업 1066, docs/chromite/schema-compare.md "Oracle의 중첩 테이블")
  */
 public class OracleTableColumnManager extends SQLTableColumnManager<OracleTableColumn, OracleTableBase>
     implements DBEObjectRenamer<OracleTableColumn> {
 
     // Besides the types of a schema (XMLTYPE, object types)
     private static final Set<String> TYPES_REFUSED_IN_MODIFY = Set.of("CLOB", "NCLOB", "BLOB", OracleConstants.TYPE_NAME_BFILE); //$NON-NLS-1$ //$NON-NLS-2$ //$NON-NLS-3$
+
+    private static final int MAX_NAME_BYTES = 128;
+    private static final int MAX_NAME_BYTES_BEFORE_12_2 = 30;
 
     protected final ColumnModifier<OracleTableColumn> OracleDataTypeModifier = (monitor, column, sql, command) -> {
         if (column.isPersisted() && command instanceof DBECommandComposite<?, ?> change && !change.hasProperty("fullTypeName") && //$NON-NLS-1$
@@ -217,9 +223,54 @@ public class OracleTableColumnManager extends SQLTableColumnManager<OracleTableC
         @NotNull Map<String, Object> options
     ) throws DBException {
         super.addObjectCreateActions(monitor, executionContext, actions, command, options);
+        String storage = getNestedTableStorage(monitor, command.getObject(), new HashSet<>());
+        if (storage != null) {
+            DBEPersistAction add = actions.removeLast();
+            actions.add(new SQLDatabasePersistAction(add.getTitle(), add.getScript() + " " + storage)); //$NON-NLS-1$
+        }
         if (CommonUtils.isNotEmpty(command.getObject().getDescription())) {
             addColumnCommentAction(actions, command.getObject(), command.getObject().getParentObject());
         }
+    }
+
+    /**
+     * The clause that names the table for the values of a nested table column. Oracle makes no name by itself.
+     *
+     * @param usedNames names that the same statement uses already; the new one is added
+     * @return null for a column of another type
+     */
+    @Nullable
+    static String getNestedTableStorage(
+        @NotNull DBRProgressMonitor monitor,
+        @NotNull OracleTableColumn column,
+        @NotNull Set<String> usedNames
+    ) throws DBException {
+        if (!(column.getDataType() instanceof OracleDataType type) || !type.isNestedTable(monitor)) {
+            return null;
+        }
+        OracleTableBase table = column.getTable();
+        int maxLength = column.getDataSource().isServerVersionAtLeast(12, 2) ? MAX_NAME_BYTES : MAX_NAME_BYTES_BEFORE_12_2;
+        String name = cutName(table.getName() + "_" + column.getName(), maxLength); //$NON-NLS-1$
+        for (int i = 2; usedNames.contains(name)
+            || table.getContainer().getTableCache().getObject(monitor, table.getContainer(), name) != null; i++) {
+            String suffix = "_" + i; //$NON-NLS-1$
+            name = cutName(table.getName() + "_" + column.getName(), maxLength - suffix.length()) + suffix; //$NON-NLS-1$
+        }
+        usedNames.add(name);
+        return "NESTED TABLE " + DBUtils.getQuotedIdentifier(column) + //$NON-NLS-1$
+            " STORE AS " + DBUtils.getQuotedIdentifier(column.getDataSource(), name); //$NON-NLS-1$
+    }
+
+    /**
+     * Oracle counts the bytes of a name.
+     */
+    @NotNull
+    private static String cutName(@NotNull String name, int maxBytes) {
+        String cut = name;
+        while (cut.getBytes(StandardCharsets.UTF_8).length > maxBytes) {
+            cut = cut.substring(0, cut.offsetByCodePoints(cut.length(), -1));
+        }
+        return cut;
     }
 
     @Override

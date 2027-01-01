@@ -36,8 +36,10 @@ import com.seizia.chromite.model.struct.DBSObject;
 import com.seizia.chromite.model.struct.cache.DBSObjectCache;
 import org.jkiss.utils.CommonUtils;
 
+import java.util.HashSet;
 import java.util.List;
 import java.util.Map;
+import java.util.Set;
 
 /**
  * Oracle table manager
@@ -47,6 +49,8 @@ import java.util.Map;
  *   (작업 1258, docs/chromite/swing-data-transfer.md "새 테이블의 주석")
  * - 2026-12-30 Chromite: 테이블스페이스의 이름을 필요하면 따옴표로 쌈 (작업 1334,
  *   docs/chromite/quoted-names.md)
+ * - 2026-12-30 Chromite: 중첩 테이블인 열의 저장 테이블을 적음. 없으면 Oracle이 거절한다(ORA-22913) (작업 1066,
+ *   docs/chromite/schema-compare.md "Oracle의 중첩 테이블")
  */
 public class OracleTableManager extends SQLTableManager<OracleTable, OracleSchema> implements DBEObjectRenamer<OracleTable> {
 
@@ -144,6 +148,15 @@ public class OracleTableManager extends SQLTableManager<OracleTable, OracleSchem
                     ddl.append(delimiter).append("MOVE TABLESPACE ").append(DBUtils.getQuotedIdentifier((OracleTablespace) tablespace)); //$NON-NLS-1$
                 } else {
                     ddl.append(delimiter).append("TABLESPACE ").append(DBUtils.getQuotedIdentifier((OracleTablespace) tablespace)); //$NON-NLS-1$
+                }
+            }
+        }
+        if (!alter) {
+            Set<String> storageNames = new HashSet<>();
+            for (OracleTableColumn column : CommonUtils.safeCollection(table.getAttributes(monitor))) {
+                String storage = OracleTableColumnManager.getNestedTableStorage(monitor, column, storageNames);
+                if (storage != null) {
+                    ddl.append(getDelimiter(options)).append(storage);
                 }
             }
         }

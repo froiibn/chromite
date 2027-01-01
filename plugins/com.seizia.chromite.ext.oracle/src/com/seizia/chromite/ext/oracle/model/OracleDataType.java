@@ -65,6 +65,7 @@ import java.util.Map;
  *   만들어졌다. LONG과 LONG RAW에는 비교 조건을 주지 않음 (작업 976, docs/chromite/oracle-long.md)
  * - 2026-12-29 Chromite: 연결한 뒤에 만든 형식을 이름으로 읽고({@link #resolveDataType}), 읽지 못한 형식을 스키마의 목록에 넣지 않음. 물려받은
  *   속성만 있는 형식도 속성을 가짐. 그런 형식의 값이 {@code []}으로 쓰였다 (작업 1224, docs/chromite/oracle-new-types.md)
+ * - 2026-12-30 Chromite: 중첩 테이블을 VARRAY와 구별함({@link #isNestedTable}) (작업 1066, docs/chromite/schema-compare.md "Oracle의 중첩 테이블")
  */
 public class OracleDataType extends OracleObject<DBSObject>
     implements DBSDataType, DBSEntity, DBPQualifiedObject, OracleSourceObject, DBPScriptObjectExt, DBPImageProvider {
@@ -183,6 +184,7 @@ public class OracleDataType extends OracleObject<DBSObject>
     private boolean declarationRead;
     private boolean definitionRead;
     private OracleDataType componentType;
+    private boolean nestedTable;
     protected boolean hasMethods;
 
     public OracleDataType(DBSObject owner, String typeName, boolean persisted)
@@ -571,13 +573,15 @@ public class OracleDataType extends OracleObject<DBSObject>
         }
         try (JDBCSession session = DBUtils.openMetaSession(monitor, this, "Load collection types")) {
             try (JDBCPreparedStatement dbStat = session.prepareStatement(
-                "SELECT ELEM_TYPE_OWNER,ELEM_TYPE_NAME,ELEM_TYPE_MOD FROM " +
+                // All columns: YashanDB reads its types here too, and its view may lack one
+                "SELECT * FROM " +
                     OracleUtils.getSysSchemaPrefix(getDataSource()) + "ALL_COLL_TYPES WHERE OWNER=? AND TYPE_NAME=?"))
             {
                 dbStat.setString(1, schema.getName());
                 dbStat.setString(2, getName());
                 try (JDBCResultSet dbResults = dbStat.executeQuery()) {
                     if (dbResults.next()) {
+                        nestedTable = "TABLE".equals(JDBCUtils.safeGetString(dbResults, "COLL_TYPE"));
                         String compTypeSchema = JDBCUtils.safeGetString(dbResults, "ELEM_TYPE_OWNER");
                         String compTypeName = JDBCUtils.safeGetString(dbResults, "ELEM_TYPE_NAME");
                         //String compTypeMod = JDBCUtils.safeGetString(dbResults, "ELEM_TYPE_MOD");
@@ -592,6 +596,15 @@ public class OracleDataType extends OracleObject<DBSObject>
         }
 
         return componentType;
+    }
+
+    /**
+     * Whether a column of this type needs a table of its own for its values. A VARRAY, the other collection type, doesn't.
+     */
+    public boolean isNestedTable(@NotNull DBRProgressMonitor monitor) throws DBException {
+        // Read together
+        getComponentType(monitor);
+        return nestedTable;
     }
 
     @NotNull
