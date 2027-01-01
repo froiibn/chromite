@@ -125,6 +125,8 @@ import java.util.Map;
  *   docs/chromite/swing-data-transfer.md "원본에서 사라진 열")
  * - 2026-12-30 행을 아직 주지 않은 넣기도 읽기가 돌아온 뒤에 끝내고, 끝까지 읽었는지 알림({@link DeliveryCounter#readRows}). 행이 없는 원본과
  *   실패한 읽기를 소비자가 가르지 못했다 (작업 1311, docs/chromite/swing-data-transfer.md "행이 없는 원본과 비우기")
+ * - 2026-12-30 대상이 순간을 담는 열이면 MySQL·MariaDB 세션의 시간대를 읽기 전에 물음 (작업 1359, docs/chromite/swing-data-transfer.md
+ *   "MySQL과 MariaDB의 TIMESTAMP")
  */
 @DBSerializable("databaseTransferProducer")
 public class DatabaseTransferProducer implements IDataTransferProducer<DatabaseProducerSettings>, IDataTransferNodePrimary {
@@ -414,6 +416,10 @@ public class DatabaseTransferProducer implements IDataTransferProducer<DatabaseP
 
                     try {
                         monitor.subTask("Read data");
+                        if (consumer instanceof DatabaseTransferConsumer target) {
+                            // No statement can run in this session while its rows are being received
+                            target.readSourceZone(session);
+                        }
 
                         // Perform export
                         if (!extractInSegments) {

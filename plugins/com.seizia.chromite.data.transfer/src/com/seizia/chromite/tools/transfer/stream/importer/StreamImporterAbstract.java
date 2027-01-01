@@ -45,6 +45,8 @@ import java.util.Map;
  * 변경 이력:
  * - 2026-12-28 파일의 시간대를 고르지 않았으면 순간을 담는 열의 시간대는 소비자가 정함 (작업 977, docs/chromite/date-input.md "순간을 담는 열")
  * - 2026-12-28 고른 시간대는 파일에 적힌 시각의 시간대이고, 앱의 시간대와 다르면 작업 로그에 한 번 적음 (같은 작업, "파일의 시간대")
+ * - 2026-12-30 소비자에게 시간대를 설정에서 골랐다고 알리고, MySQL·MariaDB TIMESTAMP에는 오프셋이 있는 시각을 그대로 넘김 (작업 1359,
+ *   docs/chromite/swing-data-transfer.md "MySQL과 MariaDB의 TIMESTAMP")
  */
 public abstract class StreamImporterAbstract implements IStreamDataImporter {
 
@@ -116,6 +118,7 @@ public abstract class StreamImporterAbstract implements IStreamDataImporter {
                     // The settings name the zone of the times in the file
                     cm.textZone = handler.getTextZone(
                         cm.targetAttr.getTarget() == null ? cm.targetAttr.getSource() : cm.targetAttr.getTarget(), tsZoneId);
+                    cm.fileZone = true;
                 }
                 for (StreamDataImporterColumnInfo attributeMapping : resultSet.getAttributeMappings()) {
                     if (cm.targetAttr.getMappingType().isValid()) {
@@ -135,6 +138,9 @@ public abstract class StreamImporterAbstract implements IStreamDataImporter {
                                 }
                                 if (cm.textZone != null) {
                                     resultSet.setWallTimeColumn(attributeMapping);
+                                }
+                                if (cm.isTargetSessionTime()) {
+                                    resultSet.setOffsetColumn(attributeMapping);
                                 }
                             }
                         }

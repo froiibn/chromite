@@ -5248,9 +5248,8 @@ SQL Server와 PostgreSQL의 문장은 스키마까지만 말한다. 26.5.1까지
   - `DATE` 열은 앱의 시간대에서 0시가 아닌 시각을 전처럼 거절한다.
   - 순간을 담는 MySQL·MariaDB `TIMESTAMP`와 오프셋을 글로 지키는 SQLite는 전과 같다.
   - `insertRows`, `updateRows`, `importCsv`에 준 글은 전처럼 적힌 시각이 들어간다("시간대가 있는 시각"). 모델이 그 글로 시각을 고르는 것이라 도구가 바꾸지 않는다.
-- **데이터 전송이 틀려서 따르지 않은 것**: 서버 세션의 시간대가 앱과 다르면 MySQL·MariaDB `TIMESTAMP`에 앱의 시간대의 시각을 넣어
-  다른 순간이 된다: 세션이 UTC이고 앱이 서울이면 9시간 늦다(MariaDB 드라이버로 확인). `copyTable`은 맞는 순간을 넣는다.
 - 남은 것: 앱의 시간대에 서머타임이 있으면, 끝나는 날 두 번 있는 시각의 두 순간은 시간대 없는 열에서 같은 값이 된다. 데이터 전송도 같다. 다른 DB의 `uuid`와 하루를 넘는 MySQL `TIME`은 `sql_variant` 열에서 전처럼 글이다.
+  MySQL·MariaDB `TIMESTAMP`를 다른 DB의 순간을 담는 열로 옮기면 세션의 시각을 앱의 시간대의 시각으로 본다. 데이터 전송은 세션의 시간대로 읽는다([swing-data-transfer.md](swing-data-transfer.md) "MySQL과 MariaDB의 TIMESTAMP").
 
 ## 변경 이력
 - 2026-12-30 작업 1353(`chromite/task-1353-agent-copy-values`): `copyTable`이 말없이 바꾸던 세 값을 고침(위 "copyTable이 말없이 바꾸던 값"). SQLite의 큰 수는 `insertRows`, `updateRows`, `importCsv`도 거절한다.

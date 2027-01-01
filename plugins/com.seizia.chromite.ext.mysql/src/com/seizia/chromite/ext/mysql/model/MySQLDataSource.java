@@ -26,6 +26,7 @@ import com.seizia.chromite.ModelPreferences;
 import com.seizia.chromite.ext.mysql.MySQLConstants;
 import com.seizia.chromite.ext.mysql.MySQLDataSourceProvider;
 import com.seizia.chromite.ext.mysql.MySQLMessages;
+import com.seizia.chromite.ext.mysql.data.MySQLSessionZone;
 import com.seizia.chromite.ext.mysql.model.plan.MySQLPlanAnalyser;
 import com.seizia.chromite.ext.mysql.model.session.MySQLSessionManager;
 import com.seizia.chromite.model.*;
@@ -35,6 +36,7 @@ import com.seizia.chromite.model.admin.sessions.DBAServerSessionManager;
 import com.seizia.chromite.model.app.DBACertificateStorage;
 import com.seizia.chromite.model.connection.DBPConnectionConfiguration;
 import com.seizia.chromite.model.connection.DBPDriver;
+import com.seizia.chromite.model.data.DBDSessionZone;
 import com.seizia.chromite.model.exec.DBCException;
 import com.seizia.chromite.model.exec.DBCExecutionContext;
 import com.seizia.chromite.model.exec.DBCQueryTransformType;
@@ -119,6 +121,8 @@ import java.util.regex.Pattern;
  *   "MySQL·MariaDB 열의 기본값")
  * - 2026-12-29 다른 연결이 만든 데이터베이스의 테이블도 결과에서 편집되게 함: 없는 이름이면 목록을 다시 읽음 (작업 1183,
  *   docs/chromite/swing-grid-editing.md "다른 연결이 만든 테이블의 결과")
+ * - 2026-12-30 세션의 시간대를 읽는 어댑터({@link DBDSessionZone.Reader})와 {@link #supportsTimestampOffsets} (작업 1359,
+ *   docs/chromite/swing-data-transfer.md "MySQL과 MariaDB의 TIMESTAMP")
  */
 public class MySQLDataSource extends JDBCDataSource implements DBPObjectStatisticsCollector {
     private static final Log log = Log.getLog(MySQLDataSource.class);
@@ -875,6 +879,8 @@ public class MySQLDataSource extends JDBCDataSource implements DBPObjectStatisti
                     return GisConstants.SRID_4326;
                 }
             });
+        } else if (adapter == DBDSessionZone.Reader.class) {
+            return adapter.cast(new MySQLSessionZone.Reader());
         } else if (adapter == DBCQueryPlanner.class) {
             return adapter.cast(new MySQLPlanAnalyser(this));
         } else if (adapter == JDBCConnectionValidator.class) {
@@ -1237,6 +1243,18 @@ public class MySQLDataSource extends JDBCDataSource implements DBPObjectStatisti
         }
         Version serverVersion = getVersion();
         return serverVersion != null ? serverVersion.compareTo(new Version(8, 0, 28)) >= 0 : isServerVersionAtLeast(8, 1);
+    }
+
+    /**
+     * Whether the server reads the offset of a text for a TIMESTAMP ({@code '2026-11-01 06:30:00+00:00'}): MySQL 8.0.19 and later.
+     * MariaDB refuses it.
+     */
+    public boolean supportsTimestampOffsets() {
+        if (isMariaDBServer()) {
+            return false;
+        }
+        Version serverVersion = getVersion();
+        return serverVersion != null ? serverVersion.compareTo(new Version(8, 0, 19)) >= 0 : isServerVersionAtLeast(8, 1);
     }
 
     /**
