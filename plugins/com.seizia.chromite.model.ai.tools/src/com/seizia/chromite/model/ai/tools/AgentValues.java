@@ -184,6 +184,7 @@ import java.util.regex.Pattern;
  *   ({@link #toAppTime}) (작업 1353, docs/chromite/ai-agent.md "copyTable이 말없이 바꾸던 값")
  * - 2027-01-02 MariaDB에서도 세션에 두 번 있는 시각의 둘째 순간을 {@code TIMESTAMP}에 넣는 것을 거절함({@link #toSessionTime}): 말없이 1시간
  *   이른 순간을 저장했다 (작업 1375, docs/chromite/ai-agent.md "MySQL과 MariaDB의 TIMESTAMP를 복사할 때")
+ * - 2027-01-02 PostgreSQL 배열의 요소가 글인지 {@link ArrayForm}에 담음: 날짜와 시각의 배열을 글로 받는 배열은 이것뿐임 (작업 1410)
  */
 final class AgentValues {
 
@@ -217,6 +218,7 @@ final class AgentValues {
     private static final Pattern POSTGRESQL_CHAR_OCTAL = Pattern.compile("\\\\[0-7]{3}");
     private static final String DECFLOAT = "DECFLOAT";
     private static final String POSTGRESQL_BYTEA_ARRAY = "_bytea";
+    private static final Set<String> POSTGRESQL_TEXT_ARRAYS = Set.of("_text", "_varchar", "_bpchar");
     // INTEGER ARRAY, INTEGER ARRAY[10]
     private static final Pattern SQL_ARRAY = Pattern.compile("(?i) ARRAY(\\[\\d+])?$");
     private static final String SQLITE_MAIN = "main";
@@ -281,8 +283,9 @@ final class AgentValues {
     /**
      * @param literal whether the server reads the text {1,NULL,3} of PostgreSQL. H2 makes an array of one element of any text
      * @param bytes   whether the elements are bytes
+     * @param texts   whether the elements of a PostgreSQL array are texts
      */
-    record ArrayForm(boolean literal, boolean bytes) {
+    record ArrayForm(boolean literal, boolean bytes, boolean texts) {
     }
 
     /**
@@ -483,9 +486,9 @@ final class AgentValues {
         }
         String type = CommonUtils.notEmpty(meta.getColumnTypeName(column));
         if (postgresql) {
-            return new ArrayForm(true, type.equals(POSTGRESQL_BYTEA_ARRAY));
+            return new ArrayForm(true, type.equals(POSTGRESQL_BYTEA_ARRAY), POSTGRESQL_TEXT_ARRAYS.contains(type));
         }
-        return SQL_ARRAY.matcher(type).find() ? new ArrayForm(false, SQLITE_BINARY.matcher(type).find()) : null;
+        return SQL_ARRAY.matcher(type).find() ? new ArrayForm(false, SQLITE_BINARY.matcher(type).find(), false) : null;
     }
 
     private static boolean isRoundedDecimal(@NotNull ResultSetMetaData meta, int column) throws SQLException {
