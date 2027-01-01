@@ -92,8 +92,14 @@ Oracle `TIMESTAMP WITH LOCAL TIME ZONE`의 1890년 값은 26.6.0까지 다른 �
 
 America/New_York의 1880년과 1883년 11월 18일 값도 키로 찾고 SQL과 CSV로 바르게 쓴다.
 
-**남은 것:** 다른 데이터베이스에서 이 형식으로 들어오는 값은 그대로다. PostgreSQL `timestamptz`의 1890년 값이 33분, 1908년 3월 값이 52초 달라진다. `Timestamp`만으로는 순간인지(`timestamptz`) 적힌 시각인지(MySQL `DATETIME`)
-알 수 없어, 원본 열의 형식을 아는 전송 쪽에서 고쳐야 한다. 1582년 10월 전의 값도 그대로다.
+**다른 데이터베이스에서 이 형식으로** 들어오는 순간(작업 1356, 2027-01-02)도 같은 까닭으로 달라졌다. PostgreSQL `timestamptz`의 1890년 값이 33분, 1908년 3월 값이 52초 늦게 저장되었다: 드라이버는 `Timestamp`를 `java.util.Date`의 오프셋으로 보낸다.
+H2와 SQL Server의 값은 오프셋과 함께 읽히므로 맞았다.
+
+- `Timestamp`만으로는 순간인지(`timestamptz`) 적힌 시각인지(MySQL `DATETIME`) 알 수 없다. 전송이 원본 열을 대상의 값 처리기에 알려 주고, `OracleTimestampValueHandler.getCopiedValue`가 순간이면 오프셋과 함께 보낸다
+  ([swing-data-transfer.md](swing-data-transfer.md) "원본 열의 형식을 아는 값").
+- 적힌 시각(`DATETIME`, `timestamp`)은 전처럼 앱의 시간대의 시각으로 읽는다.
+
+**남은 것:** 드라이버가 다른 날로 보내는 순간(1582년 10월의 건너뛴 날, 율리우스력에만 있는 윤일의 둘레)은 오프셋과 함께 보낼 수 없어 전처럼 보낸다. 값이 33분 달라질 수 있다.
 
 ## 한계
 
@@ -109,6 +115,8 @@ America/New_York의 1880년과 1883년 11월 18일 값도 키로 찾고 SQL과 C
 
 ## 변경 이력
 
+- 2027-01-02 작업 1356(`chromite/task-1356b-local-zone-target`): 다른 DB의 순간을 Oracle `TIMESTAMP WITH LOCAL TIME ZONE`에 오프셋과 함께 넣음. "Oracle의 지방 평균시" 절. 새 회귀 테스트는 쓰지 않았고 기존 테스트는 전체를 실행했다.
+  영향받을 수 있는 기능: 이 형식의 열로 가는 데이터 전송.
 - 2026-12-30 작업 1356(`chromite/task-1356-local-zone-old`): Oracle `TIMESTAMP WITH LOCAL TIME ZONE`의 지방 평균시를 순간으로 읽고 SQL로 내보냄. "Oracle의 지방 평균시" 절. 회귀 테스트는 실행하지 않았다.
   영향받을 수 있는 기능: 1908년 전(시간대마다 다름) 이 형식의 표, 저장과 삭제, 복사, 내보내기, SQL 생성, 데이터 비교.
 - 2026-12-28: `datetimeoffset` 키의 값이 다른 행의 것일 수 있으면 저장을 거절함. 1582-10-10의 행을 고치면 10-20의 행이 바뀌었다. 드라이버의 글을 그대로 보이는 설정과 Agent의 도구도 1582년 전 값을 서버의 날짜로 읽음

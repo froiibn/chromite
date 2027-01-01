@@ -5244,6 +5244,7 @@ SQL Server와 PostgreSQL의 문장은 스키마까지만 말한다. 26.5.1까지
   - `insertRows`, `updateRows`, `importCsv`도 원인이 같아 함께 거절한다. 형식 없는 열에 글로 준 수는 글로 저장되므로 받는다.
 - **`sql_variant` 열**(`CopiedObjects`): 서버는 보낸 형식을 값과 함께 저장한다. 그래서 글로 바꾸지 않고 데이터 전송의 처리기(`SQLServerSQLVariantValueHandler`)로 묶는다. 원본이 `date`, `datetime2` 같은 다른 열이어도 같다.
   드라이버가 구별하지 못하는 형식은 전송처럼 가까운 형식이 된다(`money`는 `decimal`, `datetime`은 `datetime2`, `tinyint`는 `smallint`, `uniqueidentifier`는 글).
+  PostgreSQL `timestamptz`도 `datetimeoffset`이 된다(작업 1380, [swing-data-transfer.md](swing-data-transfer.md) "원본 열의 형식을 아는 값"). 오프셋 없이 앱의 시간대의 시각이 들어갔다.
 - **시간대가 없는 열**(`AgentValues.toAppTime`): 대상은 `DATE`, `timestamp`, `datetime2`, Oracle `DATE`와 `TIMESTAMP`, MySQL·MariaDB `DATETIME`이다. 오프셋은 담을 곳이 없으므로 모든 행을 한 시간대로 맞춰 순간의 앞뒤와 간격을 지킨다.
   앱의 시간대로 하는 까닭은 데이터 전송이 그렇게 쓰고, PostgreSQL `timestamptz`를 읽은 글도 그 시간대이기 때문이다. 서버 세션의 시간대는 쓰지 않는다.
   - `DATE` 열은 앱의 시간대에서 0시가 아닌 시각을 전처럼 거절한다.
@@ -5271,6 +5272,8 @@ SQL Server와 PostgreSQL의 문장은 스키마까지만 말한다. 26.5.1까지
   이제 보낼 글을 다시 읽어 확인한다(`AgentValues.toSessionTime`). `insertRows`, `updateRows`, `importCsv`에 오프셋이 있는 글을 줄 때도 이 확인을 쓴다.
 
 ## 변경 이력
+- 2027-01-02 작업 1380(`chromite/task-1356b-local-zone-target`): `copyTable`이 PostgreSQL `timestamptz`를 `sql_variant` 열에 `datetimeoffset`으로 넣음(위 "copyTable이 말없이 바꾸던 값"). `model.ai.tools`의 `CopiedObjects`. 새 회귀 테스트는 쓰지 않았고 기존 테스트는 전체를 실행했다.
+  영향받을 수 있는 기능: `sql_variant` 열로 가는 `copyTable`.
 - 2027-01-02 작업 1375(`chromite/task-1375-copy-from-timestamp`): `copyTable`이 MySQL·MariaDB `TIMESTAMP`를 순간을 담는 열에 넣을 때와 다른 DB의 순간을 `TIMESTAMP`에 넣을 때 세션의 시간대를 씀. MariaDB에서도 세션에 두 번 있는 시각의 둘째 순간을 거절함(위 "MySQL과 MariaDB의 TIMESTAMP를 복사할 때").
   `model.ai.tools`의 `CopiedObjects`, `AgentValues`, `TransferTools`. 새 회귀 테스트는 쓰지 않았고 기존 테스트는 전체를 실행했다. 영향받을 수 있는 기능: MySQL·MariaDB `TIMESTAMP` 열이 있는 `copyTable`, 그 열에 오프셋이 있는 글을 쓰는 `insertRows`, `updateRows`, `importCsv`.
 - 2026-12-30 작업 1355(`chromite/task-1355b-srid-text`): `copyTable`이 글자 열에 넣는 기하의 글에 SRID를 적고, 그 글을 MySQL·MariaDB·SQL Server의 기하 열에 넣음(위 "copyTable의 기하와 객체", [swing-data-transfer.md](swing-data-transfer.md) "글자 열에 넣는 기하").

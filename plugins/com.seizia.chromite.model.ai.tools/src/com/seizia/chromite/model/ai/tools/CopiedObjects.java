@@ -25,6 +25,7 @@ import com.seizia.chromite.model.DBPDataSource;
 import com.seizia.chromite.model.DBUtils;
 import com.seizia.chromite.model.ai.agent.AIToolExecutor;
 import com.seizia.chromite.model.data.DBDContent;
+import com.seizia.chromite.model.data.DBDCopiedValueHandler;
 import com.seizia.chromite.model.data.DBDDisplayFormat;
 import com.seizia.chromite.model.data.DBDInstantValueHandler;
 import com.seizia.chromite.model.data.DBDSessionZone;
@@ -78,6 +79,8 @@ import java.util.Map;
  *   있는 글을 받지 않는다 (작업 1355, docs/chromite/swing-data-transfer.md "글자 열에 넣는 기하")
  * - 2027-01-02 MySQL·MariaDB {@code TIMESTAMP}를 순간을 담는 열에 넣을 때 세션의 시간대로 읽음({@link #readSourceZone}). 앱의 시간대로 읽어 세션이 UTC이면
  *   9시간 이른 순간이 되었다. PostgreSQL {@code timestamptz}를 {@code TIMESTAMP}에 넣을 때는 대상 세션의 시각으로 씀 (작업 1375, docs/chromite/ai-agent.md "MySQL과 MariaDB의 TIMESTAMP를 복사할 때")
+ * - 2027-01-02 {@code sql_variant} 열에 넣는 PostgreSQL {@code timestamptz}를 데이터 전송처럼 {@code datetimeoffset}으로 저장함
+ *   (작업 1380, docs/chromite/swing-data-transfer.md "원본 열의 형식을 아는 값")
  */
 final class CopiedObjects {
 
@@ -314,7 +317,14 @@ final class CopiedObjects {
                 Object value = rows.get(r).get(i);
                 if (variant) {
                     List<Object> values = variantValues.get(i);
-                    value = values != null ? values.get(r) : AgentValues.getTypedTime(value, sourceColumns.get(i).typeId());
+                    Object instant = instants.getOrDefault(i, Map.of()).get(r);
+                    if (values != null) {
+                        value = values.get(r);
+                    } else if (instant != null && handler instanceof DBDCopiedValueHandler copiedValueHandler) {
+                        value = copiedValueHandler.getCopiedValue(attribute, source.attribute(), source.handler(), instant);
+                    } else {
+                        value = AgentValues.getTypedTime(value, source.typeId());
+                    }
                 }
                 if (named || variant || value instanceof SourceValue || shape && isText(value)) {
                     String place = getPlace(r, targetColumns.get(i));
