@@ -19,6 +19,7 @@ package com.seizia.chromite.model.sql.semantics.context;
 
 import org.jkiss.code.NotNull;
 import org.jkiss.code.Nullable;
+import com.seizia.chromite.model.DBPIdentifierCase;
 import com.seizia.chromite.model.sql.SQLDialect;
 import com.seizia.chromite.model.sql.SQLDialectFeatures;
 import com.seizia.chromite.model.sql.semantics.SQLQuerySymbolEntry;
@@ -37,6 +38,8 @@ import java.util.Set;
  * Immutable lexical snapshots of locally bound names, indexed by dialect-defined operation namespaces.
  * <p>
  * 변경 이력:
+ * - 2026-12-30 Chromite: 이름을 적은 대로 두는 DB(SQLite, MySQL, SQL Server)에서는 대소문자를 가리지 않고 찾음. 트리거의 {@code NEW}를
+ *   {@code new}로 쓰면 찾지 못했다 (작업 1363, docs/chromite/swing-sql-completion.md "트리거의 NEW와 OLD")
  * - 2026-12-29 Chromite: {@code @T}로 선언한 이름을 {@code @t}로도 찾음 (작업 1239, docs/chromite/swing-sql-completion.md "본문 안의 문장")
  */
 public final class SQLQueryLocalVariablesContext {
@@ -149,8 +152,9 @@ public final class SQLQueryLocalVariablesContext {
     @NotNull
     private String key(@NotNull SQLQuerySymbolEntry name) {
         String key = name.getName();
-        // T-SQL variables are read without regard to case, as SQLQueryVariablesSubset does for script variables
-        return key.startsWith("@") ? key.toLowerCase(Locale.ENGLISH) : key;
+        // T-SQL variables are read without regard to case, as SQLQueryVariablesSubset does for script variables. A dialect that
+        // changes the case of names has done so already; the others keep names as they are written and don't distinguish them by case
+        return key.startsWith("@") || this.dialect.storesUnquotedCase() == DBPIdentifierCase.MIXED ? key.toLowerCase(Locale.ENGLISH) : key;
     }
 
     /**

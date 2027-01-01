@@ -33,9 +33,9 @@ public final class SQLQueryTriggerAlterModel extends SQLQueryTriggerStatementMod
     SQLQueryTriggerAlterModel(
         @NotNull STMTreeNode node, @Nullable SQLQueryComplexName name,
         @Nullable SQLQueryObjectDataModel existingObject, @Nullable SQLQueryRowsTableDataModel table,
-        @NotNull List<TransitionAlias> aliases, @Nullable SQLQueryStatementModel body
+        @NotNull List<TransitionAlias> aliases, @Nullable Condition condition, @Nullable SQLQueryStatementModel body
     ) {
-        super(node, name, existingObject, table, aliases, body);
+        super(node, name, existingObject, table, aliases, condition, body);
     }
 
     @Nullable

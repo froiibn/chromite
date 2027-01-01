@@ -48,6 +48,7 @@ import java.util.stream.Stream;
  * 설계: 목록이 쉼표로 끝나면 범위를 닫지 않는다. 다음 항목은 아래 줄에 쓸 수 있고, 그 뒤에 오는 것은 블록의 {@code END}뿐이다.
  * <p>
  * 변경 이력:
+ * - 2026-12-30 Chromite: FROM 없는 SELECT의 WHERE를 읽음 (작업 1363, docs/chromite/swing-sql-completion.md "트리거의 NEW와 OLD")
  * - 2026-12-29 Chromite: 블록 안의 {@code SELECT a, ⏎ |}도 목록의 자리로 봄 (작업 1250, docs/chromite/swing-sql-completion.md
  *   "세미콜론 없이 이어진 문장")
  */
@@ -354,6 +355,9 @@ public class SQLQueryRowsProjectionModel extends SQLQueryRowsSourceModel {
             ? SQLQueryExpressionMapper.makeEmptyRowsModel(syntaxNode)
             : sourceModels.get(0);
         STMTreeNode tableExpr = syntaxNode.findFirstChildOfName(STMKnownRuleNames.tableExpression);
+        if (tableExpr == null) {
+            tableExpr = syntaxNode.findFirstChildOfName(STMKnownRuleNames.selectCondition); // WHERE without FROM
+        }
         SQLQueryRowsSourceModel projectionModel;
         if (tableExpr != null) {
             selectListScope.setInterval(Interval.of(selectListScopeStart, tableExpr.getRealInterval().a - 1));

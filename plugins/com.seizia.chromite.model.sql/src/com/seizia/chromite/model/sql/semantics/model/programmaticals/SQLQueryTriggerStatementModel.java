@@ -18,6 +18,7 @@
 package com.seizia.chromite.model.sql.semantics.model.programmaticals;
 
 import org.antlr.v4.runtime.Token;
+import org.antlr.v4.runtime.misc.Interval;
 import org.jkiss.code.NotNull;
 import org.jkiss.code.Nullable;
 import com.seizia.chromite.model.impl.struct.RelationalObjectType;
@@ -29,6 +30,7 @@ import com.seizia.chromite.model.sql.semantics.*;
 import com.seizia.chromite.model.sql.semantics.context.*;
 import com.seizia.chromite.model.sql.semantics.model.SQLQueryNodeModelVisitor;
 import com.seizia.chromite.model.sql.semantics.model.ddl.SQLQueryObjectDataModel;
+import com.seizia.chromite.model.sql.semantics.model.expressions.SQLQueryValueExpression;
 import com.seizia.chromite.model.sql.semantics.model.select.SQLQueryRowsSourceModel;
 import com.seizia.chromite.model.sql.semantics.model.select.SQLQueryRowsTableDataModel;
 import com.seizia.chromite.model.sql.semantics.model.statements.SQLQueryStatementModel;
@@ -40,7 +42,12 @@ import java.util.List;
 import java.util.Objects;
 import java.util.Set;
 
-/** Trigger header table and transition rows are visible to the procedural body. */
+/**
+ * Trigger header table and transition rows are visible to the procedural body and to the WHEN condition of the header.
+ * <p>
+ * 변경 이력:
+ * - 2026-12-30 Chromite: WHEN 조건을 읽음 (작업 1363, docs/chromite/swing-sql-completion.md "트리거의 NEW와 OLD")
+ */
 public abstract class SQLQueryTriggerStatementModel extends SQLQueryProgrammaticalBodyStatementModel {
     @Nullable
     private final SQLQueryComplexName name;
@@ -48,12 +55,24 @@ public abstract class SQLQueryTriggerStatementModel extends SQLQueryProgrammatic
     private final SQLQueryObjectDataModel existingObject;
     @Nullable
     private final SQLQueryRowsTableDataModel table;
+    @Nullable
+    private final Condition condition;
+    @Nullable
+    private SQLQueryRowsSourceContext conditionContext;
     @NotNull
     private final List<TransitionAlias> transitionAliases;
     @NotNull
     private final List<AffectedSubsetModel> transitionTables = new ArrayList<>();
 
     record TransitionAlias(@NotNull SQLQuerySymbolEntry name, boolean table) {
+    }
+
+    /**
+     * WHEN of the header
+     *
+     * @param expression null while nothing is written behind the WHEN
+     */
+    record Condition(@Nullable SQLQueryValueExpression expression, @NotNull SQLQueryLexicalScope scope) {
     }
 
     /** One transition-table name, with the affected table's columns but its own row-source identity. */
@@ -95,13 +114,17 @@ public abstract class SQLQueryTriggerStatementModel extends SQLQueryProgrammatic
         @NotNull STMTreeNode node, @Nullable SQLQueryComplexName name,
         @Nullable SQLQueryObjectDataModel existingObject,
         @Nullable SQLQueryRowsTableDataModel table, @NotNull List<TransitionAlias> transitionAliases,
-        @Nullable SQLQueryStatementModel body
+        @Nullable Condition condition, @Nullable SQLQueryStatementModel body
     ) {
-        super(node, body, existingObject, table);
+        super(node, body, existingObject, table, condition == null ? null : condition.expression());
         this.name = name;
         this.existingObject = existingObject;
         this.table = table;
+        this.condition = condition;
         this.transitionAliases = List.copyOf(transitionAliases);
+        if (condition != null) {
+            this.registerLexicalScope(condition.scope());
+        }
     }
 
     @NotNull
@@ -116,10 +139,16 @@ public abstract class SQLQueryTriggerStatementModel extends SQLQueryProgrammatic
             ? new SQLQueryObjectDataModel(nameNode, name, RelationalObjectType.TYPE_TRIGGER, Set.of()) : null;
         SQLQueryRowsTableDataModel table = null;
         List<TransitionAlias> aliases = new ArrayList<>();
+        STMTreeNode bodyNode = node.findFirstChildOfName(STMKnownRuleNames.triggerBody);
+        Condition condition = null;
         for (STMTreeNode part : node.findChildrenOfName(STMKnownRuleNames.triggerHeaderPart)) {
             STMTreeNode tableNode = part.findFirstChildOfName(STMKnownRuleNames.tableName);
             if (tableNode != null) {
                 table = recognizer.collectTableReference(tableNode, false);
+            }
+            STMTreeNode conditionNode = part.findFirstChildOfName(STMKnownRuleNames.triggerCondition);
+            if (conditionNode != null) {
+                condition = recognizeCondition(recognizer, conditionNode, bodyNode);
             }
             for (STMTreeNode transition : part.findChildrenOfName(STMKnownRuleNames.triggerTransition)) {
                 STMTreeNode alias = transition.findFirstChildOfName(STMKnownRuleNames.identifier);
@@ -133,11 +162,26 @@ public abstract class SQLQueryTriggerStatementModel extends SQLQueryProgrammatic
                 }
             }
         }
-        STMTreeNode bodyNode = node.findFirstChildOfName(STMKnownRuleNames.triggerBody);
         SQLQueryStatementModel body = bodyNode == null ? null : SQLQueryStatementModel.recognize(recognizer, bodyNode);
         return alter
-            ? new SQLQueryTriggerAlterModel(node, name, existingObject, table, aliases, body)
-            : new SQLQueryTriggerCreateModel(node, name, table, aliases, body);
+            ? new SQLQueryTriggerAlterModel(node, name, existingObject, table, aliases, condition, body)
+            : new SQLQueryTriggerCreateModel(node, name, table, aliases, condition, body);
+    }
+
+    @NotNull
+    private static Condition recognizeCondition(
+        @NotNull SQLQueryModelRecognizer recognizer, @NotNull STMTreeNode node, @Nullable STMTreeNode bodyNode
+    ) {
+        STMTreeNode expressionNode = node.findFirstChildOfName(STMKnownRuleNames.searchCondition);
+        try (SQLQueryModelRecognizer.LexicalScopeHolder holder = recognizer.openScope()) {
+            SQLQueryLexicalScope scope = holder.lexicalScope;
+            SQLQueryValueExpression expression = expressionNode == null ? null : recognizer.collectValueExpression(expressionNode, scope);
+            scope.setInterval(Interval.of(
+                node.findFirstNonErrorChild().getRealInterval().b + 2,
+                bodyNode == null ? Integer.MAX_VALUE : bodyNode.getRealInterval().a - 1
+            ));
+            return new Condition(expression, scope);
+        }
     }
 
     public boolean isAlter() {
@@ -173,6 +217,18 @@ public abstract class SQLQueryTriggerStatementModel extends SQLQueryProgrammatic
     @NotNull
     @Override
     protected SQLQueryRowsSourceContext prepareBodyContext(
+        @NotNull SQLQueryRowsSourceContext context, @NotNull SQLQueryRecognitionContext statistics
+    ) {
+        SQLQueryRowsSourceContext result = this.prepareTransitionRows(context, statistics);
+        if (this.condition != null && this.condition.expression() != null) {
+            this.condition.expression().resolveRowSources(result, statistics);
+        }
+        this.conditionContext = result;
+        return result;
+    }
+
+    @NotNull
+    private SQLQueryRowsSourceContext prepareTransitionRows(
         @NotNull SQLQueryRowsSourceContext context, @NotNull SQLQueryRecognitionContext statistics
     ) {
         if (this.existingObject != null) {
@@ -236,6 +292,16 @@ public abstract class SQLQueryTriggerStatementModel extends SQLQueryProgrammatic
         return (this.existingObject == null || this.existingObject.tryResolveValueRelations(context, statistics)) &&
             (this.table == null || this.table.tryResolveValueRelations(context, statistics)) &&
             this.transitionTables.stream().allMatch(table -> table.tryResolveValueRelations(context, statistics)) &&
+            this.tryResolveCondition(statistics) &&
             super.tryResolveValueRelations(context, statistics);
+    }
+
+    private boolean tryResolveCondition(@NotNull SQLQueryRecognitionContext statistics) {
+        if (this.condition == null || this.conditionContext == null) {
+            return true;
+        }
+        SQLQueryRowsDataContext rows = this.conditionContext.makeEmptyTuple();
+        this.condition.scope().setSymbolsOrigin(new SQLQuerySymbolOrigin.RowsDataRef(rows));
+        return this.condition.expression() == null || this.condition.expression().tryResolveValueRelations(rows, statistics);
     }
 }
