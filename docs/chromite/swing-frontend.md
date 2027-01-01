@@ -1932,7 +1932,7 @@ Swing 제품에는 그 번들이 없다. 그래서 범용 칸(Login, Password)�
   입력 칸은 `JTextComponent`, 표·트리의 복사는 그 컴포넌트의 전송 처리기다. 단축키는 메뉴 단축키라 초점 컴포넌트가 같은 키를 직접 처리하면 그쪽이 먼저다.
   켜고 끄기는 초점이 바뀔 때(컴포넌트 종류) 정하고, 메뉴를 열 때 선택·실행 취소 기록까지 보고 다시 정한다.
 - **Find/Replace**(`FindReplaceDialog`): Ctrl+F, Ctrl+H(SSMS; macOS ⌘F, ⌥⌘F, [shortcuts.md](shortcuts.md)), F3·Shift+F3. 편집기가 이 키를 직접 받아(텍스트 영역의 Ctrl+H 뒤로 지우기보다 우선) 활성 문서 탭의 편집기를 대상으로 연다.
-  RSyntaxTextArea `SearchEngine`(대소문자, 단어 단위, 정규식, 끝에서 처음으로 이어 찾기, 맞는 곳 모두 표시)을 쓴다. 대화상자는 모달이 아니고 닫으면 표시를 지운다. DDL 탭에서는 바꾸기를 끈다.
+  RSyntaxTextArea `SearchEngine`(대소문자, 단어 단위, 정규식, 끝에서 처음으로 이어 찾기)을 쓰고, 맞는 곳을 모두 세고 표시한다([swing-sql-editor-plus.md](swing-sql-editor-plus.md) "많은 곳 찾기"). 대화상자는 모달이 아니고 닫으면 표시를 지운다. DDL 탭에서는 바꾸기를 끈다.
   RSTA의 찾기 대화상자(RSTAUI)는 별도 라이브러리라 넣지 않았다.
 - **Tools > Options**(`OptionsDialog`): 이미 있는 설정만 한곳에 모았다. 테마·아이콘 스타일(`ui.theme`, `ui.iconStyle`), 입력 중 자동완성·지연(`sqlEditor.completion.*`),
   최대 행 수(`resultset.maxrows`, 실행 엔진이 연결 설정 저장소 → 플랫폼 설정 저장소 순으로 읽는 값, 0 = 제한 없음). OK를 누를 때 바뀐 값만 적용·저장한다.

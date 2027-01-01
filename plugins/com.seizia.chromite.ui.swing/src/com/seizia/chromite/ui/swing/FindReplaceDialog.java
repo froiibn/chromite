@@ -35,23 +35,26 @@ import java.awt.event.ComponentEvent;
 import java.awt.event.KeyEvent;
 import java.awt.event.WindowAdapter;
 import java.awt.event.WindowEvent;
+import java.text.NumberFormat;
 import java.util.regex.PatternSyntaxException;
 
 /**
  * Edit &gt; Find / Replace (SSMS Ctrl+F, Ctrl+H, F3, Shift+F3): SQL 편집기와 DDL 탭의 글 찾기·바꾸기.
  *
- * 설계: 찾기·바꾸기·모두 표시는 RSyntaxTextArea의 {@link SearchEngine}과 {@link SearchContext}를 그대로 쓴다(대소문자, 단어 단위, 정규식,
+ * 설계: 찾기와 바꾸기는 RSyntaxTextArea의 {@link SearchEngine}과 {@link SearchContext}를 그대로 쓴다(대소문자, 단어 단위, 정규식,
  * 끝에서 처음으로 이어 찾기). RSTA의 찾기 대화상자는 별도 라이브러리(RSTAUI)라 넣지 않고 이 작은 대화상자만 만들었다.
  * <ul>
  *     <li>대화상자는 모달이 아니고 창마다 하나다. 대상은 열 때마다 받은 편집기(활성 문서 탭)라, 다른 탭으로 옮긴 뒤 다시 열면 그 탭을 찾는다.</li>
  *     <li>찾는 조건은 실행 중에 기억한다. F3·Shift+F3은 대화상자가 닫혀 있어도 마지막 조건으로 다음·이전을 찾는다.</li>
- *     <li>맞는 곳을 모두 표시하고(RSTA mark all), 대화상자를 닫으면 표시를 지운다. 읽기 전용 편집기(DDL 탭)에서는 바꾸기 단추를 끈다.</li>
+ *     <li>맞는 곳을 모두 세고 표시하며({@link SearchMatches}), 대화상자를 닫으면 표시를 지운다. 읽기 전용 편집기(DDL 탭)에서는 바꾸기 단추를 끈다.</li>
  *     <li>열 때 편집기에 한 줄 안의 선택이 있으면 그 글을 찾는 글로 넣는다(SSMS).</li>
  * </ul>
  *
  * 변경 이력:
  * - 2026-11-06 P1: 최초 작성 (docs/chromite/swing-frontend.md "P1 디자인 적용")
  * - 2026-11-06 화면 문구를 CoreMessages로 옮김(OS 언어를 따름)
+ * - 2027-01-02 세기와 표시를 {@link SearchMatches}로 옮기고, 너무 많으면 표시하지 않는다고 알림. 수만 곳이 맞으면 누를 때마다 창이 멈췄다
+ *   (작업 1272, docs/chromite/swing-sql-editor-plus.md "많은 곳 찾기")
  */
 final class FindReplaceDialog extends JDialog {
 
@@ -63,7 +66,8 @@ final class FindReplaceDialog extends JDialog {
     private static FindReplaceDialog dialog;
 
     static {
-        lastSearch.setMarkAll(true);
+        // SearchMatches marks
+        lastSearch.setMarkAll(false);
         lastSearch.setSearchWrap(true);
     }
 
@@ -176,7 +180,7 @@ final class FindReplaceDialog extends JDialog {
             @Override
             public void componentHidden(ComponentEvent e) {
                 if (target != null) {
-                    target.clearMarkAllHighlights();
+                    SearchMatches.clear(target);
                 }
             }
         });
@@ -215,7 +219,9 @@ final class FindReplaceDialog extends JDialog {
         SearchContext again = lastSearch.clone();
         again.setSearchForward(forward);
         try {
+            SearchMatches matches = SearchMatches.of(textArea, again);
             SearchResult result = SearchEngine.find(textArea, again);
+            matches.mark();
             if (!result.wasFound()) {
                 UIManager.getLookAndFeel().provideErrorFeedback(textArea);
             }
@@ -226,7 +232,7 @@ final class FindReplaceDialog extends JDialog {
 
     private void show(@NotNull RTextArea textArea, boolean replace) {
         if (target != null && target != textArea) {
-            target.clearMarkAllHighlights();
+            SearchMatches.clear(target);
         }
         target = textArea;
         String selection = textArea.getSelectedText();
@@ -278,13 +284,17 @@ final class FindReplaceDialog extends JDialog {
         readOptions();
         lastSearch.setSearchForward(forward);
         try {
+            SearchMatches matches = SearchMatches.of(target, lastSearch);
             SearchResult result = SearchEngine.find(target, lastSearch);
+            matches.mark();
             if (!result.wasFound()) {
                 statusLabel.setText(CoreMessages.find_not_found);
             } else if (result.isWrapped()) {
                 statusLabel.setText(forward ? CoreMessages.find_wrapped_beginning : CoreMessages.find_wrapped_end);
+            } else if (matches.isTooMany()) {
+                statusLabel.setText(NLS.bind(CoreMessages.find_matches_unmarked, NumberFormat.getIntegerInstance().format(matches.getCount())));
             } else {
-                statusLabel.setText(NLS.bind(result.getMarkedCount() == 1 ? CoreMessages.find_match : CoreMessages.find_matches, result.getMarkedCount()));
+                statusLabel.setText(NLS.bind(matches.getCount() == 1 ? CoreMessages.find_match : CoreMessages.find_matches, matches.getCount()));
             }
         } catch (PatternSyntaxException e) {
             statusLabel.setText(NLS.bind(CoreMessages.find_invalid_regex, e.getDescription()));
@@ -300,6 +310,7 @@ final class FindReplaceDialog extends JDialog {
         lastSearch.setSearchForward(true);
         try {
             SearchResult result = SearchEngine.replace(target, lastSearch);
+            SearchMatches.of(target, lastSearch).mark();
             statusLabel.setText(result.wasFound() ? " " : CoreMessages.find_not_found);
         } catch (PatternSyntaxException e) {
             statusLabel.setText(NLS.bind(CoreMessages.find_invalid_regex, e.getDescription()));
@@ -311,6 +322,7 @@ final class FindReplaceDialog extends JDialog {
             return;
         }
         readOptions();
+        SearchMatches.clear(target);
         try {
             SearchResult result = SearchEngine.replaceAll(target, lastSearch);
             int count = result.getCount();
