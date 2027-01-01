@@ -94,6 +94,7 @@ import org.jkiss.utils.CommonUtils;
 import java.sql.SQLException;
 import java.util.ArrayList;
 import java.util.Collections;
+import java.util.Comparator;
 import java.util.HashMap;
 import java.util.HashSet;
 import java.util.IdentityHashMap;
@@ -364,6 +365,8 @@ import java.util.regex.Pattern;
  * - 2026-12-30 SQL Server가 보여 주지 않는 기본값은 새 열에 주석을 쓰고, 식을 볼 수 없는 계산 열은 보통 열로 만들지 않음({@link #noteHiddenComputed},
  *   {@link #keepHiddenDefaults}) (작업 1368, 같은 문서 "SQL Server의 숨은 기본값과 식")
  * - 2027-01-02 새 열과 바꾸는 열에 Oracle의 DEFAULT ON NULL을 정함 (작업 1385, 같은 문서 "Oracle의 DEFAULT ON NULL")
+ * - 2027-01-02 행 보안과 정책을 씀({@link #writePolicies}). 스크립트가 중간에 멈춰도 원본보다 많은 행이 보이지 않는 순서다 (작업 1399,
+ *   같은 문서 "PostgreSQL의 행 보안")
  */
 public final class SchemaScriptGenerator {
 
@@ -637,6 +640,19 @@ public final class SchemaScriptGenerator {
     private final List<DBEPersistAction> systemVersioning = new ArrayList<>();
     private final List<DBEPersistAction> createCode = new ArrayList<>();
     /**
+     * The policies, after the functions and views that they may use. What takes rows away comes before what lets rows through, so
+     * that a script that stops halfway shows no row it should hide.
+     */
+    private final List<DBEPersistAction> restrictivePolicies = new ArrayList<>();
+    private final List<DBEPersistAction> permissivePolicies = new ArrayList<>();
+    /**
+     * What takes protection away at the target: row security turned off, and restrictive policies dropped.
+     */
+    private final List<DBEPersistAction> dropRowSecurity = new ArrayList<>();
+    // Of the target's server, read when a policy is to be written
+    @Nullable
+    private Set<String> targetRoles;
+    /**
      * Descriptions set or cleared in place, after the objects they are on are replaced.
      */
     private final List<DBEPersistAction> descriptions = new ArrayList<>();
@@ -847,7 +863,8 @@ public final class SchemaScriptGenerator {
         List<DBEPersistAction> actions = new ArrayList<>();
         for (List<DBEPersistAction> phase : List.of(dropForeignKeys, dropCode, dropDependentIndexes, dropIndexes, dropKeys, dropColumns,
             dropTables, dropSequences, sequences, createTables, columns, generatedColumns, addClusteredIndexes, addKeys, autoGeneration, addIndexes,
-            addDependentIndexes, addForeignKeys, systemVersioning, createCode, descriptions)) {
+            addDependentIndexes, addForeignKeys, systemVersioning, createCode, restrictivePolicies, permissivePolicies, dropRowSecurity,
+            descriptions)) {
             for (DBEPersistAction action : phase) {
                 actions.add(phase == createCode ? action : withLineFeeds(action));
             }
@@ -1027,10 +1044,11 @@ public final class SchemaScriptGenerator {
                 }
             }
             for (SchemaCompareItem child : item.getChildren()) {
-                if (child.isSelected() && child != columnSet) {
+                if (child.isSelected() && child != columnSet && !isRowSecurity(child)) {
                     addItem(child);
                 }
             }
+            changeRowSecurity(item);
             remakeIndexes(requireTarget(item), columns.subList(firstColumnChange, columns.size()));
             if (item.isOwnSelected()) {
                 noteTableDifferences(item);
@@ -1488,6 +1506,7 @@ public final class SchemaScriptGenerator {
             case PRIMARY_KEY, UNIQUE_KEY, CHECK -> dropKeys;
             case FOREIGN_KEY -> dropForeignKeys;
             case INDEX -> dependentIndexes.contains(object) ? dropDependentIndexes : dropIndexes;
+            case ROW_SECURITY, POLICY -> throw new IllegalStateException("Written with its table: " + object.getName());
         };
         DBEObjectMaker maker = getManager(object.getClass(), DBEObjectMaker.class);
         if (maker == null || !maker.canDeleteObject(object) || keysInCreateTable && isHeldByKey(kind, object)) {
@@ -1730,6 +1749,11 @@ public final class SchemaScriptGenerator {
             notes.add(comment(NLS.bind(SchemaComparer.DURABILITY_SCHEMA_ONLY.equals(memoryDurability)
                 ? SchemaCompareMessages.script_memory_table_schema_only : SchemaCompareMessages.script_memory_table, getNoteName(sourceTable))));
         }
+        List<String> rowSecurity = RowSecurity.readClauses(monitor, sourceTable);
+        boolean rowSecurityInTarget = RowSecurity.readClauses(monitor, table) != null;
+        if (rowSecurity != null && !rowSecurityInTarget && rowSecurity.contains(RowSecurity.ENABLE)) {
+            notes.add(noteRowSecurity(sourceTable));
+        }
         if (keysInCreateTable) {
             NewTable newTable = new NewTable(sourceTable, table, context, options, newColumns, notes, pending);
             defineKeys(newTable);
@@ -1739,6 +1763,9 @@ public final class SchemaScriptGenerator {
             return;
         }
         render(context, options, createTables);
+        if (rowSecurity != null && rowSecurityInTarget) {
+            createRowSecurity(sourceTable, qualifiedName, rowSecurity);
+        }
         noteOptionsLeftOut(sourceTable, ddlTarget, createTables);
         createTables.addAll(notes);
         describeNewTable(sourceTable, table, newColumns);
@@ -1921,6 +1948,119 @@ public final class SchemaScriptGenerator {
         if (sourceTable instanceof DBSTable sourceRdb) {
             for (DBSTrigger trigger : SchemaComparer.getTriggers(monitor, sourceRdb)) {
                 createFromDefinition(trigger, createCode);
+            }
+        }
+    }
+
+    //////////////////////////////////////////////////////////
+    // Row security
+
+    /**
+     * @param target null for a new policy
+     */
+    private record PolicyChange(@NotNull RowSecurity.Policy source, @Nullable RowSecurity.Policy target) {
+    }
+
+    private static boolean isRowSecurity(@NotNull SchemaCompareItem item) {
+        return item.getKind() == SchemaCompareItem.Kind.ROW_SECURITY || item.getKind() == SchemaCompareItem.Kind.POLICY;
+    }
+
+    @NotNull
+    private DBEPersistAction noteRowSecurity(@NotNull DBSEntity sourceTable) throws DBException {
+        return comment(NLS.bind(SchemaCompareMessages.script_row_security_not_copied, getNoteName(sourceTable)));
+    }
+
+    /**
+     * The row security of a new table: on right after the table is made, when nobody has a row of it, and its policies later. When
+     * they can't be read none is written, as it isn't known which of them take rows away.
+     */
+    private void createRowSecurity(@NotNull DBSEntity sourceTable, @NotNull String tableName, @NotNull List<String> clauses) throws DBException {
+        if (!clauses.isEmpty()) {
+            createTables.add(new SQLDatabasePersistAction("Enable row security", RowSecurity.getAlterTable(tableName, clauses, true))); //$NON-NLS-1$
+        }
+        List<PolicyChange> changes = new ArrayList<>();
+        try {
+            for (RowSecurity.Policy policy : RowSecurity.readPolicies(monitor, sourceTable)) {
+                changes.add(new PolicyChange(policy.remap(names), null));
+            }
+        } catch (DBException e) {
+            SchemaComparer.checkRefused(monitor, e, sourceTable);
+            restrictivePolicies.add(comment(NLS.bind(SchemaCompareMessages.script_policies_unread, getNoteName(sourceTable), SchemaComparer.getReason(e))));
+            return;
+        }
+        writePolicies(tableName, changes);
+    }
+
+    /**
+     * The selected items of a table that is on both sides.
+     */
+    private void changeRowSecurity(@NotNull SchemaCompareItem table) throws DBException {
+        String tableName = DBUtils.getObjectFullName(requireTarget(table), DBPEvaluationContext.DDL);
+        List<PolicyChange> changes = new ArrayList<>();
+        for (SchemaCompareItem item : table.getChildren()) {
+            if (!item.isSelected() || !isRowSecurity(item)) {
+                continue;
+            }
+            if (item.getKind() == SchemaCompareItem.Kind.ROW_SECURITY) {
+                List<String> sourceClauses = Objects.requireNonNull(RowSecurity.readClauses(monitor, (DBSEntity) requireSource(item)));
+                List<String> targetClauses = RowSecurity.readClauses(monitor, (DBSEntity) requireTarget(item));
+                if (targetClauses == null) {
+                    columns.add(noteRowSecurity((DBSEntity) requireSource(item)));
+                    continue;
+                }
+                List<String> missing = new ArrayList<>(sourceClauses);
+                missing.removeAll(targetClauses);
+                if (!missing.isEmpty()) {
+                    createTables.add(new SQLDatabasePersistAction("Enable row security", RowSecurity.getAlterTable(tableName, missing, true))); //$NON-NLS-1$
+                }
+                List<String> extra = new ArrayList<>(targetClauses);
+                extra.removeAll(sourceClauses);
+                if (!extra.isEmpty()) {
+                    dropRowSecurity.add(new SQLDatabasePersistAction("Disable row security", RowSecurity.getAlterTable(tableName, extra, false))); //$NON-NLS-1$
+                }
+            } else if (item.getStatus() == SchemaCompareItem.Status.ONLY_IN_TARGET) {
+                RowSecurity.Policy policy = RowSecurity.readPolicy(monitor, requireTarget(item));
+                (policy.permissive() ? dropCode : dropRowSecurity).add(
+                    new SQLDatabasePersistAction("Drop policy", RowSecurity.getDropPolicy(tableName, policy.object()))); //$NON-NLS-1$
+            } else {
+                changes.add(new PolicyChange(RowSecurity.readPolicy(monitor, requireSource(item)).remap(names),
+                    item.getTarget() == null ? null : RowSecurity.readPolicy(monitor, item.getTarget())));
+            }
+        }
+        writePolicies(tableName, changes);
+    }
+
+    /**
+     * Makes and changes the policies of a table. One whose role the target doesn't have stays out. When that is a restrictive one,
+     * the permissive ones stay out too: they would show rows that the source hides.
+     */
+    private void writePolicies(@NotNull String tableName, @NotNull List<PolicyChange> changes) throws DBException {
+        if (changes.isEmpty()) {
+            return;
+        }
+        if (targetRoles == null) {
+            targetRoles = RowSecurity.readRoleNames(monitor, result.getTarget());
+        }
+        String unwritten = null;
+        List<PolicyChange> ordered = new ArrayList<>(changes);
+        ordered.sort(Comparator.comparing(change -> change.source().permissive()));
+        for (PolicyChange change : ordered) {
+            RowSecurity.Policy source = change.source();
+            List<DBEPersistAction> phase = source.permissive() ? permissivePolicies : restrictivePolicies;
+            List<String> missingRoles = source.getMissingRoles(targetRoles);
+            if (!missingRoles.isEmpty()) {
+                phase.add(comment(NLS.bind(SchemaCompareMessages.script_policy_role_missing,
+                    new Object[] {source.getName(), tableName, String.join(", ", missingRoles)}))); //$NON-NLS-1$
+                if (!source.permissive()) {
+                    unwritten = source.getName();
+                }
+            } else if (source.permissive() && unwritten != null) {
+                phase.add(comment(NLS.bind(SchemaCompareMessages.script_policy_held, new Object[] {source.getName(), tableName, unwritten})));
+            } else if (change.target() == null) {
+                phase.add(new SQLDatabasePersistAction("Create policy", RowSecurity.getCreatePolicy(tableName, source))); //$NON-NLS-1$
+            } else {
+                // Complex: a block with its own delimiters
+                phase.add(new SQLDatabasePersistAction("Change policy", RowSecurity.getChangePolicy(tableName, source, change.target()), true)); //$NON-NLS-1$
             }
         }
     }

@@ -1,7 +1,7 @@
 /*
  * DBeaver - Universal Database Manager
  * Copyright (C) 2010-2026 DBeaver Corp and others
- * Modifications Copyright (C) 2026 Chromite contributors
+ * Modifications Copyright (C) 2026-2027 Chromite contributors
  *
  * Licensed under the Apache License, Version 2.0 (the "License");
  * you may not use this file except in compliance with the License.
@@ -104,6 +104,8 @@ import java.util.stream.Collectors;
  * - 2026-12-29 Chromite: 읽지 못한 열과 제약, 모델에 없는 열을 쓰는 키와 인덱스를 테이블에 적음 (작업 1083, docs/chromite/unread-table-parts.md)
  * - 2026-12-30 Chromite: 주석으로 쓰는 DROP 문은 이름의 줄마다 주석 기호를 붙임 (작업 1324,
  *   docs/chromite/script-comments.md)
+ * - 2027-01-02 Chromite: {@link #getRoleNames}. 스키마 비교가 정책의 역할이 대상에 있는지 본다 (작업 1399,
+ *   docs/chromite/schema-compare.md "PostgreSQL의 행 보안")
  */
 public class PostgreSchema implements
     DBSSchema,
@@ -264,6 +266,30 @@ public class PostgreSchema implements
 
     public void setOwner(PostgreRole role) {
         this.ownerId = role == null ? 0 : role.getObjectId();
+    }
+
+    /**
+     * The names of the roles that the server has now, not when its list of roles was read. Null when it has no policies that could
+     * name one.
+     */
+    @Nullable
+    @Property(hidden = true)
+    public List<String> getRoleNames(@NotNull DBRProgressMonitor monitor) throws DBException {
+        if (!getDataSource().getServerType().supportsRowLevelSecurity()) {
+            return null;
+        }
+        List<String> names = new ArrayList<>();
+        try (JDBCSession session = DBUtils.openMetaSession(monitor, this, "Read role names");
+             JDBCPreparedStatement dbStat = session.prepareStatement("SELECT rolname FROM pg_catalog.pg_roles");
+             JDBCResultSet dbResult = dbStat.executeQuery()
+        ) {
+            while (dbResult.next()) {
+                names.add(JDBCUtils.safeGetString(dbResult, 1));
+            }
+        } catch (SQLException e) {
+            throw new DBDatabaseException(e, getDataSource());
+        }
+        return names;
     }
 
     @Property(viewable = true, editable = true, updatable = true, length = PropertyLength.MULTILINE, order = 100)

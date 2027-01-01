@@ -69,6 +69,8 @@ import java.util.stream.Collectors;
  *   docs/chromite/table-ddl-read-errors.md)
  * - 2027-01-02 {@link #isForceRowLevelSecurity}: 행 보안이 소유자에게도 적용되는지를 테이블 목록에서 읽음. 테이블 DDL이 쓴다 (작업 1399,
  *   docs/chromite/model-fixes.md "테이블 DDL의 FORCE ROW LEVEL SECURITY")
+ * - 2027-01-02 {@link #getRowSecurity}, {@link #getSchemaPolicies}: 스키마 비교가 읽는 행 보안. 정책은 스키마의 모든 테이블 것을 질의 하나로
+ *   읽는다 (작업 1399, docs/chromite/schema-compare.md "PostgreSQL의 행 보안")
  */
 public abstract class PostgreTable extends PostgreTableReal
     implements PostgreTableContainer, DBDPseudoAttributeContainer, DBSEntityConstrainable, DBSAttributeKeyReader
@@ -208,6 +210,25 @@ public abstract class PostgreTable extends PostgreTableReal
      */
     public boolean isForceRowLevelSecurity() {
         return forceRowLevelSecurity;
+    }
+
+    /**
+     * What is turned on of the table's row security, in the words of ALTER TABLE (ENABLE, FORCE). Null when the server has none.
+     */
+    @Nullable
+    @Property(hidden = true)
+    public List<String> getRowSecurity() {
+        if (!getDataSource().getServerType().supportsRowLevelSecurity()) {
+            return null;
+        }
+        List<String> clauses = new ArrayList<>();
+        if (hasRowLevelSecurity) {
+            clauses.add("ENABLE");
+        }
+        if (forceRowLevelSecurity) {
+            clauses.add("FORCE");
+        }
+        return clauses;
     }
 
     /**
@@ -551,6 +572,25 @@ public abstract class PostgreTable extends PostgreTableReal
         return policyCache.getAllObjects(monitor, this);
     }
 
+    /**
+     * The table's policies, read with those of all tables of the schema: for who needs them of many tables. Null when the server
+     * has none.
+     */
+    @Nullable
+    @Property(hidden = true)
+    public List<PostgreTablePolicy> getSchemaPolicies(@NotNull DBRProgressMonitor monitor) throws DBException {
+        if (!getDataSource().getServerType().supportsRowLevelSecurity()) {
+            return null;
+        }
+        if (!isPersisted()) {
+            return List.of();
+        }
+        if (!policyCache.isFullyCached()) {
+            PolicyCache.readSchema(monitor, getSchema());
+        }
+        return getPolicies(monitor);
+    }
+
     @Nullable
     public PostgreTablePolicy getPolicy(@NotNull DBRProgressMonitor monitor, @NotNull String name) throws DBException {
         return policyCache.getObject(monitor, this, name);
@@ -661,6 +701,34 @@ public abstract class PostgreTable extends PostgreTableReal
             @NotNull JDBCResultSet resultSet
         ) throws SQLException, DBException {
             return new PostgreTablePolicy(session.getProgressMonitor(), table, resultSet);
+        }
+
+        private static void readSchema(@NotNull DBRProgressMonitor monitor, @NotNull PostgreSchema schema) throws DBException {
+            Map<String, PostgreTable> tables = new HashMap<>();
+            Map<PostgreTable, List<PostgreTablePolicy>> policies = new LinkedHashMap<>();
+            for (PostgreTable table : schema.getTableCache().getTypedObjects(monitor, schema, PostgreTable.class)) {
+                if (!table.policyCache.isFullyCached()) {
+                    tables.put(table.getName(), table);
+                    policies.put(table, new ArrayList<>());
+                }
+            }
+            try (JDBCSession session = DBUtils.openMetaSession(monitor, schema, "Read policies of the schema");
+                 JDBCPreparedStatement dbStat = session.prepareStatement(
+                     "select * from pg_catalog.pg_policies where schemaname=? order by tablename,policyname")
+            ) {
+                dbStat.setString(1, schema.getName());
+                try (JDBCResultSet dbResult = dbStat.executeQuery()) {
+                    while (dbResult.next()) {
+                        PostgreTable table = tables.get(JDBCUtils.safeGetString(dbResult, "tablename"));
+                        if (table != null) {
+                            policies.get(table).add(new PostgreTablePolicy(monitor, table, dbResult));
+                        }
+                    }
+                }
+            } catch (SQLException e) {
+                throw new DBDatabaseException(e, schema.getDataSource());
+            }
+            policies.forEach((table, tablePolicies) -> table.policyCache.setCache(tablePolicies));
         }
     }
 }

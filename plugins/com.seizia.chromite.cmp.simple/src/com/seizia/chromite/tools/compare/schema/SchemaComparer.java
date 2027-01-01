@@ -318,6 +318,7 @@ import java.util.stream.Stream;
  *   docs/chromite/schema-compare.md "드라이버 속성 읽기")
  * - 2027-01-02 Oracle의 DEFAULT ON NULL을 기본값의 차이로 봄({@link #readDefaultOnNull}) (작업 1385, docs/chromite/schema-compare.md
  *   "Oracle의 DEFAULT ON NULL")
+ * - 2027-01-02 테이블의 행 보안과 정책을 비교함({@link #compareRowSecurity}) (작업 1399, 같은 문서 "PostgreSQL의 행 보안")
  */
 public final class SchemaComparer {
 
@@ -1454,6 +1455,7 @@ public final class SchemaComparer {
             compareIndexes(item, sourceTable, targetTable, sourceRdb, targetRdb, indexKeys);
             compareTriggers(item, sourceRdb, targetRdb);
         }
+        compareRowSecurity(item, sourceTable, targetTable);
         if (sameDialect) {
             compareMemory(item, sourceTable, targetTable);
         }
@@ -3947,6 +3949,64 @@ public final class SchemaComparer {
                 }
             }
         }
+    }
+
+    /**
+     * Row security of the source's table, and its policies by their names. Where the target's driver reads none, only that it is on
+     * in the source. An error, also of a policy that is read in part, leaves the whole table alone.
+     */
+    private void compareRowSecurity(
+        @NotNull SchemaCompareItem item,
+        @NotNull DBSEntity sourceTable,
+        @NotNull DBSEntity targetTable
+    ) throws DBException {
+        List<String> sourceClauses = RowSecurity.readClauses(monitor, sourceTable);
+        if (sourceClauses == null) {
+            return;
+        }
+        List<String> targetClauses = RowSecurity.readClauses(monitor, targetTable);
+        if (targetClauses == null ? sourceClauses.contains(RowSecurity.ENABLE) : !sourceClauses.equals(targetClauses)) {
+            SchemaCompareItem child = new SchemaCompareItem(SchemaCompareItem.Kind.ROW_SECURITY, targetTable.getName(),
+                SchemaCompareItem.Status.DIFFERENT, sourceTable, targetTable);
+            child.addDifference(SchemaCompareItem.Property.OPTIONS, String.join(", ", sourceClauses), //$NON-NLS-1$
+                targetClauses == null ? null : String.join(", ", targetClauses)); //$NON-NLS-1$
+            // What takes protection away is left to the user, as a DROP is. FORCE protects nothing without ENABLE: where the target has
+            // it alone, the source's ENABLE only adds protection
+            child.setSelected(targetClauses == null || sourceClauses.containsAll(targetClauses)
+                || sourceClauses.contains(RowSecurity.ENABLE) && !targetClauses.contains(RowSecurity.ENABLE));
+            item.addChild(child);
+        }
+        if (targetClauses == null) {
+            return;
+        }
+        for (Pair<RowSecurity.Policy> pair : match(RowSecurity.readPolicies(monitor, sourceTable), RowSecurity.readPolicies(monitor, targetTable),
+            List.of(RowSecurity.Policy::getName))) {
+            RowSecurity.Policy sourcePolicy = pair.source();
+            RowSecurity.Policy targetPolicy = pair.target();
+            if (sourcePolicy == null || targetPolicy == null) {
+                RowSecurity.Policy policy = Objects.requireNonNull(sourcePolicy == null ? targetPolicy : sourcePolicy);
+                item.addChild(new SchemaCompareItem(SchemaCompareItem.Kind.POLICY, policy.getName(),
+                    sourcePolicy == null ? SchemaCompareItem.Status.ONLY_IN_TARGET : SchemaCompareItem.Status.ONLY_IN_SOURCE,
+                    sourcePolicy == null ? null : policy.object(), sourcePolicy == null ? policy.object() : null));
+                continue;
+            }
+            SchemaCompareItem child = new SchemaCompareItem(SchemaCompareItem.Kind.POLICY, targetPolicy.getName(),
+                SchemaCompareItem.Status.DIFFERENT, sourcePolicy.object(), targetPolicy.object());
+            if (!sourcePolicy.getHead().equals(targetPolicy.getHead())) {
+                child.addDifference(SchemaCompareItem.Property.OPTIONS, sourcePolicy.getHead(), targetPolicy.getHead());
+            }
+            if (!isSamePolicyCondition(sourcePolicy.using(), targetPolicy.using())
+                || !isSamePolicyCondition(sourcePolicy.check(), targetPolicy.check())) {
+                child.addDifference(SchemaCompareItem.Property.CONDITION, sourcePolicy.getConditions(), targetPolicy.getConditions());
+            }
+            if (!child.getDifferences().isEmpty()) {
+                item.addChild(child);
+            }
+        }
+    }
+
+    private boolean isSamePolicyCondition(@NotNull String source, @NotNull String target) {
+        return normalizeExpression(nameMapper.unqualify(nameMapper.remap(source))).equals(normalizeExpression(nameMapper.unqualify(target)));
     }
 
     @NotNull
