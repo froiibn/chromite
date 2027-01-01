@@ -20,12 +20,14 @@ import com.seizia.chromite.ext.oracle.model.OracleConstants;
 import com.seizia.chromite.ext.oracle.model.OracleTableColumn;
 import com.seizia.chromite.ext.sqlite.model.SQLiteDataSource;
 import com.seizia.chromite.ext.sqlite.model.SQLiteTableColumn;
+import com.seizia.chromite.data.gis.handlers.GISGeometryLimits;
 import com.seizia.chromite.model.DBPDataKind;
 import com.seizia.chromite.model.DBPDataSource;
 import com.seizia.chromite.model.ai.agent.AIToolArgumentException;
 import com.seizia.chromite.model.impl.SimpleTypedObject;
 import com.seizia.chromite.model.struct.DBSLimitedDecimal;
 import com.seizia.chromite.model.struct.DBSObject;
+import com.seizia.chromite.model.struct.DBSTypedObject;
 import com.seizia.chromite.model.struct.DBStructUtils;
 import org.jkiss.code.NotNull;
 import org.jkiss.code.Nullable;
@@ -50,6 +52,8 @@ import java.util.regex.Pattern;
  * 변경 이력:
  * - 2026-12-29 최초 작성 (작업 904, docs/chromite/ai-agent.md "copyTable이 만드는 수와 시각의 열")
  * - 2026-12-30 이미 있는 SQLite 열에도 같은 규칙을 씀({@link #isHeldBySQLite}) (작업 1353, 같은 문서 "copyTable이 말없이 바꾸던 값")
+ * - 2027-01-02 다른 DB의 기하를 옮길 새 열을 데이터 전송과 같은 형식으로 만듦({@link #getGeometryType}) (작업 1355,
+ *   docs/chromite/ai-agent.md "copyTable이 만드는 기하 열")
  */
 final class CopyTypes {
 
@@ -107,6 +111,17 @@ final class CopyTypes {
         int fractionDigits
     ) {
         return map(target, new SourceType(source, sourceType, jdbcType, DBPDataKind.DATETIME, null, fractionDigits));
+    }
+
+    /**
+     * The type of the transfers for a column of geometries.
+     *
+     * @return null for a column of other values
+     */
+    @Nullable
+    static String getGeometryType(@NotNull DBPDataSource source, @NotNull DBPDataSource target, @NotNull DBSTypedObject column) {
+        SourceType type = new SourceType(source, column.getTypeName(), column.getTypeID(), column.getDataKind(), null, null);
+        return GISGeometryLimits.isGeometryColumn(type) ? map(target, type) : null;
     }
 
     @NotNull

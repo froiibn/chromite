@@ -1,7 +1,7 @@
 /*
  * DBeaver - Universal Database Manager
  * Copyright (C) 2010-2026 DBeaver Corp and others
- * Modifications Copyright (C) 2026 Chromite contributors
+ * Modifications Copyright (C) 2026-2027 Chromite contributors
  *
  * Licensed under the Apache License, Version 2.0 (the "License");
  * you may not use this file except in compliance with the License.
@@ -19,6 +19,7 @@ package com.seizia.chromite.ext.mysql.data;
 
 import org.jkiss.code.NotNull;
 import org.jkiss.code.Nullable;
+import com.seizia.chromite.data.gis.handlers.GISGeometryLimits;
 import com.seizia.chromite.data.gis.handlers.GISGeometryValueHandler;
 import com.seizia.chromite.data.gis.handlers.WKGUtils;
 import com.seizia.chromite.ext.mysql.MySQLUtils;
@@ -73,8 +74,10 @@ import java.sql.SQLException;
  *   (작업 1333, 같은 문서의 같은 곳)
  * - 2026-12-30 Chromite: 서버에 값이 없는 빈 도형과 NaN·무한대 좌표를 거절함({@link #checkReadable}). 말없이 다른 값이나 읽지 못하는 값이 되었다.
  *   글로 읽히지 않는 값의 리터럴은 바이트로 씀({@link #getBytesLiteral}) (작업 1346, 같은 문서의 같은 곳)
+ * - 2027-01-02 Chromite: 담지 못하는 기하를 넣기 전에도 답함({@link #getRefusedPart}) (작업 1355, 같은 문서
+ *   "다른 DB의 기하를 옮길 새 열")
  */
-public class MySQLGeometryValueHandler extends GISGeometryValueHandler {
+public class MySQLGeometryValueHandler extends GISGeometryValueHandler implements GISGeometryLimits {
 
     static final MySQLGeometryValueHandler INSTANCE = new MySQLGeometryValueHandler();
 
@@ -277,20 +280,29 @@ public class MySQLGeometryValueHandler extends GISGeometryValueHandler {
         buffer.position(buffer.position() + (int) length);
     }
 
+    @Nullable
+    @Override
+    public String getRefusedPart(@NotNull Geometry geometry, int srid) {
+        return hasZOrM(geometry) ? "Z and M" : getUnreadablePart(geometry);
+    }
+
     /**
      * The server has no Z and M, and what is sent to it leaves them out without an error.
      */
     private static void checkFlat(@NotNull DBGeometry value) throws DBCException {
-        Geometry geometry = value.getGeometry();
-        if (geometry == null) {
-            return;
+        if (value.getGeometry() != null && hasZOrM(value.getGeometry())) {
+            throw new DBCException("The column can't store the Z and M of the geometry ["
+                + CommonUtils.truncateString(value.toString(), MAX_ERROR_VALUE_LENGTH) + "]");
         }
+    }
+
+    private static boolean hasZOrM(@NotNull Geometry geometry) {
         for (Coordinate coordinate : geometry.getCoordinates()) {
             if (!Double.isNaN(coordinate.getZ()) || !Double.isNaN(coordinate.getM())) {
-                throw new DBCException("The column can't store the Z and M of the geometry ["
-                    + CommonUtils.truncateString(value.toString(), MAX_ERROR_VALUE_LENGTH) + "]");
+                return true;
             }
         }
+        return false;
     }
 
     /**
@@ -298,15 +310,16 @@ public class MySQLGeometryValueHandler extends GISGeometryValueHandler {
      * value that it can't read, MariaDB as another geometry (POINT(0 0) for an empty point), both without an error.
      */
     private static void checkReadable(@NotNull DBGeometry value) throws DBCException {
-        Geometry geometry = value.getGeometry();
-        if (geometry == null) {
-            return;
-        }
-        String reason = hasEmptyShape(geometry, false) ? "empty shape" : !isFinite(geometry) ? "NaN or infinite coordinates" : null;
+        String reason = value.getGeometry() == null ? null : getUnreadablePart(value.getGeometry());
         if (reason != null) {
             throw new DBCException("The column can't store the " + reason + " of the geometry ["
                 + CommonUtils.truncateString(value.toString(), MAX_ERROR_VALUE_LENGTH) + "]");
         }
+    }
+
+    @Nullable
+    private static String getUnreadablePart(@NotNull Geometry geometry) {
+        return hasEmptyShape(geometry, false) ? "empty shape" : !isFinite(geometry) ? "NaN or infinite coordinates" : null;
     }
 
     /**

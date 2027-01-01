@@ -54,6 +54,7 @@ import com.seizia.chromite.model.exec.DBExecUtils;
 import com.seizia.chromite.model.exec.jdbc.JDBCPreparedStatement;
 import com.seizia.chromite.model.exec.jdbc.JDBCSession;
 import com.seizia.chromite.model.impl.SimpleTypedObject;
+import com.seizia.chromite.model.impl.jdbc.exec.JDBCColumnMetaData;
 import com.seizia.chromite.model.sql.SQLDataTypeConverter;
 import com.seizia.chromite.model.sql.exec.SQLRowSecurity;
 import com.seizia.chromite.model.struct.DBStructUtils;
@@ -191,6 +192,8 @@ import java.util.StringJoiner;
  * - 2027-01-02 copyTable이 SQL Server {@code rowversion}의 값을 {@code binary(8)} 열에 옮김: 서버가 같은 형식의 열에는 받지 않는다 (작업 1355,
  *   docs/chromite/swing-data-transfer.md "rowversion의 복사")
  * - 2027-01-02 copyTable의 답이 원본의 행 보안을 말함({@link #describeRowSecurity}) (작업 1399, docs/chromite/ai-agent.md "copyTable과 행 보안")
+ * - 2027-01-02 copyTable이 다른 DB의 기하를 옮길 새 열을 데이터 전송과 같은 형식으로 만들고 답에 적음({@link CopyTypes#getGeometryType}) (작업 1355,
+ *   docs/chromite/ai-agent.md "copyTable이 만드는 기하 열")
  */
 public class TransferTools extends AgentTool
     implements AIToolAccessClassifier, AIToolOtherConnections, AIToolPreviewProvider, AIToolTransactionGuard,
@@ -899,9 +902,10 @@ public class TransferTools extends AgentTool
         int maxRows = maxRows(args);
         List<String> columnNames = new ArrayList<>();
         List<String> createColumns = new ArrayList<>();
-        // The types of the new columns that another product has to hold: of decimals and of times
+        // The types of the new columns that another product has to hold: of decimals, of times and of geometries
         Map<Integer, String> decimalTypes = new LinkedHashMap<>();
         Map<Integer, String> timeTypes = new LinkedHashMap<>();
+        Map<Integer, String> geometryTypes = new LinkedHashMap<>();
         boolean sameProduct = sourceFamily == targetFamily && (sourceFamily != DbFamily.OTHER || sourceDs.getClass() == targetDs.getClass());
         List<List<Object>> rows = new ArrayList<>();
         // The columns whose texts the source fills up with spaces
@@ -936,8 +940,13 @@ public class TransferTools extends AgentTool
                         if (AgentValues.isBitString(meta, i, sourceFamily)) {
                             bitColumns.add(i - 1);
                         }
-                        String createType = declaredType != null ? declaredType : targetType(meta, i, sourceDs, sourceFamily, targetDs, targetFamily, sameProduct);
-                        if (!sameProduct && (type == Types.DECIMAL || type == Types.NUMERIC)) {
+                        String geometryType = sameProduct ? null
+                            : CopyTypes.getGeometryType(sourceDs, targetDs, new JDBCColumnMetaData(sourceDs, meta, i - 1));
+                        String createType = geometryType != null ? geometryType : declaredType != null ? declaredType
+                            : targetType(meta, i, sourceDs, sourceFamily, targetDs, targetFamily, sameProduct);
+                        if (geometryType != null) {
+                            geometryTypes.put(i - 1, geometryType);
+                        } else if (!sameProduct && (type == Types.DECIMAL || type == Types.NUMERIC)) {
                             decimalTypes.put(i - 1, createType);
                         } else if (!sameProduct && !(targetDs instanceof SQLiteDataSource)) {
                             timeTypes.put(i - 1, createType);
@@ -976,6 +985,9 @@ public class TransferTools extends AgentTool
         });
         List<String> changes = new ArrayList<>();
         if (createTarget) {
+            for (Map.Entry<Integer, String> e : geometryTypes.entrySet()) {
+                objects.checkGeometries(context.getMonitor(), targetDs, e.getKey(), columnNames.get(e.getKey()), e.getValue(), rows);
+            }
             for (Map.Entry<Integer, String> e : decimalTypes.entrySet()) {
                 String change = CopyTypes.fitNumbers(
                     rows, e.getKey(), columnNames.get(e.getKey()), e.getValue(), targetDs, targetFamily == DbFamily.ORACLE);
@@ -1038,6 +1050,11 @@ public class TransferTools extends AgentTool
         json.addProperty("source", source.getName() + ": " + sourceTable);
         json.addProperty("target", target.getName() + ": " + targetTable);
         json.addProperty("created", createTarget);
+        if (createTarget && !geometryTypes.isEmpty()) {
+            JsonObject types = new JsonObject();
+            geometryTypes.forEach((column, type) -> types.addProperty(columnNames.get(column), type));
+            json.add("geometryColumns", types);
+        }
         json.addProperty("copied", inserted);
         json.addProperty("truncated", truncated[0]);
         if (!changes.isEmpty()) {
