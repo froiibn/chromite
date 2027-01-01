@@ -1,7 +1,7 @@
 /*
  * DBeaver - Universal Database Manager
  * Copyright (C) 2010-2026 DBeaver Corp and others
- * Modifications Copyright (C) 2026 Chromite contributors
+ * Modifications Copyright (C) 2026-2027 Chromite contributors
  *
  * Licensed under the Apache License, Version 2.0 (the "License");
  * you may not use this file except in compliance with the License.
@@ -33,6 +33,7 @@ import com.seizia.chromite.model.edit.DBEObjectRenamer;
 import com.seizia.chromite.model.edit.DBEPersistAction;
 import com.seizia.chromite.model.edit.prop.DBECommandComposite;
 import com.seizia.chromite.model.exec.DBCExecutionContext;
+import com.seizia.chromite.model.impl.edit.DBECommandAbstract;
 import com.seizia.chromite.model.impl.edit.SQLDatabasePersistAction;
 import com.seizia.chromite.model.impl.sql.edit.struct.SQLTableColumnManager;
 import com.seizia.chromite.model.runtime.DBRProgressMonitor;
@@ -67,12 +68,18 @@ import java.util.Set;
  * - 2026-12-29 가상 열을 {@code GENERATED ALWAYS AS (…) VIRTUAL}로 씀. 전에는 식을 기본값으로 써서 거절되거나(ORA-00904, ORA-54025) 상수 식은 기본값이 되었다
  *   (작업 853, docs/chromite/schema-compare.md "같은 제품의 생성 열")
  * - 2026-12-30 중첩 테이블인 열을 더할 때 저장 테이블을 적음({@link #getNestedTableStorage}) (작업 1066, docs/chromite/schema-compare.md "Oracle의 중첩 테이블")
+ * - 2027-01-02 기본값에 ON NULL을 적음({@link OracleTableColumn#getDefaultOnNull}). 전에는 형식만 바꿔도 MODIFY가 ON NULL과 NOT NULL을 없앴다.
+ *   지운 기본값은 {@code DEFAULT NULL}로 적음. 전에는 MODIFY에 아무것도 적지 않아 기본값이 남았다
+ *   (작업 1385, docs/chromite/schema-compare.md "Oracle의 DEFAULT ON NULL")
  */
 public class OracleTableColumnManager extends SQLTableColumnManager<OracleTableColumn, OracleTableBase>
     implements DBEObjectRenamer<OracleTableColumn> {
 
     // Besides the types of a schema (XMLTYPE, object types)
     private static final Set<String> TYPES_REFUSED_IN_MODIFY = Set.of("CLOB", "NCLOB", "BLOB", OracleConstants.TYPE_NAME_BFILE); //$NON-NLS-1$ //$NON-NLS-2$ //$NON-NLS-3$
+
+    private static final String PROP_DEFAULT_ON_NULL = "defaultOnNull"; //$NON-NLS-1$
+    private static final String PROP_DEFAULT_VALUE = "defaultValue"; //$NON-NLS-1$
 
     private static final int MAX_NAME_BYTES = 128;
     private static final int MAX_NAME_BYTES_BEFORE_12_2 = 30;
@@ -103,7 +110,7 @@ public class OracleTableColumnManager extends SQLTableColumnManager<OracleTableC
     // In place of DEFAULT: Oracle refuses one that reads a column (ORA-00904), and takes a constant one without a word
     protected final ColumnModifier<OracleTableColumn> OracleVirtualModifier = (monitor, column, sql, command) -> {
         if (column.isPersisted() && command instanceof DBECommandComposite<?, ?> change && change.getObject() == column
-            && !change.hasProperty("defaultValue")) { //$NON-NLS-1$
+            && !change.hasProperty(PROP_DEFAULT_VALUE)) {
             // MODIFY takes no NOT NULL together with the expression (ORA-54048), and doesn't need it
             return;
         }
@@ -113,10 +120,41 @@ public class OracleTableColumnManager extends SQLTableColumnManager<OracleTableC
         }
     };
 
+    protected final ColumnModifier<OracleTableColumn> OracleDefaultModifier = new BaseDefaultModifier() {
+        @Override
+        public void appendModifier(
+            @NotNull DBRProgressMonitor monitor,
+            @NotNull OracleTableColumn column,
+            @NotNull StringBuilder sql,
+            @NotNull DBECommandAbstract<OracleTableColumn> command
+        ) {
+            if (CommonUtils.isEmpty(column.getDefaultValue()) && isChanged(column, command, PROP_DEFAULT_VALUE)) {
+                // MODIFY without the clause keeps the default
+                sql.append(" DEFAULT NULL"); //$NON-NLS-1$
+                return;
+            }
+            int start = sql.length();
+            super.appendModifier(monitor, column, sql, command);
+            String onNull = column.getDefaultOnNull();
+            if (onNull != null && sql.length() > start) {
+                if (onNull.equals(OracleConstants.DEFAULT_ON_NULL) && isChanged(column, command, PROP_DEFAULT_ON_NULL)
+                    && column.getDataSource().isServerVersionAtLeast(23, 0)) {
+                    // ON NULL alone keeps the one for updates
+                    onNull = OracleConstants.DEFAULT_ON_NULL_INSERT;
+                }
+                sql.insert(start + " DEFAULT".length(), " " + onNull); //$NON-NLS-1$ //$NON-NLS-2$
+            }
+        }
+    };
+
     // Oracle keeps every identity column NOT NULL and rejects NULL in its definition (ORA-30670, ORA-30665 for ON NULL).
     // A new identity column (CREATE TABLE and ADD both use this declaration) says NOT NULL whatever its flag; a saved one
     // already is NOT NULL, so MODIFY leaves the clause out (repeating NOT NULL is ORA-01442). Other columns as before.
     protected final ColumnModifier<OracleTableColumn> OracleNullNotNullModifier = (monitor, column, sql, command) -> {
+        if (isNotNullLost(column, command)) {
+            // The column still is NOT NULL for this statement (ORA-01442), and not after it
+            return;
+        }
         if (column.getIdentity() == null) {
             NullNotNullModifierConditional.appendModifier(monitor, column, sql, command);
         } else if (!column.isPersisted()) {
@@ -135,7 +173,25 @@ public class OracleTableColumnManager extends SQLTableColumnManager<OracleTableC
         if (column.getVirtualExpression() != null) {
             return new ColumnModifier[] {OracleDataTypeModifier, OracleVirtualModifier, OracleNullNotNullModifier};
         }
-        return new ColumnModifier[] {OracleDataTypeModifier, OracleIdentityModifier, DefaultModifier, OracleNullNotNullModifier};
+        return new ColumnModifier[] {OracleDataTypeModifier, OracleIdentityModifier, OracleDefaultModifier, OracleNullNotNullModifier};
+    }
+
+    private static boolean isChanged(
+        @NotNull OracleTableColumn column,
+        @NotNull DBECommandAbstract<OracleTableColumn> command,
+        @NotNull String property
+    ) {
+        return column.isPersisted() && command instanceof DBECommandComposite<?, ?> change && change.getObject() == column
+            && change.hasProperty(property);
+    }
+
+    /**
+     * Oracle drops NOT NULL with ON NULL, also one that was there before.
+     */
+    private static boolean isNotNullLost(@NotNull OracleTableColumn column, @NotNull DBECommandAbstract<OracleTableColumn> command) {
+        return column.isRequired() && (column.getDefaultOnNull() == null
+            ? isChanged(column, command, PROP_DEFAULT_ON_NULL)
+            : CommonUtils.isEmpty(column.getDefaultValue()) && isChanged(column, command, PROP_DEFAULT_VALUE));
     }
 
     @Override
@@ -211,6 +267,7 @@ public class OracleTableColumnManager extends SQLTableColumnManager<OracleTableC
             column.setGeneration(virtualExpression, false);
         } else {
             column.setDefaultValue(source.getDefaultValue());
+            column.setDefaultOnNull(source.getDefaultOnNull());
         }
     }
 
@@ -289,6 +346,13 @@ public class OracleTableColumnManager extends SQLTableColumnManager<OracleTableC
                 "ALTER TABLE " + column.getTable().getFullyQualifiedName(DBPEvaluationContext.DDL) + //$NON-NLS-1$
                     " MODIFY " + getNestedDeclaration(monitor, column.getTable(), command, options)
             )); //$NON-NLS-1$
+            if (isNotNullLost(column, command)) {
+                actionList.add(new SQLDatabasePersistAction(
+                    "Modify column",
+                    "ALTER TABLE " + column.getTable().getFullyQualifiedName(DBPEvaluationContext.DDL) + //$NON-NLS-1$
+                        " MODIFY " + DBUtils.getQuotedIdentifier(column) + " NOT NULL" //$NON-NLS-1$ //$NON-NLS-2$
+                ));
+            }
         }
         if (hasComment) {
             addColumnCommentAction(actionList, column, column.getTable());

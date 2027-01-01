@@ -2060,6 +2060,26 @@ MySQL이 원본이면 이 인덱스를 전처럼 대상에 만든다. 다른 DB�
 - 저장 테이블의 이름이 두 쪽에서 달라도 차이가 아니다. `VARRAY` 열에는 저장 테이블이 없다.
 - 중첩 테이블 안의 중첩 테이블은 만들지 못한다. 안쪽 열의 이름도 적어야 하므로 Oracle이 거절한다.
 
+### Oracle의 DEFAULT ON NULL (2027-01-02, 작업 1385)
+
+`DEFAULT ON NULL 값`(12c부터)인 열은 `NULL`을 넣어도 기본값을 받는다. 23ai의 `DEFAULT ON NULL FOR INSERT AND UPDATE`는 고칠 때도 그렇다. Oracle은 이런 열을 NOT NULL로 두고, 기본값을 `ON NULL`
+없이 다시 적으면 NOT NULL도 함께 없앤다.
+
+- 증상(26.6.0까지): 모델이 `ON NULL`을 몰랐다.
+  - 새 테이블과 새 열이 보통 `DEFAULT`로 만들어졌다. `ON NULL`만 다른 열은 같다고 나왔다.
+  - `MODIFY`는 바뀌지 않은 기본값도 적으므로, 그런 열의 형식이나 기본값만 바꿔도 열이 말없이 NULL을 받게 되었다. 테이블 디자이너도 같았다.
+  - 대상에만 있는 기본값은 차이로 나왔지만 스크립트가 지우지 않았다. `MODIFY`에 `DEFAULT`를 적지 않으면 Oracle은 기본값을 그대로 둔다. Oracle의 모든 열이 그랬다.
+- 고침
+  - `OracleTableColumn.getDefaultOnNull`이 `DEFAULT_ON_NULL`(12.1부터)과 `DEFAULT_ON_NULL_UPD`(23ai부터)를 `ON NULL`, `ON NULL FOR INSERT AND UPDATE`로 읽는다. 기본값과 따로 둔 것은 다른 종류의 DB와 비교하거나
+    복사할 때 기본값만 쓰기 때문이다. 화면에 나오지 않는 속성이고, NULL을 받는 열에는 없다.
+  - 비교는 두 쪽이 모두 Oracle일 때 이것을 기본값의 차이로 보인다(`ON NULL 5 | 5`).
+  - `OracleTableColumnManager`가 `CREATE TABLE`, `ADD`, `MODIFY`에 적는다. 디자이너와 스키마 비교가 이 문장을 함께 쓴다.
+  - `ON NULL`을 없애고 NOT NULL은 남기는 변경은 문장이 둘이다. 첫 문장에서는 열이 아직 NOT NULL이라 함께 적을 수 없다(ORA-01442).
+  - 23ai에서 고칠 때의 기본값을 없애려면 `ON NULL FOR INSERT ONLY`로 적어야 한다. `ON NULL`만 적으면 전의 것이 남는다.
+  - 지운 기본값은 `DEFAULT NULL`로 적는다. Oracle에는 기본값만 없애는 문장이 없다.
+- 디자이너에서 이런 열의 NOT NULL을 끄면 `ON NULL`도 없어진다. Oracle은 둘을 따로 두지 못한다(ORA-30665).
+- 한계: `FOR INSERT AND UPDATE`를 모르는 23ai 이전의 대상은 이 문장을 거절한다. 다른 종류의 DB에는 기본값만 옮긴다.
+
 ### 서버가 바꿔 저장하는 형식 이름 (2026-12-29, 작업 1134)
 
 - 증상: 26.5.1까지는 스크립트를 실행한 뒤 다시 비교해도 같은 형식 차이가 나왔다. MySQL의 테이블을 Oracle과 비교하면 정수와 소수 열이 모두 `INTEGER | NUMBER(38,0)`처럼 나왔고,
@@ -2555,3 +2575,5 @@ SQL Server 2022(`chr_schema_compare` DB의 `cmp_ms` 스키마). 화면 문구는
 - 2027-01-02 Oracle 식 인덱스의 CRLF를 스크립트가 지킴(작업 1365, `chromite/task-1365-oracle-ddl-line-ends`), "줄바꿈". 회귀 테스트는 실행하지 않았다.
 - 2027-01-02 작업 1037(`chromite/task-1037-compare-properties`): 드라이버 속성의 목록을 열마다가 아니라 클래스마다 한 번만 만든다("비교"의 "드라이버 속성 읽기"). 결과와 스크립트는 그대로다. 회귀 테스트는 실행하지 않았다.
   영향받을 수 있는 기능: 모든 데이터베이스의 스키마 비교
+- 2027-01-02 작업 1385(`chromite/task-1385-default-on-null`): Oracle의 `DEFAULT ON NULL`을 읽고 비교하고 쓴다. Oracle 열의 기본값을 지우는 변경이 실제로 지운다("Oracle의 DEFAULT ON NULL"). 회귀 테스트는 실행하지 않았다.
+  영향받을 수 있는 기능: Oracle의 스키마 비교, 테이블 디자이너, 테이블 복사, 같은 코드를 쓰는 YashanDB(서버가 없어서 확인하지 못했다)

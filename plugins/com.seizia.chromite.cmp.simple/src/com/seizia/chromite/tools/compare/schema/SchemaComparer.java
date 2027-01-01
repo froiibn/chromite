@@ -316,6 +316,8 @@ import java.util.stream.Stream;
  *   문장이 나왔다 (작업 1368, docs/chromite/schema-compare.md "SQL Server의 숨은 기본값과 식")
  * - 2027-01-02 드라이버 속성의 목록을 클래스마다 한 번만 읽음({@link #CLASS_PROPERTIES}): 열마다 다시 읽는 것이 비교 시간의 대부분이었다 (작업 1037,
  *   docs/chromite/schema-compare.md "드라이버 속성 읽기")
+ * - 2027-01-02 Oracle의 DEFAULT ON NULL을 기본값의 차이로 봄({@link #readDefaultOnNull}) (작업 1385, docs/chromite/schema-compare.md
+ *   "Oracle의 DEFAULT ON NULL")
  */
 public final class SchemaComparer {
 
@@ -426,6 +428,8 @@ public final class SchemaComparer {
     static final String PROP_SPARSE = "sparse"; //$NON-NLS-1$
     static final String PROP_COLUMN_SET = "columnSet"; //$NON-NLS-1$
     static final String PROP_ROW_GUID_COL = "rowGuidCol"; //$NON-NLS-1$
+    /** Oracle: what stands between DEFAULT and the value, {@code ON NULL} (see readDefaultOnNull) */
+    static final String PROP_DEFAULT_ON_NULL = "defaultOnNull"; //$NON-NLS-1$
     static final String PROP_MASKING_FUNCTION = "maskingFunction"; //$NON-NLS-1$
     // The ENCRYPTED clause of a SQL Server column
     static final String PROP_ENCRYPTION = "encryption"; //$NON-NLS-1$
@@ -1719,8 +1723,13 @@ public final class SchemaComparer {
                 sourceText = unifyMySQLDefault(sourceText);
                 targetText = unifyMySQLDefault(targetText);
             }
-            if (compareDefault && !normalizeDefault(sourceText).equals(normalizeDefault(targetText))) {
-                child.addDifference(SchemaCompareItem.Property.DEFAULT, sourceDefault, targetDefault);
+            String sourceOnNull = sameDialect ? readDefaultOnNull(monitor, sourceColumn) : null;
+            String targetOnNull = sameDialect ? readDefaultOnNull(monitor, targetColumn) : null;
+            if (compareDefault && (!Objects.equals(sourceOnNull, targetOnNull)
+                || !normalizeDefault(sourceText).equals(normalizeDefault(targetText)))) {
+                child.addDifference(SchemaCompareItem.Property.DEFAULT,
+                    sourceOnNull == null ? sourceDefault : sourceOnNull + " " + sourceDefault, //$NON-NLS-1$
+                    targetOnNull == null ? targetDefault : targetOnNull + " " + targetDefault); //$NON-NLS-1$
             }
             // Another database type has nothing to compare it with. A new column gets a note of it
             String sourceOnUpdate = sameDialect ? readOnUpdate(monitor, sourceColumn) : null;
@@ -2281,6 +2290,14 @@ public final class SchemaComparer {
     @NotNull
     static String getXmlType(@NotNull String type, @Nullable Object xmlSchema) {
         return xmlSchema == null ? type : type + "(" + xmlSchema + ")"; //$NON-NLS-1$ //$NON-NLS-2$
+    }
+
+    /**
+     * {@code ON NULL} of an Oracle default, which is replaced with the default when NULL is given too, or null.
+     */
+    @Nullable
+    static String readDefaultOnNull(@NotNull DBRProgressMonitor monitor, @NotNull DBSEntityAttribute column) throws DBException {
+        return (String) readHiddenProperty(monitor, column, PROP_DEFAULT_ON_NULL);
     }
 
     /**

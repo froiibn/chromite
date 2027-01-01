@@ -1,7 +1,7 @@
 /*
  * DBeaver - Universal Database Manager
  * Copyright (C) 2010-2026 DBeaver Corp and others
- * Modifications Copyright (C) 2026 Chromite contributors
+ * Modifications Copyright (C) 2026-2027 Chromite contributors
  *
  * Licensed under the Apache License, Version 2.0 (the "License");
  * you may not use this file except in compliance with the License.
@@ -107,6 +107,8 @@ import java.util.regex.Pattern;
  *   docs/chromite/schema-compare.md "같은 제품의 생성 열")
  * - 2026-12-29 Chromite: {@link #readCounter}: 번호를 옮겨 넣은 뒤 identity의 카운터가 뒤처졌는지 데이터 전송이 앎 (작업 1275,
  *   docs/chromite/swing-data-transfer.md "번호를 매기는 카운터")
+ * - 2027-01-02 Chromite: {@link #getDefaultOnNull}: DEFAULT ON NULL을 기본값과 따로 읽음. 모델이 몰라서 새 열과 바꾼 열이 보통 기본값이 되었다
+ *   (작업 1385, docs/chromite/schema-compare.md "Oracle의 DEFAULT ON NULL")
  */
 public class OracleTableColumn extends JDBCTableColumn<OracleTableBase> implements
     DBSTableColumn, DBSTypedObjectEx, DBSTypedObjectExt3, DBPHiddenObject, DBPNamedObject2, DBSTypedObjectExt4<OracleDataType>, DBPObjectWithLazyDescription, DBSDescriptionEditable,
@@ -161,6 +163,8 @@ public class OracleTableColumn extends JDBCTableColumn<OracleTableBase> implemen
     private boolean scaleTens;
     @Nullable
     private OracleTableColumnIdentity identity;
+    @Nullable
+    private String defaultOnNull;
 
     public OracleTableColumn(OracleTableBase table)
     {
@@ -222,6 +226,11 @@ public class OracleTableColumn extends JDBCTableColumn<OracleTableBase> implemen
                 JDBCUtils.safeGetBoolean(dbResult, "DEFAULT_ON_NULL", OracleConstants.YES));
             // The nextval of the system sequence belongs to the identity clause (see the class comment)
             setDefaultValue(null);
+        } else if (getDataSource().isServerVersionAtLeast(12, 1)
+            && JDBCUtils.safeGetBoolean(dbResult, "DEFAULT_ON_NULL", OracleConstants.YES)) {
+            this.defaultOnNull = getDataSource().isServerVersionAtLeast(23, 0)
+                && JDBCUtils.safeGetBoolean(dbResult, "DEFAULT_ON_NULL_UPD", OracleConstants.YES) ?
+                OracleConstants.DEFAULT_ON_NULL_INSERT_UPDATE : OracleConstants.DEFAULT_ON_NULL;
         }
         if (JDBCUtils.safeGetBoolean(dbResult, "COMMENTS_LOADED")) {
             this.comment = CommonUtils.notEmpty(JDBCUtils.safeGetString(dbResult, "COMMENTS"));
@@ -466,6 +475,21 @@ public class OracleTableColumn extends JDBCTableColumn<OracleTableBase> implemen
     public String getDefaultValue()
     {
         return super.getDefaultValue();
+    }
+
+    /**
+     * What stands between DEFAULT and the value of a column that gets its default in place of a given NULL too
+     * ({@link OracleConstants#DEFAULT_ON_NULL}, {@link OracleConstants#DEFAULT_ON_NULL_INSERT_UPDATE}), null for another one.
+     * Oracle keeps such a column NOT NULL, so one that takes NULL has none.
+     */
+    @Nullable
+    @Property(hidden = true, editable = true, updatable = true)
+    public String getDefaultOnNull() {
+        return isRequired() ? defaultOnNull : null;
+    }
+
+    public void setDefaultOnNull(@Nullable String defaultOnNull) {
+        this.defaultOnNull = defaultOnNull;
     }
 
     /**

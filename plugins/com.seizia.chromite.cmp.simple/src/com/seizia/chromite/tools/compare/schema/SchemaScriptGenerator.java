@@ -363,6 +363,7 @@ import java.util.regex.Pattern;
  * - 2026-12-30 정의는 원본의 줄바꿈 그대로 두고, 드라이버가 만든 문장은 값 밖의 줄바꿈만 LF로 씀({@link #collect}) (작업 1357, 같은 문서 "줄바꿈")
  * - 2026-12-30 SQL Server가 보여 주지 않는 기본값은 새 열에 주석을 쓰고, 식을 볼 수 없는 계산 열은 보통 열로 만들지 않음({@link #noteHiddenComputed},
  *   {@link #keepHiddenDefaults}) (작업 1368, 같은 문서 "SQL Server의 숨은 기본값과 식")
+ * - 2027-01-02 새 열과 바꾸는 열에 Oracle의 DEFAULT ON NULL을 정함 (작업 1385, 같은 문서 "Oracle의 DEFAULT ON NULL")
  */
 public final class SchemaScriptGenerator {
 
@@ -2260,6 +2261,10 @@ public final class SchemaScriptGenerator {
         defineCollation(column, table, sourceColumn, notes);
         String defaultValue = getTargetDefault(table, sourceColumn, notes);
         if (defaultValue != null) {
+            if (result.isSameDialect()) {
+                setHiddenProperty(new PropertySourceEditable(context, column, column), column, SchemaComparer.PROP_DEFAULT_ON_NULL,
+                    SchemaComparer.readDefaultOnNull(monitor, sourceColumn));
+            }
             setProperty(new PropertySourceEditable(context, column, column), column, PROP_DEFAULT_VALUE, defaultValue);
         }
         if (column instanceof DBSAttributeGenerated generated && isGeneratedCopy(sourceColumn)) {
@@ -2867,6 +2872,10 @@ public final class SchemaScriptGenerator {
                     String defaultValue = getTargetDefault(targetColumn.getParentObject(), sourceColumn, notes);
                     // An expression that can't be copied (a note says so) leaves the target's default alone
                     if (defaultValue != null || SchemaComparer.normalizeDefault(sourceColumn.getDefaultValue()).isEmpty()) {
+                        if (result.isSameDialect()) {
+                            setHiddenProperty(properties, targetColumn, SchemaComparer.PROP_DEFAULT_ON_NULL,
+                                SchemaComparer.readDefaultOnNull(monitor, sourceColumn));
+                        }
                         setProperty(properties, targetColumn, PROP_DEFAULT_VALUE, defaultValue);
                         changedClauses.add(CLAUSE_DEFAULT);
                     }

@@ -1,7 +1,7 @@
 /*
  * DBeaver - Universal Database Manager
  * Copyright (C) 2010-2026 DBeaver Corp and others
- * Modifications Copyright (C) 2026 Chromite contributors
+ * Modifications Copyright (C) 2026-2027 Chromite contributors
  *
  * Licensed under the Apache License, Version 2.0 (the "License");
  * you may not use this file except in compliance with the License.
@@ -212,6 +212,10 @@ public class OracleConstants {
     static final String COLUMN_IDENTITY_COLUMN = "IDENTITY_COLUMN";
     static final String COLUMN_IDENTITY_GENERATION = "IDENTITY_GENERATION";
     static final String COLUMN_IDENTITY_OF = "IDENTITY_OF";
+    // Between DEFAULT and its value. FOR INSERT is from 23ai, where ON NULL alone means ON NULL FOR INSERT ONLY in a new column
+    public static final String DEFAULT_ON_NULL = "ON NULL"; //$NON-NLS-1$
+    public static final String DEFAULT_ON_NULL_INSERT = "ON NULL FOR INSERT ONLY"; //$NON-NLS-1$
+    public static final String DEFAULT_ON_NULL_INSERT_UPDATE = "ON NULL FOR INSERT AND UPDATE"; //$NON-NLS-1$
     static final String COLUMN_NESTED_TABLE_ID = "NESTED_TABLE_ID"; //$NON-NLS-1$
     // ALL_MVIEWS.UPDATABLE, which the table cache joins under this alias
     static final String VIEW_MVIEWS = "MVIEWS";
