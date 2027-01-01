@@ -1,7 +1,7 @@
 /*
  * DBeaver - Universal Database Manager
  * Copyright (C) 2010-2026 DBeaver Corp and others
- * Modifications Copyright (C) 2026 Chromite contributors
+ * Modifications Copyright (C) 2026-2027 Chromite contributors
  *
  * Licensed under the Apache License, Version 2.0 (the "License");
  * you may not use this file except in compliance with the License.
@@ -84,6 +84,8 @@ import java.util.regex.Pattern;
  *   "SQLite의 행 수")
  * - 2026-12-29 {@link #getDataSourceFeature}: 드라이버가 결과 열의 형식을 첫 행의 값으로 이름 붙임을 알림 (작업 1004,
  *   docs/chromite/sqlite-untyped-columns.md "쿼리 결과의 새 열")
+ * - 2027-01-02 {@link #getLocalDataType}: {@code BIGINT}처럼 INT로 시작하지 않는 정수 형식도 정수. 새 PostgreSQL·Oracle 테이블에서 실수 열이 되어 큰 정수가
+ *   말없이 바뀌었다 (작업 1402, docs/chromite/sqlite-type-mapping.md "SQLite의 정수 열")
  */
 public class SQLiteDataSource extends GenericDataSource {
 
@@ -221,7 +223,7 @@ public class SQLiteDataSource extends GenericDataSource {
         // except for the GUID type name considered as BLOB to allow its conversion to UUID
         typeName = typeName.toUpperCase(Locale.ENGLISH);
         SQLiteAffinity affinity;
-        if (typeName.startsWith(SQLConstants.DATA_TYPE_INT)) {
+        if (typeName.startsWith(SQLConstants.DATA_TYPE_INT) || SQLiteTableColumn.isIntegerType(typeName)) {
             affinity = SQLiteAffinity.INTEGER;
         } else if (typeName.contains("CHAR") || typeName.contains("CLOB") || typeName.contains("TEXT") || typeName.startsWith("DATE") || typeName.startsWith("TIME")) {
             affinity = SQLiteAffinity.TEXT;

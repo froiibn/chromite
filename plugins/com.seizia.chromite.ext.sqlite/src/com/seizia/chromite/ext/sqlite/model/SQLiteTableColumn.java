@@ -1,7 +1,7 @@
 /*
  * DBeaver - Universal Database Manager
  * Copyright (C) 2010-2024 DBeaver Corp and others
- * Modifications Copyright (C) 2026 Chromite contributors
+ * Modifications Copyright (C) 2026-2027 Chromite contributors
  *
  * Licensed under the Apache License, Version 2.0 (the "License");
  * you may not use this file except in compliance with the License.
@@ -101,7 +101,7 @@ public class SQLiteTableColumn extends GenericTableColumn implements DBPNamedObj
     @Override
     public void checkWrittenValue(@Nullable Object value) throws DBCException {
         if (value instanceof String text && !text.isBlank() && !isNumericText(text) &&
-            INTEGER_TYPE.matcher(CommonUtils.notEmpty(getTypeName())).matches()
+            isIntegerType(CommonUtils.notEmpty(getTypeName()))
         ) {
             throw DBValueFormatting.getNotBoundError(value, this);
         }
@@ -191,6 +191,14 @@ public class SQLiteTableColumn extends GenericTableColumn implements DBPNamedObj
         }
         // The smallest doubles have fewer digits than the others
         return Math.abs(stored) < Double.MIN_NORMAL ? null : (int) Math.floor(-Math.log10(Math.ulp(stored)));
+    }
+
+    /**
+     * Whether a declared type is one of integers by its name: BIGINT, UNSIGNED BIG INT. SQLite's own rule, any name with INT in it,
+     * takes POINT too.
+     */
+    static boolean isIntegerType(@NotNull String typeName) {
+        return INTEGER_TYPE.matcher(typeName).matches();
     }
 
     /**
