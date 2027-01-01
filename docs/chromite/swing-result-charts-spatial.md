@@ -90,6 +90,8 @@ ResultSetViewerPanel (결과 하나)
   곡선을 그대로 쓰므로 나눈 점이 글이나 파일로 나가지 않는다. 26.6.0까지 두 경우를 잘못 그렸다.
   - 한 호로 쓴 온전한 원(`CIRCULARSTRING (1 0, 0 1, 1 0)`)이 시작점이 중심보다 아래이면 갔다가 돌아오는 선이 되었다. 끝의 각이 시작의 각과 같을 때 한 바퀴를 더하지 않았다.
   - 반지름이 허용 오차(0.001)보다 크게 크지 않은 호(0.05 이하)는 조각이 몇 개뿐이었다. 단위가 도(度)이면 0.001은 약 100 m다. 이제 사분원당 12조각보다 적게 나누지 않는다. 그보다 잘게 나누던 호는 그대로다.
+- **SQL Server의 이어진 곡선(작업 1393):** 직선과 호가 이어진 `COMPOUNDCURVE`는 도형 하나이고, 값에 조각의 목록이 따로 있다. 조각의 종류는 "첫 직선", "첫 호", "직선", "호"다. 서버는 도형의 시작뿐 아니라 곡선을 이루는
+  부분(`LINESTRING`, `CIRCULARSTRING`)이 시작할 때마다 "첫" 조각을 쓴다. 그래서 `SqlServerSpatialReader`는 조각의 종류가 아니라 도형의 점이 끝났는지로 도형의 끝을 안다. 26.6.0까지는 두 번째 "첫" 조각에서 멈춰, 둘째 부분부터 그리지 않았다.
 - **수신기가 값을 남긴다:** 수신기는 값 객체(`DBDValue`)를 표시 문자열로 바꾼 뒤 놓아 주었다. `DBGeometry`는 DB 자원을 잡지 않는 값이라(`release()`가 빈 메서드)
   칸 값에 그대로 남긴다. 열은 지금처럼 편집하지 않는다(값 객체 열). 편집할 수 있는 결과에서도 값 패널·공간 보기가 이 값을 읽도록 `getCellValue`가
   LOB 내용처럼 칸 값을 돌려준다. 그래서 기하 칸의 값 패널은 표시 문자열 대신 열의 값 처리기가 만든 편집 형식(WKT)을 보인다.
@@ -167,3 +169,5 @@ ResultSetViewerPanel (결과 하나)
 - 2027-01-02 작업 1384(`chromite/task-1384-oracle-spatial`): Oracle의 `SDO_GEOMETRY` 열에도 공간 보기를 줌("Oracle의 SDO_GEOMETRY"). `ResultSetSpatialView`, 새 `OracleGeometryReader`. 읽은 도형을 서버의
   `SDO_UTIL.TO_WKTGEOMETRY`, `SDO_ARC_DENSIFY`, `SDO_AREA`와 견주고, 표의 글·복사·내보내기가 그대로인지 확인함. 회귀 테스트는 실행하지 않았다. 영향받을 수 있는 기능: 결과 표의 공간 보기.
 - 2027-01-02 작업 1323(`chromite/task-1323-h2-spatial`): H2의 기하 열에도 공간 보기를 줌. 그 칸에 쳐 넣고 저장하지 않은 글도 그림("기하 값 읽기"). H2, MySQL, MariaDB, SQLite, SQL Server에서 고치기 전과 뒤의 보기, 글, 복사를 견줌. 회귀 테스트는 실행하지 않았다. 영향받을 수 있는 기능: 결과 표의 공간 보기.
+- 2027-01-02 작업 1393(`chromite/task-1393-compound-curve`): SQL Server의 `COMPOUNDCURVE`를 끝까지 그림("SQL Server의 이어진 곡선"). 읽은 도형의 길이와 넓이를 서버의 `STLength`, `STArea`와 견줌. 회귀 테스트는 실행하지 않았다.
+  영향받을 수 있는 기능: SQL Server의 곡선을 그리는 공간 보기.

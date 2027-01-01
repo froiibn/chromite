@@ -49,6 +49,7 @@ import java.util.List;
  * 변경 이력:
  * - 2026-11-08 최초 작성 (docs/chromite/swing-result-charts-spatial.md)
  * - 2026-12-28 설계를 지금의 값 처리기에 맞게 고침. 동작은 같다 (작업 1056)
+ * - 2027-01-02 CompoundCurve를 끝까지 읽음({@link #linearizeComposite}): 둘째 부분부터 그려지지 않았다 (작업 1393)
  */
 final class SqlServerSpatialReader {
 
@@ -301,22 +302,17 @@ final class SqlServerSpatialReader {
     }
 
     /**
-     * A composite curve: its points are consumed by the segments of the value's segment list, in figure order.
+     * A composite curve: its points are consumed by the segments of the value's segment list, in figure order. Only the points
+     * tell where a figure ends: SQL Server writes a "first" segment for every part of the curve (the line strings and circular
+     * strings it is made of), not only at the start of a figure.
      */
     @NotNull
     private Coordinate[] linearizeComposite(@NotNull Coordinate[] controls) {
         List<Coordinate> result = new ArrayList<>();
         result.add(controls[0]);
         int point = 0;
-        boolean first = true;
         while (segmentIndex < segments.length && point < controls.length - 1) {
-            int type = segments[segmentIndex];
-            if (!first && type >= SEGMENT_FIRST_LINE) {
-                // The next figure's run starts here
-                break;
-            }
-            segmentIndex++;
-            first = false;
+            int type = segments[segmentIndex++];
             if (type == SEGMENT_LINE || type == SEGMENT_FIRST_LINE) {
                 result.add(controls[++point]);
             } else if (point + 2 < controls.length) {
