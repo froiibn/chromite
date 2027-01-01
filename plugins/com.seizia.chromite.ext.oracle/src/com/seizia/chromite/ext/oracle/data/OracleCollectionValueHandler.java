@@ -61,6 +61,7 @@ import java.sql.Types;
  * - 2026-12-29 새 행의 NULL 컬렉션을 만드는 메서드를 지움: 일반 처리기가 같은 값을 만든다 (작업 1225, docs/chromite/array-text.md)
  * - 2026-12-30 드라이버로 배열을 만드는 부분을 {@link #createArray}로 나눔: {@link OracleGeometryConverter}도 씀 (작업 1263,
  *   docs/chromite/swing-data-transfer.md "Oracle의 SDO_GEOMETRY 열")
+ * - 2026-12-30 빈 글은 거절하지 않고 NULL로 읽음: 내보내기가 NULL인 컬렉션을 빈 칸으로 쓴다 (작업 1378, docs/chromite/array-text.md "빈 글")
  */
 public class OracleCollectionValueHandler extends JDBCArrayValueHandler {
 
@@ -77,7 +78,7 @@ public class OracleCollectionValueHandler extends JDBCArrayValueHandler {
         boolean copy,
         boolean validateValue
     ) throws DBCException {
-        if (object instanceof String) {
+        if (object instanceof String text && !text.isEmpty()) {
             throw new DBCException("Oracle collection values can't be made from text: edit them in the value editor");
         }
         return super.getValueFromObject(session, type, object, copy, validateValue);
