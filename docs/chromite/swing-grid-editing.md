@@ -900,7 +900,7 @@ SQL Server의 데이터베이스와 스키마다. 26.5.1까지는 그 테이블�
 ### Oracle FLOAT 칸에 친 값 (2026-12-27, 작업 917)
 
 - 증상: Oracle `FLOAT(126)`·`REAL`·`DOUBLE PRECISION` 칸에 친 `1073741823`이 `1073741800`으로, `922337203685477.5807`이 `922337200000000`으로 알림 없이 저장되었다. 붙여 넣기, CSV 가져오기,
-  글 열에서 옮긴 값, 열 필터의 값도 같은 길이다. 읽기와 숫자 열끼리의 데이터 전송은 처음부터 정확했다(드라이버가 `BigDecimal`을 준다).
+  글 열에서 옮긴 값, 열 필터의 값도 같은 길이다. 읽기와 Oracle 사이의 데이터 전송은 처음부터 정확했다(드라이버가 `BigDecimal`을 준다). 다른 DB의 정수와 실수: [swing-data-transfer.md](swing-data-transfer.md) "FLOAT 열로 옮기는 정수".
 - 원인: Oracle `FLOAT(p)`는 이진 126자리(십진 약 38자리)까지의 십진수인데 드라이버는 JDBC의 이진 실수 `FLOAT`, 소수 자리 -127로 알려 준다. 일반 처리기는 소수 자리가 있는 `FLOAT`의 글자를 `Float`(약 7자리)로 바꾸었다.
   `REAL`과 `DOUBLE PRECISION`으로 만든 열도 테이블에는 `FLOAT(63)`, `FLOAT(126)`으로 남으므로 같다.
 - 고침: `ext.oracle`의 `OracleFloatValueHandler`가 `FLOAT`의 글자를 `BigDecimal`로 바꾼다. YashanDB는 Oracle 드라이버 정의를 물려받아 이 처리기를 쓴다(서버가 없어 확인하지 못함).

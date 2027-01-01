@@ -1706,6 +1706,22 @@ XLSX로 내보낸 파일을 열어 바로 읽고, 거르고, 인쇄할 수 있�
 - 남은 것
   - 다른 형식의 열은 아래 "MySQL·MariaDB가 바꿔 저장하는 값"(작업 1081)에서 다룬다.
 
+## FLOAT 열로 옮기는 정수 (2027-01-02, 작업 1404)
+
+- 증상(26.6.0까지): 이미 있는 `FLOAT` 열로 정수를 옮기면 7자리만 남고 알림이 없었다. `BIGINT` 123456789가 Oracle `FLOAT`, `REAL`, `DOUBLE PRECISION` 열에 123456790으로, SQL Server `float` 열에 123456792로 저장되었다. 원본이 어느 DB여도 같았다.
+  SQLite의 `DECIMAL` 열은 새 Oracle 테이블에서도 그랬다. 앱이 그 열을 `DOUBLE PRECISION`으로 만들었다.
+- 원인: 공통 처리기(`JDBCNumberValueHandler`)가 JDBC 형식이 `FLOAT`인 열에 정수를 늘 4바이트 실수로 보냈다. 이 형식은 열이 무엇을 담는지 말하지 않는다. PostgreSQL `float4`는 4바이트, SQL Server `float`은 8바이트, Oracle `FLOAT`은 십진
+  약 38자리다. 글과 소수는 전부터 열에 맞게 보냈다.
+- 고침
+  - 정수도 그 열에 친 글과 같은 형식으로 보낸다(`toFloatColumn`). 처리기의 `getNumberType`이 정한다: Oracle은 `BigDecimal`, SQL Server는 `Double`, `float4`는 `Float`.
+  - Oracle의 이 세 형식에는 `Double`도 십진수로 보낸다(`OracleFloatValueHandler`). 실수로 보내면 서버가 16자리로 줄인다: 9007199254740991이 9007199254740990이 되었다.
+  - 정밀도 없는 수의 새 Oracle 열은 `NUMBER`다(아래 "정밀도 없는 수"). 스키마 비교가 만드는 열도 같다.
+- 바뀐 것: 1e300처럼 Oracle의 범위를 넘는 정수는 무한대로 저장되었다. 이제 거절한다. 소수의 1e300은 전부터 거절했다.
+- 이미 옮긴 값은 돌아오지 않는다. 전에 앱이 만든 Oracle의 `DOUBLE PRECISION` 열은 스키마 비교에서 `NUMBER`와의 차이로 나온다.
+- 확인(123456789, 9007199254740991, 9007199254740993, 123456789.25, 1e300, -123456789, 16777217): 원본은 PostgreSQL, MySQL, MariaDB, SQL Server, SQLite, Oracle의 정수, 소수, 실수, 글 열이다. Oracle의 `FLOAT`, `DOUBLE PRECISION`, `REAL`, `BINARY_DOUBLE`,
+  `BINARY_FLOAT`, `NUMBER` 열에 이미 있는 테이블과 새 테이블로 옮기고, 처리기에 Java의 수 형식마다 직접 보내고, Agent의 `insertRows`, `importCsv`, `copyTable`로 넣었다. Agent의 도구는 전부터 맞았다.
+- 확인하지 못한 것: YashanDB(Oracle의 처리기와 방언을 쓴다)와, `FLOAT`으로 알려 주는 열이 있는 다른 DB.
+
 ## 정수 열로 옮기는 소수 (2026-12-29, 작업 1251)
 
 - 증상(26.5.1까지): 데이터 전송과 CSV 가져오기가 정수 열에 2.7을 알림 없이 다른 정수로 저장했다. 앱이 2로 잘라 보냈고, Oracle과 "값을 SQL에 직접 쓰기"에서는 서버가 3으로 반올림했다(SQL Server는 2로 자름).
@@ -3353,7 +3369,7 @@ SQL Server의 `rowversion`(서버와 드라이버가 부르는 이름은 `timest
 
 | 원본: PostgreSQL `numeric`, Oracle `NUMBER`, H2 `DECFLOAT` | 새 열 | 값 |
 |---|---|---|
-| Oracle | `NUMBER` | 약 40자리까지 정확. 그보다 긴 값은 말없이 잘린다 |
+| Oracle | `NUMBER`. SQLite의 `DECIMAL`, `BOOLEAN`처럼 정밀도를 말하지 않는 다른 이름도 같다(2027-01-02, 작업 1404) | 약 40자리까지 정확. 그보다 긴 값은 말없이 잘린다 |
 | PostgreSQL | `numeric` | 정확 |
 | H2 | `DECFLOAT` | 정확 |
 | SQLite | `NUMERIC` | 정수는 2^63까지 정확. 나머지는 15~17자리([sqlite-type-mapping.md](sqlite-type-mapping.md)) |
@@ -3675,6 +3691,8 @@ MariaDB `items`·`tags`, SQL Server `dbo.customers`에 지울 행 2개). 한국�
 
 ## 변경 이력
 
+- 2027-01-02 작업 1404(`chromite/task-1404-oracle-double`): 다른 DB의 정수가 Oracle `FLOAT`·`REAL`·`DOUBLE PRECISION`과 SQL Server `float` 열에 그대로 저장되고, SQLite의 정밀도 없는 `DECIMAL` 열이 새 Oracle 테이블에서
+  `NUMBER`가 됨("FLOAT 열로 옮기는 정수", "정밀도 없는 수"). 회귀 테스트는 실행하지 않았다. 영향받을 수 있는 기능: JDBC 형식이 `FLOAT`인 열이 있는 모든 DB의 칸 편집, 데이터 옮기기와 CSV 가져오기, SQLite와 Oracle의 스키마 비교
 - 2027-01-02 행 보안이 있는 테이블의 복사(작업 1399, `chromite/task-1399b-copy-notes`): 요약과 결과가 행 보안 없이 만드는 새 테이블과, 행이 숨겨질 수 있는 원본을 말함(위 "행 보안이 있는 테이블의 복사").
   `model.sql`, `data.transfer`, `model.ai.tools`, `ui.swing`. 회귀 테스트는 실행하지 않았다. 영향받을 수 있는 기능: 테이블 복사 마법사, 저장한 복사 작업, Agent의 `copyTable`.
 - 2027-01-02 작업 1355(`chromite/task-1355a-spatial-columns`): MySQL과 MariaDB의 새 기하 열도 담지 못하는 H2의 기하를 피할 방법과 함께 거절함("다른 DB의 기하를 옮길 새 열"). `ext.mysql`의 `MySQLGeometryValueHandler`.
