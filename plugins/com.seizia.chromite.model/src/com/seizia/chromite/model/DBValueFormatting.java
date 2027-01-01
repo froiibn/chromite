@@ -1,7 +1,7 @@
 /*
  * DBeaver - Universal Database Manager
  * Copyright (C) 2010-2026 DBeaver Corp and others
- * Modifications Copyright (C) 2026 Chromite contributors
+ * Modifications Copyright (C) 2026-2027 Chromite contributors
  *
  * Licensed under the Apache License, Version 2.0 (the "License");
  * you may not use this file except in compliance with the License.
@@ -92,6 +92,7 @@ import java.util.regex.Pattern;
  * - 2026-12-29 파일에 쓸 시각의 글에 기본 형식이 줄인 소수 초를 채움({@link #getExactDisplayString}). CSV와 XML 파일에는 밀리초나 초까지만
  *   있었다 (작업 1184, docs/chromite/exact-times.md "CSV와 XML")
  * - 2026-12-30 그 글이 순간인데 기본 형식에 오프셋이 없으면 오프셋도 씀 (작업 1362, docs/chromite/exact-times.md "파일로 내보내는 순간")
+ * - 2027-01-02 그 글의 시간대 없는 시각을 옵션의 시간대로 옮기지 않음 (작업 1373, docs/chromite/exact-times.md "표 메뉴의 파일")
  */
 public final class DBValueFormatting {
 
@@ -626,7 +627,7 @@ public final class DBValueFormatting {
     /**
      * The text of a time, or of the times in an array or a structure, for a file: with the digits of the fraction that the default display format
      * leaves out, and with the offset of an instant that it shows as a wall time. A format that the user has set tells what to write, so
-     * its text is not changed.
+     * its text is not changed. Only its zone is left out for a column without one: nothing in the file would name it.
      *
      * @param text the text that the renderer gives
      */
@@ -650,10 +651,14 @@ public final class DBValueFormatting {
                 return text;
             }
         }
-        String exact = value == null ? text : addFraction(text, value);
-        if (value == null || !(renderer instanceof DBDInstantValueHandler timeHandler) || !timeHandler.isDefaultFormat(type)) {
+        if (value == null || !(renderer instanceof DBDInstantValueHandler timeHandler)) {
             return text;
         }
+        text = CommonUtils.notNull(timeHandler.getWallTimeText(type, value), text);
+        if (!timeHandler.isDefaultFormat(type)) {
+            return text;
+        }
+        String exact = addFraction(text, value);
         OffsetDateTime instant = NO_OFFSET.matcher(exact).find() ? timeHandler.getInstant(type, value) : null;
         return instant == null ? exact : DateTimeDataFormatter.toZonedText(instant);
     }

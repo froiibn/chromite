@@ -31,6 +31,7 @@ import com.seizia.chromite.model.exec.DBCSession;
 import com.seizia.chromite.model.impl.data.formatters.DateTimeDataFormatter;
 import com.seizia.chromite.model.impl.data.formatters.DateTimePattern;
 import com.seizia.chromite.model.impl.data.formatters.DefaultDataFormatter;
+import com.seizia.chromite.model.impl.data.formatters.WallTimeFormatterProfile;
 import com.seizia.chromite.model.struct.DBSTypedObject;
 import com.seizia.chromite.model.struct.DBStructUtils;
 import org.jkiss.utils.CommonUtils;
@@ -64,6 +65,8 @@ import java.util.regex.Pattern;
  * - 2026-12-30 Chromite: 파일에 쓸 순간({@link #getInstant}) (작업 1362, 같은 문서 "파일로 내보내는 순간")
  * - 2027-01-02 Chromite: 파일과 글 열의 시간대 없는 글을 그 열을 내보낼 때의 시간대로 읽음. 오프셋 없는 형식으로 내보낸 timestamptz가 다른
  *   순간이 되었다 (작업 1373, docs/chromite/date-input.md "파일과 글 열의 글")
+ * - 2027-01-02 Chromite: 표의 글을 파일에 쓸 때 옵션의 시간대를 빼고 만듦({@link #getWallTimeText}) (작업 1373,
+ *   docs/chromite/exact-times.md "표 메뉴의 파일")
  */
 public abstract class DateTimeCustomValueHandler extends DateTimeValueHandler implements DBDValueHandlerConfigurable, DBDInstantValueHandler {
 
@@ -87,6 +90,8 @@ public abstract class DateTimeCustomValueHandler extends DateTimeValueHandler im
 
     protected final DBDFormatSettings formatSettings;
     protected DBDDataFormatter formatter;
+    // The formatter for getWallTimeText, which is asked for each value
+    private DBDDataFormatter wallTimeFormatter;
 
     public DateTimeCustomValueHandler(DBDFormatSettings formatSettings)
     {
@@ -170,6 +175,25 @@ public abstract class DateTimeCustomValueHandler extends DateTimeValueHandler im
     @Override
     public boolean isDefaultFormat(@NotNull DBSTypedObject type) {
         return DateTimeDataFormatter.isDefaultPattern(formatSettings, getFormatterId(type));
+    }
+
+    @Nullable
+    @Override
+    public String getWallTimeText(@NotNull DBSTypedObject type, @NotNull Object value) {
+        if (value instanceof String || value instanceof Number
+            || !(getFormatter(type) instanceof DateTimeDataFormatter shown) || shown.getZone() == null) {
+            return null;
+        }
+        try {
+            if (wallTimeFormatter == null) {
+                wallTimeFormatter = new WallTimeFormatterProfile(formatSettings.getDataFormatterProfile())
+                    .createFormatter(getFormatterId(type), type);
+            }
+            return wallTimeFormatter instanceof DateTimeDataFormatter wallTime && wallTime.getZone() == null ? wallTime.formatValue(value) : null;
+        } catch (Exception e) {
+            log.debug("Can't write a time without the zone of the options", e);
+            return null;
+        }
     }
 
     @Nullable
@@ -270,6 +294,7 @@ public abstract class DateTimeCustomValueHandler extends DateTimeValueHandler im
     @Override
     public void refreshValueHandlerConfiguration(@NotNull DBSTypedObject type) {
         this.formatter = null;
+        this.wallTimeFormatter = null;
     }
 
     @NotNull

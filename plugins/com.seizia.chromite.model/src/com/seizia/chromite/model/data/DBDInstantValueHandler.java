@@ -41,6 +41,8 @@ import java.time.ZoneId;
  *   (작업 1362, docs/chromite/exact-times.md "파일로 내보내는 순간")
  * - 2027-01-02 Chromite: 파일의 글의 시간대는 그 열이 보이는 시간대({@link #getTextZone}) (작업 1373, docs/chromite/date-input.md
  *   "파일과 글 열의 글")
+ * - 2027-01-02 Chromite: 표의 글을 파일에 쓸 때 시간대 없는 시각의 글({@link #getWallTimeText}) (작업 1373, docs/chromite/exact-times.md
+ *   "표 메뉴의 파일")
  */
 public interface DBDInstantValueHandler {
 
@@ -59,6 +61,17 @@ public interface DBDInstantValueHandler {
      */
     @Nullable
     OffsetDateTime toInstant(@NotNull LocalDateTime wallTime, @NotNull ZoneId zone);
+
+    /**
+     * The text of a value for a file if the options show its column in another zone and the column has none: with the pattern of the
+     * options and the time as it is in the column.
+     *
+     * @return null if the shown text has the time of the column or tells its zone
+     */
+    @Nullable
+    default String getWallTimeText(@NotNull DBSTypedObject type, @NotNull Object value) {
+        return null;
+    }
 
     /**
      * Whether the values of a column are shown in the default pattern, not in one that the user has set in the options or for an export.
