@@ -1,7 +1,7 @@
 /*
  * DBeaver - Universal Database Manager
  * Copyright (C) 2010-2026 DBeaver Corp and others
- * Modifications Copyright (C) 2026 Chromite contributors
+ * Modifications Copyright (C) 2026-2027 Chromite contributors
  *
  * Licensed under the Apache License, Version 2.0 (the "License");
  * you may not use this file except in compliance with the License.
@@ -88,6 +88,8 @@ import java.util.regex.Pattern;
  *   (작업 1112, docs/chromite/swing-explorer-object-actions.md "바꿀 테이블을 서버에 묻기")
  * - 2026-12-30 뷰의 형식 없는 열을 테이블의 것처럼 읽음({@link #isUntypedViewColumn}): SQLite가 BLOB이라고 알려, 뷰를 복사하면 글이 바이트로
  *   저장되었다 (작업 1243, docs/chromite/sqlite-untyped-columns.md "뷰의 형식 없는 열")
+ * - 2027-01-02 Chromite: 외래 키가 참조하는 열의 이름을 키마다 따로 물음({@link #readReferencedColumns}). 깨진 뷰를 가리키는 키 하나가 테이블의
+ *   외래 키 목록 전체를 끝냈다 (작업 1391, docs/chromite/sqlite-metadata.md "읽지 못하는 것을 가리키는 외래 키")
  */
 public class SQLiteMetaModel extends GenericMetaModel implements DBCQueryTransformProvider {
     private static final Log log = Log.getLog(SQLiteMetaModel.class);
@@ -432,8 +434,15 @@ public class SQLiteMetaModel extends GenericMetaModel implements DBCQueryTransfo
         for (Integer id : names.keySet()) {
             nameCase.append(" WHEN ").append(id).append(" THEN ?");
         }
-        // REFERENCES without columns means the primary key. Its names may be written in another letter case than the table's
-        // and the columns', and one table is found only by its exact name while the list of tables is not read yet
+        Map<Integer, Map<Integer, String>> refColumns = readReferencedColumns(session, forParent.getName());
+        StringBuilder refColumnCase = new StringBuilder();
+        List<String> refColumnNames = new ArrayList<>();
+        refColumns.forEach((id, columns) -> columns.forEach((seq, name) -> {
+            refColumnCase.append(" WHEN f.id = ").append(id).append(" AND f.seq = ").append(seq).append(" THEN ?");
+            refColumnNames.add(name);
+        }));
+        // The name of the referenced table may be written in another letter case than the table's, and one table is found only
+        // by its exact name while the list of tables is not read yet
         JDBCPreparedStatement dbStat = session.prepareStatement("""
             SELECT
                 NULL AS PKTABLE_CAT,
@@ -441,10 +450,8 @@ public class SQLiteMetaModel extends GenericMetaModel implements DBCQueryTransfo
                 COALESCE((
                     SELECT m.name FROM sqlite_master AS m WHERE m.type = 'table' AND m.name = f."table" COLLATE NOCASE
                 ), f."table") AS PKTABLE_NAME,
-                COALESCE((
-                    SELECT c.name FROM pragma_table_xinfo(f."table") AS c
-                    WHERE c.name = f."to" COLLATE NOCASE OR (f."to" IS NULL AND c.pk = f.seq + 1)
-                ), f."to") AS PKCOLUMN_NAME,
+            """
+            + (refColumnNames.isEmpty() ? "f.\"to\"" : "CASE" + refColumnCase + " ELSE f.\"to\" END") + " AS PKCOLUMN_NAME,\n" + """
                 NULL AS FKTABLE_CAT,
                 NULL AS FKTABLE_SCHEM,
                 ? AS FKTABLE_NAME,
@@ -459,6 +466,9 @@ public class SQLiteMetaModel extends GenericMetaModel implements DBCQueryTransfo
             + DatabaseMetaData.importedKeyInitiallyDeferred + " AS DEFERRABILITY\n"
             + "FROM pragma_foreign_key_list(?) AS f\nORDER BY f.\"table\", f.id, f.seq");
         int index = 1;
+        for (String name : refColumnNames) {
+            dbStat.setString(index++, name);
+        }
         dbStat.setString(index++, forParent.getName());
         for (String name : names.values()) {
             dbStat.setString(index++, name);
@@ -475,6 +485,46 @@ public class SQLiteMetaModel extends GenericMetaModel implements DBCQueryTransfo
             + " WHEN 'SET NULL' THEN " + DatabaseMetaData.importedKeySetNull
             + " WHEN 'SET DEFAULT' THEN " + DatabaseMetaData.importedKeySetDefault
             + " ELSE " + DatabaseMetaData.importedKeyNoAction + " END";
+    }
+
+    /**
+     * The referenced columns' names as the referenced tables have them, by the foreign key's id and the column's place in it:
+     * the key may write them in another letter case, and REFERENCES without columns means the primary key. Each is asked for
+     * alone: SQLite raises an error for the columns of a view whose table is gone and of a virtual table without its module,
+     * which would end the whole list of foreign keys.
+     */
+    @NotNull
+    private static Map<Integer, Map<Integer, String>> readReferencedColumns(
+        @NotNull JDBCSession session,
+        @NotNull String tableName
+    ) throws SQLException {
+        Map<Integer, Map<Integer, String>> columns = new LinkedHashMap<>();
+        try (JDBCPreparedStatement dbStat = session.prepareStatement(
+            "SELECT id, seq, \"table\", \"to\" FROM pragma_foreign_key_list(?) ORDER BY id, seq")) {
+            dbStat.setString(1, tableName);
+            try (JDBCResultSet dbResult = dbStat.executeQuery()) {
+                while (dbResult.next()) {
+                    int seq = dbResult.getInt(2);
+                    String refTable = dbResult.getString(3);
+                    String refColumn = dbResult.getString(4);
+                    String name;
+                    try {
+                        name = refColumn == null
+                            ? JDBCUtils.queryString(session, "SELECT name FROM pragma_table_xinfo(?) WHERE pk = ?", refTable, seq + 1)
+                            : JDBCUtils.queryString(session, "SELECT name FROM pragma_table_xinfo(?) WHERE name = ? COLLATE NOCASE",
+                                refTable, refColumn);
+                    } catch (SQLException e) {
+                        // Reading the referenced table gives the same error, and tells a lost connection from a broken table
+                        log.debug("Can't read the columns of '" + refTable + "', referenced by '" + tableName + "'", e);
+                        continue;
+                    }
+                    if (name != null) {
+                        columns.computeIfAbsent(dbResult.getInt(1), k -> new LinkedHashMap<>()).put(seq, name);
+                    }
+                }
+            }
+        }
+        return columns;
     }
 
     /**
