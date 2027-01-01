@@ -1,7 +1,7 @@
 /*
  * DBeaver - Universal Database Manager
  * Copyright (C) 2010-2026 DBeaver Corp and others
- * Modifications Copyright (C) 2026 Chromite contributors
+ * Modifications Copyright (C) 2026-2027 Chromite contributors
  *
  * Licensed under the Apache License, Version 2.0 (the "License");
  * you may not use this file except in compliance with the License.
@@ -28,6 +28,7 @@ import com.seizia.chromite.ext.postgresql.model.PostgreSetting;
  * 변경 이력:
  * - 2026-12-20 Chromite: {@link #supportsSerialSequenceCatalog} 켬. PostgreSQL 카탈로그에서 확인했다(TimescaleDB, Google Cloud SQL도 이
  *   형식이다)(결함 567, docs/chromite/postgresql-schema-ddl.md)
+ * - 2027-01-02 Chromite: {@link #supportsUnlimitedNumeric} 켬 (작업 1405, docs/chromite/swing-data-transfer.md "정밀도 없는 수")
  */
 public class PostgreServerPostgreSQL extends PostgreServerExtensionBase {
     public static final String TYPE_ID = "postgresql";
@@ -121,5 +122,10 @@ public class PostgreServerPostgreSQL extends PostgreServerExtensionBase {
     @Override
     public boolean supportsStorageModifier() {
         return dataSource.isServerVersionAtLeast(16, 0);
+    }
+
+    @Override
+    public boolean supportsUnlimitedNumeric() {
+        return true;
     }
 }

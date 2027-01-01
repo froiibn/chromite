@@ -136,6 +136,8 @@ import java.util.regex.Pattern;
  *   docs/chromite/swing-data-transfer.md "대상이 같은 이름으로 보는 두 열").
  * - 2027-01-02 Chromite: {@link #convertExternalDataType}: the geometries of other databases become geometry, without PostGIS text.
  *   MySQL's were bytea, point and polygon, which refused the values, or varchar(100) (task 1355, docs/chromite/swing-data-transfer.md "다른 DB의 기하를 옮길 새 열").
+ * - 2027-01-02 Chromite: {@link #getUnlimitedDecimalType}: DECIMAL without precision of SQLite is numeric instead of double precision,
+ *   which kept 16 digits (task 1405, docs/chromite/swing-data-transfer.md "정밀도 없는 수").
  */
 public class PostgreDialect extends JDBCSQLDialect implements TPRuleProvider, SQLDataTypeConverter,
     SQLDialectDDLExtension, SQLDialectSchemaController, JDBCTransactionProbe, JDBCServerSessionIdReader {
@@ -1642,6 +1644,12 @@ public class PostgreDialect extends JDBCSQLDialect implements TPRuleProvider, SQ
             }
         }
         return super.getColumnTypeModifiers(dataSource, column, typeName, dataKind);
+    }
+
+    @Nullable
+    @Override
+    public String getUnlimitedDecimalType() {
+        return serverExtension != null && serverExtension.supportsUnlimitedNumeric() ? TYPE_NUMERIC : null;
     }
 
     @Override
