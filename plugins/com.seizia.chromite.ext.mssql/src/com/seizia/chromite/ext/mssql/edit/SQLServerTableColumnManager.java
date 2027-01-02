@@ -1,7 +1,7 @@
 /*
  * DBeaver - Universal Database Manager
  * Copyright (C) 2010-2026 DBeaver Corp and others
- * Modifications Copyright (C) 2026 Chromite contributors
+ * Modifications Copyright (C) 2026-2027 Chromite contributors
  *
  * Licensed under the Apache License, Version 2.0 (the "License");
  * you may not use this file except in compliance with the License.
@@ -90,6 +90,8 @@ import java.util.Map;
  *   "SQL Server 기본값 제약 조건")
  * - 2026-12-30 서버가 보여 주지 않는 기본값은 주석으로 알리고, 그 식이 있어야 하는 ALTER COLUMN은 만들지 않음. 식을 볼 수 없는 계산 열은 보통 열이 되지 않게
  *   식의 자리에 주석을 씀({@link #ComputedModifier}) (작업 1368, docs/chromite/schema-compare.md "SQL Server의 숨은 기본값과 식")
+ * - 2027-01-02 새 열이 소수 자릿수 없이 시작함. 0으로 시작해서 datetime2·time·datetimeoffset이 {@code (0)}이 되어 소수 초를 잃었다 (작업 1476,
+ *   docs/chromite/swing-table-designer.md "SQL Server 새 열의 소수 초")
  */
 public class SQLServerTableColumnManager extends SQLTableColumnManager<SQLServerTableColumn, SQLServerTableBase> implements DBEStructEditor<SQLServerTableColumn>, DBEObjectRenamer<SQLServerTableColumn> {
 
@@ -348,6 +350,8 @@ public class SQLServerTableColumnManager extends SQLTableColumnManager<SQLServer
         final DBSDataType columnType = findBestDataType(table, "varchar"); //$NON-NLS-1$
 
         final SQLServerTableColumn column = new SQLServerTableColumn(table);
+        // Not 0: datetime2, time and datetimeoffset would be written without fractions of a second
+        column.setScale(null);
         column.setName(getNewColumnName(monitor, context, table));
         if (columnType instanceof SQLServerDataType dt) {
             column.setDataType(dt);
