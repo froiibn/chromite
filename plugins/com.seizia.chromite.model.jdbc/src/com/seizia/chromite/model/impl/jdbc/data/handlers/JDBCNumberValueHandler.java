@@ -64,6 +64,8 @@ import java.util.Date;
  * - 2026-12-28 감싼 NULL도 NULL로 둠: 거절했다 (작업 980, 같은 문서 "기하 값")
  * - 2027-01-02 FLOAT 열에 보내는 정수를 그 열이 담는 수로 바꿈({@link #toFloatColumn}): 늘 Float이어서 다른 DB의 BIGINT 123456789가
  *   Oracle FLOAT에 123456790, SQL Server float에 123456792로 저장되었다 (작업 1404, 같은 문서 "FLOAT 열로 옮기는 정수")
+ * - 2027-01-02 DECIMAL·NUMERIC 열에 보내는 실수를 십진수로 바꿈({@link #toShortestDecimal}): PostgreSQL은 실수를 15자리, 4바이트 실수를
+ *   6자리로 줄여 저장했다 (작업 1413, 같은 문서 "십진수 열로 옮기는 실수")
  */
 public class JDBCNumberValueHandler extends JDBCAbstractValueHandler implements DBDValueHandlerConfigurable, DBDValueDefaultGenerator {
 
@@ -345,6 +347,7 @@ public class JDBCNumberValueHandler extends JDBCAbstractValueHandler implements 
                     break;
                 case Types.NUMERIC:
                 case Types.DECIMAL:
+                    number = toShortestDecimal(number);
                     if (number instanceof Long) {
                         statement.setLong(paramIndex, number.longValue());
                     } else if (number instanceof Integer) {
@@ -427,6 +430,22 @@ public class JDBCNumberValueHandler extends JDBCAbstractValueHandler implements 
             return Double.isFinite(number.doubleValue()) ? new BigDecimal(number.doubleValue()) : null;
         }
         return new BigDecimal(number.toString());
+    }
+
+    /**
+     * The shortest decimal number that is this binary number and no other one, as its text shows it. The servers convert a binary
+     * number themselves, each in its own way: to fewer digits, or to digits that nobody wrote.
+     *
+     * @return the number itself if it isn't a binary one, and for NaN and Infinity
+     */
+    @NotNull
+    protected static Number toShortestDecimal(@NotNull Number number) {
+        if (!(number instanceof Double || number instanceof Float) || !Double.isFinite(number.doubleValue())) {
+            return number;
+        }
+        // The text of 5 is 5.0, and a column without digits of its own would keep that zero
+        BigDecimal decimal = new BigDecimal(number.toString());
+        return decimal.scale() > 0 ? decimal.setScale(Math.max(decimal.stripTrailingZeros().scale(), 0)) : decimal;
     }
 
     private static long getIntegerDigits(@NotNull BigDecimal number) {

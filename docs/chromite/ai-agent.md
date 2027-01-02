@@ -5212,7 +5212,7 @@ SQL Server와 PostgreSQL의 문장은 스키마까지만 말한다. 26.5.1까지
 | SQL Server `time(7)`을 PostgreSQL의 `time` 열에 | 일곱째 자리를 반올림 `10:20:30.123457` | 버림 `10:20:30.123456` |
 | `infinity` 날짜, `24:00:00`, `100:20:30`, `-01:02:03`을 SQLite의 날짜, 시각 열에 | 거절 | 글 그대로 저장 |
 | Oracle의 두 시간대 형식을 SQL Server `datetimeoffset`에 | 서버가 거절(`+5:30`, 지역 이름) | 저장 |
-| 단정밀도의 `1.1`(SQL Server·PostgreSQL `real`, Oracle `BINARY_FLOAT`)을 더 정밀한 열에, SQLite면 글자 열에도 | `1.1` | `1.1000000238418579` |
+| 단정밀도의 `1.1`(SQL Server·PostgreSQL `real`, Oracle `BINARY_FLOAT`)을 더 정밀한 실수 열에, SQLite면 글자 열에도 | `1.1` | `1.1000000238418579` |
 | H2 `DECFLOAT`의 `1E+100`을 글자 열에 | `1E+100` | 0을 모두 적음 |
 | `NaN`을 `numeric`이나 SQLite의 숫자 열에 | 거절 | PostgreSQL에는 `NaN`, SQLite에는 거절 |
 | H2의 수, 글, 참거짓, 바이트, 날짜와 시각의 배열을 글자 열에 | `[1,2]` | `{1,2}` |
