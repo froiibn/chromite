@@ -29,6 +29,7 @@ import org.jkiss.code.NotNull;
  * <p>
  * 변경 이력:
  * - 2027-01-02 처음 만듦 (작업 1395, docs/chromite/swing-data-transfer.md "번호를 옮기지 않는 새 테이블")
+ * - 2027-01-02 {@link #isValueNeeded}는 서버가 행을 받아도 모든 행의 기본 키가 같아지면 참 (작업 1463, 같은 문서의 같은 곳)
  */
 public interface DBSAttributeNumbering {
 
@@ -67,7 +68,8 @@ public interface DBSAttributeNumbering {
     }
 
     /**
-     * Whether the server refuses an INSERT that leaves the column out: it allows no NULL and makes no value.
+     * Whether rows can't do without a value: the server refuses an INSERT that leaves the column out, as it allows no NULL and
+     * makes no value, or stores the same value in every row although the column is in the primary key.
      *
      * @param session writes the rows, also usable to ask the server for its settings
      */
