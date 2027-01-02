@@ -25,6 +25,7 @@ import com.seizia.chromite.model.DBUtils;
 import com.seizia.chromite.model.ai.agent.AIToolExecutor;
 import com.seizia.chromite.model.exec.DBCExecutionContext;
 import com.seizia.chromite.model.runtime.DBRProgressMonitor;
+import com.seizia.chromite.model.sql.SQLUtils;
 import com.seizia.chromite.model.struct.DBSAttributeCounter;
 import com.seizia.chromite.model.struct.DBSEntity;
 import com.seizia.chromite.model.struct.DBSObjectContainer;
@@ -44,9 +45,11 @@ import java.util.Map;
  * 설계: PostgreSQL의 시퀀스와 Oracle의 identity는 문장이 준 번호를 따라가지 않아서, 다음에 번호 없이 넣는 행이 중복 키로 실패할 수 있다. 데이터 전송과 같은
  * 카운터({@link DBSAttributeCounter})를 행이 들어간 뒤에 읽어 답의 {@code note}에 알리고 고치는 문장을 준다. 카운터는 옮기지 않는다: 사용자가 정한다.
  * 읽기는 {@link AgentSql.Mode#METADATA}로 따로 실행한다. 트랜잭션을 남기지 않고, 에이전트의 열린 트랜잭션 안에서는 세이브포인트로 되돌리며,
- * 실패해도 이미 들어간 행의 답은 그대로다.
+ * 실패해도 이미 들어간 행의 답은 그대로다. 호출이 만든 테이블은 카운터가 1부터 센다는 것을 이미 알아서 읽지 않는다({@link #addNewTableNote}): 커밋하지 않은
+ * 테이블은 모델의 세션에 보이지 않는다.
  * <p>
  * 변경 이력:
+ * - 2027-01-02 {@code copyTable}이 만든 테이블의 카운터도 알림({@link #addNewTableNote}) (작업 1434, docs/chromite/ai-agent.md "넣은 번호와 카운터")
  * - 2026-12-29 처음 만듦 (작업 1298, docs/chromite/ai-agent.md "넣은 번호와 카운터")
  */
 final class WrittenNumbers {
@@ -102,13 +105,51 @@ final class WrittenNumbers {
         try {
             List<String> behind = AgentSql.run(monitor, container, database, AgentSql.Mode.METADATA,
                 (connection, runner) -> findBehind(runner, table));
-            if (!behind.isEmpty()) {
-                String note = String.join("; ", behind) + ". The counter was not moved: tell the user, and ask before running the statement.";
-                result.addProperty("note", result.has("note") ? result.get("note").getAsString() + " " + note : note);
-            }
+            addNote(result, behind);
         } catch (DBException | RuntimeException e) {
             log.warn("Can't read the counters of " + table.display() + ": " + AIToolExecutor.getMessage(e));
         }
+    }
+
+    /**
+     * Adds a {@code note} for the serial columns of a PostgreSQL table that the call made.
+     */
+    void addNewTableNote(
+        @NotNull DBPDataSource dataSource,
+        @NotNull AgentNames.QName table,
+        @NotNull List<String> countedColumns,
+        @NotNull JsonObject result
+    ) {
+        List<String> behind = new ArrayList<>();
+        for (String column : countedColumns) {
+            Range range = ranges.get(column);
+            if (range != null && range.largest().signum() > 0) {
+                String name = table.quoted(dataSource);
+                behind.add(describe(table, column, BigDecimal.ONE, range.largest(),
+                    "SELECT setval(pg_get_serial_sequence(" + SQLUtils.quoteString(dataSource, name) + ", " +
+                        SQLUtils.quoteString(dataSource, column) + "), MAX(" + DBUtils.getQuotedIdentifier(dataSource, column) + ")) FROM " + name));
+            }
+        }
+        addNote(result, behind);
+    }
+
+    private static void addNote(@NotNull JsonObject result, @NotNull List<String> behind) {
+        if (!behind.isEmpty()) {
+            String note = String.join("; ", behind) + ". The counter was not moved: tell the user, and ask before running the statement.";
+            result.addProperty("note", result.has("note") ? result.get("note").getAsString() + " " + note : note);
+        }
+    }
+
+    @NotNull
+    private static String describe(
+        @NotNull AgentNames.QName table,
+        @NotNull String column,
+        @NotNull BigDecimal next,
+        @NotNull BigDecimal number,
+        @NotNull String correction
+    ) {
+        return table.display() + "." + column + ": the counter (" + next.toPlainString() + ") is not past the number written (" +
+            number.toPlainString() + "), so a new row without a number can fail or repeat a number. To move it: " + correction;
     }
 
     @NotNull
@@ -139,8 +180,7 @@ final class WrittenNumbers {
             DBSAttributeCounter.Counter counter = column.readCounter(runner.getSession());
             BigDecimal number = counter == null ? null : counter.descending() ? e.getValue().smallest() : e.getValue().largest();
             if (number != null && counter.isBehind(number)) {
-                behind.add(table.display() + "." + e.getKey() + ": the counter (" + counter.next().toPlainString() + ") is not past the number " +
-                    "written (" + number.toPlainString() + "), so a new row without a number can fail. To move it: " + counter.correction());
+                behind.add(describe(table, e.getKey(), counter.next(), number, counter.correction()));
             }
         }
         return behind;
