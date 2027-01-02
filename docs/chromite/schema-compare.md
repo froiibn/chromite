@@ -2173,6 +2173,22 @@ SQL Server의 보안 정책(`CREATE SECURITY POLICY`)과 Oracle의 VPD 정책(`D
 - 다른 제품: PostgreSQL 17, SQL Server, MySQL, MariaDB는 키를 지워도 열이 NOT NULL로 남으므로 전부터 맞다. 네 서버에서 같은 네 경우를 실행하고 다시 비교해 차이가 없음을 확인했다. SQLite는 있는 테이블의 키를
   바꾸지 못해 주석을 쓴다(코드로 확인).
 
+### 드라이버가 바꾸지 못하는 NOT NULL과 기본값 (2027-01-02, 작업 1465)
+
+- 증상: 대상이 H2이면 열의 NULL 허용이나 기본값이 달라도 스크립트에 문장도 주석도 없었다. 키에 새로 드는 열이 NULL 허용이면 뒤의 `ADD PRIMARY KEY`가 거절되어("Column must not be nullable") 이전 키만
+  지워진 채 멈췄다. 26.6.0까지.
+- 원인: 스크립트는 드라이버의 열 관리자가 쓰는 문장을 모은다. 공통(Generic) 드라이버는 저장된 열의 이 두 속성을 바꿀 수 없는데, 그 답을 버렸다. 주석은 SQLite에만 있었다.
+- 고침(`SchemaScriptGenerator.changeClause`): 드라이버가 속성을 바꾸지 못하면
+  - H2는 `ALTER TABLE … ALTER COLUMN … SET/DROP NOT NULL`, `SET DEFAULT …/DROP DEFAULT`를 쓴다. 다른 열 변경처럼 키를 지운 뒤, 새 키를 만들기 전이다. H2는 키를 지워도 열이 NOT NULL로 남고, 키에 든 열의
+    `DROP NOT NULL`과 NULL 허용인 열의 `ADD PRIMARY KEY`를 거절하므로 이 순서여야 한다.
+  - H2의 IDENTITY 열과 계산 열은 주석을 쓴다. H2는 IDENTITY 열의 `DROP NOT NULL`을 거절하고, 둘의 `SET DEFAULT`는 오류 없이 무시한다.
+  - 다른 대상은 "드라이버가 열의 NOT NULL을 여기서 바꿀 수 없습니다" 주석을 쓴다.
+- 대상별(NOT NULL): 문장을 쓰는 드라이버는 PostgreSQL, SQL Server, MySQL, MariaDB, Oracle(서버에서 확인), DB2, Exasol, Vertica(코드로 확인)이다. SQLite는 전부터 주석을 썼다. 전에는 아무것도 없다가 이제 주석이 나오는 것은
+  그 밖의 공통 드라이버다: Altibase, CUBRID, Dameng, Firebird, GBase 8s, Hive, Mimer, SAP HANA, Timeplus와 자기 열 관리자가 없는 드라이버(DuckDB, HSQLDB, Derby 등). Firebird의 기본값은 드라이버가 바꾼다.
+- 확인: H2 2.2.220(메모리)에서 H2끼리 아홉 테이블(키가 대상에만 있음, 바뀐 키, IDENTITY, 계산 열, 기본값, 뷰가 읽는 테이블, 따옴표가 필요한 이름)과 PostgreSQL에서 H2로 세 테이블을 비교해 스크립트를 실행했다. 거절된 문장이
+  없고, 다시 비교하면 주석을 쓴 것만 남는다. SQLite는 주석만 나온다. PostgreSQL 17, SQL Server, MariaDB, MySQL의 스크립트는 전과 같다. 나머지 드라이버는 서버가 없어 코드로만 확인했다.
+- 남은 것: H2의 열 형식은 전처럼 주석만 쓰며, 그 주석에는 테이블 이름이 없다.
+
 ### 대상이 모르는 IDENTITY (2027-01-02, 작업 1428·1429)
 
 Oracle의 IDENTITY는 12.1부터 있다. `BY DEFAULT ON NULL`은 `NULL`을 넣어도 번호를 준다.
@@ -2702,3 +2718,5 @@ SQL Server 2022(`chr_schema_compare` DB의 `cmp_ms` 스키마). 화면 문구는
   영향받을 수 있는 기능: 대상이나 원본이 Oracle인 스키마 비교, Oracle 테이블 디자이너의 ID 열
 - 2027-01-02 작업 1441(`chromite/task-1441-oracle-null-after-key`): Oracle에서 기본 키 때문에만 NOT NULL인 열에 `MODIFY … NULL`을 쓰지 않고, 키를 지우면 잃는 NOT NULL을 다시 건다("Oracle의 기본 키와 NOT NULL").
   회귀 테스트는 실행하지 않았다. 영향받을 수 있는 기능: 대상이 Oracle인 스키마 비교의 열·기본 키 차이와 스크립트
+- 2027-01-02 작업 1465(`chromite/task-1465-h2-not-null`): 드라이버가 바꾸지 못하는 NOT NULL과 기본값을 H2에서는 문장으로, 다른 대상에서는 주석으로 쓴다("드라이버가 바꾸지 못하는 NOT NULL과 기본값").
+  회귀 테스트는 실행하지 않았다. 영향받을 수 있는 기능: 대상이 H2, SQLite와 공통 드라이버인 스키마 비교의 스크립트
