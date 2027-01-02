@@ -1,7 +1,7 @@
 /*
  * DBeaver - Universal Database Manager
  * Copyright (C) 2010-2026 DBeaver Corp and others
- * Modifications Copyright (C) 2026 Chromite contributors
+ * Modifications Copyright (C) 2026-2027 Chromite contributors
  *
  * Licensed under the Apache License, Version 2.0 (the "License");
  * you may not use this file except in compliance with the License.
@@ -20,12 +20,14 @@ package com.seizia.chromite.ext.mssql.model;
 import org.jkiss.code.NotNull;
 import org.jkiss.code.Nullable;
 import org.jkiss.dbeaver.DBException;
+import com.seizia.chromite.ext.mssql.SQLServerUtils;
 import com.seizia.chromite.model.DBPEvaluationContext;
 import com.seizia.chromite.model.DBUtils;
 import com.seizia.chromite.model.impl.jdbc.struct.JDBCTableForeignKey;
 import com.seizia.chromite.model.meta.Property;
 import com.seizia.chromite.model.meta.PropertyLength;
 import com.seizia.chromite.model.runtime.DBRProgressMonitor;
+import com.seizia.chromite.model.struct.DBSDescriptionStatement;
 import com.seizia.chromite.model.struct.DBSEntityAttributeRef;
 import com.seizia.chromite.model.struct.DBSEntityConstraint;
 import com.seizia.chromite.model.struct.rdb.DBSForeignKeyModifyRule;
@@ -40,8 +42,11 @@ import java.util.List;
  * 변경 이력:
  * - 2026-12-20 Chromite: 설명(확장 속성 MS_Description)을 외래 키 목록과 함께 읽어 Properties에 보임. 테이블 DDL과 외래 키만 쓰는 DDL이
  *   주석을 쓰라고 하면 그 설명을 쓴다 (결함 580, docs/chromite/mssql-schema-ddl.md "설명")
+ * - 2027-01-02 Chromite: 다시 만든 것에 설명을 쓰는 문장을 내놓음({@link #getDescriptionStatement}). 스키마 비교가 씀 (작업 1484,
+ *   docs/chromite/schema-compare.md "다시 만드는 개체의 설명")
  */
-public class SQLServerTableForeignKey extends JDBCTableForeignKey<SQLServerTableBase, SQLServerTableForeignKeyColumn, DBSEntityConstraint> {
+public class SQLServerTableForeignKey extends JDBCTableForeignKey<SQLServerTableBase, SQLServerTableForeignKeyColumn, DBSEntityConstraint>
+    implements DBSDescriptionStatement {
     private List<SQLServerTableForeignKeyColumn> columns;
 
     public SQLServerTableForeignKey(
@@ -93,6 +98,14 @@ public class SQLServerTableForeignKey extends JDBCTableForeignKey<SQLServerTable
     @Property(viewable = true, length = PropertyLength.MULTILINE, order = 100)
     public String getDescription() {
         return super.getDescription();
+    }
+
+    @NotNull
+    @Override
+    public String getDescriptionStatement(@NotNull String name, @NotNull String description) {
+        SQLServerTableBase table = getParentObject();
+        return SQLServerUtils.getLevelCommentStatement(table.getDatabase(), description, false,
+            "schema", table.getSchema().getName(), "table", table.getName(), "constraint", name);
     }
 
     public void addColumn(SQLServerTableForeignKeyColumn column) {

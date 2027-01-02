@@ -1,7 +1,7 @@
 /*
  * DBeaver - Universal Database Manager
  * Copyright (C) 2010-2025 DBeaver Corp and others
- * Modifications Copyright (C) 2026 Chromite contributors
+ * Modifications Copyright (C) 2026-2027 Chromite contributors
  *
  * Licensed under the Apache License, Version 2.0 (the "License");
  * you may not use this file except in compliance with the License.
@@ -31,6 +31,8 @@ import com.seizia.chromite.model.impl.jdbc.struct.JDBCTableConstraint;
 import com.seizia.chromite.model.meta.Property;
 import com.seizia.chromite.model.meta.PropertyLength;
 import com.seizia.chromite.model.runtime.DBRProgressMonitor;
+import com.seizia.chromite.model.sql.SQLUtils;
+import com.seizia.chromite.model.struct.DBSDescriptionStatement;
 import com.seizia.chromite.model.struct.DBSEntityConstraintType;
 import com.seizia.chromite.model.struct.rdb.DBSTableIndex;
 import org.jkiss.utils.CommonUtils;
@@ -57,9 +59,11 @@ import java.util.Map;
  * - 2026-12-27 Chromite: 여러 행에 맞을 수 있는지는 키의 인덱스가 답함({@link #canMatchSeveralRows}). 유효하지 않은 것은 인덱스에만 적혀 있다
  *   (작업 828, docs/chromite/swing-grid-editing.md "키가 한 행을 가리키지 않을 때")
  * - 2026-12-28 Chromite: 키를 지키지 않는 DB의 드라이버(Redshift, Yellowbrick)면 인덱스를 보지 않고 그렇다고 답함 (작업 849, 같은 문서)
+ * - 2027-01-02 Chromite: 다시 만든 것에 설명을 쓰는 문장을 내놓음({@link #getDescriptionStatement}). 스키마 비교가 씀 (작업 1484,
+ *   docs/chromite/schema-compare.md "다시 만드는 개체의 설명")
  */
 public abstract class PostgreTableConstraintBase<COLUMN extends PostgreTableConstraintColumn> extends JDBCTableConstraint<PostgreTableBase, COLUMN>
-        implements PostgreObject, PostgreScriptObject, DBPInheritedObject, DBPNamedObject2 {
+        implements PostgreObject, PostgreScriptObject, DBPInheritedObject, DBPNamedObject2, DBSDescriptionStatement {
     private static final Log log = Log.getLog(PostgreTableConstraintBase.class);
 
     private long oid;
@@ -158,6 +162,13 @@ public abstract class PostgreTableConstraintBase<COLUMN extends PostgreTableCons
     public String getDescription()
     {
         return super.getDescription();
+    }
+
+    @NotNull
+    @Override
+    public String getDescriptionStatement(@NotNull String name, @NotNull String description) {
+        return "COMMENT ON CONSTRAINT " + getDataSource().getSQLDialect().getQuotedObjectName(name) + " ON " +
+            getTable().getFullyQualifiedName(DBPEvaluationContext.DDL) + " IS " + SQLUtils.quoteString(this, description);
     }
 
     /**

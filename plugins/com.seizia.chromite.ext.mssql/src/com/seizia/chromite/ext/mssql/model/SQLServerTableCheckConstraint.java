@@ -1,7 +1,7 @@
 /*
  * DBeaver - Universal Database Manager
  * Copyright (C) 2010-2025 DBeaver Corp and others
- * Modifications Copyright (C) 2026 Chromite contributors
+ * Modifications Copyright (C) 2026-2027 Chromite contributors
  *
  * Licensed under the Apache License, Version 2.0 (the "License");
  * you may not use this file except in compliance with the License.
@@ -20,6 +20,7 @@ package com.seizia.chromite.ext.mssql.model;
 import org.jkiss.code.NotNull;
 import org.jkiss.code.Nullable;
 import org.jkiss.dbeaver.DBException;
+import com.seizia.chromite.ext.mssql.SQLServerUtils;
 import com.seizia.chromite.model.DBPEvaluationContext;
 import com.seizia.chromite.model.DBPScriptObject;
 import com.seizia.chromite.model.DBUtils;
@@ -29,6 +30,7 @@ import com.seizia.chromite.model.impl.struct.AbstractTableConstraint;
 import com.seizia.chromite.model.meta.Property;
 import com.seizia.chromite.model.meta.PropertyLength;
 import com.seizia.chromite.model.runtime.DBRProgressMonitor;
+import com.seizia.chromite.model.struct.DBSDescriptionStatement;
 import com.seizia.chromite.model.struct.DBSEntityConstraintType;
 import com.seizia.chromite.model.struct.rdb.DBSTableCheckConstraint;
 import com.seizia.chromite.model.struct.rdb.DBSTableConstraintColumn;
@@ -44,9 +46,11 @@ import java.util.Map;
  *   {@code SQLServerCheckConstraintManager}가 그 설명을 쓴다 (결함 580, docs/chromite/mssql-schema-ddl.md "설명")
  * - 2026-12-29 Chromite: 꺼짐, NOT FOR REPLICATION, 검사하지 않은 행({@link #getCheckState})과 서버가 지은 이름을 숨은 속성으로 내놓음: 스키마
  *   비교가 CHECK를 원본과 같게 만든다 (작업 1154, docs/chromite/schema-compare.md "SQL Server의 CHECK")
+ * - 2027-01-02 Chromite: 다시 만든 것에 설명을 쓰는 문장을 내놓음({@link #getDescriptionStatement}). 스키마 비교가 씀 (작업 1484,
+ *   docs/chromite/schema-compare.md "다시 만드는 개체의 설명")
  */
 public class SQLServerTableCheckConstraint extends AbstractTableConstraint<SQLServerTable, DBSTableConstraintColumn>
-    implements SQLServerObject, DBPScriptObject, DBSTableCheckConstraint
+    implements SQLServerObject, DBPScriptObject, DBSTableCheckConstraint, DBSDescriptionStatement
 {
     private boolean disabled;
     private boolean notTrusted;
@@ -127,6 +131,14 @@ public class SQLServerTableCheckConstraint extends AbstractTableConstraint<SQLSe
     @Property(viewable = true, length = PropertyLength.MULTILINE, order = 100)
     public String getDescription() {
         return super.getDescription();
+    }
+
+    @NotNull
+    @Override
+    public String getDescriptionStatement(@NotNull String name, @NotNull String description) {
+        SQLServerTable table = getParentObject();
+        return SQLServerUtils.getLevelCommentStatement(table.getDatabase(), description, false,
+            "schema", table.getSchema().getName(), "table", table.getName(), "constraint", name);
     }
 
     @NotNull
