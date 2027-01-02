@@ -4698,6 +4698,8 @@ Oracle 진단 결과의 대문자 열 이름(소문자로 맞춤), PostgreSQL에
 - 거절하는 것: SQL Server의 `SPARSE` 열을 `NOT NULL`로, 데이터베이스와 다른 정렬 규칙의 열을 `sysname` 같은 별칭 형식으로, Always Encrypted 열. MySQL에서 글자 값 `DEFAULT`가 있는 열을
   `TEXT`·`BLOB`·`JSON`·공간 형식으로(식으로 쓴 `DEFAULT ('')`는 된다). MariaDB에서 `REF_SYSTEM_ID`가 있는 열을 공간이 아닌 형식으로. 없는 열.
 - 형식의 일부로 보아 지키지 않는 것: 글자가 아닌 형식에서 문자 집합과 정렬 규칙, `UNSIGNED`·`ZEROFILL`, xml이 아닌 형식에서 XML 스키마.
+- Oracle에서 `nullable`이 열의 지금 상태와 같으면 `NULL`·`NOT NULL`을 적지 않는다(작업 1440). 26.6.0까지는 적어서 서버가 문장 전체를 거절했다(ORA-01451, ORA-01442). 기본 키 때문에만 NOT NULL인 열에는 `NOT NULL`을 적고(열의 것이
+  된다), CHECK가 꺼진 열에는 `NULL`을 적는다. 기본 키에 든 열과 IDENTITY 열을 `NULL`로 바꾸는 것은 전처럼 서버가 거절한다.
 - `CURRENT_TIMESTAMP`의 자릿수는 새 형식의 것으로 바꾼다. 서버가 형식과 다른 자릿수를 거절한다.
 - MySQL과 MariaDB의 `sql_mode`: 필드 옵션을 숨기는 모드(`NO_FIELD_OPTIONS` 등)에서는 거절한다. 문장은 메타데이터 세션에서 만들고 다른 세션에서 실행하므로, 두 세션이 다르게 읽을 글
   (`NO_BACKSLASH_ESCAPES`의 역슬래시, `ANSI_QUOTES`의 큰따옴표)이 있으면 거절한다.
@@ -5424,6 +5426,8 @@ SQL Server와 PostgreSQL의 문장은 스키마까지만 말한다. 26.5.1까지
 - 등급은 그대로다. `changeSchema`의 등급은 작업이 정하므로, 이름·형식·기본값이 다른 절이나 문장이 될 수 없어야 등급과 실행하는 문장이 맞는다.
 
 ## 변경 이력
+- 2027-01-02 작업 1440(`chromite/task-1440-oracle-nullable`): Oracle의 `alterColumnType`이 열에 이미 있는 `NULL`·`NOT NULL`을 적지 않음(위 "열 형식 바꾸기"). 회귀 테스트는 실행하지 않았다.
+  영향받을 수 있는 기능: Oracle의 `changeSchema`와 `previewDdl`에서 `alterColumnType`.
 - 2027-01-02 작업 1470(`chromite/task-1470-drop-column-dangerous`): `changeSchema`의 `dropColumn`이 WRITE에서 DANGEROUS로(위 "DDL"). `DdlTools`, `plugin.xml`. 회귀 테스트는 실행하지 않았다.
   영향받을 수 있는 기능: `changeSchema`의 확인 요청, 자동 실행과 막음 규칙, MCP로 부른 `changeSchema`.
 - 2027-01-02 작업 1447(`chromite/task-1447-agent-identifiers`): 이름 인자는 식별자 하나, 열의 형식과 기본값은 하나만 받고 나머지는 묻기 전에 거절함(위 "문장에 들어가는 이름과 글"). `ColumnClauses`(새로), `AgentNames`, `DdlTools`, `ColumnTypeChange`, `DataTools`, `TransferTools`, `AgentValues`, `WrittenNumbers`, `SqlReadings`. 회귀 테스트는 실행하지 않았다.

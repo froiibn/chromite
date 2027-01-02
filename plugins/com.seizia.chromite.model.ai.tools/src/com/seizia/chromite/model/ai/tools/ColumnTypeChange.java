@@ -52,6 +52,8 @@ import java.util.regex.Pattern;
  * - 2026-12-28 MySQL과 MariaDB가 값을 바꿔 저장할 행이 있으면 거절함({@link #checkRows}): 서버는 경고만 하고 도구는 성공이라고 답했다 (작업 1104,
  *   docs/chromite/mysql-narrowed-columns.md)
  * - 2027-01-02 열 이름을 {@link AgentNames#getName}으로 읽어 따옴표로 싼 이름도 받음 (작업 1447, docs/chromite/ai-agent.md "문장에 들어가는 이름과 글")
+ * - 2027-01-02 Oracle에서 열이 이미 그런 NULL·NOT NULL은 적지 않음({@link #isOracleNullability}): 서버가 문장 전체를 거절했다 (작업 1440,
+ *   docs/chromite/ai-agent.md "열 형식 바꾸기")
  */
 final class ColumnTypeChange {
 
@@ -385,7 +387,48 @@ final class ColumnTypeChange {
                 }
             }
         }
-        return definition + (nullable == null ? "" : nullable ? " NULL" : " NOT NULL");
+        return definition + (nullable == null || isOracleNullability(nullable) ? "" : nullable ? " NULL" : " NOT NULL");
+    }
+
+    /**
+     * Whether the column is as asked already, which makes NULL or NOT NULL in its MODIFY an error (ORA-01451, ORA-01442). A column of
+     * the primary key is listed as NOT NULL without the CHECK of one that is NOT NULL by itself, and it takes a NOT NULL of its own; one
+     * whose CHECK is disabled is listed as nullable, and takes NULL.
+     */
+    private boolean isOracleNullability(boolean nullable) throws SQLException, AIToolArgumentException {
+        boolean listedNullable;
+        try (PreparedStatement statement = connection.prepareStatement(
+            "SELECT NULLABLE FROM ALL_TAB_COLS"
+                + " WHERE OWNER = NVL(?, SYS_CONTEXT('USERENV', 'CURRENT_SCHEMA')) AND TABLE_NAME = ? AND COLUMN_NAME = ?")) {
+            statement.setString(1, table.schema());
+            statement.setString(2, table.name());
+            statement.setString(3, column);
+            try (ResultSet row = statement.executeQuery()) {
+                if (!row.next()) {
+                    throw unknownColumn();
+                }
+                listedNullable = "Y".equals(row.getString(1));
+            }
+        }
+        if (listedNullable != nullable) {
+            return false;
+        }
+        boolean ownNotNull = false;
+        try (PreparedStatement statement = connection.prepareStatement(
+            "SELECT C.SEARCH_CONDITION FROM ALL_CONS_COLUMNS K JOIN ALL_CONSTRAINTS C"
+                + " ON C.OWNER = K.OWNER AND C.CONSTRAINT_NAME = K.CONSTRAINT_NAME"
+                + " WHERE K.OWNER = NVL(?, SYS_CONTEXT('USERENV', 'CURRENT_SCHEMA')) AND K.TABLE_NAME = ? AND K.COLUMN_NAME = ?"
+                + " AND C.CONSTRAINT_TYPE = 'C'")) {
+            statement.setString(1, table.schema());
+            statement.setString(2, table.name());
+            statement.setString(3, column);
+            try (ResultSet row = statement.executeQuery()) {
+                while (row.next()) {
+                    ownNotNull |= ("\"" + column + "\" IS NOT NULL").equals(row.getString(1));
+                }
+            }
+        }
+        return ownNotNull != nullable;
     }
 
     // ------------------------------------------------------------------ MySQL, MariaDB
