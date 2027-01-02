@@ -1,7 +1,7 @@
 /*
  * DBeaver - Universal Database Manager
  * Copyright (C) 2010-2024 DBeaver Corp and others
- * Modifications Copyright (C) 2026 Chromite contributors
+ * Modifications Copyright (C) 2026-2027 Chromite contributors
  *
  * Licensed under the Apache License, Version 2.0 (the "License");
  * you may not use this file except in compliance with the License.
@@ -18,7 +18,12 @@
 package com.seizia.chromite.model.exec;
 
 import com.seizia.chromite.model.sql.SQLQuery;
+import org.jkiss.code.NotNull;
 
+/**
+ * 변경 이력:
+ * - 2027-01-02 {@link #isScrollApplicableTo} (작업 1466, docs/chromite/model-fixes.md "columnstore 테이블의 이어 읽기")
+ */
 public interface DBCQueryTransformProviderExt {
 
     boolean isForceTransform(DBCSession session, SQLQuery sqlQuery);
@@ -30,4 +35,14 @@ public interface DBCQueryTransformProviderExt {
      * @return if limit can be applied to the provided query
      */
     boolean isLimitApplicableTo(SQLQuery query);
+
+    /**
+     * Whether the statement can have a scrollable result. Asked only when rows are to be skipped with one; without it the
+     * statement reads the rows before the offset and passes over them.
+     *
+     * @param queryText the text that is sent
+     */
+    default boolean isScrollApplicableTo(@NotNull DBCSession session, @NotNull String queryText) {
+        return true;
+    }
 }

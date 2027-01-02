@@ -1,7 +1,7 @@
 /*
  * DBeaver - Universal Database Manager
  * Copyright (C) 2010-2026 DBeaver Corp and others
- * Modifications Copyright (C) 2026 Chromite contributors
+ * Modifications Copyright (C) 2026-2027 Chromite contributors
  *
  * Licensed under the Apache License, Version 2.0 (the "License");
  * you may not use this file except in compliance with the License.
@@ -133,6 +133,8 @@ import java.util.regex.Pattern;
  * - 2026-12-29 정렬 규칙마다 담을 수 있는 글자를 기억함({@link #checkCodePage}) (작업 1242, docs/chromite/swing-data-transfer.md "SQL Server
  *   varchar 열의 글자")
  * - 2026-12-29 글자의 확인을 열 객체 없이도 부를 수 있게 함({@link #checkCodePage}) (작업 1059, docs/chromite/ai-agent.md "SQL Server의 varchar 열")
+ * - 2027-01-02 클러스터형 columnstore 인덱스가 있는 테이블은 스크롤되는 커서 없이 이어 읽음({@link #isScrollApplicableTo}) (작업 1466,
+ *   docs/chromite/model-fixes.md "columnstore 테이블의 이어 읽기")
  */
 public class SQLServerDataSource
     extends JDBCDataSource
@@ -1010,6 +1012,15 @@ public class SQLServerDataSource
             log.debug("Table not found. ", e);
         }
         return false;
+    }
+
+    @Override
+    public boolean isScrollApplicableTo(@NotNull DBCSession session, @NotNull String queryText) {
+        return !(session instanceof JDBCSession jdbcSession)
+            || !SQLServerUtils.isDriverSqlServer(getContainer().getDriver())
+            || isBabelfish()
+            || !isServerVersionAtLeast(SQLServerConstants.SQL_SERVER_2014_VERSION_MAJOR, 0)
+            || !SQLServerCursorCheck.isRefused(jdbcSession, this, queryText);
     }
 
     @Override
