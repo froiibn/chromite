@@ -115,6 +115,8 @@ import java.util.regex.Pattern;
  *   docs/chromite/swing-data-transfer.md "번호를 옮기지 않는 새 테이블")
  * - 2027-01-02 Chromite: {@link #getIdentity}: 12.1 이전의 서버에서는 보이지 않고 정할 수 없음. 그 서버에 없는 GENERATED … AS
  *   IDENTITY를 적었다 (작업 1428, 같은 문서 "대상이 모르는 IDENTITY")
+ * - 2027-01-02 Chromite: 저장된 FLOAT(20)이 자릿수를 가짐({@link #getSavedFloatDigits}). FLOAT로 보여 복사한 열과 바꾼 열이 FLOAT(126)이 되었다
+ *   (작업 1430, docs/chromite/swing-table-designer.md "Oracle의 NUMBER")
  */
 public class OracleTableColumn extends JDBCTableColumn<OracleTableBase> implements
     DBSTableColumn, DBSTypedObjectEx, DBSTypedObjectExt3, DBPHiddenObject, DBPNamedObject2, DBSTypedObjectExt4<OracleDataType>, DBPObjectWithLazyDescription, DBSDescriptionEditable,
@@ -148,6 +150,8 @@ public class OracleTableColumn extends JDBCTableColumn<OracleTableBase> implemen
     private static final Pattern NUMBER_PATTERN = Pattern.compile(
         "\\s*(NUMBER|DECIMAL|FLOAT)\\s*(?:\\(\\s*(\\*|\\d{1,4})\\s*(?:,\\s*(-?\\d{1,4})\\s*)?\\))?\\s*", Pattern.CASE_INSENSITIVE);
     private static final String ANY_PRECISION = "*";
+    // Binary digits of a FLOAT without any
+    private static final int FLOAT_DEFAULT_PRECISION = 126;
     // AbstractAttribute keeps it for a scale that is not known
     private static final int SCALE_TENS = -1;
 
@@ -162,8 +166,8 @@ public class OracleTableColumn extends JDBCTableColumn<OracleTableBase> implemen
     // Precision and scale came with a type that has its digits inside the name. Those of a source column of another database, which a
     // transfer sets when the type is given without digits, are not digits of this type
     private boolean digitsInName;
-    // The digits typed with a number's name when precision and scale can't tell them: (*,2), which holds more than (38,2), and FLOAT(20),
-    // whose saved columns are shown as FLOAT
+    // The digits of a number when precision and scale can't tell them: (*,2), which holds more than (38,2), and FLOAT(20), whose digits
+    // are binary and have no scale
     @Nullable
     private String typedDigits;
     private boolean scaleTens;
@@ -216,6 +220,7 @@ public class OracleTableColumn extends JDBCTableColumn<OracleTableBase> implemen
         }
         setScale(scale);
         setPrecision(JDBCUtils.safeGetInteger(dbResult, "DATA_PRECISION"));
+        this.typedDigits = getSavedFloatDigits();
         // DATA_TYPE is as TIMESTAMP(6) WITH TIME ZONE. Digits of an INTERVAL are in the columns above also if it comes without them
         String declaredType = CommonUtils.notEmpty(JDBCUtils.safeGetString(dbResult, "DATA_TYPE"));
         this.digitsInName = declaredType.indexOf('(') > 0 || declaredType.startsWith("INTERVAL");
@@ -327,6 +332,16 @@ public class OracleTableColumn extends JDBCTableColumn<OracleTableBase> implemen
             typedDigits = "(" + precision + (scale == null ? "" : "," + scale) + ")";
         }
         return true;
+    }
+
+    /**
+     * The digits of a saved FLOAT. The catalog has them for FLOAT, DOUBLE PRECISION and REAL too: 126, which FLOAT alone means, and 63.
+     */
+    @Nullable
+    private String getSavedFloatDigits() {
+        Integer precision = getPrecision();
+        return !OracleFloatValueHandler.TYPE_NAME_FLOAT.equals(getTypeName()) || precision == null || precision == FLOAT_DEFAULT_PRECISION ?
+            null : "(" + precision + ")";
     }
 
     /**
