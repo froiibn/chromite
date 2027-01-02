@@ -28,6 +28,7 @@ import java.nio.file.Files;
 import java.nio.file.LinkOption;
 import java.nio.file.Path;
 import java.nio.file.StandardCopyOption;
+import java.time.Duration;
 import java.util.List;
 import java.util.Locale;
 import java.util.concurrent.Callable;
@@ -40,11 +41,13 @@ import java.util.concurrent.Future;
 import java.util.concurrent.RejectedExecutionException;
 import java.util.concurrent.ScheduledExecutorService;
 import java.util.concurrent.ScheduledFuture;
+import java.util.concurrent.ThreadLocalRandom;
 import java.util.concurrent.TimeUnit;
 import java.util.concurrent.TimeoutException;
 import java.util.concurrent.atomic.AtomicBoolean;
 import java.util.function.BooleanSupplier;
 import java.util.function.Function;
+import java.util.function.LongConsumer;
 import java.util.function.LongSupplier;
 import java.util.regex.Pattern;
 import java.util.stream.Stream;
@@ -100,6 +103,8 @@ import java.util.stream.Stream;
  *   (작업 1442, docs/chromite/auto-update.md "받기")
  * - 2027-01-02 앞선 업데이트가 남긴 파일을 지움({@link #removeLeftovers}): 이전 버전 설치 파일이 업데이트마다 하나씩 쌓이던 것
  *   (작업 1462, docs/chromite/auto-update.md "남은 파일 정리")
+ * - 2027-01-02 회사 폴더에서 업데이트({@link #checkFolder}): 웹사이트에 묻지 않음. 사용자가 고른 파일도 따로 도는 스레드가 읽음({@link UpdateReader}):
+ *   죽은 공유가 업데이터를 세우지 않음 (작업 1444, docs/chromite/auto-update.md "회사 폴더")
  */
 public final class UpdateService {
 
@@ -113,6 +118,13 @@ public final class UpdateService {
     public static final long FIRST_CHECK_MS = 10_000;
     public static final long EVERY_MS = 60 * 60 * 1000L;
     public static final long RETRY_FAILED_MS = 24 * 60 * 60 * 1000L;
+    /**
+     * The company's folder: the PCs of a company copy a new version spread over this time, and look at other times of the hour.
+     */
+    public static final long FOLDER_SPREAD_MS = 30 * 60 * 1000L;
+    private static final long FOLDER_JITTER_MS = 10 * 60 * 1000L;
+    private static final Duration FOLDER_LIST_TIMEOUT = Duration.ofSeconds(30);
+    private static final Duration FILE_READ_TIMEOUT = UpdateHttp.STALL_TIMEOUT;
     // How long the end waits for the final check of a received file (a signature check)
     private static final long EXIT_CHECK_SECONDS = 120;
     // How long the end waits for a stopped check or download to let the updater's thread go
@@ -127,7 +139,7 @@ public final class UpdateService {
     // A file unfinished for this long was left by a process that ended
     private static final long OLD_PART_MS = 24 * 60 * 60 * 1000L;
     private static final String INCOMING_FOLDER = "incoming"; //$NON-NLS-1$
-    private static final String INCOMING_FILE = "update.part"; //$NON-NLS-1$
+    private static final String INCOMING_FILE = "update-"; //$NON-NLS-1$
     // How often a waiting receiveFile looks whether the user cancelled
     private static final long CANCEL_POLL_MS = 100;
 
@@ -178,6 +190,15 @@ public final class UpdateService {
      * @param version the version of the file, null for {@link FileOutcome#CANCELLED} and {@link FileOutcome#OTHER_FILE}
      */
     public record FileResult(@NotNull FileOutcome outcome, @Nullable String version, @Nullable UpdateStep step) {
+    }
+
+    /**
+     * The place of a file does not answer (a share that is off).
+     */
+    public static final class NoAnswerException extends IOException {
+        NoAnswerException() {
+            super("The place of the file does not answer"); //$NON-NLS-1$
+        }
     }
 
     /**
@@ -275,6 +296,8 @@ public final class UpdateService {
 
     private final Callable<UpdatePlace> detector;
     private final Path folder;
+    private final UpdateSource source;
+    private final UpdateReader folderReader = new UpdateReader();
     private final UpdateHttp http;
     private final Function<UpdatePlace, UpdateVerifier> verifiers;
     private final LongSupplier clock;
@@ -316,20 +339,24 @@ public final class UpdateService {
     @Nullable
     private ScheduledFuture<?> timer;
     private volatile Detail detail = new Detail(null, 0, 0, null);
+    private int copies;
 
     /**
+     * @param source    where new versions come from
      * @param detector  where this copy runs ({@link UpdatePlace#detect}), called once on the updater's thread
      * @param folder    the updates folder
      * @param verifiers the checks for a place ({@link #defaultVerifier})
      * @param clock     milliseconds since the epoch
      */
     public UpdateService(
+        @NotNull UpdateSource source,
         @NotNull Callable<UpdatePlace> detector,
         @NotNull Path folder,
         @NotNull UpdateHttp http,
         @NotNull Function<UpdatePlace, UpdateVerifier> verifiers,
         @NotNull LongSupplier clock
     ) {
+        this.source = source;
         this.detector = detector;
         this.folder = folder;
         this.http = http;
@@ -352,7 +379,7 @@ public final class UpdateService {
     public static synchronized UpdateService getInstance() {
         if (instance == null) {
             String version = GeneralUtils.getPlainVersion();
-            instance = new UpdateService(() -> UpdatePlace.detect(version), defaultFolder(), new UpdateHttp(),
+            instance = new UpdateService(UpdateSource.SITE, () -> UpdatePlace.detect(version), defaultFolder(), new UpdateHttp(),
                 UpdateService::defaultVerifier, System::currentTimeMillis);
         }
         return instance;
@@ -466,6 +493,14 @@ public final class UpdateService {
 
     public void acknowledgeInstallFailure() {
         installFailure = null;
+    }
+
+    /**
+     * Where new versions come from.
+     */
+    @NotNull
+    public UpdateSource getSource() {
+        return source;
     }
 
     /**
@@ -604,6 +639,9 @@ public final class UpdateService {
     }
 
     private void schedule(long delayMs) {
+        if (source.kind() == UpdateSource.Kind.UNKNOWN) {
+            return;
+        }
         if (timer != null) {
             timer.cancel(false);
         }
@@ -611,9 +649,22 @@ public final class UpdateService {
             timer = null;
             check(false);
             if (prefs.enabled && !stopped) {
-                schedule(EVERY_MS);
+                schedule(nextCheckMs());
             }
         }, delayMs, TimeUnit.MILLISECONDS);
+    }
+
+    /**
+     * When to look again. In the company's folder not at the same time as the other PCs, and when the copy is due.
+     */
+    private long nextCheckMs() {
+        if (source.kind() != UpdateSource.Kind.FOLDER) {
+            return EVERY_MS;
+        }
+        long next = EVERY_MS + ThreadLocalRandom.current().nextLong(-FOLDER_JITTER_MS, FOLDER_JITTER_MS);
+        UpdatePrefs.Waiting waiting = prefs.waiting;
+        long due = waiting == null ? 0 : waiting.copyAt() - clock.getAsLong();
+        return due > 0 ? Math.min(due, next) : next;
     }
 
     /**
@@ -624,13 +675,18 @@ public final class UpdateService {
     void check(boolean manual) {
         // Set before the stop is read: the end sets stopped before it reads this, so one of the two sees the other
         checkingThread = Thread.currentThread();
-        if (stopped || place.mode() == UpdatePlace.Mode.OFF || place.target() == null || (!manual && !prefs.enabled)) {
+        if (stopped || place.mode() == UpdatePlace.Mode.OFF || place.target() == null || (!manual && !prefs.enabled)
+            || source.kind() == UpdateSource.Kind.UNKNOWN) {
             releaseChecking();
             return;
         }
         UpdateTarget here = place.target();
         setChecking(true);
         try {
+            if (source.folder() != null) {
+                checkFolder(source.folder(), manual, here);
+                return;
+            }
             String text = http.fetchFeed(getOrigin());
             if (text == null) {
                 lastCheck(CheckResult.UNREACHABLE);
@@ -653,12 +709,7 @@ public final class UpdateService {
             if (ready != null && !UpdateVersion.isNewer(entry.version(), ready.entry().version())) {
                 return;
             }
-            UpdatePrefs.Failure failed = prefs.failed;
-            if (!manual && failed != null && failed.version().equals(entry.version()) && clock.getAsLong() - failed.at() < RETRY_FAILED_MS) {
-                // Not received again by itself within a day of its failure
-                if (!keepReady() && (state.phase() != Phase.FAILED || !entry.version().equals(state.version()))) {
-                    publish(Phase.FAILED, entry.version(), entry.notesUrl(), failed.step(), 0);
-                }
+            if (!manual && waitsAfterFailure(entry.version(), entry.notesUrl())) {
                 return;
             }
             receive(entry, entries, here);
@@ -669,6 +720,99 @@ public final class UpdateService {
             releaseChecking();
             setChecking(false);
         }
+    }
+
+    /**
+     * Whether the version failed its check within the last day: it is not received again by itself.
+     */
+    private boolean waitsAfterFailure(@NotNull String version, @Nullable String notesUrl) {
+        UpdatePrefs.Failure failed = prefs.failed;
+        if (failed == null || !failed.version().equals(version) || clock.getAsLong() - failed.at() >= RETRY_FAILED_MS) {
+            return false;
+        }
+        if (!keepReady() && (state.phase() != Phase.FAILED || !version.equals(state.version()))) {
+            publish(Phase.FAILED, version, notesUrl, failed.step(), 0);
+        }
+        return true;
+    }
+
+    /**
+     * {@link #check} in the company's folder, instead of the update site: nothing is asked there.
+     */
+    private void checkFolder(@NotNull Path company, boolean manual, @NotNull UpdateTarget here) throws InterruptedException {
+        List<UpdateFolder.Found> files;
+        try {
+            files = folderReader.read(FOLDER_LIST_TIMEOUT, () -> stopped, bytes -> { }, progress -> UpdateFolder.list(company, here));
+        } catch (IOException e) {
+            log.debug("Update folder not read: " + e); //$NON-NLS-1$
+            lastCheck(CheckResult.UNREACHABLE);
+            return;
+        }
+        UpdateFolder.Found found = UpdateFolder.pick(files, here);
+        if (found == null) {
+            lastCheck(CheckResult.UP_TO_DATE);
+            if (state.phase() == Phase.AVAILABLE || state.phase() == Phase.FAILED) {
+                publish(Phase.IDLE, null, null, null, 0);
+            }
+            return;
+        }
+        lastCheck(CheckResult.FOUND);
+        String version = found.version();
+        if (place.mode() == UpdatePlace.Mode.NOTIFY) {
+            publish(Phase.AVAILABLE, version, null, null, 0);
+            return;
+        }
+        if (ready != null && !UpdateVersion.isNewer(version, ready.entry().version())
+            || !manual && (waitsAfterFailure(version, null) || waitsForTurn(version))) {
+            return;
+        }
+        publish(Phase.DOWNLOADING, version, null, null, 0);
+        cancelled = false;
+        FileResult result;
+        Path incoming = folder.resolve(INCOMING_FOLDER);
+        try {
+            result = takeReceived(version, here);
+            if (result == null) {
+                result = takeFound(found, UpdateFolder.current(files, here), incoming, here);
+            }
+        } catch (IOException e) {
+            // Cut, cancelled, changed meanwhile: quietly, the next round tries again
+            log.debug("Update copy stopped: " + e); //$NON-NLS-1$
+            result = CANCELLED;
+        } finally {
+            UpdateFiles.deleteTree(incoming);
+        }
+        if (result.outcome() == FileOutcome.READY) {
+            return;
+        }
+        if (result.outcome() != FileOutcome.CANCELLED) {
+            // A file that says another version than its name
+            UpdateStep step = result.step() != null ? result.step()
+                : result.outcome() == FileOutcome.OTHER_FILE ? UpdateStep.PRODUCT : UpdateStep.VERSION;
+            log.warn("Update " + version + " did not pass the check: " + step); //$NON-NLS-1$ //$NON-NLS-2$
+            failedNow(version, step);
+            if (!keepReady()) {
+                publish(Phase.FAILED, version, null, step, 0);
+            }
+        } else if (!keepReady()) {
+            publish(Phase.IDLE, null, null, null, 0);
+        }
+    }
+
+    /**
+     * Whether this PC still waits before it copies the version: until a time within {@link #FOLDER_SPREAD_MS} after it saw the
+     * version first, kept over starts.
+     */
+    private boolean waitsForTurn(@NotNull String version) {
+        long now = clock.getAsLong();
+        UpdatePrefs.Waiting waiting = prefs.waiting;
+        // (a time further away comes from a clock that was set back)
+        if (waiting == null || !waiting.version().equals(version) || waiting.copyAt() - now > FOLDER_SPREAD_MS) {
+            waiting = new UpdatePrefs.Waiting(version, now + ThreadLocalRandom.current().nextLong(FOLDER_SPREAD_MS));
+            prefs.waiting = waiting;
+            prefs.write();
+        }
+        return now < waiting.copyAt();
     }
 
     private void receive(@NotNull UpdateEntry entry, @NotNull List<UpdateEntry> entries, @NotNull UpdateTarget here)
@@ -856,23 +1000,174 @@ public final class UpdateService {
     @NotNull
     private FileResult takeFile(@NotNull Path source, @NotNull Path incoming, @NotNull UpdateTarget here, @NotNull BooleanSupplier ended)
         throws IOException, InterruptedException {
+        // (not the folder's: a dead share does not stop a file from another place)
+        UpdateReader reader = new UpdateReader();
         // Before the copy, which takes its time: what it claims is enough to refuse it
-        FileResult refused = compare(verifier.claimedVersion(source), here);
+        FileResult refused = compare(reader.read(FILE_READ_TIMEOUT, ended, bytes -> { }, progress -> verifier.claimedVersion(source)), here);
         if (refused != null) {
             return refused;
         }
         UpdateFiles.deleteTree(incoming);
-        Files.createDirectories(incoming);
-        Path copy = incoming.resolve(INCOMING_FILE);
-        String sha256 = UpdateFiles.copy(source, copy, UpdateFeed.MAX_FILE_BYTES, ended);
-        if (sha256 == null) {
-            return CANCELLED;
+        Path copy = nextCopy(incoming);
+        String sha256 = copyFrom(reader, source, copy, bytes -> { }, ended);
+        return takeCopy(copy, sha256, null, null, incoming, here, ended, true);
+    }
+
+    /**
+     * The version received at an earlier start: checked again, not copied again. Null when there is none that passes.
+     */
+    @Nullable
+    private FileResult takeReceived(@NotNull String version, @NotNull UpdateTarget here) throws IOException, InterruptedException {
+        Path versionFolder = folder.resolve(version);
+        Path file = versionFolder.resolve(String.valueOf(UpdateFeed.expectedFileName(version, here.arch(), here.kind())));
+        if (!Files.isRegularFile(file)) {
+            return null;
         }
-        // From here on only the copy counts
+        UpdateEntry entry = newEntry(file, version, UpdateVerifier.sha256Of(file), here);
+        UpdateVerifier.Verdict verdict = version.equals(verifier.claimedVersion(file)) ? verifier.verify(file, entry) : null;
+        if (verdict == null || !verdict.ok()) {
+            UpdateFiles.deleteTree(versionFolder);
+            return null;
+        }
+        detail = new Detail(null, entry.size(), entry.size(), null);
+        keepPrevious(null, here, false);
+        ready = new Ready(entry, file, verdict.app(), false);
+        removeOtherVersions(version);
+        publishReady();
+        return new FileResult(FileOutcome.READY, version, null);
+    }
+
+    /**
+     * Takes the version found in the company's folder: as a picked file, from its copy.
+     *
+     * @param current the version in use in that folder, null when it is not there
+     */
+    @NotNull
+    private FileResult takeFound(
+        @NotNull UpdateFolder.Found found,
+        @Nullable UpdateFolder.Found current,
+        @NotNull Path incoming,
+        @NotNull UpdateTarget here
+    ) throws IOException, InterruptedException {
+        BooleanSupplier ended = () -> cancelled || stopped;
+        UpdateFiles.deleteTree(incoming);
+        Path copy = nextCopy(incoming);
+        long startedAt = clock.getAsLong();
+        detail = new Detail(startedAt, 0, found.size(), null);
+        String sha256 = copyFound(found, copy, bytes -> {
+            detail = new Detail(startedAt, bytes, found.size(), null);
+            int progress = (int) (bytes * 100 / found.size());
+            if (progress != state.progress()) {
+                publish(Phase.DOWNLOADING, found.version(), null, null, progress);
+            }
+        }, ended);
+        detail = new Detail(startedAt, found.size(), found.size(), clock.getAsLong() - startedAt);
+        return takeCopy(copy, sha256, found.version(), current, incoming, here, ended, false);
+    }
+
+    /**
+     * Copies a file of the company's folder; not one that changed meanwhile (the administrator still writes it).
+     */
+    @NotNull
+    private String copyFound(
+        @NotNull UpdateFolder.Found found,
+        @NotNull Path copy,
+        @NotNull LongConsumer received,
+        @NotNull BooleanSupplier ended
+    ) throws IOException, InterruptedException {
+        String sha256 = copyFrom(folderReader, found.file(), copy, received, ended);
+        UpdateFolder.Found after = folderReader.read(FOLDER_LIST_TIMEOUT, ended, bytes -> { },
+            progress -> UpdateFolder.read(found.version(), found.file()));
+        if (!found.equals(after) || Files.size(copy) != found.size()) {
+            throw new IOException("The file changed while it was copied"); //$NON-NLS-1$
+        }
+        return sha256;
+    }
+
+    /**
+     * The installer of the version in use for a rollback ({@link #keepPrevious}), when this PC has none and the company's folder has it.
+     */
+    private void keepCurrent(
+        @Nullable UpdateFolder.Found current,
+        @NotNull UpdateTarget here,
+        @NotNull BooleanSupplier ended
+    ) throws InterruptedException {
+        if (current == null || previous != null || !UpdateTarget.PLATFORM_WINDOWS.equals(here.platform())) {
+            return;
+        }
+        String name = current.file().getFileName().toString();
+        Path previousFolder = folder.resolve(PREVIOUS_FOLDER).resolve(here.version());
+        Path file = previousFolder.resolve(name);
+        if (Files.exists(file) || Files.exists(folder.resolve(here.version()).resolve(name))) {
+            return;
+        }
+        Path copy = previousFolder.resolve(name + UpdateHttp.PART);
+        try {
+            Files.createDirectories(previousFolder);
+            copyFound(current, copy, bytes -> { }, ended);
+            if (here.version().equals(verifier.claimedVersion(copy))) {
+                Files.move(copy, file);
+                return;
+            }
+        } catch (IOException e) {
+            log.debug("Previous installer not copied: " + e); //$NON-NLS-1$
+        }
+        UpdateFiles.delete(copy);
+        UpdateFiles.delete(previousFolder);
+    }
+
+    /**
+     * A name for a copy. Never one used before: a read given up can still hold its file.
+     */
+    @NotNull
+    private Path nextCopy(@NotNull Path incoming) throws IOException {
+        Files.createDirectories(incoming);
+        return incoming.resolve(INCOMING_FILE + ++copies + UpdateHttp.PART);
+    }
+
+    @NotNull
+    private static String copyFrom(
+        @NotNull UpdateReader reader,
+        @NotNull Path source,
+        @NotNull Path copy,
+        @NotNull LongConsumer received,
+        @NotNull BooleanSupplier ended
+    ) throws IOException, InterruptedException {
+        return reader.read(FILE_READ_TIMEOUT, ended, received, progress -> {
+            String sha256 = UpdateFiles.copy(source, copy, UpdateFeed.MAX_FILE_BYTES, progress::received, progress::isGivenUp);
+            if (sha256 == null) {
+                UpdateFiles.delete(copy);
+                throw new IOException("Cancelled"); //$NON-NLS-1$
+            }
+            return sha256;
+        });
+    }
+
+    /**
+     * Checks a copy in {@code incoming}, and makes it the version that is ready. Only the copy counts, whatever its source is now.
+     *
+     * @param expected the version the name of the source says, null when that name can be anything
+     * @param current  the version in use in the company's folder, null when it is not there
+     * @param picked   the user picked the file
+     */
+    @NotNull
+    private FileResult takeCopy(
+        @NotNull Path copy,
+        @NotNull String sha256,
+        @Nullable String expected,
+        @Nullable UpdateFolder.Found current,
+        @NotNull Path incoming,
+        @NotNull UpdateTarget here,
+        @NotNull BooleanSupplier ended,
+        boolean picked
+    ) throws IOException, InterruptedException {
         String version = verifier.claimedVersion(copy);
-        refused = compare(version, here);
+        FileResult refused = compare(version, here);
         if (refused != null) {
             return refused;
+        }
+        if (expected != null && !expected.equals(version)) {
+            return new FileResult(FileOutcome.REFUSED, version, UpdateStep.VERSION);
         }
         String name = UpdateFeed.expectedFileName(version, here.arch(), here.kind());
         if (name == null) {
@@ -887,10 +1182,11 @@ public final class UpdateService {
         if (!verdict.ok()) {
             return new FileResult(FileOutcome.REFUSED, version, verdict.step());
         }
+        keepCurrent(current, here, ended);
         keepPrevious(null, here, false);
         Ready waiting = ready;
         if (waiting != null && waiting.entry().version().equals(version)) {
-            ready = new Ready(waiting.entry(), waiting.file(), waiting.app(), true);
+            ready = new Ready(waiting.entry(), waiting.file(), waiting.app(), picked);
         } else {
             Path versionFolder = folder.resolve(version);
             UpdateFiles.deleteTree(versionFolder);
@@ -901,20 +1197,29 @@ public final class UpdateService {
                 }
             }
             ready = new Ready(entry, versionFolder.resolve(name),
-                verdict.app() == null ? null : versionFolder.resolve(incoming.relativize(verdict.app())), true);
-            detail = new Detail(null, entry.size(), entry.size(), null);
+                verdict.app() == null ? null : versionFolder.resolve(incoming.relativize(verdict.app())), picked);
+            if (picked) {
+                detail = new Detail(null, entry.size(), entry.size(), null);
+            }
             removeOtherVersions(version);
         }
         // The user asks for this version again
-        if (version.equals(failedInstallVersion)) {
+        if (picked && version.equals(failedInstallVersion)) {
             failedInstallVersion = null;
         }
+        publishReady();
+        return new FileResult(FileOutcome.READY, version, null);
+    }
+
+    /**
+     * Tells that the version in {@link #ready} passed its checks.
+     */
+    private void publishReady() {
         if (prefs.failed != null) {
             prefs.failed = null;
             prefs.write();
         }
-        publish(Phase.READY, version, ready.entry().notesUrl(), null, 100);
-        return new FileResult(FileOutcome.READY, version, null);
+        publish(Phase.READY, ready.entry().version(), ready.entry().notesUrl(), null, 100);
     }
 
     /**
