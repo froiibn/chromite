@@ -1,7 +1,7 @@
 /*
  * DBeaver - Universal Database Manager
  * Copyright (C) 2010-2026 DBeaver Corp and others
- * Modifications Copyright (C) 2026 Chromite contributors
+ * Modifications Copyright (C) 2026-2027 Chromite contributors
  *
  * Licensed under the Apache License, Version 2.0 (the "License");
  * you may not use this file except in compliance with the License.
@@ -22,11 +22,14 @@ import org.jkiss.code.Nullable;
 import com.seizia.chromite.model.DBPEvaluationContext;
 import com.seizia.chromite.model.DBPNamedObject2;
 import com.seizia.chromite.model.DBPOrderedObject;
+import com.seizia.chromite.model.exec.DBCException;
+import com.seizia.chromite.model.exec.DBCSession;
 import com.seizia.chromite.model.impl.DBPositiveNumberTransformer;
 import com.seizia.chromite.model.impl.jdbc.struct.JDBCColumnKeyType;
 import com.seizia.chromite.model.impl.jdbc.struct.JDBCTableColumn;
 import com.seizia.chromite.model.meta.Property;
 import com.seizia.chromite.model.meta.PropertyLength;
+import com.seizia.chromite.model.struct.DBSAttributeNumbering;
 import com.seizia.chromite.model.struct.DBSDescriptionEditable;
 import com.seizia.chromite.model.struct.rdb.DBSTableColumn;
 import org.jkiss.utils.CommonUtils;
@@ -41,8 +44,11 @@ import java.util.Collection;
  *   models that read them (H2), and their columns got the key icon (task 755, docs/chromite/column-key-icons.md).
  * - 2026-12-29 {@link #isNullabilityKnown}: a driver may answer that it doesn't know (task 1191, docs/chromite/swing-data-transfer.md
  *   "기본값이 있는 열의 NULL").
+ * - 2027-01-02 {@link #isNumbering} says whether it is an auto-increment column, so that a new table of another database can number
+ *   its rows too. {@link #startNumbering} changes nothing here: the clauses and their rules differ and are known for H2 and SQLite
+ *   (task 1395, docs/chromite/swing-data-transfer.md "번호를 옮기지 않는 새 테이블").
  */
-public class GenericTableColumn extends JDBCTableColumn<GenericTableBase> implements DBSTableColumn, DBPNamedObject2, JDBCColumnKeyType, DBPOrderedObject, DBSDescriptionEditable {
+public class GenericTableColumn extends JDBCTableColumn<GenericTableBase> implements DBSTableColumn, DBPNamedObject2, JDBCColumnKeyType, DBPOrderedObject, DBSDescriptionEditable, DBSAttributeNumbering {
     private int radix;
     private String remarks;
     private int sourceType;
@@ -132,6 +138,24 @@ public class GenericTableColumn extends JDBCTableColumn<GenericTableBase> implem
 
     public void setAutoIncrement(boolean autoIncrement) {
         this.autoIncrement = autoIncrement;
+    }
+
+    @Override
+    public boolean isNumbering() {
+        return isAutoIncrement();
+    }
+
+    @Override
+    public boolean startNumbering(@NotNull KeyPlace place, boolean another) {
+        return false;
+    }
+
+    /**
+     * Not known of every server behind this driver: ClickHouse stores the default of the type.
+     */
+    @Override
+    public boolean isValueNeeded(@NotNull DBCSession session) throws DBCException {
+        return false;
     }
 
     @Override
