@@ -61,6 +61,7 @@ import java.util.Collection;
 import java.util.Enumeration;
 import java.util.HashMap;
 import java.util.HashSet;
+import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Locale;
 import java.util.Map;
@@ -116,6 +117,8 @@ import java.util.Set;
  * - 2026-12-29 앱의 HTML 글을 {@link UiHtml#own}으로 표시: 표시하지 않은 글은 {@code <html>}로 시작해도 글자 그대로 보임. 가져오기 충돌 안내에 넣는 이름을 이스케이프 (작업 1157,
  *   docs/chromite/outside-text.md)
  * - 2026-12-30 고른 글을 저장할 때 줄바꿈을 그대로 둠 (작업 1325, docs/chromite/swing-query-library.md "저장 형식")
+ * - 2027-01-02 Commit &amp; Push가 충돌 표시 없는 충돌 파일의 버전을 묻고, 브랜치나 원격이 없으면 커밋하기 전에 멈춤 (작업 1449,
+ *   docs/chromite/swing-query-library.md "충돌 해결")
  */
 final class QueryLibraryPanel extends JPanel {
 
@@ -1141,7 +1144,7 @@ final class QueryLibraryPanel extends JPanel {
 
     /**
      * Commit &amp; Push…: asks for a commit message (with the changed files), then commits the root's changes and
-     * pushes. A conflicted file that still has conflict markers stops it.
+     * pushes. What would fail after the commit (no branch, no remote) and a conflict that is not resolved stop it before.
      */
     private void commitAndPush() {
         QueryLibrary.Folder root = getSelectedRoot();
@@ -1151,11 +1154,21 @@ final class QueryLibraryPanel extends JPanel {
         Path workTree = root.workTree;
         runGit(ToolsMessages.library_git_commit_push_title, monitor -> {
             QueryLibraryGit.Status status = QueryLibraryGit.status(root.path, workTree);
-            List<Path> unresolved = QueryLibraryGit.findUnresolved(status.conflicts());
+            boolean canPush = status.upstream() || QueryLibraryGit.hasDefaultRemote(root.path);
+            Map<QueryLibraryGit.Conflict, QueryLibraryGit.ConflictState> conflicts = new LinkedHashMap<>();
+            for (QueryLibraryGit.Conflict conflict : QueryLibraryGit.conflicts(workTree)) {
+                conflicts.put(conflict, QueryLibraryGit.examine(root.path, workTree, conflict));
+            }
             return () -> {
-                if (!unresolved.isEmpty()) {
-                    JOptionPane.showMessageDialog(host.getComponent(), NLS.bind(ToolsMessages.library_git_unresolved, describeFiles(root.path, unresolved)),
-                        ToolsMessages.library_git_commit_push_title, JOptionPane.WARNING_MESSAGE);
+                String problem = status.branch() == null ? ToolsMessages.library_git_no_branch
+                    : !canPush ? ToolsMessages.library_git_no_remote : describeUnresolved(root.path, conflicts);
+                if (problem != null) {
+                    JOptionPane.showMessageDialog(host.getComponent(), problem, ToolsMessages.library_git_commit_push_title,
+                        JOptionPane.WARNING_MESSAGE);
+                    return;
+                }
+                Map<String, QueryLibraryGit.Choice> choices = askConflictChoices(conflicts);
+                if (choices == null) {
                     return;
                 }
                 if (status.changes().isEmpty() && status.upstream() && status.ahead() == 0) {
@@ -1168,7 +1181,7 @@ final class QueryLibraryPanel extends JPanel {
                     return;
                 }
                 runGit(ToolsMessages.library_git_commit_push_title, m -> {
-                    QueryLibraryGit.Result result = QueryLibraryGit.commitAndPush(root.path, message, status.upstream());
+                    QueryLibraryGit.Result result = QueryLibraryGit.commitAndPush(root.path, workTree, message, status.upstream(), choices);
                     return () -> {
                         if (result.ok()) {
                             DBWorkbench.getPlatformUI().showNotification(ToolsMessages.library_git_commit_push_title,
@@ -1181,6 +1194,62 @@ final class QueryLibraryPanel extends JPanel {
                 });
             };
         });
+    }
+
+    /**
+     * The conflicts that have to be edited first, or null: those with markers, and those outside the root, which Chromite
+     * does not change.
+     */
+    @Nullable
+    private static String describeUnresolved(
+        @NotNull Path root,
+        @NotNull Map<QueryLibraryGit.Conflict, QueryLibraryGit.ConflictState> conflicts
+    ) {
+        List<Path> marked = new ArrayList<>();
+        List<Path> outside = new ArrayList<>();
+        conflicts.forEach((conflict, state) -> {
+            if (state == QueryLibraryGit.ConflictState.MARKERS) {
+                marked.add(conflict.file());
+            } else if (state == QueryLibraryGit.ConflictState.OUTSIDE) {
+                outside.add(conflict.file());
+            }
+        });
+        if (!marked.isEmpty()) {
+            return NLS.bind(ToolsMessages.library_git_unresolved, describeFiles(root, marked));
+        }
+        return outside.isEmpty() ? null : NLS.bind(ToolsMessages.library_git_conflicts_outside, describeFiles(root, outside));
+    }
+
+    /**
+     * Asks for each conflict without markers which version, or whether the file, stays. Nothing is changed here.
+     *
+     * @return how to resolve all conflicts, by their path, or null if canceled
+     */
+    @Nullable
+    private Map<String, QueryLibraryGit.Choice> askConflictChoices(@NotNull Map<QueryLibraryGit.Conflict, QueryLibraryGit.ConflictState> conflicts) {
+        Map<String, QueryLibraryGit.Choice> choices = new HashMap<>();
+        for (Map.Entry<QueryLibraryGit.Conflict, QueryLibraryGit.ConflictState> entry : conflicts.entrySet()) {
+            QueryLibraryGit.Conflict conflict = entry.getKey();
+            QueryLibraryGit.Choice choice = QueryLibraryGit.Choice.KEEP;
+            if (entry.getValue() != QueryLibraryGit.ConflictState.RESOLVED) {
+                boolean versions = entry.getValue() == QueryLibraryGit.ConflictState.CHOOSE_VERSION;
+                String question = versions ? ToolsMessages.library_git_choose_version
+                    : conflict.mine() != null ? ToolsMessages.library_git_choose_file_mine : ToolsMessages.library_git_choose_file_theirs;
+                String[] options = versions
+                    ? new String[]{ToolsMessages.library_git_use_mine, ToolsMessages.library_git_use_theirs, ToolsMessages.button_cancel}
+                    : new String[]{ToolsMessages.library_git_keep_file, ToolsMessages.library_git_delete_file, ToolsMessages.button_cancel};
+                int answer = JOptionPane.showOptionDialog(host.getComponent(), NLS.bind(question, conflict.path()),
+                    ToolsMessages.library_git_commit_push_title, JOptionPane.DEFAULT_OPTION, JOptionPane.QUESTION_MESSAGE, null, options, options[2]);
+                if (answer != 0 && answer != 1) {
+                    return null;
+                }
+                if (answer == 1) {
+                    choice = versions ? QueryLibraryGit.Choice.THEIRS : QueryLibraryGit.Choice.DELETE;
+                }
+            }
+            choices.put(conflict.path(), choice);
+        }
+        return choices;
     }
 
     @Nullable

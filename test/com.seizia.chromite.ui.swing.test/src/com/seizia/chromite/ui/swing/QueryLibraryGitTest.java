@@ -28,6 +28,7 @@ import java.nio.charset.StandardCharsets;
 import java.nio.file.Files;
 import java.nio.file.Path;
 import java.util.List;
+import java.util.Map;
 import java.util.Set;
 
 /**
@@ -40,6 +41,7 @@ import java.util.Set;
  *
  * 변경 이력:
  * - 2026-11-08 최초 작성 (docs/chromite/regression-tests.md "Query Library")
+ * - 2027-01-02 충돌을 Git의 색인에서 읽게 바뀐 메서드에 맞춤 (작업 1449, docs/chromite/swing-query-library.md "충돌 해결")
  */
 public class QueryLibraryGitTest {
 
@@ -63,7 +65,7 @@ public class QueryLibraryGitTest {
             "? queries/untracked.sql",
             "");
 
-        QueryLibraryGit.Status status = parseStatus(output, workTree);
+        QueryLibraryGit.Status status = parseStatus(output, workTree, Set.of(workTree.resolve("queries/conflict.sql")));
 
         Assertions.assertEquals("main", status.branch());
         Assertions.assertTrue(status.upstream());
@@ -76,7 +78,7 @@ public class QueryLibraryGitTest {
             workTree.resolve("queries/conflict.sql"),
             workTree.resolve("queries/untracked.sql")), status.changes());
 
-        QueryLibraryGit.Status detached = parseStatus("# branch.head (detached)\0", workTree);
+        QueryLibraryGit.Status detached = parseStatus("# branch.head (detached)\0", workTree, Set.of());
         Assertions.assertNull(detached.branch());
         Assertions.assertFalse(detached.upstream());
     }
@@ -88,9 +90,13 @@ public class QueryLibraryGitTest {
         Path root = Files.createDirectories(repository.resolve("team").resolve("queries"));
         Assertions.assertEquals(repository.toAbsolutePath().normalize(), QueryLibraryGit.findWorkTree(root));
 
-        Path resolved = Files.writeString(root.resolve("resolved.sql"), "SELECT 1\n");
+        Path unmarked = Files.writeString(root.resolve("unmarked.sql"), "SELECT 1\n");
         Path unresolved = Files.writeString(root.resolve("unresolved.sql"), "<<<<<<< HEAD\nSELECT 1\n=======\nSELECT 2\n>>>>>>> origin/main\n");
-        Assertions.assertEquals(List.of(unresolved), QueryLibraryGit.findUnresolved(Set.of(resolved, unresolved)));
+        Assertions.assertEquals(QueryLibraryGit.ConflictState.MARKERS, QueryLibraryGit.examine(root, repository,
+            new QueryLibraryGit.Conflict("team/queries/unresolved.sql", unresolved, "1111111", "2222222", "3333333")));
+        // Deleted on one side: Git writes no markers, so the user has to choose
+        Assertions.assertEquals(QueryLibraryGit.ConflictState.CHOOSE_FILE, QueryLibraryGit.examine(root, repository,
+            new QueryLibraryGit.Conflict("team/queries/unmarked.sql", unmarked, "1111111", "2222222", null)));
     }
 
     @Test
@@ -105,7 +111,7 @@ public class QueryLibraryGitTest {
         assertOk(git(root, "config", "core.hooksPath", hooks.toString()));
         Files.writeString(root.resolve("a & b; $(whoami).sql"), "SELECT 1\n", StandardCharsets.UTF_8);
 
-        QueryLibraryGit.Result result = QueryLibraryGit.commitAndPush(root, SHELL_TEXT, false);
+        QueryLibraryGit.Result result = QueryLibraryGit.commitAndPush(root, root, SHELL_TEXT, false, Map.of());
 
         // No remote: the push fails, the commit is made
         Assertions.assertFalse(result.ok());
@@ -129,10 +135,10 @@ public class QueryLibraryGitTest {
     }
 
     @NotNull
-    private static QueryLibraryGit.Status parseStatus(@NotNull String output, @NotNull Path workTree) throws Exception {
-        Method parse = QueryLibraryGit.class.getDeclaredMethod("parseStatus", String.class, Path.class);
+    private static QueryLibraryGit.Status parseStatus(@NotNull String output, @NotNull Path workTree, @NotNull Set<Path> conflicts) throws Exception {
+        Method parse = QueryLibraryGit.class.getDeclaredMethod("parseStatus", String.class, Path.class, Set.class);
         parse.setAccessible(true);
-        return (QueryLibraryGit.Status) invoke(parse, output, workTree);
+        return (QueryLibraryGit.Status) invoke(parse, output, workTree, conflicts);
     }
 
     private static Object invoke(@NotNull Method method, Object... args) throws Exception {
