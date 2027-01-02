@@ -1031,7 +1031,11 @@ final class AgentValues {
         if (type.sqliteType() != null) {
             return SQLITE_BINARY.matcher(type.sqliteType()).find();
         }
-        return switch (type.jdbcType()) {
+        return isBinary(type.jdbcType());
+    }
+
+    static boolean isBinary(int sqlType) {
+        return switch (sqlType) {
             case Types.BINARY, Types.VARBINARY, Types.LONGVARBINARY, Types.BLOB -> true;
             default -> false;
         };
@@ -1146,7 +1150,7 @@ final class AgentValues {
     /**
      * Whether the column holds bytes as such. A column of texts gets them as the read tools show them (0x00FF).
      */
-    private static boolean takesBytes(@NotNull ColumnType type) {
+    static boolean takesBytes(@NotNull ColumnType type) {
         return switch (type.jdbcType()) {
             case Types.BINARY, Types.VARBINARY, Types.LONGVARBINARY, Types.BLOB, SQLSERVER_SQL_VARIANT -> true;
             default -> keepsAnyValue(type) || type.geometry() != null;
