@@ -2437,7 +2437,8 @@ AI는 실제 키를 쓰지 않았다. 작업 공간 복사본의 `.metadata/.con
 - **DROP 하나는 한 줄이다.** `SET NOCOUNT ON DROP INDEX i ON t`는 글 전체도 `DROP`으로 판단된다. 읽기 전용 연결의 거절에 필요한 답이라 판단은 그대로 두고, 질문에서만
   글 전체의 줄을 안쪽 `DROP`의 줄로 바꾼다. 안쪽에서 `DROP`을 찾지 못하면 글 전체의 줄이 남아 전처럼 묻는다.
 - **T-SQL은 예약된 낱말로 자른다.** 괄호, 이름, 문자열, 주석 밖의 예약된 낱말이 문장의 머리다. 파서는 이어 쓴 글을 읽지 못하고, 긴 스크립트에서도 글자를 한 번만 훑어야 한다.
-  머리가 아닌 자리는 뺀다: `UPDATE STATISTICS`, `IF UPDATE(열)`, `FOR UPDATE`, `ON DELETE CASCADE`, MERGE의 `THEN DELETE`, `GRANT DELETE ON`, `ALTER TABLE … DROP COLUMN`.
+  머리가 아닌 자리는 뺀다: `UPDATE STATISTICS`, `IF UPDATE(열)`, `FOR UPDATE`, `ON DELETE CASCADE`, MERGE의 `THEN DELETE`, `GRANT DELETE ON`, `ALTER TABLE … DROP COLUMN`,
+  `DROP TABLE IF EXISTS t`의 `IF`. 이 `IF`에서 자르면 질문에 `DROP TABLE`만 보이고 이름이 없다. 조건의 `EXISTS`에는 늘 괄호가 오므로 `DROP TABLE t IF EXISTS (SELECT …) …`는 나눈다.
 - **세션에만 있는 개체는 묻지 않는다.** 블록 안이나 첫 문장 뒤에서 `#t`, `@t`만 지우거나 바꾸는 문장은 묻지 않는다(`IF OBJECT_ID('tempdb..#x') IS NOT NULL DROP TABLE #x`).
   대상이 그 별칭이어도 같다(`UPDATE a SET … FROM #x a`). `#x`를 조인만 하고 대상이 테이블이면 묻는다(`DELETE t FROM t JOIN #x …`).
   혼자 쓴 문장과 파서가 읽는 첫 문장의 규칙은 아래 "임시 표만 지우거나 비우는 문장"이다.
@@ -2752,4 +2753,6 @@ SQL Server는 수 바로 뒤에서 문장을 새로 시작한다. `SELECT 1eDELE
 - 2026-12-29 MariaDB의 루틴 밖 복합문(`BEGIN NOT ATOMIC` 등) 안의 문장도 읽기 전용, 쓰기 허용 시간, 위험한 문 확인에서 판단(작업 978, `chromite/task-978b-block-ends`),
   [swing-query-commands.md](swing-query-commands.md) "본문 안의 END IF와 MariaDB의 단독 복합문". 회귀 테스트는 실행하지 않았다. 영향받을 수 있는 기능: MariaDB 쿼리 창과 작업의 실행.
 - 2026-12-30 다른 문장 뒤에 이어 쓴 T-SQL의 `DROP` 하나를 질문이 두 개로 세지 않음(작업 1303, `chromite/task-1303-drop-count`), 위 "블록 안의 문장과 이어 쓴 T-SQL 문장".
+  회귀 테스트는 실행하지 않았다. 영향받을 수 있는 기능: 쿼리 창과 `@include`의 위험한 문 확인.
+- 2027-01-02 다른 문장 뒤에 이어 쓴 T-SQL의 `DROP … IF EXISTS`를 질문이 이름까지 보임(작업 1386, `chromite/task-1386-drop-if-exists`), 위 "블록 안의 문장과 이어 쓴 T-SQL 문장".
   회귀 테스트는 실행하지 않았다. 영향받을 수 있는 기능: 쿼리 창과 `@include`의 위험한 문 확인.

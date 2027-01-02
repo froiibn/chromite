@@ -54,6 +54,8 @@ import java.util.Set;
  *   docs/chromite/swing-sql-exec-safety.md "수에 붙여 쓴 문장")
  * - 2026-12-28 {@link #losesOnlyTemporaryTables}: 세션의 임시 표만 지우거나 비우는 문장은 묻지 않음 (작업 987의 뒤,
  *   docs/chromite/swing-sql-exec-safety.md "임시 표만 지우거나 비우는 문장")
+ * - 2027-01-02 다른 문장 뒤의 {@code DROP TABLE IF EXISTS t}를 IF에서 자르지 않음. 질문에 이름이 나온다 (작업 1386, 같은 문서
+ *   "블록 안의 문장과 이어 쓴 T-SQL 문장")
  */
 public final class SQLQuestionedStatements {
 
@@ -293,7 +295,8 @@ public final class SQLQuestionedStatements {
                 String main = afterWith < 0 ? "" : SQLReadOnlyCheck.nextWord(text, afterWith); //$NON-NLS-1$
                 wanted = main.equals(DELETE) || main.equals(UPDATE);
             } else if (HEADS.contains(word) && isHead(text, word, previous, end)
-                && !(alter && word.equals(DROP) && (i == alterClause || isAlterDropClause(text, end)))) {
+                && !(alter && word.equals(DROP) && (i == alterClause || isAlterDropClause(text, end)))
+                && (alter || !isDropIfExists(text, word, end))) {
                 if (startsDefinition(text, i)) {
                     ends = true;
                 }
@@ -363,6 +366,17 @@ public final class SQLQuestionedStatements {
             case DROP -> !nextWord.isEmpty();
             default -> false;
         };
+    }
+
+    /**
+     * Whether the word is the IF of {@code DROP TABLE IF EXISTS t}. The EXISTS of a condition has a query in parentheses.
+     */
+    private static boolean isDropIfExists(@NotNull String text, @NotNull String word, int end) {
+        if (!word.equals("IF") || !SQLReadOnlyCheck.nextWord(text, end).equals("EXISTS")) { //$NON-NLS-1$ //$NON-NLS-2$
+            return false;
+        }
+        int existsEnd = SQLReadOnlyCheck.wordEnd(text, SQLReadOnlyCheck.skipSpaceAndComments(text, end));
+        return SQLReadOnlyCheck.charAt(text, SQLReadOnlyCheck.skipSpaceAndComments(text, existsEnd)) != '(';
     }
 
     private static boolean isAlterDropClause(@NotNull String text, int end) {
