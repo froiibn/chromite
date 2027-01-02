@@ -1,7 +1,7 @@
 /*
  * DBeaver - Universal Database Manager
  * Copyright (C) 2010-2026 DBeaver Corp and others
- * Modifications Copyright (C) 2026 Chromite contributors
+ * Modifications Copyright (C) 2026-2027 Chromite contributors
  *
  * Licensed under the Apache License, Version 2.0 (the "License");
  * you may not use this file except in compliance with the License.
@@ -29,7 +29,10 @@ import com.seizia.chromite.ext.mssql.model.SQLServerTableType;
 import com.seizia.chromite.ext.mssql.model.SQLServerTableUniqueKey;
 import com.seizia.chromite.model.DBUtils;
 import com.seizia.chromite.model.edit.DBECommandContext;
+import com.seizia.chromite.model.edit.DBEPersistAction;
+import com.seizia.chromite.model.exec.DBCExecutionContext;
 import com.seizia.chromite.model.impl.edit.DBECommandAbstract;
+import com.seizia.chromite.model.impl.edit.SQLDatabasePersistAction;
 import com.seizia.chromite.model.impl.sql.edit.SQLObjectEditor;
 import com.seizia.chromite.model.impl.sql.edit.struct.SQLConstraintManager;
 import com.seizia.chromite.model.messages.ModelMessages;
@@ -38,6 +41,7 @@ import com.seizia.chromite.model.struct.DBSEntityConstraintType;
 import com.seizia.chromite.model.struct.DBSObject;
 import com.seizia.chromite.model.struct.cache.DBSObjectCache;
 import com.seizia.chromite.model.struct.rdb.DBSIndexType;
+import org.jkiss.utils.CommonUtils;
 
 import java.util.List;
 import java.util.Map;
@@ -76,6 +80,8 @@ import java.util.Map;
  * - 2026-12-29 Chromite: 키의 옵션을 {@code WITH}로 씀. {@code IGNORE_DUP_KEY}를 잃은 키는 원본이 받는 중복된 행에서 넣기를 멈췄다
  *   (작업 1064, docs/chromite/mssql-schema-ddl.md "인덱스와 키의 옵션")
  * - 2026-12-29 Chromite: 메모리 최적화 테이블의 해시 키를 {@code NONCLUSTERED HASH}로 씀 (작업 1270, docs/chromite/mssql-schema-ddl.md "메모리 최적화 테이블")
+ * - 2027-01-02 Chromite: 저장된 키를 복사 원본으로 받은 새 키에 그 키와 인덱스의 설명을 씀 (작업 1484,
+ *   docs/chromite/swing-table-designer.md "다시 만드는 키의 설명")
  */
 public class SQLServerUniqueKeyManager extends SQLConstraintManager<SQLServerTableUniqueKey, SQLServerTableBase> {
 
@@ -169,7 +175,8 @@ public class SQLServerUniqueKeyManager extends SQLConstraintManager<SQLServerTab
     /**
      * A new key. Created from a saved key of the same table ({@code from}: the table designer drops that key and creates it
      * again with other columns), it takes that key's index, so that its declaration keeps what the index says: the clustering,
-     * the data space and the column directions. Without it the key came back with the server's defaults.
+     * the data space and the column directions. Without it the key came back with the server's defaults. It takes the
+     * description too.
      */
     @Override
     protected SQLServerTableUniqueKey createDatabaseObject(
@@ -180,16 +187,39 @@ public class SQLServerUniqueKeyManager extends SQLConstraintManager<SQLServerTab
         @NotNull Map<String, Object> options
     ) {
         SQLServerTable table = (SQLServerTable) container;
-        SQLServerTableIndex index = from instanceof SQLServerTableUniqueKey source && source.isPersisted() && source.getTable() == table
-            ? source.getIndex() : null;
+        SQLServerTableUniqueKey replaced = from instanceof SQLServerTableUniqueKey source && source.isPersisted() && source.getTable() == table
+            ? source : null;
         return new SQLServerTableUniqueKey(
             table,
             "PK",
-            null,
+            replaced == null ? null : replaced.getDescription(),
             DBSEntityConstraintType.PRIMARY_KEY,
-            index,
+            replaced == null ? null : replaced.getIndex(),
             true,
             false);
+    }
+
+    @Override
+    protected void addObjectCreateActions(
+        @NotNull DBRProgressMonitor monitor,
+        @NotNull DBCExecutionContext executionContext,
+        @NotNull List<DBEPersistAction> actions,
+        @NotNull ObjectCreateCommand command,
+        @NotNull Map<String, Object> options
+    ) {
+        super.addObjectCreateActions(monitor, executionContext, actions, command, options);
+        SQLServerTableUniqueKey key = command.getObject();
+        if (key.isPersisted()) {
+            return;
+        }
+        // Those of the saved key that this one replaces
+        if (!CommonUtils.isEmpty(key.getDescription())) {
+            actions.add(new SQLDatabasePersistAction("Set key comment", key.getDescriptionStatement(key.getName(), key.getDescription())));
+        }
+        SQLServerTableIndex index = key.getIndex();
+        if (index != null && !CommonUtils.isEmpty(index.getDescription())) {
+            actions.add(new SQLDatabasePersistAction("Set index comment", index.getDescriptionStatement(key.getName(), index.getDescription())));
+        }
     }
 
     @Override
