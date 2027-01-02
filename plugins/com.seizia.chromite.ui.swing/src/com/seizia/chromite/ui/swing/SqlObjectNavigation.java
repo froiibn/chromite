@@ -481,8 +481,8 @@ final class SqlObjectNavigation implements ToolTipSupplier, LinkGenerator {
 
     /**
      * The statements to look in: the whole one at the position, which declares the names of its body, then the inner one of
-     * the body alone, for a body the grammar can't read. A module without a block (T-SQL) is not read whole: the grammar
-     * finds no name in such a body, and its time grows with the square of the length.
+     * the body alone, for a body the grammar can't read. Without a block, a T-SQL module or several statements without a ";"
+     * are not read whole: the grammar finds no name behind the first one, and its time grows with the square of the length.
      */
     @NotNull
     private static List<SQLQuery> getStatementsAt(@NotNull SQLParserContext parserContext, int offset) {
