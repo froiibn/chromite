@@ -4198,6 +4198,30 @@ Hive에는 열 하나를 지우는 문장이 없어 `HiveTableColumnManager`가 
 - 한 번에 열을 지우고 나서 새 열을 더하면 `REPLACE COLUMNS`에 새 열도 적혀 뒤의 `ADD COLUMNS`가 실패한다. 더하고 나서 지우면 맞다.
 - 서버가 없어 실행해 보지 못했다. 앱에서 H2 연결에 Hive의 테이블 개체와 방언을 넣어 만든 문장과 Hive 2.3.9의 원본 코드로 확인했다.
 
+## TOP과 이어 읽기 (2027-01-02, 작업 1450)
+
+행 수 제한을 `TOP`으로 문장에 넣으면 이어 읽기가 첫 행부터 다시 읽었다. 그리드의 다음 행 읽기는 같은 행을 되풀이해 붙였고, 나눠 내보내기(구간마다 한 번씩 읽기)는
+구간이 늘 꽉 차서 끝나지 않고 같은 행을 계속 썼다.
+
+원인은 `QueryTransformerTop`이다. `TOP (offset + length)`은 어디서 끝낼지만 정하고 앞의 offset 행을 건너뛰지 못한다. 그런데 변환기가 `TOP`을 넣은 뒤에는 문장에 아무것도
+넘기지 않아 건너뛰는 곳이 없었다. 이제 offset이 있으면 문장이 결과에서 그만큼 한 번 건너뛴다(`DBCStatement.setLimit(offset, 0)`). 행 수 제한은 넘기지 않는다. 끝은 `TOP`이
+정했고, SQL Server에서 드라이버의 행 수 제한은 `SET ROWCOUNT`가 되어 여러 문장 테이블 반환 함수 안의 DML까지 줄인다.
+
+`TOP`을 넣는 때는 다음과 같다.
+
+- SQL Server의 테이블 반환 함수와 클러스터형 columnstore 인덱스가 있는 테이블. 옵션과 상관없이 넣는다(`SQLServerDataSource.isForceTransform`).
+- Options > Query Results > 행 수 제한을 SQL 문에 넣기(기본 꺼짐)를 켠 SQL Server, 일반 공급자의 SQL Server와 Sybase, Teradata의 모든 단순 SELECT.
+
+다른 변환기는 이미 한 번만 건너뛴다. `QueryTransformerLimit`은 `LIMIT`에 offset을 쓰거나, 쓰지 못하는 DB에서는 문장에 넘긴다. Oracle의 `QueryTransformerRowNum`도 문장에 넘긴다.
+
+`ORDER BY`가 없는 문장은 서버가 읽을 때마다 같은 순서로 준다는 보장이 없다. 그래서 이어 읽은 행이 겹치거나 빠질 수 있다. 이것은 `TOP`을 쓰지 않아도 같다.
+
+확인(SQL Server, 10행씩): columnstore 테이블, 여러 문장 함수와 인라인 함수, 옵션을 켠 보통 테이블, `DISTINCT`, `WITH`, `ORDER BY`가 있는 것과 없는 것, 자기 `TOP`이 있는 문장의 행 수를
+세고 그리드와 나눠 내보내기를 앱에서 돌렸다. Teradata와 Sybase는 서버가 없어 코드만 읽었다.
+
+남긴 것: columnstore 테이블에서 `TOP`을 넣을 수 없는 이어 읽기는 전처럼 오류가 난다("Cursors are not supported on a table which has a clustered columnstore index"). 남은 행 모두 읽기,
+자기 `TOP`이나 `OFFSET`, `UNION`이 있는 문장, 그 DB의 스키마 목록을 아직 읽지 않은 때(`SQLServerUtils.getTableFromQuery`는 읽은 것만 본다)이다. 이때는 스크롤되는 커서를 쓴다.
+
 ## 확인 (2026-11-07)
 
 빌드한 Swing 제품(`-vm …\bin\server\jvm.dll`, 시험 작업 공간 사본)에 같은 프로세스 안에서 도는 시험 코드를 붙여 모델을 불렀다(OS 입력 없음).
@@ -4782,3 +4806,5 @@ Hive에는 열 하나를 지우는 문장이 없어 `HiveTableColumnManager`가 
   영향받을 수 있는 기능: PostgreSQL 계열 정책의 속성과 DDL, 테이블과 스키마의 DDL, 정책의 조건 고치기.
 - 2027-01-02 "테이블 DDL의 FORCE ROW LEVEL SECURITY"(작업 1399, `chromite/task-1399a-force-rls`): 테이블과 스키마의 DDL에 씀. `ext.postgresql`. 회귀 테스트는 실행하지 않았다.
   영향받을 수 있는 기능: PostgreSQL 계열의 테이블과 스키마의 DDL, 그 DDL을 쓰는 Agent 도구와 스크립트 내보내기.
+- 2027-01-02 "TOP과 이어 읽기"(작업 1450, `chromite/task-1450-top-skip`): `TOP`을 넣은 문장도 앞의 행을 건너뜀. `model`. 회귀 테스트는 실행하지 않았다.
+  영향받을 수 있는 기능: SQL Server, Sybase, Teradata의 그리드 이어 읽기와 데이터 내보내기·옮기기
