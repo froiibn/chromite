@@ -19,6 +19,7 @@ package com.seizia.chromite.model.ai.tools;
 import org.jkiss.code.NotNull;
 import org.jkiss.code.Nullable;
 import org.jkiss.dbeaver.DBException;
+import com.seizia.chromite.Log;
 import com.seizia.chromite.data.gis.handlers.GISGeometryLimits;
 import com.seizia.chromite.ext.mssql.model.data.SQLServerSpatialValueHandler;
 import com.seizia.chromite.model.DBPDataKind;
@@ -27,6 +28,7 @@ import com.seizia.chromite.model.DBPDataTypeProvider;
 import com.seizia.chromite.model.DBUtils;
 import com.seizia.chromite.model.ai.agent.AIToolArgumentException;
 import com.seizia.chromite.model.ai.agent.AIToolExecutor;
+import com.seizia.chromite.model.data.DBDCollection;
 import com.seizia.chromite.model.data.DBDContent;
 import com.seizia.chromite.model.data.DBDCopiedValueHandler;
 import com.seizia.chromite.model.data.DBDDisplayFormat;
@@ -41,6 +43,7 @@ import com.seizia.chromite.model.exec.jdbc.JDBCSession;
 import com.seizia.chromite.model.gis.DBGeometry;
 import com.seizia.chromite.model.impl.data.formatters.DateTimeDataFormatter;
 import com.seizia.chromite.model.impl.jdbc.exec.JDBCColumnMetaData;
+import com.seizia.chromite.model.impl.jdbc.exec.JDBCResultSetImpl;
 import com.seizia.chromite.model.runtime.DBRProgressMonitor;
 import com.seizia.chromite.model.struct.DBSAttributeBase;
 import com.seizia.chromite.model.struct.DBSDataType;
@@ -51,6 +54,7 @@ import com.seizia.chromite.utils.ContentUtils;
 import org.jkiss.utils.CommonUtils;
 import org.locationtech.jts.geom.Geometry;
 
+import java.sql.Array;
 import java.sql.Connection;
 import java.sql.ResultSet;
 import java.sql.ResultSetMetaData;
@@ -63,10 +67,13 @@ import java.time.DateTimeException;
 import java.time.LocalDateTime;
 import java.time.LocalTime;
 import java.time.OffsetDateTime;
+import java.time.temporal.Temporal;
 import java.util.ArrayList;
+import java.util.Date;
 import java.util.HashMap;
 import java.util.List;
 import java.util.Map;
+import java.util.UUID;
 
 /**
  * The values that {@code copyTable} copies by the handlers of their columns or by the column's type, not as the row tools do.
@@ -89,14 +96,19 @@ import java.util.Map;
  *   (작업 1380, docs/chromite/swing-data-transfer.md "원본 열의 형식을 아는 값")
  * - 2027-01-02 다른 DB의 기하를 옮길 새 열을 데이터 전송과 같은 형식으로 만들고, 그 형식이 담지 못하는 기하를 만들기 전에 거절함({@link #checkGeometries}) (작업 1355,
  *   docs/chromite/ai-agent.md "copyTable이 만드는 기하 열")
+ * - 2027-01-02 H2와 PostgreSQL의 배열을 원본의 값 처리기로도 읽음({@link SourceArray}). H2의 JSON과 행은 도구의 글이 16진수나 드라이버 객체의 이름이라
+ *   그대로 저장되었고, 시간대가 있는 시각의 배열은 {@code timestamp[]}에 오프셋 없이 들어갔다 (작업 1410, docs/chromite/ai-agent.md "copyTable이 옮기는 배열")
  */
 final class CopiedObjects {
+
+    private static final Log log = Log.getLog(CopiedObjects.class);
 
     /**
      * What a point can take in a statement: two coordinates in bytes, twice for escapes, and its part of the headers.
      */
     private static final long POINT_SIZE = 64;
     private static final int MAX_ERROR_VALUE_LENGTH = 100;
+    private static final String H2_PRODUCT = "H2";
 
     private final Map<Integer, SourceColumn> sourceColumns = new HashMap<>();
     // The values of each sql_variant column with the types that they have there, in the order of the rows
@@ -105,6 +117,7 @@ final class CopiedObjects {
     private final Map<Integer, Map<Integer, Object>> instants = new HashMap<>();
     // By column and row: the wall times that the source's session gives for the instants of a column
     private final Map<Integer, Map<Integer, LocalDateTime>> sessionTimes = new HashMap<>();
+    private final DBPDataSource targetDataSource;
     @Nullable
     private DBPDataSource sourceDataSource;
     @Nullable
@@ -125,6 +138,26 @@ final class CopiedObjects {
      * @param value the value as the handler of its column reads it
      */
     private record SourceValue(@NotNull Object read, @NotNull Object value) {
+    }
+
+    /**
+     * An array of H2 or PostgreSQL.
+     *
+     * @param text  what a column without arrays takes, null if that is the text of the data transfer
+     * @param json  the array as the row tools take it, null if they have no text for its elements
+     * @param value the array as the handler of its column reads it
+     */
+    private record SourceArray(@Nullable String text, @Nullable String json, @NotNull DBDCollection value, @NotNull Elements elements) {
+    }
+
+    private enum Elements {
+        // Also an array without any values
+        NUMBERS,
+        // Texts, truth values, bytes and UUIDs
+        PLAIN,
+        TIMES,
+        // The text that the tools have for these is another value: JSON, rows, geometries, the NaN of a DECFLOAT
+        OBJECTS
     }
 
     /**
@@ -157,6 +190,10 @@ final class CopiedObjects {
             return value instanceof DBGeometry geometry && geometry.getGeometry() != null
                 ? POINT_SIZE * geometry.getGeometry().getNumPoints() : 4L * String.valueOf(value).length();
         }
+    }
+
+    CopiedObjects(@NotNull DBPDataSource targetDataSource) {
+        this.targetDataSource = targetDataSource;
     }
 
     void addSourceColumn(@NotNull DBPDataSource dataSource, @NotNull ResultSetMetaData meta, int column) throws SQLException {
@@ -238,16 +275,72 @@ final class CopiedObjects {
         if (value == null) {
             return null;
         }
-        // H2 gives its geometries as such objects, and its JSON as bytes
-        boolean object = source.objects() || value instanceof Geometry
+        if (value instanceof Array array) {
+            boolean h2 = AgentJson.isH2Array(value);
+            // The text of a PostgreSQL array is right for every column but an array of H2
+            if (h2 || AgentJson.isPostgreSQLArray(value) && H2_PRODUCT.equals(targetDataSource.getInfo().getDatabaseProductName())) {
+                return getSourceArray(session, source, array, h2);
+            }
+        }
+        // H2 gives its geometries as such objects, its rows as result sets, and its JSON as bytes
+        boolean object = source.objects() || value instanceof Geometry || value instanceof ResultSet
             || value instanceof byte[] && source.attribute().getDataKind() == DBPDataKind.OBJECT;
         if (!object && (value.getClass().isArray() || value.getClass().getName().startsWith("java.")
             || value.toString().equals(source.handler().getValueDisplayString(source.attribute(), value, DBDDisplayFormat.EDIT)))
         ) {
             return null;
         }
-        Object handled = source.handler().getValueFromObject(session, source.attribute(), value, false, false);
+        Object handled = value instanceof ResultSet
+            ? source.handler().fetchValueObject(session, JDBCResultSetImpl.makeResultSet(session, null, rs, false), source.attribute(), column)
+            : source.handler().getValueFromObject(session, source.attribute(), value, false, false);
         return DBUtils.isNullValue(handled) ? null : new SourceValue(value, handled);
+    }
+
+    @Nullable
+    private static SourceArray getSourceArray(@NotNull JDBCSession session, @NotNull SourceColumn source, @NotNull Array array, boolean h2)
+        throws SQLException, DBCException {
+        Object value;
+        try {
+            value = source.handler().getValueFromObject(session, source.attribute(), array, false, false);
+        } catch (DBCException e) {
+            if (h2) {
+                throw e;
+            }
+            // An enum of another schema is not found by the name that the driver gives. A text column takes the text of the server
+            log.debug("Can't read an array by its type", e);
+            return null;
+        }
+        if (!(value instanceof DBDCollection collection) || collection.isNull()) {
+            return null;
+        }
+        Elements elements = getElements(collection);
+        String json = elements == Elements.OBJECTS ? null : AgentJson.toJson(array, AgentJson.WHOLE_VALUE).json().toString();
+        return new SourceArray(h2 ? json : array.toString(), json, collection, elements);
+    }
+
+    @NotNull
+    private static Elements getElements(@NotNull DBDCollection collection) {
+        DBPDataKind kind = collection.getComponentType().getDataKind();
+        for (int i = 0; i < collection.getItemCount(); i++) {
+            Object item = collection.getItem(i);
+            if (DBUtils.isNullValue(item)) {
+                continue;
+            }
+            Elements elements = switch (item) {
+                case DBDCollection inner -> getElements(inner);
+                case Number number when kind == DBPDataKind.NUMERIC -> Elements.NUMBERS;
+                case Date date -> Elements.TIMES;
+                case Temporal time -> Elements.TIMES;
+                case UUID uuid -> Elements.PLAIN;
+                default -> kind == DBPDataKind.STRING || kind == DBPDataKind.BOOLEAN || kind == DBPDataKind.BINARY || kind == DBPDataKind.CONTENT
+                    ? Elements.PLAIN : Elements.OBJECTS;
+            };
+            // Only an inner array can be without values
+            if (elements != Elements.NUMBERS) {
+                return elements;
+            }
+        }
+        return Elements.NUMBERS;
     }
 
     @Nullable
@@ -340,7 +433,7 @@ final class CopiedObjects {
             boolean ownForm = type.sqliteType() == null && AgentValues.holdsBytes(type) && type.ownText();
             Map<Integer, Object> columnInstants = variant ? Map.of() : instants.getOrDefault(i, Map.of());
             if (!named && !variant && columnInstants.isEmpty() && rows.stream().noneMatch(
-                row -> row.get(column) instanceof SourceValue || ownForm && isText(row.get(column)))
+                row -> row.get(column) instanceof SourceValue || row.get(column) instanceof SourceArray || ownForm && isText(row.get(column)))
             ) {
                 continue;
             }
@@ -370,7 +463,7 @@ final class CopiedObjects {
                         value = AgentValues.getTypedTime(value, source.typeId());
                     }
                 }
-                if (named || variant || value instanceof SourceValue || shape && isText(value)) {
+                if (named || variant || value instanceof SourceValue || value instanceof SourceArray || shape && isText(value)) {
                     String place = getPlace(r, targetColumns.get(i));
                     try {
                         rows.get(r).set(i, getTargetValue(runner.getSession(), source, attribute, handler, type, value, place));
@@ -435,7 +528,25 @@ final class CopiedObjects {
         @NotNull String place
     ) throws DBException {
         Object given = value;
-        if (value instanceof SourceValue(Object read, Object handled)) {
+        if (value instanceof SourceArray array) {
+            AgentValues.ArrayForm form = type.array();
+            // The handler of H2 would round a 1.5 for an INTEGER ARRAY. The server refuses the text
+            boolean json = form != null && (array.elements() == Elements.NUMBERS
+                || form.literal() && (array.elements() == Elements.PLAIN || array.elements() == Elements.TIMES && form.texts()));
+            String text = json ? array.json() : form == null ? array.text() : null;
+            if (text != null && !(type.oracle() && type.jdbcType() == Types.ARRAY)) {
+                return text;
+            }
+            given = text != null ? text : array.value();
+            if (form != null) {
+                try {
+                    return new TargetValue(attribute, handler, handler.getValueFromObject(session, attribute, given, false, false), place);
+                } catch (DBException e) {
+                    throw new DBException(AIToolExecutor.getMessage(e) + ". The source column is " + source.attribute().getTypeName() +
+                        ": the target column needs elements of the same type, or a text type for the whole array", e);
+                }
+            }
+        } else if (value instanceof SourceValue(Object read, Object handled)) {
             boolean geometry = isGeometry(attribute, handler);
             boolean sameForm = geometry && handler.getClass() == source.handler().getClass() && (read instanceof byte[] || read instanceof String);
             boolean bytes = read instanceof byte[] && !geometry && !(handler instanceof DBDValueBinder) && AgentValues.holdsBytes(type);

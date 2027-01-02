@@ -1778,7 +1778,7 @@ aborted it at the error"라고 적어, 커밋할 수 있는 트랜잭션을 롤�
   - H2의 배열은 `copyTable`과 `exportData`에서 JSON 배열이 된다. 글자 열로 복사하면 그 글이 들어간다.
 - 남은 것
   - 원소의 소수: `numeric(10,0)[]`에 넣는 2.7은 서버가 3으로 반올림한다.
-  - PostgreSQL의 배열을 H2의 배열 열로 복사하면 거절된다. PostgreSQL의 배열은 `{1,2}`로 읽힌다.
+  - `copyTable`이 H2와 PostgreSQL의 배열을 옮기는 규칙은 아래 "copyTable이 옮기는 배열"에 있다.
   - 다른 DB의 배열 열(DuckDB의 `LIST`, ClickHouse의 `Array`)은 전처럼 JSON 글을 보내고 서버가 읽는다. DuckDB 드라이버가 없어 확인하지 못했다.
 
 ### SQLite의 기하 열에 넣는 값 (2026-12-29, 작업 1295)
@@ -5215,7 +5215,7 @@ SQL Server와 PostgreSQL의 문장은 스키마까지만 말한다. 26.5.1까지
 | 단정밀도의 `1.1`(SQL Server·PostgreSQL `real`, Oracle `BINARY_FLOAT`)을 더 정밀한 열에, SQLite면 글자 열에도 | `1.1` | `1.1000000238418579` |
 | H2 `DECFLOAT`의 `1E+100`을 글자 열에 | `1E+100` | 0을 모두 적음 |
 | `NaN`을 `numeric`이나 SQLite의 숫자 열에 | 거절 | PostgreSQL에는 `NaN`, SQLite에는 거절 |
-| H2의 배열을 글자 열에 | `[1,2]` | `{1,2}` |
+| H2의 수, 글, 참거짓, 바이트, 날짜와 시각의 배열을 글자 열에 | `[1,2]` | `{1,2}` |
 | PostgreSQL `interval`을 글자 열에 | `1 days 2 hours 3 mins 4.5 secs` | `1 day 02:03:04.5` |
 | PostgreSQL `money`를 다른 DB의 소수 열에 | 거절 | 저장 |
 
@@ -5237,6 +5237,41 @@ SQL Server와 PostgreSQL의 문장은 스키마까지만 말한다. 26.5.1까지
 - 있는 테이블에 넣는 값(`createTarget` 없이)과 같은 종류의 DB 사이의 복사는 전과 같다.
 - 확인: MySQL, MariaDB, H2, SQLite에서 SQL Server, Oracle, PostgreSQL, SQLite, MySQL, MariaDB, H2로. 만든 형식과 저장된 값이 데이터 전송과 같았고, 거절한 호출은 테이블을 남기지 않았다.
 - 확인하지 못한 것: PostGIS(시험 서버에 확장이 없다).
+
+## copyTable이 옮기는 배열 (작업 1410, 2027-01-02)
+
+- 증상(26.6.0까지): 도구는 H2의 배열을 JSON 글로 바꿔 옮겼다. 그 글이 다른 값인 요소가 성공이라는 답과 함께 저장되었다.
+
+| 원본 | 대상 | 26.6.0까지 | 지금 |
+|---|---|---|---|
+| H2 `JSON ARRAY` | `text[]`, `json[]`, `jsonb[]`, H2 `JSON ARRAY` | `0x7B22…`이라는 글. `json[]`과 `jsonb[]`는 거절 | JSON |
+| H2 `ROW ARRAY` | `text[]` | `rs85: org.h2.result.SimpleResult@…` | 거절 |
+| H2 `ROW ARRAY` | H2의 같은 형식 | 거절 | 저장 |
+| H2 `TIMESTAMP WITH TIME ZONE ARRAY` | `timestamp[]` | 오프셋을 뺀 시각 | 거절 |
+| H2 `GEOMETRY ARRAY` | H2의 같은 형식 | SRID가 빠짐 | 그대로 |
+| H2 `GEOMETRY`, `INTERVAL`, `JAVA_OBJECT`의 배열 | `text[]` | 드라이버 객체의 글. 기하는 SRID가 빠짐 | 거절 |
+| H2 `DECFLOAT ARRAY`의 `NaN` | `numeric[]`, H2의 같은 형식 | 복사 전체가 멈춤 | `NaN` |
+| H2 `DATE ARRAY`의 기원전 날짜 | H2의 같은 형식 | 거절 | 저장 |
+| H2 `JSON`, `ROW`, 기하, 간격의 배열, `NaN`이 있는 `DECFLOAT ARRAY` | 글자 열 | 16진수, 객체의 이름, SRID가 없는 기하, 거절 | 데이터 전송의 글: `{'{"a":1}',NULL}`, `{'ROW (1, ''x'')'}` |
+| H2 `ROW` 하나 | 글자 열 | 객체의 이름 | `ROW (1, 'x')` |
+| PostgreSQL의 배열 | H2의 배열 열 | 거절 | 저장 |
+
+- 고침(`CopiedObjects.SourceArray`): 배열을 도구의 글과 원본 처리기가 읽은 값 둘로 갖고 있다가 대상 열을 보고 고른다. 대상이 배열이면 요소를 대상의 배열 처리기가 바꾼다.
+  규칙은 데이터 전송과 같은 곳에 있다([swing-data-transfer.md](swing-data-transfer.md) "H2와 PostgreSQL 사이의 배열").
+- 도구의 JSON 글을 그대로 쓰는 경우: 그 글이 값을 그대로 말하고, 형식이 다른 열에도 서버가 읽거나 거절한다.
+  - 수의 배열. H2의 처리기에 수로 주면 `INTEGER ARRAY`에 넣는 1.5를 2로 반올림하지만, 글로 주면 서버가 거절한다.
+  - PostgreSQL에 넣는 글, 참거짓, 바이트, UUID의 배열과 `text[]`, `varchar[]`, `char(n)[]`에 넣는 날짜와 시각의 배열. 데이터 전송은 요소의 형식이 다르면 거절하지만 도구는 전부터 받았고 값도 맞다.
+  - 배열이 아닌 열에 넣는 배열. 위 표의 객체는 빼고 전처럼 `[1,2]`다. `jsonb` 열에 수와 글의 배열이 JSON으로 들어간다. 객체의 배열은 `jsonb` 열에서 서버가 거절한다.
+- 거절은 행과 열, 원본의 형식, 피할 방법을 말하고 아무 행도 쓰지 않는다:
+  `Row 1, column a: Value [[2020-01-02T03:04:05Z]] can't be read as a value of column 'a' (_timestamp). The source column is TIMESTAMP(6) WITH TIME ZONE ARRAY: the target column needs elements of the same type, or a text type for the whole array`
+- PostgreSQL끼리의 복사와 PostgreSQL의 배열을 글자 열에 넣는 것은 전처럼 서버의 글이다.
+- 달라지는 점: `DATE ARRAY`를 `timestamp[]`에 넣는 것처럼 날짜와 시각의 형식이 다르면 PostgreSQL에서는 이제 거절한다. 전에는 서버가 글을 읽었고, 오프셋이나 시각이 말없이 빠졌다.
+- 남은 것
+  - 검색 경로 밖에 있는 PostgreSQL enum의 배열은 H2의 배열 열에 전처럼 거절된다. 드라이버가 준 이름으로 형식을 찾지 못한다. 글자 열에는 들어간다.
+  - 첫 번호가 1이 아닌 배열은 데이터 전송처럼 H2에서 첫 번호를 잃는다.
+  - 읽는 도구(`sampleRows` 등)와 `exportData`는 H2의 `JSON`을 16진수로, `ROW`를 객체의 이름으로 보이고, `DECFLOAT ARRAY`에 `NaN`이 있으면 오류다.
+- 확인: H2 2.2.220과 PostgreSQL 17에서 작업 1215의 배열 열 26개를 양쪽으로, 그리고 PostgreSQL → H2 → PostgreSQL로 옮겼다. 형식이 다른 짝, `createTarget`, 글자 열(PostgreSQL, SQL Server, Oracle, H2)도 옮겼다.
+  확인하지 못한 것: MySQL, MariaDB, SQLite의 글자 열, Oracle의 VARRAY 열에 넣는 H2의 배열.
 
 ## copyTable이 말없이 바꾸던 값 (작업 1353)
 
@@ -5290,6 +5325,8 @@ SQL Server와 PostgreSQL의 문장은 스키마까지만 말한다. 26.5.1까지
   이제 보낼 글을 다시 읽어 확인한다(`AgentValues.toSessionTime`). `insertRows`, `updateRows`, `importCsv`에 오프셋이 있는 글을 줄 때도 이 확인을 쓴다.
 
 ## 변경 이력
+- 2027-01-02 작업 1410(`chromite/task-1410-agent-arrays`): `copyTable`이 H2와 PostgreSQL의 배열을 데이터 전송의 값 처리기로 옮기거나 거절함(위 "copyTable이 옮기는 배열"). `model.ai.tools`의 `CopiedObjects`, `AgentValues`. 회귀 테스트는 실행하지 않았다.
+  영향받을 수 있는 기능: 배열이나 `ROW` 열이 있는 테이블의 `copyTable`.
 - 2027-01-02 작업 1399(`chromite/task-1399b-copy-notes`): `copyTable`의 답이 원본의 행 보안을 말함(위 "copyTable과 행 보안"). 회귀 테스트는 실행하지 않았다. 영향받을 수 있는 기능: `copyTable`.
 - 2027-01-02 작업 1355(`chromite/task-1355a-spatial-columns`): `copyTable`의 `createTarget`이 다른 종류의 DB의 기하에 데이터 전송과 같은 기하 열을 만들고 답에 적음(위 "copyTable이 만드는 기하 열"). `model.ai.tools`의 `CopyTypes`, `CopiedObjects`, `TransferTools`. 새 회귀 테스트는 쓰지 않았고 기존 테스트는 전체를 실행했다.
   영향받을 수 있는 기능: 기하 열이 있는 테이블을 다른 종류의 DB에 만드는 `copyTable`.

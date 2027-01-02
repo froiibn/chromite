@@ -194,6 +194,7 @@ import java.util.StringJoiner;
  * - 2027-01-02 copyTable의 답이 원본의 행 보안을 말함({@link #describeRowSecurity}) (작업 1399, docs/chromite/ai-agent.md "copyTable과 행 보안")
  * - 2027-01-02 copyTable이 다른 DB의 기하를 옮길 새 열을 데이터 전송과 같은 형식으로 만들고 답에 적음({@link CopyTypes#getGeometryType}) (작업 1355,
  *   docs/chromite/ai-agent.md "copyTable이 만드는 기하 열")
+ * - 2027-01-02 {@code copyTable}이 대상을 {@link CopiedObjects}에 알림: 배열을 읽는 방법이 대상에 따라 다름 (작업 1410)
  */
 public class TransferTools extends AgentTool
     implements AIToolAccessClassifier, AIToolOtherConnections, AIToolPreviewProvider, AIToolTransactionGuard,
@@ -910,7 +911,7 @@ public class TransferTools extends AgentTool
         List<List<Object>> rows = new ArrayList<>();
         // The columns whose texts the source fills up with spaces
         Set<Integer> paddedColumns = new HashSet<>();
-        CopiedObjects objects = new CopiedObjects();
+        CopiedObjects objects = new CopiedObjects(targetDs);
         // The columns whose texts are bits: only the source tells them from digits
         Set<Integer> bitColumns = new HashSet<>();
         boolean[] truncated = new boolean[1];

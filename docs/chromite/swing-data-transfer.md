@@ -3331,7 +3331,7 @@ SQL Server의 `rowversion`(서버와 드라이버가 부르는 이름은 `timest
   - 첫 번호가 1이 아닌 PostgreSQL 배열(`[0:1]={a,b}`)은 H2에 `[a, b]`로 들어간다. H2의 배열에는 첫 번호가 없다.
   - H2의 `JSON`은 공백을 지우므로 PostgreSQL의 `json[]`이 되돌아오면 공백이 없다. `jsonb[]`는 같다.
   - `numeric[]`을 `INT ARRAY`에 넣으면 H2가 반올림한다(1.5는 2). `timetz[]`를 `TIME ARRAY`에 넣으면 H2가 세션의 시간대로 옮긴다. 둘 다 전과 같다.
-  - Agent의 `copyTable`은 이 처리기를 쓰지 않는다([ai-agent.md](ai-agent.md) "배열 열에 넣는 값").
+  - Agent의 `copyTable`도 이 처리기를 쓴다. 다른 점은 [ai-agent.md](ai-agent.md) "copyTable이 옮기는 배열"에 있다.
 - 확인: H2 2.2.220과 PostgreSQL 17에서 배열 열 26개(NULL, NULL 요소, 빈 배열, 배열의 배열 포함)를 양쪽으로 옮기고 PostgreSQL → H2 → PostgreSQL로 되돌려 서버의 글을 맞췄다. 위의 첫 번호와 `json[]`의 공백만 달랐다.
   배열이 있는 다른 DB(DuckDB, HSQLDB, Trino 등)에서 PostgreSQL로 옮기는 것도 이제 받아들이지만 그 DB로는 확인하지 못했다.
 
