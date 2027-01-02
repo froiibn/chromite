@@ -202,6 +202,8 @@ import java.util.StringJoiner;
  *   "H2의 JSON과 ROW")
  * - 2027-01-02 {@code copyTable}이 PostgreSQL의 음수인 소수 자리를 바로 읽음({@link AgentValues#getScale}) (작업 1422, docs/chromite/postgresql-negative-scale.md)
  * - 2027-01-02 {@code copyTable}이 만든 PostgreSQL 테이블의 serial 열이 1부터 센다는 것을 알림 (작업 1434, docs/chromite/ai-agent.md "넣은 번호와 카운터")
+ * - 2027-01-02 열린 트랜잭션에서 실패한 {@code copyTable}이 만든 테이블이 어떻게 되었는지 말함({@link CreatedTable}). {@code CREATE TABLE}을 호출의 문장으로 셈:
+ *   전에는 그 뒤에 도구가 값을 거절하면 답에 트랜잭션 상태가 없었다 (작업 1438, docs/chromite/ai-agent.md "배치의 부분 실패")
  */
 public class TransferTools extends AgentTool
     implements AIToolAccessClassifier, AIToolOtherConnections, AIToolPreviewProvider, AIToolTransactionGuard,
@@ -1031,9 +1033,7 @@ public class TransferTools extends AgentTool
                 }
             }
         }
-        // Only where the server commits the CREATE TABLE at once: the table it created, or may have created without answering
-        String[] createdTable = new String[1];
-        boolean[] createUnanswered = new boolean[1];
+        CreatedTable[] created = new CreatedTable[1];
         WrittenNumbers numbers = new WrittenNumbers(targetFamily);
         AgentNames.QName[] targetName = new AgentNames.QName[1];
         int inserted;
@@ -1045,34 +1045,48 @@ public class TransferTools extends AgentTool
                 if (createTarget) {
                     runner.refuseInSharedSession(List.of("CREATE"));
                     boolean committedAtOnce = connection.getMetaData().dataDefinitionCausesTransactionCommit();
+                    // Then an error undoes the call in the shared session (AgentSql.Runner.runGuarded)
+                    boolean undoneByError = AgentSql.isSharedSession(target) &&
+                        targetDs.getSQLDialect().isTransactionAbortedByError(runner.getSession().getExecutionContext());
                     try (Statement statement = connection.createStatement()) {
-                        statement.execute("CREATE TABLE " + quoted + " (\n    " + String.join(",\n    ", createColumns) + "\n)");
+                        // Tracked: what is refused after it is refused after something ran
+                        runner.track(statement, true);
+                        try {
+                            statement.execute("CREATE TABLE " + quoted + " (\n    " + String.join(",\n    ", createColumns) + "\n)");
+                        } finally {
+                            runner.track(statement, false);
+                        }
                     } catch (SQLException e) {
-                        if (committedAtOnce && DBExecUtils.isStatementAnswerLost(targetDs, e)) {
-                            createdTable[0] = quoted;
-                            createUnanswered[0] = true;
+                        if (DBExecUtils.isStatementAnswerLost(targetDs, e)) {
+                            created[0] = new CreatedTable(quoted, committedAtOnce, undoneByError, true);
                         }
                         throw e;
                     }
-                    if (committedAtOnce) {
-                        createdTable[0] = quoted;
+                    created[0] = new CreatedTable(quoted, committedAtOnce, undoneByError, false);
+                }
+                try {
+                    AgentValues.TableColumns columns = AgentValues.columns(connection, targetDs, name);
+                    if (sourceDs instanceof SQLiteDataSource) {
+                        columns = AgentValues.asShown(columns);
                     }
-                }
-                AgentValues.TableColumns columns = AgentValues.columns(connection, targetDs, name);
-                if (sourceDs instanceof SQLiteDataSource) {
-                    columns = AgentValues.asShown(columns);
-                }
-                List<String> targetColumns = columns.columns(columnNames);
-                objects.convert(connection, runner, targetDs, name, !createTarget, columns, targetColumns, rows);
-                for (int column : bitColumns) {
-                    if (AgentValues.isNumber(columns.type(targetColumns.get(column)).jdbcType())) {
-                        rows.forEach(row -> row.set(column, AgentValues.getNumberOfBits(row.get(column))));
+                    List<String> targetColumns = columns.columns(columnNames);
+                    objects.convert(connection, runner, targetDs, name, !createTarget, columns, targetColumns, rows);
+                    for (int column : bitColumns) {
+                        if (AgentValues.isNumber(columns.type(targetColumns.get(column)).jdbcType())) {
+                            rows.forEach(row -> row.set(column, AgentValues.getNumberOfBits(row.get(column))));
+                        }
                     }
+                    return rows.isEmpty() ? 0
+                        : insertBatch(connection, runner, targetDs, name, columns, targetColumns, rows, paddedColumns, false, numbers);
+                } catch (Exception e) {
+                    if (created[0] != null) {
+                        created[0].readState(targetDs, connection, e);
+                    }
+                    throw e;
                 }
-                return rows.isEmpty() ? 0 : insertBatch(connection, runner, targetDs, name, columns, targetColumns, rows, paddedColumns, false, numbers);
             });
         } catch (DBException e) {
-            throw createdTable[0] == null ? e : describeCreatedTable(e, createdTable[0], createUnanswered[0], targetFamily);
+            throw describeCreatedTable(e, created[0], targetFamily);
         }
         JsonObject json = new JsonObject();
         json.addProperty("source", source.getName() + ": " + sourceTable);
@@ -1118,39 +1132,19 @@ public class TransferTools extends AgentTool
     }
 
     /**
-     * Says in the result of a failed copy that its target table was created and stays: no rollback, neither the call's own
-     * nor a later one of the agent's transaction, takes back a CREATE TABLE that the server committed at once. The table is
+     * Says in the result of a failed copy what became of the table it created ({@link CreatedTable#describe}). The table is
      * not dropped here: that is the user's decision.
      *
-     * @param unanswered the connection was lost before the server answered the CREATE TABLE
+     * @param table null if none was created
      * @return the error with the result; the given one when it carries one already (the call ran in an open transaction)
      */
     @NotNull
-    private static DBException describeCreatedTable(
-        @NotNull DBException error,
-        @NotNull String table,
-        boolean unanswered,
-        @NotNull DbFamily family
-    ) {
+    private static DBException describeCreatedTable(@NotNull DBException error, @Nullable CreatedTable table, @NotNull DbFamily family) {
         JsonObject partial = AgentSql.getPartialResult(error);
         JsonObject result = partial == null ? new JsonObject() : partial;
-        String note;
-        if (unanswered) {
-            note = "The server did not answer the CREATE TABLE of " + table + ": it is not known whether the table exists. No rows were sent.";
-        } else {
-            result.addProperty("createdTable", table);
-            note = "Table " + table + " was created and stays: this database commits a CREATE TABLE at once, and no rollback removes it. ";
-            if (partial != null) {
-                note += "transactionNote is about the rows, not about the table.";
-            } else if (error instanceof AgentSql.CommitUnansweredException) {
-                note += "It is not known whether its rows were saved.";
-            } else if (family == DbFamily.MYSQL || family == DbFamily.MARIADB) {
-                note += "The rows this call inserted were rolled back, unless the table's engine has no transactions (such as MyISAM).";
-            } else {
-                note += "The rows this call inserted were rolled back.";
-            }
+        if (table == null || !table.describe(result, partial != null, error instanceof AgentSql.CommitUnansweredException, family)) {
+            return error;
         }
-        result.addProperty("createdTableNote", note + " Check it before copying again, and ask the user before dropping it.");
         return partial != null ? error : withResult(error, result);
     }
 
