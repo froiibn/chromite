@@ -3739,6 +3739,8 @@ MariaDB `items`·`tags`, SQL Server `dbo.customers`에 지울 행 2개). 한국�
 
 ## 변경 이력
 
+- 2027-01-02 작업 1435(`chromite/task-1435-oracle-identity-type`): 번호를 옮기지 않는 새 테이블에서 소수 형식의 번호 열이 정수 형식이 됨("번호를 옮기지 않는 새 테이블"). `model`, `cmp.simple`, `data.transfer`, `ui.swing`. 새 회귀 테스트는 쓰지 않았고 기존 테스트는 전체를 실행했다.
+  영향받을 수 있는 기능: 이 옵션을 끈 데이터 전송과 저장된 작업, 테이블 복사 마법사의 매핑, 식별 열이 있는 테이블의 스키마 비교(규칙의 자리만 옮김)
 - 2027-01-02 작업 1424(`chromite/task-1424-serial-results`): PostgreSQL `serial` 열의 쿼리 결과를 새 테이블의 정수 열로 옮김("serial 열의 쿼리 결과"). `ext.postgresql`의 `PostgreColumnMetaData`·`PostgreDialect`, `model`은 주석만.
   회귀 테스트는 실행하지 않았다. 영향받을 수 있는 기능: PostgreSQL과 그 계열의 쿼리 결과의 데이터 전송과 형식 표시
 - 2027-01-02 작업 1395(`chromite/task-1395b-h2-sqlite`): H2와 SQLite도 원본과 대상이 됨("번호를 옮기지 않는 새 테이블"). `ext.generic`, `ext.h2`, `ext.sqlite`. 새 회귀 테스트는 쓰지 않았고 기존 테스트는 전체를 실행했다. 영향받을 수 있는 기능: 이 옵션을 끈
@@ -4162,7 +4164,21 @@ PostgreSQL의 `serial`은 형식이 아니라 "정수, NOT NULL, 스스로 번�
   형식으로 바꾸기다. 전에는 서버의 오류만 보였다.
   - 테이블을 만들기 전에 거절하지 않는다. 행이 없는 원본은 전부터 빈 테이블이 되었고, 구조만 옮기는 데 쓸 수 있다.
   - 이 전송이 만든 테이블에서만 멈춘다. 있던 테이블에는 값을 넣는 트리거가 있을 수 있어 서버에 맡긴다. 값이 없는 행을 서버가 받는 경우, 곧 strict가 아닌 `sql_mode`의 MySQL과 MariaDB(0을 저장한다)와 INSERT 변형(`INSERT IGNORE` 등)도 전과 같다.
-- Oracle의 번호 열은 `NUMBER`라서 PostgreSQL과 MySQL에서는 소수 형식이 되고 위 조건에 맞지 않는다. 매핑에서 `bigint`를 고르면 된다. 형식을 앱이 바꾸지 않는 것은 매핑에 보이는 형식과 만든 열이 달라지기 때문이다.
+- 소수 형식의 번호 열(2027-01-02, 작업 1435): Oracle의 번호 열은 모두 `NUMBER`라서 새 열이 소수 형식이 되고, 위 조건에 맞지 않아 모든 행이 거절되었다. 이제 번호를 매겨야 하는 열의 형식을 대상이 번호로 받지 않으면 **매핑이 정수 형식을 보이고** 그대로 만든다
+  (`DatabaseMappingAttribute.getNumberingType`). 규칙은 스키마 비교와 같은 것을 쓴다(`DBStructUtils.getNumberingType`, [schema-compare.md](schema-compare.md) "소수 형식의 식별 열").
+
+  | 대상 | 소수 자리가 없는 원본(`NUMBER(9)`) | 자릿수를 정하지 않은 원본(`NUMBER`) | 키 조건 |
+  |---|---|---|---|
+  | PostgreSQL | `BIGINT` | `BIGINT` | 없음 |
+  | MySQL, MariaDB | `BIGINT` | `BIGINT` | 기본 키의 첫 열. 아니면 전처럼 소수 형식이고 첫 행에서 멈춘다 |
+  | SQL Server | 그대로(`numeric(9,0)`) | `BIGINT`. 전에는 `decimal(38,18)` | 없음 |
+  | SQLite | `INTEGER` | `INTEGER` | 기본 키의 하나뿐인 열. 원본이 정수 형식일 때도 `INTEGER`로 보인다 |
+  | H2, Oracle | 그대로 | 그대로 | 없음 |
+
+  - 옵션을 켜면 전과 같은 형식이다. 옵션은 매핑 다음 단계에 있으므로, 바꾼 뒤 매핑으로 돌아가면 형식과 대상 DDL이 옵션을 따른다.
+  - 사용자가 고른 형식은 바꾸지 않는다. 저장된 작업도 고른 형식만 갖고 있으므로 실행할 때의 옵션으로 정한다. 형식 칸을 열기만 하고 바꾸지 않은 것은 고른 것이 아니다.
+  - 소수 자리가 있는 번호 열(`NUMBER(9,2)`)과 `FLOAT`는 그대로다. 첫 행에서 멈추고, 매핑에서 정수 형식을 고르면 된다. 고른 정수 열이 원본의 소수 자릿수를 받아 SQL Server와 H2에서 번호 열이 되지 못하던 것도 고쳤다(`DatabaseTransferUtils.isIntegerType`). 번호를 매기지 않는 열의 자릿수는 그대로다.
+  - 기본 키에 달린 형식은 화면 스레드에서 키를 읽지 않도록 매핑을 정할 때 키를 읽어 둔다(`DatabaseMappingContainer.getKeyPlace`).
 - MySQL과 MariaDB는 키가 없는 AUTO_INCREMENT를 거절한다. 그래서 이 열이 있으면 기본 키를 나중에 더하지 않고 `CREATE TABLE` 안에 쓴다(`isKeyNeededForNumbering`).
 - SQLite는 형식 이름이 정확히 `INTEGER`이고 혼자 기본 키인 열에만 번호를 매긴다. 그래서 매핑의 `INT`나 `BIGINT`를 `INTEGER`로 쓴다. SQLite의 정수는 모두 8바이트까지 담으므로 담는 값은 같다.
 - 공통 드라이버(`GenericTableColumn`)는 원본의 번호 열은 알려 주지만 새 열은 H2와 SQLite만 만든다. 다른 서버의 절과 조건은 확인하지 못했다. 그 서버로 옮기면 전처럼 서버의 오류가 보인다.

@@ -153,6 +153,8 @@ import java.util.stream.Stream;
  *   databases (task 1422, docs/chromite/postgresql-negative-scale.md)
  * - 2027-01-02 Chromite: {@link #mapWideDecimal}: a decimal with more digits than the target keeps. The servers refused the new
  *   table, or its column had no digits before the decimal point (task 1407, docs/chromite/swing-data-transfer.md "대상보다 긴 십진수")
+ * - 2027-01-02 Chromite: {@link #getNumberingType}: the rule of Schema Compare for identities of decimal types, now for the data
+ *   transfer too (task 1435, docs/chromite/swing-data-transfer.md "번호를 옮기지 않는 새 테이블")
  */
 public final class DBStructUtils {
 
@@ -165,6 +167,11 @@ public final class DBStructUtils {
     // As the drivers of PostgreSQL and H2 write them
     private static final Set<String> NOT_FINITE_NUMBERS = Set.of("nan", "infinity", "-infinity");
     private static final String MYSQL_DIALECT_ID = "mysql"; //$NON-NLS-1$
+    private static final String POSTGRESQL_DIALECT_ID = "postgresql"; //$NON-NLS-1$
+    private static final String SQL_SERVER_DIALECT_ID = "sqlserver"; //$NON-NLS-1$
+    private static final Pattern WHOLE_DECIMAL_PATTERN =
+        Pattern.compile("(numeric|decimal)\\s*\\(\\s*\\d+\\s*(,\\s*0\\s*)?\\)", Pattern.CASE_INSENSITIVE); //$NON-NLS-1$
+    private static final String TYPE_NAME_BIGINT = "BIGINT"; //$NON-NLS-1$
     // INTERVAL DAY(2) TO SECOND(6) of a table's column, INTERVALDS of a query's
     private static final Pattern ORACLE_INTERVAL_PATTERN = Pattern.compile("INTERVAL(DS|YM|.* TO .*)", Pattern.CASE_INSENSITIVE);
 
@@ -1140,6 +1147,23 @@ public final class DBStructUtils {
      */
     public static boolean isDecimalWithPrecision(@NotNull DBSTypedObject type) {
         return (type.getTypeID() == Types.NUMERIC || type.getTypeID() == Types.DECIMAL) && !isDecimalWithoutPrecision(type);
+    }
+
+    /**
+     * The integer type for a column that is to number its rows, when the target can't number the type it is mapped to. MySQL (1063)
+     * and PostgreSQL number integers only, SQL Server decimals without decimals too (2749). A source type without precision is mapped
+     * to one with decimals.
+     *
+     * @param mappedType the type that {@link #mapTargetDataType} gives the column, with its digits
+     * @return null if the column can keep the mapped type, or the databases are others
+     */
+    @Nullable
+    public static String getNumberingType(@NotNull DBPDataSource target, @NotNull DBSTypedObject source, @NotNull String mappedType) {
+        String dialect = target.getSQLDialect().getDialectId();
+        boolean integersOnly = MYSQL_DIALECT_ID.equals(dialect) || POSTGRESQL_DIALECT_ID.equals(dialect);
+        boolean refused = (integersOnly || SQL_SERVER_DIALECT_ID.equals(dialect)) && isDecimalWithoutPrecision(source)
+            || integersOnly && WHOLE_DECIMAL_PATTERN.matcher(mappedType).matches();
+        return refused ? TYPE_NAME_BIGINT : null;
     }
 
     /**
