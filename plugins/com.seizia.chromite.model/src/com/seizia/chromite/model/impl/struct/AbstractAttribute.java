@@ -1,7 +1,7 @@
 /*
  * DBeaver - Universal Database Manager
  * Copyright (C) 2010-2025 DBeaver Corp and others
- * Modifications Copyright (C) 2026 Chromite contributors
+ * Modifications Copyright (C) 2026-2027 Chromite contributors
  *
  * Licensed under the Apache License, Version 2.0 (the "License");
  * you may not use this file except in compliance with the License.
@@ -28,6 +28,7 @@ import com.seizia.chromite.model.impl.DBObjectNameCaseTransformer;
 import com.seizia.chromite.model.impl.DBPositiveNumberTransformer;
 import com.seizia.chromite.model.meta.Property;
 import com.seizia.chromite.model.struct.DBSAttributeBase;
+import com.seizia.chromite.model.struct.DBSTypeNumbers;
 import com.seizia.chromite.model.struct.DBSTypedObject;
 import com.seizia.chromite.model.struct.DBSTypedObjectExt2;
 import com.seizia.chromite.model.struct.DBSTypedObjectExt3;
@@ -35,6 +36,10 @@ import org.jkiss.utils.CommonUtils;
 
 /**
  * AbstractAttribute
+ *
+ * 변경 이력:
+ * - 2027-01-02 Chromite: {@link #clearUnusedNumbers}, {@link #restoreUnusedNumbers}: 형식을 바꾸면 새 형식이 받지 않는 숫자를 비움 (작업 1474,
+ *   docs/chromite/swing-table-designer.md "형식이 받지 않는 숫자")
  */
 public abstract class AbstractAttribute implements DBSAttributeBase, DBSTypedObjectExt2, DBSTypedObjectExt3, DBPToolTipObject, DBPNamedObject2
 {
@@ -47,6 +52,13 @@ public abstract class AbstractAttribute implements DBSAttributeBase, DBSTypedObj
     protected int precision;
     protected String typeName;
     protected int ordinalPosition;
+    @Nullable
+    private String firstTypeName;
+    @Nullable
+    private UnusedNumbers unusedNumbers;
+
+    private record UnusedNumbers(long maxLength, int precision, int scale) {
+    }
 
     protected AbstractAttribute()
     {
@@ -212,6 +224,50 @@ public abstract class AbstractAttribute implements DBSAttributeBase, DBSTypedObj
     public void setPrecision(@Nullable Integer precision)
     {
         this.precision = precision == null ? -1 : precision;
+    }
+
+    /**
+     * For {@link DBSTypeNumbers}. Not by the setters: those of a product do more, because they take a number as one that is declared.
+     */
+    public void restoreUnusedNumbers() {
+        if (unusedNumbers == null) {
+            return;
+        }
+        if (maxLength == 0) {
+            maxLength = unusedNumbers.maxLength;
+        }
+        if (precision == -1) {
+            precision = unusedNumbers.precision;
+        }
+        if (scale == -1) {
+            scale = unusedNumbers.scale;
+        }
+        unusedNumbers = null;
+    }
+
+    /**
+     * For {@link DBSTypeNumbers}.
+     */
+    public void clearUnusedNumbers(@NotNull String previousType) {
+        if (firstTypeName == null) {
+            firstTypeName = previousType;
+        }
+        if (!(this instanceof DBSTypeNumbers column) || isPersisted() && firstTypeName.equals(getTypeName())) {
+            return;
+        }
+        boolean lengthTaken = column.isLengthTaken();
+        boolean precisionTaken = column.isPrecisionTaken();
+        boolean scaleTaken = column.isScaleTaken();
+        unusedNumbers = new UnusedNumbers(maxLength, precision, scale);
+        if (!lengthTaken) {
+            maxLength = 0;
+        }
+        if (!precisionTaken) {
+            precision = -1;
+        }
+        if (!scaleTaken) {
+            scale = -1;
+        }
     }
 
     @Property(viewable = true, order = 50)

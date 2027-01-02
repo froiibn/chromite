@@ -73,6 +73,7 @@ import java.util.regex.Pattern;
  *   docs/chromite/sqlite-type-mapping.md "이름에 INT가 든 글자 열")
  * - 2027-01-02 번호를 옮기지 않는 데이터 전송의 새 테이블에서 번호 열이 됨({@link #startNumbering}) (작업 1395,
  *   docs/chromite/swing-data-transfer.md "번호를 옮기지 않는 새 테이블")
+ * - 2027-01-02 형식이 받지 않는 길이 칸은 편집할 수 없음 (작업 1474, docs/chromite/swing-table-designer.md "형식이 받지 않는 숫자")
  */
 public class SQLiteTableColumn extends GenericTableColumn implements DBPNamedObject2, DBSAttributeValueGuard, DBSAttributeCollation,
     DBSLimitedDecimal, DBSAttributeGenerated {
@@ -376,7 +377,7 @@ public class SQLiteTableColumn extends GenericTableColumn implements DBPNamedObj
         return super.isAutoIncrement();
     }
 
-    @Property(viewable = true, editable = true, order = 40, valueRenderer = DBDummyNumberTransformer.class)
+    @Property(viewable = true, editableExpr = "object.lengthTaken", order = 40, valueRenderer = DBDummyNumberTransformer.class)
     @Override
     public long getMaxLength() {
         return super.getMaxLength();

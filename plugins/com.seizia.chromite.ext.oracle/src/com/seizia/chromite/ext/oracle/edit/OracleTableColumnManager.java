@@ -75,6 +75,7 @@ import java.util.Set;
  *   (작업 1385, docs/chromite/schema-compare.md "Oracle의 DEFAULT ON NULL")
  * - 2027-01-02 MODIFY에 서버의 열이 이미 그런 NULL·NOT NULL을 적지 않음({@link #isNullabilityKept}). 키 때문에만 NOT NULL인 열을 키를 지우면서 NULL
  *   허용으로 바꾸면 키를 지운 뒤에 멈췄다 (작업 1469, docs/chromite/swing-table-designer.md "Oracle의 기본 키와 NOT NULL")
+ * - 2027-01-02 이름만 남은 MODIFY를 쓰지 않음. LOB 열에 {@code MODIFY C}가 나왔다 (작업 1474, docs/chromite/swing-table-designer.md "형식이 받지 않는 숫자")
  */
 public class OracleTableColumnManager extends SQLTableColumnManager<OracleTableColumn, OracleTableBase>
     implements DBEObjectRenamer<OracleTableColumn> {
@@ -376,11 +377,15 @@ public class OracleTableColumnManager extends SQLTableColumnManager<OracleTableC
         boolean nothingElse = CommonUtils.getOption(options, DBPScriptObject.OPTION_OBJECT_SAVE)
             && command.getProperties().size() == (hasComment ? 2 : 1) && isNullabilityKept(monitor, column, command);
         if ((!hasComment || command.getProperties().size() > 1) && !nothingElse) {
-            actionList.add(new SQLDatabasePersistAction(
-                "Modify column",
-                "ALTER TABLE " + column.getTable().getFullyQualifiedName(DBPEvaluationContext.DDL) + //$NON-NLS-1$
-                    " MODIFY " + getNestedDeclaration(monitor, column.getTable(), command, options)
-            )); //$NON-NLS-1$
+            String declaration = getNestedDeclaration(monitor, column.getTable(), command, options).toString();
+            // A LOB column is modified without its type, and a change that the type doesn't take leaves nothing else
+            if (!declaration.equals(DBUtils.getQuotedIdentifier(column))) {
+                actionList.add(new SQLDatabasePersistAction(
+                    "Modify column",
+                    "ALTER TABLE " + column.getTable().getFullyQualifiedName(DBPEvaluationContext.DDL) + //$NON-NLS-1$
+                        " MODIFY " + declaration
+                )); //$NON-NLS-1$
+            }
             if (isNotNullLost(column, command)) {
                 actionList.add(new SQLDatabasePersistAction(
                     "Modify column",
