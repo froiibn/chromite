@@ -693,7 +693,7 @@ public class DatabaseTransferUtils {
     }
 
     /**
-     * Column names of the primary key of a source table, in key order; empty for other sources and tables without
+     * Column names of the primary key of a table, in key order; empty for other sources and tables without
      * one. Only a declared primary key counts: a unique key may allow NULL, which a primary key does not.
      */
     @NotNull

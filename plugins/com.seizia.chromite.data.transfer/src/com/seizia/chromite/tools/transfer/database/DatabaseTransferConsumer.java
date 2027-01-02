@@ -266,6 +266,8 @@ import java.util.regex.Pattern;
  * - 2027-01-02 값을 옮기지 않는 자동 생성 열이 새 테이블에서 값을 꼭 받아야 하는 열이 되었으면 첫 행에서 열 이름과 피할 방법을 말하며 멈춤
  *   ({@link #findColumnWithoutValues}). 전에는 모든 행이 서버의 오류로 거절되었다. 행이 없는 원본은 전처럼 빈 테이블이 된다 (작업 1395,
  *   docs/chromite/swing-data-transfer.md "번호를 옮기지 않는 새 테이블")
+ * - 2027-01-02 그런 열은 INSERT IGNORE 같은 변형을 골라도 거절함({@link #isLeftToServer}). 서버가 모든 행에 같은 키를 넣거나 행을 건너뛰어, 첫 행만
+ *   남거나 한 행도 남지 않았다 (작업 1436, 같은 문서의 같은 곳)
  */
 @DBSerializable(DatabaseTransferConsumer.NODE_ID)
 public class DatabaseTransferConsumer implements IDataTransferConsumer<DatabaseConsumerSettings, IDataTransferProcessor>,
@@ -705,26 +707,42 @@ public class DatabaseTransferConsumer implements IDataTransferConsumer<DatabaseC
 
     /**
      * The refusal of the rows when a column that this transfer created gets no values, by the option for generated columns, and
-     * its server wants one in every row. An existing table can have a trigger that makes them. INSERT variants such as INSERT
-     * IGNORE store a value of the server's choice.
+     * its server wants one in every row. An existing table can have a trigger that makes them.
      */
     @Nullable
     private String findColumnWithoutValues(@NotNull DBDAttributeBinding attribute) throws DBCException {
-        String insertMethod = settings.getOnDuplicateKeyInsertMethodId();
         if (isPreview || !targetTableCreated || containerMapping == null || attribute.isPseudoAttribute()
             || attribute instanceof DBDAttributeBindingCustom
-            || insertMethod != null && !insertMethod.equals(DBSDataManipulator.INSERT_NONE_METHOD)
         ) {
             return null;
         }
         DatabaseMappingAttribute mapping = containerMapping.getAttributeMapping(attribute);
         if (mapping == null || mapping.getMappingType() == DatabaseMappingType.skip
             || !(mapping.getTarget() instanceof DBSAttributeNumbering column) || !column.isValueNeeded(targetSession)
+            || isLeftToServer(mapping.getTarget())
         ) {
             return null;
         }
         return NLS.bind(DTMessages.database_transfer_consumer_column_without_values,
             containerMapping.getTargetFullName(), mapping.getTarget().getName());
+    }
+
+    /**
+     * Whether the chosen INSERT variant may fill a column that gets no values. INSERT IGNORE of MySQL and MariaDB stores 0 in every
+     * row, which no primary key takes twice. INSERT OR IGNORE of SQLite leaves out all rows, and the other variants are refused.
+     */
+    private boolean isLeftToServer(@NotNull DBSEntityAttribute column) throws DBCException {
+        String insertMethod = settings.getOnDuplicateKeyInsertMethodId();
+        if (insertMethod == null || insertMethod.equals(DBSDataManipulator.INSERT_NONE_METHOD)
+            || !MappedSourceColumn.MYSQL_DIALECT_ID.equals(column.getDataSource().getSQLDialect().getDialectId())
+        ) {
+            return false;
+        }
+        try {
+            return !DatabaseTransferUtils.getPrimaryKeyNames(targetSession.getProgressMonitor(), column.getParentObject()).contains(column.getName());
+        } catch (DBException e) {
+            throw new DBCException("Can't read the primary key of " + column.getParentObject().getName(), e);
+        }
     }
 
     private boolean isSkipColumn(DBDAttributeBinding attr) {

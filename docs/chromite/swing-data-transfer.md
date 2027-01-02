@@ -3739,6 +3739,8 @@ MariaDB `items`·`tags`, SQL Server `dbo.customers`에 지울 행 2개). 한국�
 
 ## 변경 이력
 
+- 2027-01-02 작업 1436(`chromite/task-1436-insert-ignore-key`): 값을 옮기지 않는 번호 열이 새 테이블에서 값을 꼭 받아야 하면 "중복 키일 때"의 변형을 골라도 첫 행에서 멈춤("번호를 옮기지 않는 새 테이블"). `data.transfer`. 새 회귀 테스트는 쓰지 않았고
+  기존 테스트는 전체를 실행했다. 영향받을 수 있는 기능: 새 테이블을 만들면서 이 옵션을 끄고 "중복 키일 때"를 고른 데이터 전송과 저장된 작업
 - 2027-01-02 작업 1435(`chromite/task-1435-oracle-identity-type`): 번호를 옮기지 않는 새 테이블에서 소수 형식의 번호 열이 정수 형식이 됨("번호를 옮기지 않는 새 테이블"). `model`, `cmp.simple`, `data.transfer`, `ui.swing`. 새 회귀 테스트는 쓰지 않았고 기존 테스트는 전체를 실행했다.
   영향받을 수 있는 기능: 이 옵션을 끈 데이터 전송과 저장된 작업, 테이블 복사 마법사의 매핑, 식별 열이 있는 테이블의 스키마 비교(규칙의 자리만 옮김)
 - 2027-01-02 작업 1424(`chromite/task-1424-serial-results`): PostgreSQL `serial` 열의 쿼리 결과를 새 테이블의 정수 열로 옮김("serial 열의 쿼리 결과"). `ext.postgresql`의 `PostgreColumnMetaData`·`PostgreDialect`, `model`은 주석만.
@@ -4163,7 +4165,16 @@ PostgreSQL의 `serial`은 형식이 아니라 "정수, NOT NULL, 스스로 번�
 - 조건에 맞지 않는 열과, 값을 꼭 받아야 하는 계산 열(SQL Server의 `PERSISTED NOT NULL` 등)은 **첫 행에서 멈추고** 열 이름과 피할 방법을 말한다(`DatabaseTransferConsumer.findColumnWithoutValues`). 방법은 옵션을 켜기, 매핑에서 열을 건너뛰기, 번호 열이면 정수
   형식으로 바꾸기다. 전에는 서버의 오류만 보였다.
   - 테이블을 만들기 전에 거절하지 않는다. 행이 없는 원본은 전부터 빈 테이블이 되었고, 구조만 옮기는 데 쓸 수 있다.
-  - 이 전송이 만든 테이블에서만 멈춘다. 있던 테이블에는 값을 넣는 트리거가 있을 수 있어 서버에 맡긴다. 값이 없는 행을 서버가 받는 경우, 곧 strict가 아닌 `sql_mode`의 MySQL과 MariaDB(0을 저장한다)와 INSERT 변형(`INSERT IGNORE` 등)도 전과 같다.
+  - 이 전송이 만든 테이블에서만 멈춘다. 있던 테이블에는 값을 넣는 트리거가 있을 수 있어 서버에 맡긴다. 값이 없는 행을 서버가 받는 경우, 곧 strict가 아닌 `sql_mode`의 MySQL과 MariaDB(0을 저장한다)도 전과 같다.
+  - "중복 키일 때"의 INSERT 변형을 골라도 멈춘다(2027-01-02, 작업 1436, `isLeftToServer`). 26.6.0까지는 `INSERT IGNORE`와 `INSERT OR IGNORE`가 행을 오류 없이 잃었고, 그 밖의 변형은 서버의 오류로 거절되었다.
+
+    | 대상과 변형 | 값을 주지 않은 NOT NULL 열 | 이제 |
+    |---|---|---|
+    | MySQL·MariaDB `INSERT IGNORE`, 열이 기본 키에 있음 | 모든 행에 0. 키가 그 열뿐이면 첫 행만 남는다 | 첫 행에서 멈춤 |
+    | MySQL·MariaDB `INSERT IGNORE`, 열이 기본 키에 없음 | 모든 행이 0으로 남는다 | 그대로 |
+    | MySQL·MariaDB `REPLACE INTO`, `ON DUPLICATE KEY UPDATE` | 서버가 거절(1364) | 열이 기본 키에 있으면 앱이 먼저 멈춤 |
+    | SQLite `INSERT OR IGNORE` | 기본 키와 관계없이 모든 행을 건너뛴다 | 첫 행에서 멈춤 |
+    | SQLite `INSERT OR REPLACE`, PostgreSQL `ON CONFLICT`, Oracle 힌트 | 서버가 거절 | 앱이 먼저 멈춤 |
 - 소수 형식의 번호 열(2027-01-02, 작업 1435): Oracle의 번호 열은 모두 `NUMBER`라서 새 열이 소수 형식이 되고, 위 조건에 맞지 않아 모든 행이 거절되었다. 이제 번호를 매겨야 하는 열의 형식을 대상이 번호로 받지 않으면 **매핑이 정수 형식을 보이고** 그대로 만든다
   (`DatabaseMappingAttribute.getNumberingType`). 규칙은 스키마 비교와 같은 것을 쓴다(`DBStructUtils.getNumberingType`, [schema-compare.md](schema-compare.md) "소수 형식의 식별 열").
 
