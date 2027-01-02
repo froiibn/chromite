@@ -3193,7 +3193,7 @@ SQL Server의 `rowversion`(서버와 드라이버가 부르는 이름은 `timest
 - 디자이너: `TIMESTAMP(9)` 열의 다른 속성을 바꾸면 `MODIFY … TIMESTAMP`가 되어 자릿수가 바뀌는 문장이었다. 이제 자릿수를 지킨다. 형식 칸에 `TIMESTAMP(3)`을 적거나 Scale을
   바꿀 수 있다.
 - 저장된 작업은 사용자가 매핑에서 고른 형식만 저장한다. 고르지 않은 열은 실행할 때마다 원본에서 정하므로, 테이블을 만들거나 다시 만들 때 새 자릿수를 쓴다.
-- 쿼리 결과를 새 테이블로 복사할 때의 자릿수는 아래 "Oracle 쿼리 결과의 형식"(작업 1150). 테이블의 `FLOAT(20)`은 더 넓은 `FLOAT`가 되고 값은 그대로다.
+- 쿼리 결과를 새 테이블로 복사할 때의 자릿수는 아래 "Oracle 쿼리 결과의 형식"(작업 1150). 테이블의 `FLOAT(20)`은 Oracle에서 `FLOAT(20)`이 된다([swing-table-designer.md](swing-table-designer.md) "Oracle의 NUMBER").
 
 ### Oracle 쿼리 결과의 형식
 
