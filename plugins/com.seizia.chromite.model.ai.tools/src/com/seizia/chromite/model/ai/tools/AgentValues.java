@@ -43,7 +43,9 @@ import com.seizia.chromite.model.DBPDataSourceContainer;
 import com.seizia.chromite.model.DBValueFormatting;
 import com.seizia.chromite.model.ai.AITextUtils;
 import com.seizia.chromite.model.ai.agent.AIToolArgumentException;
+import com.seizia.chromite.model.data.DBDCollection;
 import com.seizia.chromite.model.data.DBDUncertainTime;
+import com.seizia.chromite.model.data.resultset.WholeNumberColumns;
 import com.seizia.chromite.model.exec.DBCException;
 import com.seizia.chromite.model.impl.data.InstantReader;
 import com.seizia.chromite.model.impl.data.formatters.DateTimeDataFormatter;
@@ -185,6 +187,8 @@ import java.util.regex.Pattern;
  * - 2027-01-02 MariaDB에서도 세션에 두 번 있는 시각의 둘째 순간을 {@code TIMESTAMP}에 넣는 것을 거절함({@link #toSessionTime}): 말없이 1시간
  *   이른 순간을 저장했다 (작업 1375, docs/chromite/ai-agent.md "MySQL과 MariaDB의 TIMESTAMP를 복사할 때")
  * - 2027-01-02 PostgreSQL 배열의 요소가 글인지 {@link ArrayForm}에 담음: 날짜와 시각의 배열을 글로 받는 배열은 이것뿐임 (작업 1410)
+ * - 2027-01-02 정수의 배열에 넣는 소수도 거절함({@link #checkWholeNumber}). 서버가 {@code numeric(10,0)[]}의 1.5를 알림 없이 2로 저장했다 (작업 1418,
+ *   docs/chromite/ai-agent.md "배열 열에 주는 값")
  */
 final class AgentValues {
 
@@ -218,7 +222,9 @@ final class AgentValues {
     private static final Pattern POSTGRESQL_CHAR_OCTAL = Pattern.compile("\\\\[0-7]{3}");
     private static final String DECFLOAT = "DECFLOAT";
     private static final String POSTGRESQL_BYTEA_ARRAY = "_bytea";
+    private static final String POSTGRESQL_NUMERIC_ARRAY = "_numeric";
     private static final Set<String> POSTGRESQL_TEXT_ARRAYS = Set.of("_text", "_varchar", "_bpchar");
+    private static final Pattern POSTGRESQL_ARRAY_PUNCTUATION = Pattern.compile("[{},\"\\s]+");
     // INTEGER ARRAY, INTEGER ARRAY[10]
     private static final Pattern SQL_ARRAY = Pattern.compile("(?i) ARRAY(\\[\\d+])?$");
     private static final String SQLITE_MAIN = "main";
@@ -284,8 +290,9 @@ final class AgentValues {
      * @param literal whether the server reads the text {1,NULL,3} of PostgreSQL. H2 makes an array of one element of any text
      * @param bytes   whether the elements are bytes
      * @param texts   whether the elements of a PostgreSQL array are texts
+     * @param wholeNumbers whether the elements are numbers without a fraction
      */
-    record ArrayForm(boolean literal, boolean bytes, boolean texts) {
+    record ArrayForm(boolean literal, boolean bytes, boolean texts, boolean wholeNumbers) {
     }
 
     /**
@@ -486,9 +493,13 @@ final class AgentValues {
         }
         String type = CommonUtils.notEmpty(meta.getColumnTypeName(column));
         if (postgresql) {
-            return new ArrayForm(true, type.equals(POSTGRESQL_BYTEA_ARRAY), POSTGRESQL_TEXT_ARRAYS.contains(type));
+            // The driver gives the digits of the elements
+            boolean wholeNumbers = WholeNumberColumns.isWholeNumberArray(type.equals(POSTGRESQL_NUMERIC_ARRAY) && meta.getPrecision(column) > 0
+                ? "numeric(" + meta.getPrecision(column) + "," + meta.getScale(column) + ")[]" : type); //$NON-NLS-1$ //$NON-NLS-2$ //$NON-NLS-3$
+            return new ArrayForm(true, type.equals(POSTGRESQL_BYTEA_ARRAY), POSTGRESQL_TEXT_ARRAYS.contains(type), wholeNumbers);
         }
-        return SQL_ARRAY.matcher(type).find() ? new ArrayForm(false, SQLITE_BINARY.matcher(type).find(), false) : null;
+        return SQL_ARRAY.matcher(type).find()
+            ? new ArrayForm(false, SQLITE_BINARY.matcher(type).find(), false, WholeNumberColumns.isWholeNumberArray(type)) : null;
     }
 
     private static boolean isRoundedDecimal(@NotNull ResultSetMetaData meta, int column) throws SQLException {
@@ -819,13 +830,60 @@ final class AgentValues {
      * one sends keys too, and there a fraction only finds no row.
      */
     static void checkWholeNumber(@Nullable Object value, @NotNull ColumnType type) throws AIToolArgumentException {
-        if (!type.wholeNumber() || value == null || value instanceof byte[]) {
+        if (value == null || value instanceof byte[]) {
             return;
         }
+        if (type.array() != null && type.array().wholeNumbers()) {
+            checkWholeNumbers(value, type);
+        } else if (type.wholeNumber()) {
+            checkWholeNumber(value instanceof JsonElement json ? getText(json) : value.toString(), type);
+        }
+    }
+
+    /**
+     * @param value an array in one of the forms that the column takes, or one that its handler binds
+     */
+    private static void checkWholeNumbers(@NotNull Object value, @NotNull ColumnType type) throws AIToolArgumentException {
+        if (value instanceof CopiedObjects.TargetValue target) {
+            if (target.value() instanceof DBDCollection collection) {
+                checkWholeNumbers(collection, type);
+            }
+            return;
+        }
+        if (value instanceof DBDCollection collection) {
+            for (int i = 0; i < collection.getItemCount(); i++) {
+                Object item = collection.getItem(i);
+                if (item instanceof DBDCollection inner) {
+                    checkWholeNumbers(inner, type);
+                } else if (item != null) {
+                    checkWholeNumber(item.toString(), type);
+                }
+            }
+            return;
+        }
+        JsonArray array = getArray(value);
+        if (array != null) {
+            for (JsonElement item : array) {
+                if (item instanceof JsonArray inner) {
+                    checkWholeNumbers(inner, type);
+                } else if (!item.isJsonNull()) {
+                    checkWholeNumber(getText(item), type);
+                }
+            }
+            return;
+        }
+        // {1,NULL,3} or [0:1]={1,2}
         String text = value instanceof JsonElement json ? getText(json) : value.toString();
+        for (String item : POSTGRESQL_ARRAY_PUNCTUATION.split(text.substring(text.indexOf('=') + 1))) {
+            checkWholeNumber(item, type);
+        }
+    }
+
+    private static void checkWholeNumber(@NotNull String text, @NotNull ColumnType type) throws AIToolArgumentException {
         try {
             if (new BigDecimal(text.trim()).stripTrailingZeros().scale() > 0) {
-                throw new AIToolArgumentException(getMisfit(text, type.jdbcType(), "Rounding necessary"));
+                throw new AIToolArgumentException(getMisfit(text, type.jdbcType(),
+                    type.array() == null ? "Rounding necessary" : "Rounding necessary, the elements of this array are whole numbers"));
             }
         } catch (NumberFormatException e) {
             // Not a number: bind and the server tell what it is
