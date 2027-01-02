@@ -69,6 +69,8 @@ import java.util.function.IntPredicate;
  * - 2026-12-29 Chromite: 인덱스와 힙의 옵션({@link #getIndexOptions}) (작업 1064, docs/chromite/mssql-schema-ddl.md "인덱스와 키의 옵션")
  * - 2027-01-02 Chromite: {@link #isIdentity}: 계산 열과 rowversion 열은 identity가 아님. identity 없는 테이블에도 IDENTITY_INSERT를 켜 모든 행이 8106으로
  *   실패했다 (작업 1355, docs/chromite/swing-data-transfer.md "rowversion의 복사")
+ * - 2027-01-02 Chromite: 혼자 새로 고치기 전에 스키마의 id를 다시 읽음({@link SQLServerSchema#refreshForObject}). 지우고 다시 만든 스키마의 옛 id가
+ *   다른 스키마의 것이면 그 스키마의 테이블이 되었다 (작업 1084, docs/chromite/navigator-refresh-dropped-object.md "스키마와 데이터베이스")
  */
 public abstract class SQLServerTableBase extends JDBCTable<SQLServerDataSource, SQLServerSchema>
     implements SQLServerObject, SQLServerExtendedPropertyOwner, DBPNamedObject2, DBPRefreshableObject, DBSObjectWithScript, DBPScriptObjectExt2, DBPSystemObject, DBSDataManipulatorExt, DBSDescriptionEditable,
@@ -461,6 +463,9 @@ public abstract class SQLServerTableBase extends JDBCTable<SQLServerDataSource, 
         }
         extendedPropertyCache.clearCache();
         indexOptions = null;
+        if (!getContainer().refreshForObject(monitor)) {
+            return null;
+        }
         return getContainer().getTableCache().refreshObject(monitor, getContainer(), this);
     }
 

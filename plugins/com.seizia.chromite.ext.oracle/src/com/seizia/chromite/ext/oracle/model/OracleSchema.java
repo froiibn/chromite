@@ -1,7 +1,7 @@
 /*
  * DBeaver - Universal Database Manager
  * Copyright (C) 2010-2026 DBeaver Corp and others
- * Modifications Copyright (C) 2026 Chromite contributors
+ * Modifications Copyright (C) 2026-2027 Chromite contributors
  *
  * Licensed under the Apache License, Version 2.0 (the "License");
  * you may not use this file except in compliance with the License.
@@ -120,6 +120,8 @@ import java.util.stream.Collectors;
  *   docs/chromite/schema-compare.md "CHECK 제약 조건")
  * - 2026-12-30 Chromite: 주석으로 쓰는 DROP 문은 이름의 줄마다 주석 기호를 붙임 (작업 1324,
  *   docs/chromite/script-comments.md)
+ * - 2027-01-02 Chromite: 새로 고치면 사용자가 서버에 있는지 확인함({@link #isDropped}). 서버에서 지운 스키마가 빈 스키마로 남았다 (작업 1084,
+ *   docs/chromite/navigator-refresh-dropped-object.md "스키마와 데이터베이스")
  */
 public class OracleSchema extends OracleGlobalObject implements
     DBSSchema,
@@ -649,7 +651,34 @@ public class OracleSchema extends OracleGlobalObject implements
         scheduler.clearCache();
         recycleBin.clearCache();
         jobCache.clearCache();
+        if (isDropped(monitor)) {
+            getDataSource().schemaCache.removeObject(this, false);
+            return null;
+        }
         return this;
+    }
+
+    /**
+     * Whether the server no longer has the schema's user. ALL_USERS has every user for every login. A failed read tells
+     * nothing, so the schema stays.
+     */
+    private boolean isDropped(@NotNull DBRProgressMonitor monitor) {
+        if (!isPersisted() || OracleConstants.USER_PUBLIC.equals(getName())) {
+            // PUBLIC is no user
+            return false;
+        }
+        try (JDBCSession session = DBUtils.openMetaSession(monitor, this, "Check schema");
+             JDBCPreparedStatement dbStat = session.prepareStatement(
+                 "SELECT 1 FROM " + OracleUtils.getSysSchemaPrefix(getDataSource()) + "ALL_USERS WHERE USERNAME=?")
+        ) {
+            dbStat.setString(1, getName());
+            try (JDBCResultSet dbResult = dbStat.executeQuery()) {
+                return !dbResult.next();
+            }
+        } catch (DBException | SQLException e) {
+            log.debug("Can't check whether schema '" + getName() + "' exists", e);
+            return false;
+        }
     }
 
     @Override

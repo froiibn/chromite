@@ -1,7 +1,7 @@
 /*
  * DBeaver - Universal Database Manager
  * Copyright (C) 2010-2026 DBeaver Corp and others
- * Modifications Copyright (C) 2026 Chromite contributors
+ * Modifications Copyright (C) 2026-2027 Chromite contributors
  *
  * Licensed under the Apache License, Version 2.0 (the "License");
  * you may not use this file except in compliance with the License.
@@ -124,6 +124,8 @@ import java.util.concurrent.atomic.AtomicInteger;
  *   docs/chromite/script-comments.md)
  * - 2026-12-30 Chromite: 로그인이 볼 수 없는 테이블을 참조하는 외래 키를 목록에서 빼지 않음({@link ForeignKeyCache}): 스키마 비교에 그 키가 없는 것으로
  *   나왔다 (작업 1369, docs/chromite/schema-compare.md "다른 스키마의 테이블을 가리키는 외래 키")
+ * - 2027-01-02 Chromite: 새로 고치면 자기 행을 다시 읽음({@link #refreshSchemaId}). 서버에서 지운 스키마는 빈 스키마로 남았고, 지우고 다시 만든
+ *   스키마는 새로 고쳐도 비어 있었다 (작업 1084, docs/chromite/navigator-refresh-dropped-object.md "스키마와 데이터베이스")
 */
 public class SQLServerSchema implements DBSSchema, DBPSaveableObject, DBPQualifiedObject, DBPRefreshableObject, DBPSystemObject, SQLServerObject, DBSProcedureContainer, DBSObjectWithScript, DBPObjectStatisticsCollector {
 
@@ -149,7 +151,7 @@ public class SQLServerSchema implements DBSSchema, DBPSaveableObject, DBPQualifi
 
     private final SQLServerDatabase database;
     private boolean persisted;
-    private final long schemaId;
+    private volatile long schemaId;
     private String name;
     private String description;
     private TableCache tableCache = new TableCache();
@@ -295,6 +297,17 @@ public class SQLServerSchema implements DBSSchema, DBPSaveableObject, DBPQualifi
 
     @Override
     public DBSObject refreshObject(@NotNull DBRProgressMonitor monitor) throws DBException {
+        // Before the caches are cleared: what another thread reads into them has to be of the new id
+        boolean exists = refreshSchemaId(monitor);
+        clearCaches();
+        if (!exists) {
+            database.removeSchema(this);
+            return null;
+        }
+        return this;
+    }
+
+    private void clearCaches() {
         tableCache.clearCache();
         indexCache.clearCache();
         uniqueConstraintCache.clearCache();
@@ -307,8 +320,53 @@ public class SQLServerSchema implements DBSSchema, DBPSaveableObject, DBPQualifi
         triggerCache.clearCache();
         database.refreshDataTypes();
         hasTableStatistics = false;
+    }
 
-        return this;
+    /**
+     * Before one object of the schema is refreshed alone: with the id of a schema that was dropped, it could become the
+     * object of that name in another schema. The lists read with that id are cleared.
+     *
+     * @return false if the server no longer has the schema, and so none of its objects
+     */
+    boolean refreshForObject(@NotNull DBRProgressMonitor monitor) {
+        long oldId = schemaId;
+        if (!refreshSchemaId(monitor)) {
+            return false;
+        }
+        if (schemaId != oldId) {
+            clearCaches();
+        }
+        return true;
+    }
+
+    /**
+     * Reads the schema's own row by its name. A schema that was dropped and created again has another id, and the id of a
+     * dropped schema may be another schema's by now: the objects are read by it.
+     *
+     * @return false if the server no longer has the schema. Every login sees all rows of {@code sys.schemas}. A failed read
+     * tells nothing, so the schema stays
+     */
+    private boolean refreshSchemaId(@NotNull DBRProgressMonitor monitor) {
+        SQLServerDataSource dataSource = getDataSource();
+        if (!persisted || dataSource.isBabelfish()) {
+            // Babelfish lists its schemas from other tables (SQLServerDatabase.SchemaCache)
+            return true;
+        }
+        try (JDBCSession session = DBUtils.openMetaSession(monitor, this, "Read schema");
+             JDBCPreparedStatement dbStat = session.prepareStatement(
+                 "SELECT s.schema_id FROM " +
+                     SQLServerUtils.getSystemSchemaFQN(dataSource, database.getName(), SQLServerConstants.SQL_SERVER_SYSTEM_SCHEMA) +
+                     ".schemas s WHERE s.name = N'" + SQLServerUtils.escapeLiteral(name) + "'");
+             JDBCResultSet dbResult = dbStat.executeQuery()
+        ) {
+            if (!dbResult.next()) {
+                return false;
+            }
+            schemaId = dbResult.getLong(1);
+        } catch (DBException | SQLException e) {
+            log.debug("Can't read the row of schema '" + name + "'", e);
+        }
+        return true;
     }
 
     //////////////////////////////////////////////////
