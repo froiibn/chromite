@@ -76,6 +76,7 @@ import com.seizia.chromite.model.struct.rdb.DBSTableIndexColumn;
 import com.seizia.chromite.model.struct.rdb.DBSTableIndexOrdering;
 import com.seizia.chromite.model.struct.rdb.DBSTrigger;
 import com.seizia.chromite.model.struct.rdb.DBSView;
+import com.seizia.chromite.runtime.properties.DataSourcePropertyFilter;
 import com.seizia.chromite.runtime.properties.ObjectAttributeDescriptor;
 import com.seizia.chromite.runtime.properties.ObjectPropertyDescriptor;
 import com.seizia.chromite.runtime.properties.PropertyCollector;
@@ -313,10 +314,23 @@ import java.util.stream.Stream;
  *   docs/chromite/schema-compare.md "ENUM과 SET의 값")
  * - 2026-12-30 SQL Server가 로그인에게 보여 주지 않는 기본값과 계산 열의 식을 없는 것으로 보지 않음({@link #getHiddenDefinition}): 대상의 기본값을 지우는
  *   문장이 나왔다 (작업 1368, docs/chromite/schema-compare.md "SQL Server의 숨은 기본값과 식")
+ * - 2027-01-02 드라이버 속성의 목록을 클래스마다 한 번만 읽음({@link #CLASS_PROPERTIES}): 열마다 다시 읽는 것이 비교 시간의 대부분이었다 (작업 1037,
+ *   docs/chromite/schema-compare.md "드라이버 속성 읽기")
  */
 public final class SchemaComparer {
 
     private static final Log log = Log.getLog(SchemaComparer.class);
+
+    /**
+     * The driver properties of a class, in their order. Finding them walks all methods of the class and looks up every name in the
+     * language files: too slow for each column. They say nothing of an object, so all comparers share them.
+     */
+    private static final ClassValue<List<ObjectPropertyDescriptor>> CLASS_PROPERTIES = new ClassValue<>() {
+        @Override
+        protected List<ObjectPropertyDescriptor> computeValue(@NotNull Class<?> type) {
+            return List.copyOf(ObjectAttributeDescriptor.extractAnnotations(null, type, null, null));
+        }
+    };
 
     /**
      * Folder levels walked below the container (SQL Server: database &gt; Programmability &gt; Stored Procedures).
@@ -534,8 +548,6 @@ public final class SchemaComparer {
     }
 
     private final DBRProgressMonitor monitor;
-    // The driver properties by class and id: finding them walks all methods of a class, too slow for each column
-    private final Map<Class<?>, Map<String, ObjectPropertyDescriptor>> classProperties = new HashMap<>();
     private final SchemaCompareSide sourceSide;
     private final SchemaCompareSide targetSide;
     private final DBSObjectContainer source;
@@ -2307,7 +2319,7 @@ public final class SchemaComparer {
     }
 
     /**
-     * A property of the driver that it may hide, or null when it has none of this name. For the script, which asks for few objects.
+     * A property of the driver that it may hide, or null when it has none of this name.
      */
     @Nullable
     static Object readHiddenProperty(@NotNull DBRProgressMonitor monitor, @NotNull DBSObject object, @NotNull String id) throws DBException {
@@ -2326,7 +2338,7 @@ public final class SchemaComparer {
     }
 
     /**
-     * {@link #readComputedExpression} for the script, which asks for few columns.
+     * {@link #readComputedExpression} for the script.
      */
     @Nullable
     static String getComputedExpression(@NotNull DBRProgressMonitor monitor, @NotNull DBSEntityAttribute column) throws DBException {
@@ -2675,6 +2687,8 @@ public final class SchemaComparer {
      * The property of the object's class with this id, or null. Read from the annotations because the drivers hide some
      * properties (they are no column of the property views), and a {@link PropertyCollector} leaves hidden properties out of
      * the list it finds properties in.
+     *
+     * @param source what decides whether the property can be edited, or null if the property is only read
      */
     @Nullable
     static ObjectPropertyDescriptor findHiddenProperty(
@@ -2683,7 +2697,8 @@ public final class SchemaComparer {
         @NotNull String id
     ) {
         Class<?> objectClass = ObjectAttributeDescriptor.getObjectClass(object);
-        for (ObjectPropertyDescriptor property : ObjectAttributeDescriptor.extractAnnotations(source, objectClass, null, null, false)) {
+        for (ObjectPropertyDescriptor property : source == null ? CLASS_PROPERTIES.get(objectClass)
+            : ObjectAttributeDescriptor.extractAnnotations(source, objectClass, null, null, false)) {
             if (property.getId().equals(id)) {
                 return property;
             }
@@ -2692,18 +2707,22 @@ public final class SchemaComparer {
     }
 
     /**
-     * The value of the first of these driver properties the object's class has, or null if it has none.
+     * The value of the first of these driver properties the property view shows for the object (as {@link PropertyCollector}
+     * chooses them), or null if it shows none.
      *
      * @throws DBException the read failed: null would be taken for a property without a value
      */
     @Nullable
     static Object readProperty(@NotNull DBRProgressMonitor monitor, @NotNull DBSObject object, @NotNull List<String> ids)
         throws DBException {
-        PropertyCollector properties = new PropertyCollector(object, false);
-        properties.collectProperties();
+        List<ObjectPropertyDescriptor> properties = CLASS_PROPERTIES.get(ObjectAttributeDescriptor.getObjectClass(object));
+        DataSourcePropertyFilter filter = new DataSourcePropertyFilter(object.getDataSource());
         for (String id : ids) {
-            if (properties.getProperty(id) instanceof ObjectPropertyDescriptor property) {
-                return readHiddenValue(monitor, object, property);
+            for (ObjectPropertyDescriptor property : properties) {
+                if (property.getId().equals(id) && !property.isHidden() && filter.select(object, property)
+                    && property.isPropertyVisible(object, object)) {
+                    return readHiddenValue(monitor, object, property);
+                }
             }
         }
         return null;
@@ -2745,14 +2764,7 @@ public final class SchemaComparer {
      */
     @Nullable
     private Object readHiddenProperty(@NotNull DBSObject object, @NotNull String id) throws DBException {
-        ObjectPropertyDescriptor property = classProperties.computeIfAbsent(ObjectAttributeDescriptor.getObjectClass(object), type -> {
-            Map<String, ObjectPropertyDescriptor> properties = new HashMap<>();
-            for (ObjectPropertyDescriptor descriptor : ObjectAttributeDescriptor.extractAnnotations(null, type, null, null, false)) {
-                properties.put(descriptor.getId(), descriptor);
-            }
-            return properties;
-        }).get(id);
-        return property == null ? null : readHiddenValue(monitor, object, property);
+        return readHiddenProperty(monitor, object, id);
     }
 
     /**
