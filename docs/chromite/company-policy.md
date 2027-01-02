@@ -2,7 +2,7 @@
 
 관리자가 이 컴퓨터에 두는 파일 하나로 Chromite의 보호 설정을 정한다([roadmap-post-1.0.md](roadmap-post-1.0.md) 14번). 사용자는 정해진 것을 볼 수 있지만 바꾸지 못한다.
 지금 정할 수 있는 것은 **연결 유형의 보호 옵션**과 **연결 규칙**(주소가 맞는 연결의 유형과 읽기 전용), **Chromite Agent와 MCP 서버의 제한**(끄기, 쓸
-수 있는 제공자와 주소, 도구 권한의 상한), **회사가 주는 연결**이다.
+수 있는 제공자와 주소, 도구 권한의 상한), **회사가 주는 연결**, **업데이트가 오는 폴더**다.
 
 이 파일은 앱이 하는 일을 제한할 뿐 보안 경계가 아니다: 다른 도구, 다른 접속 프로그램, 데이터베이스 계정의 권한은 이 파일 밖에 있고, 진짜 보호는 데이터베이스의 권한이다.
 
@@ -96,6 +96,7 @@
 | `connectionRules` | 목록 | 연결 규칙 |
 | `connections` | 목록 | 회사가 주는 연결 |
 | `agent` | 객체 | Chromite Agent와 MCP 서버의 제한 |
+| `updates` | 객체 | 업데이트가 오는 회사 폴더. **26.6.0까지의 Chromite가 남아 있으면 적지 않는다**(아래 "`updates`") |
 
 ### `connectionTypes`의 한 유형
 
@@ -188,6 +189,36 @@
 
 분류는 도구가 아니라 호출의 것이다. `runSql`로 `DROP`을 부르면 `@DANGEROUS`의 상한이 걸린다. 도구 ID는 Options > Chromite Agent > 권한 정책의 표에서 괄호 안의 이름이다.
 
+### `updates`
+
+**먼저 모든 PC의 Chromite를 이 키를 아는 버전으로 올리고, 그다음에 키를 적는다.** 26.6.0까지의 Chromite에는 모르는 키라서 파일 전체를 쓸 수 없는 것으로 본다: 모든 연결이 읽기 전용이 되고
+Chromite Agent와 MCP 서버가 꺼진다(아래 "파일을 쓸 수 없을 때"). 인터넷이 되는 PC는 웹사이트에서 스스로 올라간다. 인터넷이 없는 PC는 처음 한 번 설치 프로그램을 직접 실행하거나 회사의 소프트웨어 배포 도구로 올린다:
+옵션의 [파일에서 업데이트]도 26.6.0까지는 없다.
+
+```json
+{
+  "version": 1,
+  "updates": { "folder": "\\\\files.example.com\\software\\chromite" }
+}
+```
+
+| 키 | 값 | 뜻 |
+|---|---|---|
+| `folder` | 글, 꼭 | 새 버전의 파일이 있는 폴더. Windows는 `\\서버\공유\…`나 `D:\…`(`/`로 적어도 된다), macOS는 `/`로 시작하는 경로 |
+
+- 웹사이트 **대신** 이 폴더만 본다. Chromite 자신은 업데이트를 위해 웹사이트에 아무 요청도 하지 않는다. 자동 확인을 켜고 끄는 것은 그대로 사용자의 것이다.
+- 폴더에는 [받는 곳](https://chromite.seizia.com)의 파일을 이름 그대로 넣는다: Windows `Chromite-<버전>-x64-setup.exe`, macOS `Chromite-<버전>-arm64.zip`. 두 운영체제가 한 폴더를 써도 되고, 가장 높은 버전이 쓰인다.
+  지금 쓰는 버전의 설치 파일도 두면 Windows에서 그 버전으로 되돌릴 수 있다.
+- 큰 파일을 넣는 동안 확인이 돌 수 있다. 다른 이름으로 넣고 마지막에 이름을 바꾼다.
+- 일반 사용자에게는 읽기 권한만 준다. PC의 사용자가 자기 Windows 계정으로 그 폴더를 읽을 수 있어야 한다.
+- PC마다 그 버전을 처음 본 때부터 0~30분 안에 복사한다. 짧게 켜는 사람은 그다음에 켤 때 받는다. 끊긴 복사는 처음부터 다시 한다.
+- 파일은 웹사이트에서 받은 것과 같은 확인을 거쳐 설치된다. 낮은 버전으로는 바꾸지 않는다. 하는 일과 시점은 [auto-update.md](auto-update.md) "회사 폴더"에 있다.
+- 쓸 수 없는 값(파일의 오류): 상대 경로, `smb://` 같은 주소, `\\?\`와 `\\.\` 경로, `%변수%`, 서버 이름 자리의 `:`와 `@`. 사용자 이름과 비밀번호는 적을 수 없고, 오류는 적힌 글을 말하지 않는다.
+  폴더가 있는지는 시작할 때 보지 않는다.
+- 키를 빼거나 파일을 없애면 다음 시작부터 웹사이트에서 확인한다. 이미 받아 둔 파일은 웹사이트의 목록과 같으면 다시 받지 않는다.
+- 파일의 다른 곳에 오류가 있어도 `updates`는 따로 읽어 그대로 쓴다. 파일이 JSON이 아니거나 읽을 수 없거나 `updates` 자체가 틀렸으면 어디서 올지 알 수 없으므로 웹사이트도 폴더도 확인하지 않는다.
+  키 이름을 잘못 적으면(`update` 등) 이 키가 없는 것과 같아 웹사이트에서 확인한다. 적은 뒤 PC 하나의 옵션 > 업데이트에서 폴더가 보이는지 본다.
+
 ## 연결 규칙이 맞는 것
 
 규칙은 연결에 적힌 주소를 본다. 주소를 적는 자리는 여럿이고 어느 것이 이기는지는 드라이버마다 다르므로, **적힌 주소를 모두 보고 하나라도 맞으면** 규칙이 걸린다. 쓰이지 않는 칸에 옛 주소가 남아
@@ -279,6 +310,8 @@
 - Options > Chromite Agent > 권한 정책: 정책이 막은 도구와 분류는 "막음"으로 잠긴다. `CONFIRM`까지인 것은 "자동 실행"을 고를 수 없고, 사용자가 자동 실행으로 둔 것도 "실행 전 확인"으로 보인다. "실제 권한" 열은 정책이 걸린 값이다.
 - Agent의 확인 창: 정책의 상한이 있는 도구에는 "이 연결에서 항상 허용"이 없고, "묻는 이유"가 정책을 말한다.
 - MCP 서버를 끄면 "로컬 MCP 서버 사용"이 꺼진 채 잠긴다.
+- Options > 업데이트: 폴더가 정해져 있으면 아래 줄이 "Chromite 웹사이트가 아니라 회사 폴더만 확인합니다: {폴더}"이고, 폴더에 닿지 못하면 [지금 확인]이 그렇게 말한다. 어디서 올지 알 수 없으면 자동 확인과
+  [지금 확인]이 꺼져 있고 "회사 정책을 읽을 수 없어 업데이트를 확인하지 않습니다."가 보인다. [파일에서 업데이트]는 그대로 된다. 설치 프로그램으로 설치하지 않은 복사본의 제목 표시줄 단추는 [받는 곳 열기] 대신 [폴더 열기]다.
 - About에 "회사 정책: {이름}" 한 줄이 있다. 파일의 자리는 그 줄의 도움말이다.
 
 연 쿼리 창의 커밋 방식 전환은 사용자가 그 창에서 하는 일이라 `autocommit`이 막지 않는다. `autocommit`은 세션이 시작하는 방식을 정한다. SQL 스크립트 작업의 세션도 수동 커밋으로 시작하고,
@@ -301,6 +334,7 @@
 - 시작할 때 메시지 하나가 파일과 까닭을 알린다. 까닭에는 줄과 칸이 있다: `알 수 없는 키: "readonly" (27번째 줄, 107번째 칸)`.
 - 모든 연결이 쓰기를 거절한다(읽기 전용 연결과 같은 길). 거절은 "회사 정책을 읽을 수 없어 …"라고 말한다.
 - Chromite Agent와 MCP 서버가 꺼진다(`enabled: false`와 같은 모습).
+- 업데이트가 오는 곳은 `updates`만 따로 읽어 정하고, 그것도 읽을 수 없으면 업데이트를 확인하지 않는다(위 "`updates`").
 - 파일의 나머지는 적용하지 않는다: 연결 유형의 옵션도 잠기지 않고, 회사가 주는 연결도 없다(저장된 로그인은 남는다).
 
 파일을 고치고 다시 시작하면 돌아온다. 까닭이 되는 것: JSON이 아님(빈 파일, 빠진 괄호, 주석, 끝의 쉼표), 모르는 키, 두 번 있는 키나 유형, 쓸 수 없는 값, 빠진 키, 없는 유형을 부르는 규칙이나 연결, 이 앱에 없는 제공자, 도구, 드라이버, 인증 방식, 연결에 적은 비밀, 더 새로운 `version`,
@@ -337,7 +371,7 @@ UTF-8이 아닌 파일, 읽을 권한이 없음, 같은 이름의 폴더.
 |---|---|
 | `CompanyPolicyFile`(`registry`) | 파일의 자리. `ChromiteSwingApplication`이 플랫폼보다 먼저 부른다: 플랫폼이 연결 유형을 읽고 서비스가 MCP 서버를 시작하기 전이다 |
 | `DBPCompanyPolicyReader`(`model`) | JSON을 값 하나씩 읽고 오류에 자리를 붙인다 |
-| `DBPCompanyPolicy` | 이번 실행의 정책. 유형의 옵션(`getTypeOptions`), 연결의 판정(`judge`), 회사가 주는 연결(`getConnections`, `isPolicyConnection`), 거절 문구(`getReadOnlyRefusal`), Agent의 제한(`getAgentRefusal`, `isAgentProviderAllowed`, `isAgentHostAllowed`, `getToolLimit`) |
+| `DBPCompanyPolicy` | 이번 실행의 정책. 유형의 옵션(`getTypeOptions`), 연결의 판정(`judge`), 회사가 주는 연결(`getConnections`, `isPolicyConnection`), 거절 문구(`getReadOnlyRefusal`), Agent의 제한(`getAgentRefusal`, `isAgentProviderAllowed`, `isAgentHostAllowed`, `getToolLimit`), 업데이트가 오는 폴더(`getUpdateFolder`, `isUpdateSourceKnown`) |
 | `DBPCompanyPolicyRule` | 규칙 하나와 연결의 주소 모으기 |
 | `CompanyPolicyConnections`(`registry`) | 회사가 주는 연결을 연결 파일이 하나 더 있는 것처럼 읽는 저장소. 읽을 때 정책의 값에 사용자의 몫을 얹고, 쓸 때 사용자의 몫만 남긴다. 정책 파일을 쓸 수 있을 때만 쓰인다 |
 | `DataSourceRegistry` | 회사의 연결만 든 그룹을 기억해 사용자의 `folders`에 적지 않는다 |
@@ -351,6 +385,7 @@ UTF-8이 아닌 파일, 읽을 권한이 없음, 같은 이름의 폴더.
 | `AIToolPolicy` | `resolve`의 마지막에 상한을 겹친다. Options의 표, 실행기, `getAgentToolPolicy`, MCP 서버가 모두 이것을 부른다 |
 | `AIToolOtherConnections` | 도구가 연결 인수 밖에서 쓰는 연결을 실행기에 알린다. 새 도구가 둘째 연결을 받으면 구현한다 |
 | `AIMcpSettings` | `isEnabled()`가 정책을 겹친 값이라 서버가 시작하지 않는다 |
+| `UpdateService`(`model.update`) | `getInstance`가 정책에서 새 버전이 오는 곳을 정한다 |
 | `CompanyPolicyUi`(`ui.swing`) | 칸 잠그기, 시작할 때의 메시지 |
 | `ToolWindow`, `ToolWindowDocking` | 끈 도구 창(`turnOff`)을 보이지 않고, 배치에 있었는지 기억해 되돌린다 |
 | `AiAssistantPanel`, `AiOptionsPage`, `AiConfirmationDialog`, `OptionsDialog`, `MainFrame` | Agent의 제한을 보임 |
@@ -359,7 +394,7 @@ UTF-8이 아닌 파일, 읽을 권한이 없음, 같은 이름의 폴더.
 
 연결의 유형이나 읽기 전용을 읽는 새 코드는 평소의 getter를 부르면 된다. `getOwnConnectionType`, `isOwnConnectionReadOnly`, `withoutPolicy`는 **저장하거나 사용자의 값을 고치는 곳에서만** 쓴다.
 
-파일에 새 절을 더할 때는 `DBPCompanyPolicyReader.readPolicy`에 키를 더한다. 앞 버전의 앱은 모르는 절이 있는 파일을 쓸 수 없는 파일로 보므로, 회사는 앱을 먼저 올리고 파일을 바꾼다.
+파일에 새 절을 더할 때는 `DBPCompanyPolicyReader.readPolicy`에 키를 더한다. 파일에 오류가 있을 때도 알아야 하는 것만 `readUpdates`처럼 따로 읽는다. 앞 버전의 앱은 모르는 절이 있는 파일을 쓸 수 없는 파일로 보므로, 회사는 앱을 먼저 올리고 파일을 바꾼다.
 
 ## 설계 결정
 
@@ -452,3 +487,4 @@ macOS에서는 실행해 보지 않았다.
 - 2026-12-26 회사가 주는 연결(`connections`) (작업 740).
 - 2026-12-28 드라이버 규칙이 복사한 드라이버에도 맞음 (작업 1131). 회귀 테스트는 실행하지 않았다. 영향받을 수 있는 기능: `match.driver`를 쓰는 규칙이 있는 컴퓨터에서 복사한 드라이버를 쓰는 연결.
 - 2026-12-29 깨진 사용자의 몫 파일을 덮어쓰기 전에 옆에 남김 (작업 1203, [connection-files.md](connection-files.md)). 회귀 테스트는 실행하지 않았다.
+- 2027-01-02 업데이트가 오는 회사 폴더(`updates`) (작업 1444, `chromite/task-1444-company-folder`, [auto-update.md](auto-update.md) "회사 폴더"). 회귀 테스트는 실행하지 않았다. 영향받을 수 있는 기능: 정책 파일이 있는 컴퓨터의 업데이트 확인.

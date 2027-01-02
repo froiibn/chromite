@@ -102,6 +102,7 @@ public class ModelMessages extends NLS {
     public static String company_policy_error_position;
     public static String company_policy_error_secret;
     public static String company_policy_error_type;
+    public static String company_policy_error_update_folder;
     public static String company_policy_error_value;
     public static String company_policy_error_version;
     public static String company_policy_locked;
