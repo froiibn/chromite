@@ -78,6 +78,7 @@ import org.eclipse.osgi.util.NLS;
  * - 2027-01-02 복사하는 테이블의 행 보안(data_transfer_row_security_*) 추가
  *   (작업 1399, docs/chromite/swing-data-transfer.md "행 보안이 있는 테이블의 복사")
  * - 2027-01-02 새 기하 열이 담지 못하는 기하의 거절 문구(database_transfer_consumer_geometry_not_held) 추가 (작업 1355)
+ * - 2027-01-02 값을 받지 못하는 새 열의 거절 문구(database_transfer_consumer_column_without_values) 추가 (작업 1395)
  */
 public class DTMessages extends NLS {
     static final String BUNDLE_NAME = "com.seizia.chromite.tools.transfer.internal.DTMessages"; //$NON-NLS-1$
@@ -255,6 +256,7 @@ public class DTMessages extends NLS {
     public static String data_exporter_xlsx_info_time;
     public static String data_exporter_xlsx_info_connection;
     public static String data_exporter_xlsx_info_rows;
+    public static String database_transfer_consumer_column_without_values;
 
     static {
         // initialize resource bundle
