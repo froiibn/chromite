@@ -115,8 +115,10 @@ import java.util.regex.Pattern;
  *   docs/chromite/swing-data-transfer.md "번호를 옮기지 않는 새 테이블")
  * - 2027-01-02 Chromite: {@link #getIdentity}: 12.1 이전의 서버에서는 보이지 않고 정할 수 없음. 그 서버에 없는 GENERATED … AS
  *   IDENTITY를 적었다 (작업 1428, 같은 문서 "대상이 모르는 IDENTITY")
- * - 2027-01-02 Chromite: 저장된 FLOAT(20)이 자릿수를 가짐({@link #getSavedFloatDigits}). FLOAT로 보여 복사한 열과 바꾼 열이 FLOAT(126)이 되었다
+ * - 2027-01-02 Chromite: 저장된 FLOAT(20)이 자릿수를 가짐({@link #getFloatDigits}). FLOAT로 보여 복사한 열과 바꾼 열이 FLOAT(126)이 되었다
  *   (작업 1430, docs/chromite/swing-table-designer.md "Oracle의 NUMBER")
+ * - 2027-01-02 Chromite: 정밀도 칸에 적은 FLOAT의 자릿수와 복사한 열의 자릿수를 씀({@link #setPrecision}, {@link #copyDigits}). FLOAT(126)이
+ *   되었다 (작업 1471, 같은 문서)
  */
 public class OracleTableColumn extends JDBCTableColumn<OracleTableBase> implements
     DBSTableColumn, DBSTypedObjectEx, DBSTypedObjectExt3, DBPHiddenObject, DBPNamedObject2, DBSTypedObjectExt4<OracleDataType>, DBPObjectWithLazyDescription, DBSDescriptionEditable,
@@ -220,7 +222,6 @@ public class OracleTableColumn extends JDBCTableColumn<OracleTableBase> implemen
         }
         setScale(scale);
         setPrecision(JDBCUtils.safeGetInteger(dbResult, "DATA_PRECISION"));
-        this.typedDigits = getSavedFloatDigits();
         // DATA_TYPE is as TIMESTAMP(6) WITH TIME ZONE. Digits of an INTERVAL are in the columns above also if it comes without them
         String declaredType = CommonUtils.notEmpty(JDBCUtils.safeGetString(dbResult, "DATA_TYPE"));
         this.digitsInName = declaredType.indexOf('(') > 0 || declaredType.startsWith("INTERVAL");
@@ -335,10 +336,10 @@ public class OracleTableColumn extends JDBCTableColumn<OracleTableBase> implemen
     }
 
     /**
-     * The digits of a saved FLOAT. The catalog has them for FLOAT, DOUBLE PRECISION and REAL too: 126, which FLOAT alone means, and 63.
+     * The digits of a FLOAT. The catalog has them for FLOAT, DOUBLE PRECISION and REAL too: 126, which FLOAT alone means, and 63.
      */
     @Nullable
-    private String getSavedFloatDigits() {
+    private String getFloatDigits() {
         Integer precision = getPrecision();
         return !OracleFloatValueHandler.TYPE_NAME_FLOAT.equals(getTypeName()) || precision == null || precision == FLOAT_DEFAULT_PRECISION ?
             null : "(" + precision + ")";
@@ -372,8 +373,9 @@ public class OracleTableColumn extends JDBCTableColumn<OracleTableBase> implemen
     /**
      * Gives a copy of a column the digits of its type too, which were set as its precision and scale.
      */
-    public void copyDigitsInName(@NotNull OracleTableColumn source) {
+    public void copyDigits(@NotNull OracleTableColumn source) {
         this.digitsInName = source.digitsInName;
+        this.typedDigits = source.typedDigits;
     }
 
     /**
@@ -447,7 +449,7 @@ public class OracleTableColumn extends JDBCTableColumn<OracleTableBase> implemen
     @Override
     public void setPrecision(@Nullable Integer precision) {
         super.setPrecision(precision);
-        typedDigits = null;
+        typedDigits = getFloatDigits();
         if (precision != null && type != null && type.getDataKind() == DBPDataKind.NUMERIC && OracleConstants.TYPE_NUMBER.equals(getTypeName()) &&
             Objects.equals(getScale(), type.getMinScale())
         ) {
@@ -468,7 +470,10 @@ public class OracleTableColumn extends JDBCTableColumn<OracleTableBase> implemen
     public void setScale(@Nullable Integer scale) {
         super.setScale(scale);
         scaleTens = scale != null && scale == SCALE_TENS;
-        typedDigits = null;
+        if (!isPersisted() || getFloatDigits() == null) {
+            // A transfer gives a new FLOAT the precision of its source and then the scale: they are decimal, or of another type
+            typedDigits = null;
+        }
     }
 
     /**
