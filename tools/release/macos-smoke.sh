@@ -33,10 +33,12 @@
 #                            title-bar-dark.png (system appearance switched to dark and back),
 #                            main-window-fullscreen.png
 #   quit <appleevent|keystroke>
-#                            Quit by the Apple event quit or by Cmd+Q; the process must end through
-#                            the main window's closing path (debug log), no crash report
-#   txn                      Cmd+Q with an open transaction of the SQLite connection: the transaction
-#                            question, Cancel keeps the app, Roll Back rolls back and ends it
+#                            Quit by the Apple event quit or by Cmd+Q; the app must ask "Exit Chromite?"
+#                            (quit-<method>-exit-question.png), which is answered with Exit; the process
+#                            must then end through the main window's closing path (debug log), no crash report
+#   txn                      Cmd+Q with an open transaction of the SQLite connection, Exit in the exit
+#                            question: the transaction question, Cancel keeps the app, Roll Back rolls
+#                            back and ends it
 #   stop                     stops an app copy this test started that still runs (after a failed quit)
 #   collect                  stop, then logs, Info.plist, launcher ini and crash reports to the output
 #                            folder and result.txt to the job summary
@@ -53,6 +55,7 @@ WS=$SMOKE_DIR/workspace
 DEBUG_LOG=$WS/.metadata/chromite-debug.log
 LAUNCH_TIMEOUT=${LAUNCH_TIMEOUT:-120}
 QUIT_TIMEOUT=${QUIT_TIMEOUT:-60}
+QUESTION_TIMEOUT=${QUESTION_TIMEOUT:-30}
 
 # The connection of the test workspace; the password is fake and only has to reach the secure storage
 CONN_ID=sqlite_jdbc-smoke-1
@@ -645,6 +648,7 @@ EOF
       ;;
     *) fail "quit: appleevent or keystroke, not $method" ;;
   esac
+  answer_exit_question "$pid" "quit ($method)" "quit-$method-exit-question"
   deadline=$((SECONDS + QUIT_TIMEOUT))
   while kill -0 "$pid" 2> /dev/null && [ $SECONDS -lt $deadline ]; do sleep 1; done
   tail_log=$OUT/quit-$method-debug-log.txt
@@ -706,10 +710,32 @@ front_window_text() {
     end repeat
     return out' 2>&1 || true
 }
+# Every Quit asks "Exit Chromite?" first (MainFrame.confirmExit, docs/chromite/connection-lifecycle.md "끝내기 질문과 다시
+# 묻지 않음"). Waits for the question and presses Exit, as a user does: the check box "Don't ask again" stays off and the
+# setting behind it is not touched, so the question must come at every Quit. $2 names the check, $3 the evidence files
+answer_exit_question() {
+  local pid=$1 label=$2 name=$3 f=$OUT/$3.txt deadline=$((SECONDS + QUESTION_TIMEOUT))
+  # The window count first: reading the whole AX tree of the main window takes long
+  while [ "$(window_count pid "$pid")" -lt 2 ]; do
+    kill -0 "$pid" 2> /dev/null || fail "$label: the app ended without asking 'Exit Chromite?'"
+    if [ $SECONDS -ge $deadline ]; then
+      shot "$name-missing"
+      fail "$label: no question 'Exit Chromite?' within ${QUESTION_TIMEOUT}s"
+    fi
+    sleep 1
+  done
+  sleep 1
+  front_window_text "$pid" > "$f"
+  shot "$name"
+  grep -qF 'Exit Chromite?' "$f" || fail "$label: the question is not 'Exit Chromite?' ($name.txt: $(head -c 300 "$f"))"
+  press_button "$pid" Exit >> "$f" 2>&1 || fail "$label: cannot press Exit: $(tail -1 "$f")"
+  pass "$label: the app asked 'Exit Chromite?', answered with Exit ($name.png)"
+}
 
 # Quit while a transaction is open (A-S14 with ExitTransactionCheck): one INSERT in a new query window of the
-# manual-commit SQLite connection, then Cmd+Q -> "Don't Save" for the query window -> the transaction question.
-# Cancel must keep the app; the second Cmd+Q answered "Roll Back" must roll back and end the app normally.
+# manual-commit SQLite connection, then Cmd+Q -> Exit -> "Don't Save" for the query window -> the transaction question.
+# Cancel must keep the app; the second Cmd+Q asks the same questions again, and "Roll Back" must roll back and end the
+# app normally.
 cmd_txn() {
   local pid n before db=$SMOKE_DIR/smoke.sqlite
   need_app
@@ -732,8 +758,9 @@ cmd_txn() {
   sleep 10
   shot txn-2-executed
   [ "$(sqlite3 "$db" "select count(*) from smoke where note = 'during'")" = 0 ] || fail "txn: the INSERT was committed (auto-commit?)"
-  # Cmd+Q: the query window is modified, so the save question comes first
+  # Cmd+Q: the query window is modified, so the save question comes after the exit question
   on_app "$pid" 'keystroke "q" using command down' > /dev/null
+  answer_exit_question "$pid" txn txn-3-exit-question
   sleep 3
   front_window_text "$pid" > "$OUT/txn-3-save-question.txt"
   shot txn-3-save-question
@@ -752,6 +779,7 @@ cmd_txn() {
   [ "$(sqlite3 "$db" "select count(*) from smoke where note = 'during'")" = 0 ] || fail "txn: Cancel committed the INSERT"
   pass "txn: Cancel keeps the app and the transaction open ($n window(s))"
   on_app "$pid" 'keystroke "q" using command down' > /dev/null
+  answer_exit_question "$pid" "txn (second Cmd+Q)" txn-6-exit-question
   sleep 3
   press_button "$pid" "Don't Save" > "$OUT/txn-6-quit-again.txt" 2>&1 || fail "txn: cannot press Don't Save the second time"
   sleep 3

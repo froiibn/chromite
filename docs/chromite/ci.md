@@ -194,11 +194,12 @@ Mac이 없어 코드로만 확인한 macOS 동작(앱 시작, Cmd+Q의 끝내기
    이어서 `titlebar`(앱 변경 #62): 앱을 다시 활성화해 `title-bar-light.png`, 시스템 모양을 어둡게 바꾸고 Finder를 거쳐 앱을 다시 활성화해(`SystemTheme`이 그때 다시 읽음)
    `title-bar-dark.png`·`main-window-dark.png`, 밝게 되돌린 뒤 손쉬운 사용 속성 `AXFullScreen`으로 전체 화면을 켜 `main-window-fullscreen.png`, 다시 끈다.
    그림은 눈으로 판단한다([mac-ui.md](mac-ui.md) "통합 제목 줄" 확인).
-7. `quit appleevent`: `osascript -e 'tell application id "<번들 ID>" to quit'`(끝내기 처리기). 프로세스가 끝나고 디버그 로그에 `Main window closed`와 `(Swing) shutdown completed`가
+7. `quit appleevent`: `osascript -e 'tell application id "<번들 ID>" to quit'`(끝내기 처리기). 앱이 끝내기 질문 "Exit Chromite?"([connection-lifecycle.md](connection-lifecycle.md) "끝내기 질문과 다시 묻지 않음")를
+   30초 안에 띄워야 하고, 그림을 찍은 뒤 **Exit** 단추로 답한다. 질문 없이 끝나거나 질문이 오지 않으면 실패다. "Don't ask again"은 켜지 않고 설정도 바꾸지 않는다(사용자가 처음 보는 그대로 시험하려고). 그 뒤 프로세스가 끝나고 디버그 로그에 `Main window closed`와 `(Swing) shutdown completed`가
    있어야 한다(JDK 기본 끝내기 `System.exit`이면 이 줄 없이 끝남). 새 크래시 보고서가 없어야 한다.
-8. 두 번째 시작(`launch second-launch`, 보안 저장소에서 비밀번호를 읽음) → `quit keystroke`(System Events의 Cmd+Q).
-9. 세 번째 시작 → `txn`(실패해도 작업을 실패시키지 않음): 탐색기 첫 줄 선택(아래 화살표) → Cmd+N 새 쿼리 창(0.1.4부터 macOS는 Command 키, 2026-11-12에 Ctrl+N에서 고침) → `INSERT` 입력 → F5 → Cmd+Q → "Don't Save" →
-   "Uncommitted Transactions" 질문 스크린숏 → Cancel이면 앱이 남는지 → 다시 Cmd+Q → "Roll Back" → 정상 종료와 SQLite 파일에 행이 없는지.
+8. 두 번째 시작(`launch second-launch`, 보안 저장소에서 비밀번호를 읽음) → `quit keystroke`(System Events의 Cmd+Q). 끝내기 질문이 다시 와야 하고, 같은 방법으로 답한다.
+9. 세 번째 시작 → `txn`(실패해도 작업을 실패시키지 않음, `continue-on-error`. 결과는 작업 요약의 `txn` 줄로 본다): 탐색기 첫 줄 선택(아래 화살표) → Cmd+N 새 쿼리 창(0.1.4부터 macOS는 Command 키, 2026-11-12에 Ctrl+N에서 고침) → `INSERT` 입력 → F5 → Cmd+Q → "Exit" → "Don't Save" →
+   "Uncommitted Transactions" 질문 스크린숏 → Cancel이면 앱이 남는지 → 다시 Cmd+Q → "Exit" → "Don't Save" → "Roll Back" → 정상 종료와 SQLite 파일에 행이 없는지.
 10. `collect`(항상): 남은 앱 프로세스 정리, 디버그 로그, Equinox `.log`, `Info.plist`, 런처 ini, 크래시 보고서, Gatekeeper·키체인 통합 로그.
 
 ### 설계 결정
@@ -346,3 +347,5 @@ AWT는 초기화 일부를 AppKit 메인 스레드에서 하고 끝나기를 기
   둘 이상이면 FAIL 줄, 디버그 로그의 `Startup splash at` 줄은 NOTE 대신 "있으면 FAIL 줄". 아직 실행하지 않음.
 - 2026-11-17 기본 브랜치 이름을 `devel`에서 `command`로 바꿈([history-cleanup.md](history-cleanup.md)): `build.yml`·`codeql.yml`의 브랜치 조건, `release.yml`의 수동 실행 조건, 이 문서의 규칙 문장. 날짜가 붙은 확인 기록의 `devel`은 그때의 이름이라 그대로 둠.
 - 2026-12-12 macOS 확인 결과(2026-11-08)의 `codesign` 줄에서 서명 인증서의 이름과 팀 ID를 `<이름>`, `<팀 ID>`로 가림(공개 저장소). 결과(통과)는 그대로.
+- 2027-01-03 `macos-smoke.sh`의 `quit`·`txn`이 끝내기 질문에 Exit로 답하고 질문이 왔는지 확인함(작업 1612, `chromite/task-1612-smoke-exit-question`). 2026-12-15 릴리스부터 앱이 끝낼 때 묻는데
+  스크립트가 답하지 않아 두 Quit 단계와 `txn`이 실패하고 있었다. 회귀 테스트는 실행하지 않았다.
