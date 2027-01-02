@@ -42,6 +42,7 @@ import java.util.function.Function;
  * 설계: {@code WITH}의 하위 쿼리는 한 곳({@code collectCteSubqueries})에서 읽는다. SELECT와 INSERT, UPDATE, DELETE, MERGE가 같은 모양으로 쓴다.
  * <p>
  * 변경 이력:
+ * - 2027-01-02 Chromite: 서브쿼리 안의 WITH를 읽음 (작업 1446, docs/chromite/swing-sql-completion.md "서브쿼리의 이름")
  * - 2027-01-02 Chromite: CROSS APPLY와 OUTER APPLY를 읽음 (작업 1426, docs/chromite/swing-sql-completion.md "CROSS APPLY와 OUTER APPLY")
  * - 2026-12-30 Chromite: INSERT의 열 목록 없는 쿼리도 읽음. UNION, EXCEPT, INTERSECT를 잇는 코드를 하나로 모음 (작업 1348,
  *   docs/chromite/swing-sql-completion.md "열 목록 없는 INSERT와 그 뒤의 WITH")
@@ -65,6 +66,7 @@ public class SQLQueryExpressionMapper extends SQLQueryTreeMapper<SQLQueryRowsSou
         STMKnownRuleNames.cteList,
         STMKnownRuleNames.with_list_element,
         STMKnownRuleNames.subquery,
+        STMKnownRuleNames.subqueryWithQuery,
         STMKnownRuleNames.unionTerm,
         STMKnownRuleNames.exceptTerm,
         STMKnownRuleNames.nonJoinQueryExpression,
@@ -94,30 +96,9 @@ public class SQLQueryExpressionMapper extends SQLQueryTreeMapper<SQLQueryRowsSou
     @NotNull
     private static final Map<String, TreeMapperCallback<SQLQueryRowsSourceModel, SQLQueryModelRecognizer>> translations =
         Map.<String, TreeMapperCallback<SQLQueryRowsSourceModel, SQLQueryModelRecognizer>>ofEntries(
-        Map.entry(STMKnownRuleNames.directSqlDataStatement, (n, cc, r) -> {
-            if (cc.isEmpty()) {
-                return null;
-            } else if (cc.size() == 1) {
-                return cc.get(0);
-            } else {
-                List<SQLQueryRowsSourceModel> subqueries = cc.subList(0, cc.size() - 1);
-                SQLQueryRowsSourceModel resultQuery = cc.get(cc.size() - 1);
-                if (findImmediateChild(n, resultQuery.getSyntaxNode()) != n.findLastNonErrorChild()) {
-                    resultQuery = makeEmptyRowsModel(n.findLastNonErrorChild());
-                }
-
-                STMTreeNode withNode = n.findFirstChildOfName(STMKnownRuleNames.withClause);
-                if (withNode != null) {
-                    STMTreeNode cteListNode = withNode.findLastChildOfName(STMKnownRuleNames.cteList);
-                    SubsourcesMap subsources = cteListNode == null ? null : new SubsourcesMap(subqueries, cteListNode);
-                    List<SQLQueryRowsCteSubqueryModel> cteSubqueries = collectCteSubqueries(
-                        withNode, node -> subsources == null ? null : subsources.getOrNull(node), r);
-                    return new SQLQueryRowsCteModel(n, cteSubqueries, resultQuery);
-                } else {
-                    return new SQLQueryRowsCteModel(n, Collections.emptyList(), resultQuery);
-                }
-            }
-        }),
+        Map.entry(STMKnownRuleNames.directSqlDataStatement,
+            (n, cc, r) -> combineWithQuery(n, n.findFirstChildOfName(STMKnownRuleNames.withClause), cc, r)),
+        Map.entry(STMKnownRuleNames.subqueryWithQuery, (n, cc, r) -> combineWithQuery(n, n, cc, r)),
         Map.entry(STMKnownRuleNames.selectStatement, (n, cc, r) -> {
             if (cc.isEmpty()) {
                 return makeEmptyRowsModel(n);
@@ -410,6 +391,39 @@ public class SQLQueryExpressionMapper extends SQLQueryTreeMapper<SQLQueryRowsSou
             source = new SQLQueryRowsSetCorrespondingOperationModel(range, childNode, source, nextSource, corresponding, opKind);
         }
         return source;
+    }
+
+    /**
+     * @param withNode the parent of the list of common table expressions, null without a WITH
+     */
+    @Nullable
+    private static SQLQueryRowsSourceModel combineWithQuery(
+        @NotNull STMTreeNode n,
+        @Nullable STMTreeNode withNode,
+        @NotNull List<SQLQueryRowsSourceModel> cc,
+        @NotNull SQLQueryModelRecognizer r
+    ) {
+        if (cc.isEmpty()) {
+            return null;
+        } else if (cc.size() == 1) {
+            return cc.get(0);
+        } else {
+            List<SQLQueryRowsSourceModel> subqueries = cc.subList(0, cc.size() - 1);
+            SQLQueryRowsSourceModel resultQuery = cc.get(cc.size() - 1);
+            if (findImmediateChild(n, resultQuery.getSyntaxNode()) != n.findLastNonErrorChild()) {
+                resultQuery = makeEmptyRowsModel(n.findLastNonErrorChild());
+            }
+
+            if (withNode != null) {
+                STMTreeNode cteListNode = withNode.findLastChildOfName(STMKnownRuleNames.cteList);
+                SubsourcesMap subsources = cteListNode == null ? null : new SubsourcesMap(subqueries, cteListNode);
+                List<SQLQueryRowsCteSubqueryModel> cteSubqueries = collectCteSubqueries(
+                    withNode, node -> subsources == null ? null : subsources.getOrNull(node), r);
+                return new SQLQueryRowsCteModel(n, cteSubqueries, resultQuery);
+            } else {
+                return new SQLQueryRowsCteModel(n, Collections.emptyList(), resultQuery);
+            }
+        }
     }
 
     /**

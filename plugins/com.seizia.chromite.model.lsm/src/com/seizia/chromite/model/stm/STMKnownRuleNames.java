@@ -39,6 +39,7 @@ import com.seizia.chromite.model.lsm.sql.impl.syntax.SQLStandardParser;
  * - 2027-01-02 {@link #indexCondition}: CREATE INDEX의 WHERE (작업 1388, docs/chromite/swing-sql-completion.md)
  * - 2027-01-02 {@link #applyWords}: {@code CROSS APPLY}와 {@code OUTER APPLY} (작업 1426, 같은 문서)
  * - 2027-01-02 {@link #unnamedIndex}: 이름 없는 색인의 테이블 (작업 1415, 같은 문서)
+ * - 2027-01-02 {@link #subqueryWithQuery}: 서브쿼리 안의 WITH (작업 1446, 같은 문서)
  */
 public class STMKnownRuleNames {
     // root rule for script
@@ -188,6 +189,7 @@ public class STMKnownRuleNames {
     // select, subquery
     public static final String scalarSubquery = SQLStandardParser.ruleNames[SQLStandardParser.RULE_scalarSubquery];
     public static final String subquery = SQLStandardParser.ruleNames[SQLStandardParser.RULE_subquery];
+    public static final String subqueryWithQuery = SQLStandardParser.ruleNames[SQLStandardParser.RULE_subqueryWithQuery];
     public static final String unionTerm = SQLStandardParser.ruleNames[SQLStandardParser.RULE_unionTerm];
     public static final String exceptTerm = SQLStandardParser.ruleNames[SQLStandardParser.RULE_exceptTerm];
     public static final String nonJoinQueryExpression = SQLStandardParser.ruleNames[SQLStandardParser.RULE_nonJoinQueryExpression];
