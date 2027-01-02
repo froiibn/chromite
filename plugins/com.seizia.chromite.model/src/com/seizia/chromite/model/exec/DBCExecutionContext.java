@@ -1,7 +1,7 @@
 /*
  * DBeaver - Universal Database Manager
  * Copyright (C) 2010-2025 DBeaver Corp and others
- * Modifications Copyright (C) 2026 Chromite contributors
+ * Modifications Copyright (C) 2026-2027 Chromite contributors
  *
  * Licensed under the Apache License, Version 2.0 (the "License");
  * you may not use this file except in compliance with the License.
@@ -38,6 +38,8 @@ import com.seizia.chromite.model.struct.DBSInstance;
  * 변경 이력:
  * - 2026-11-28 {@link #getServerSessionId()} (앱 변경 #193, docs/chromite/swing-sql-editor-session-ui.md "탭의 세션 번호")
  * - 2026-12-26 {@link #isCancelHeld()}: 쿼리 창이 중지가 늦는 까닭을 보인다 (작업 746, docs/chromite/transactions.md "다른 세션이 결과를 읽는 동안")
+ * - 2027-01-02 {@link #checkContextAlive}가 답이 없는 것을 따로 알림, {@link #isMetadataReadsOnly} (작업 1453, docs/chromite/transactions.md
+ *   "답이 없는 연결 확인")
  */
 public interface DBCExecutionContext extends DBPObject, DBPCloseableObject, DBPContextWithAttributes {
 
@@ -83,10 +85,19 @@ public interface DBCExecutionContext extends DBPObject, DBPCloseableObject, DBPC
      * Implementation should perform server round-trip.
      * This function is also used for keep-alive function.
      * @param monitor    monitor
+     * @throws DBCUnansweredCheckException the server did not answer in time; the session may still be there
      * @throws DBException on any network errors
      */
     void checkContextAlive(DBRProgressMonitor monitor)
         throws DBException;
+
+    /**
+     * Whether nothing but the app's own metadata reads has run in the session since it was opened, so that a new session in
+     * its place takes nothing from the user or the Agent. False when that is not known.
+     */
+    default boolean isMetadataReadsOnly() {
+        return false;
+    }
 
     /**
      * Invalidates the context in a span of several phases.

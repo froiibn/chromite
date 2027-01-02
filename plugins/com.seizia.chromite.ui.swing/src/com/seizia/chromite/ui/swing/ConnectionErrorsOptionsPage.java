@@ -33,7 +33,7 @@ import java.util.List;
  * 설계:
  * <ul>
  *     <li>시간 제한(ms): 연결 열기 {@code JDBCDataSource.openConnection}(0 = 드라이버의 소켓 시간 제한까지 기다림), 연결 닫기
- *     {@code JDBCDataSource.closeConnection}, 연결 확인 {@code JDBCUtils.isConnectionAlive}와 SSH 터널. 화면에서 기다리는 시간이고 실제 소켓 시간
+ *     {@code JDBCDataSource.closeConnection}, 연결 확인 {@code JDBCExecutionContext.checkContextAlive}와 SSH 터널. 화면에서 기다리는 시간이고 실제 소켓 시간
  *     제한은 드라이버 속성이다.</li>
  *     <li>연결 자동 복구와 재시도 횟수: {@code DBExecUtils.tryExecuteRecover}. 끊긴 연결이나 중단된 트랜잭션이면 다시 연결해 한 번 더 한다.
  *     Chromite의 {@code TransactionRecoveryGuard}가 복구가 사용자의 열린 트랜잭션을 버리게 되면 복구하지 않고 오류로 멈춘다(트랜잭션 안전 규칙).</li>
@@ -47,6 +47,7 @@ import java.util.List;
  * 변경 이력:
  * - 2026-11-08 최초 작성 (docs/chromite/swing-options.md "Errors and Timeouts")
  * - 2026-11-08 두지 않은 두 키를 모델이 읽지 않게 되어 설명을 고침
+ * - 2027-01-02 주석만: 연결 확인 시간은 {@code checkContextAlive}가 읽음 (작업 1453, docs/chromite/transactions.md "답이 없는 연결 확인")
  */
 final class ConnectionErrorsOptionsPage extends SettingsPage {
 

@@ -293,7 +293,7 @@ SWT는 설정 페이지 중 일부(`TargetPrefPage`를 쓰는 페이지)를 연�
 |---|---|---|
 | 연결 열기(ms, 0 = 드라이버 소켓 시간 제한까지) | `connection.open.timeout` | `JDBCDataSource.openConnection`, `DBUtils`(지연 인스턴스 연결) |
 | 연결 닫기(ms) | `connection.close.timeout` | `JDBCDataSource.closeConnection` |
-| 연결 확인(ms) | `connection.validation.timeout` | `JDBCUtils.isConnectionAlive`, `SSHTunnelImpl` |
+| 연결 확인(ms) | `connection.validation.timeout` | `JDBCExecutionContext.checkContextAlive`, `SSHTunnelImpl` |
 | 연결이 끊기면 자동으로 다시 연결, 재시도 횟수 | `execute.recover.enabled`, `execute.recover.retryCount` | `DBExecUtils.tryExecuteRecover`. Chromite의 `TransactionRecoveryGuard`가 복구가 커밋하지 않은 변경을 버리게 되면 복구하지 않고 오류로 멈춘다([transactions.md](transactions.md) "오류 복구와 열린 트랜잭션") |
 
 - 규칙상 두지 않음:

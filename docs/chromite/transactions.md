@@ -1208,7 +1208,7 @@ Greenplum 계열(Cloudberry 포함), EDB, YugabyteDB, GaussDB, Kingbase, Cockroa
 ### 바꾼 것
 
 - **끊긴 세션 알아보기**(`TransactionRecoveryGuard.isSessionLost`, 모델). 문맥에 연결이 없거나, 연결 확인(`DBCExecutionContext.checkContextAlive`, 연결 유지 핑과 같은
-  확인. PostgreSQL·SQL Server는 `Connection.isValid`, 테스트 SQL이 있는 DB는 그 SQL)이 3초 안에 실패하면 끊긴 것이다. 3초 안에 답하지 않거나 문맥에서 문장이
+  확인. PostgreSQL·SQL Server는 `Connection.isValid`, 테스트 SQL이 있는 DB는 그 SQL)이 3초 안에 실패하면 끊긴 것이다. 3초 안에 답하지 않거나(아래 "답이 없는 연결 확인") 문맥에서 문장이
   실행 중이면 살아 있다고 본다. 살아 있는 세션을 끊긴 것으로 보면 트랜잭션을 묻지 않고 버리게 되므로 모를 때는 예전처럼 묻는다.
   확인은 서버에 왕복 하나를 보내지만 트랜잭션을 끝내지 않고 쿼리 관리자에도 기록되지 않는다.
 - **끝내기 전 질문**(`ExitTransactionCheck`: 창 닫기, 연결 끊기·다시 연결·삭제, Chromite 끝내기, 탐색기 개체 변경). 열린 트랜잭션이 있는 세션을
@@ -1245,7 +1245,54 @@ Greenplum 계열(Cloudberry 포함), EDB, YugabyteDB, GaussDB, Kingbase, Cockroa
 | C에 살아 있는 열린 트랜잭션, B의 세션을 끊고 연결 끊기 | "PG test (SQLQuery3.sql)" 커밋 / 롤백 / 취소 + "다음 세션은 연결이 끊겨 … 이 세션들은 버립니다: PG test (SQLQuery2.sql)" → 취소로 그대로 (`pg-07-…`) | 같음 (`ms-07-…`) |
 | C를 롤백한 뒤 다시 연결 끊기 | "다음 세션의 연결이 끊겼습니다: PG test (SQLQuery2.sql)" 버리기 / 취소 → 버리기로 끊김, 서버 세션 0, 행 1~5 `orig` (`pg-08-…`) | 같음, 서버 세션 0 (`ms-08-…`) |
 
-연결 유지 핑 경로와 네트워크가 끊긴 경우(확인이 3초 안에 답하지 않음)는 실행해 보지 않았다. 확인한 뒤 확인용 DB를 지웠다.
+연결 유지 핑 경로와 네트워크가 끊긴 경우(확인이 3초 안에 답하지 않음)는 이때 실행해 보지 않았다(뒤에 확인함, 아래 "답이 없는 연결 확인"). 확인한 뒤 확인용
+DB를 지웠다.
+
+## 답이 없는 연결 확인
+
+작업 1453. 연결 유지 간격을 켠 연결에서 네트워크가 잠깐 멈추면 확인(`DBCExecutionContext.checkContextAlive`)이 두 가지로 잘못되었다.
+
+- **확인이 세션을 닫았다.** 확인은 `Connection.isValid(초)`를 썼다. PostgreSQL, Oracle, MariaDB 드라이버는 그 시간이 지나면 연결을 닫는다. 그래서 PostgreSQL과 Oracle에서는 열린 트랜잭션과
+  임시 테이블이 있는 창의 세션이 확인 때문에 끝났고, 앱은 그 세션을 끊긴 것으로 보고 새로 열었다.
+- **답이 없는 것을 살아 있다고 했다.** SQL Server 드라이버는 닫지 않고 기다리고, MySQL과 MariaDB는 제한 없는 `SELECT 1`을 쓴다. 이때 확인은 "살아 있음"으로
+  끝나 사용자는 아무 말도 듣지 못했고, 차례마다 기다리는 스레드가 하나씩 늘었다.
+
+### 세 가지 결과
+
+| 결과 | `checkContextAlive` | 뜻 |
+|---|---|---|
+| 살아 있음 | 그대로 돌아옴 | 서버가 답했거나 세션이 일하는 중이다 |
+| 끊김 | `DBCException` "Connection is dead" | 연결이 닫혔거나 질문이 오류로 끝났다 |
+| 답이 없음 | `DBCUnansweredCheckException` | 기다릴 만큼 기다렸다. 세션은 남아 있을 수 있다 |
+
+- **드라이버에는 시간 제한을 주지 않는다**(`JDBCUtils.isConnectionAlive`: 테스트 SQL 또는 `isValid(0)`). 제한은 앱이 기다리는 시간에만 있다(연결 확인 시간,
+  `connection.validation.timeout`, 적어도 1초). 멈춘 동안의 질문은 네트워크가 돌아오면 답을 받고 세션과 트랜잭션은 그대로다. 다섯 드라이버로 7초 멈춤을 재서 정했다.
+  `setQueryTimeout`을 건 `SELECT 1`은 PostgreSQL에서 트랜잭션을 중단시켜 쓰지 않는다.
+- **연결 설정에 소켓 시간 제한이 있으면**(PostgreSQL·MariaDB·SQL Server `socketTimeout`, Oracle `oracle.jdbc.ReadTimeout`) 드라이버가 그 시간에 세션을 닫는다.
+  그런 세션은 트랜잭션이 열려 있는 동안 묻지 않는다(`Connection.getNetworkTimeout()`이 0이 아니거나 알 수 없음). 그래서 서버가 그 세션을 끝냈어도 다음 문장이
+  실패할 때까지는 살아 있다고 본다. 연결 유지 핑도 그동안은 찾지 못한다.
+- **드라이버가 이미 닫힌 것을 알면 묻지 않고 끊김이다**(`JDBCUtils.isConnectionClosed`). 물을 수 있는지보다 먼저 본다: 닫힌 연결은
+  `getNetworkTimeout()`도 오류를 내서, 순서가 반대면 끊긴 세션이 살아 있는 것으로 보인다.
+  Agent의 문장이 돈 세션은 쿼리 관리자가 그 트랜잭션을 모르므로 열린 것으로 본다.
+- **세션마다 기다리는 확인은 하나다.** 질문은 자기 작업에서 기다린다. 그동안 다시 부르면 두 번째 질문을 보내지 않고 같은 답을 기다린다. 그 세션의 문장은
+  앱 안에서 차례를 기다리므로 취소할 수 있다. 세션을 닫으면 그 확인을 잊어, 새 세션의 문장이 옛 확인을 기다리지 않는다.
+
+### 답이 없을 때 하는 일
+
+- **연결 유지 핑**(`UnansweredSessions`). 세션이 무엇을 쥐었는지로 나눈다.
+  - 사용자나 Agent의 문장이 도는 세션(창의 세션, Agent의 세션, 그런 문장이 돈 주 세션): 그대로 둔다. 연결마다 한 번 알리고(`showUnansweredSessions`) 다시 연결은
+    사용자가 고른다. 그 단추는 다시 연결 명령과 같아서 열린 트랜잭션을 묻는다. 답이 다시 오면 알림을 거둔다.
+  - 앱의 읽기만 한 세션(메타데이터 세션, 메타데이터 읽기 말고는 아무것도 돌지 않은 주 세션): 같은 확인이 두 번째 차례에도 답을 받지 못하면 그 세션만 새로 연다. 열지 못하면
+    연결 전체를 다시 연결하는데, 위와 같은 세션이 하나라도 있으면 하지 않고 알리기만 한다.
+  - 주 세션을 누가 썼는지는 `DBCExecutionContext.isMetadataReadsOnly()`가 답한다. JDBC 문맥은 세션을 연 뒤 메타데이터 읽기가 아닌 문장이 시작되었는지를 기억한다.
+    세션을 열 때 앱이 보내는 문장과 시작 쿼리는 새 세션에서도 다시 도므로 세지 않는다. 알 수 없는 문맥은 "아니요"다.
+- **끊긴 세션 찾기**(`TransactionRecoveryGuard.isSessionLost`): 살아 있다고 본다. 전과 같지만, 연결 확인 시간이 3초보다 짧아도 그렇다.
+- **실패한 커밋 뒤**(`SwingIdleTransactionService.checkFailedCommit`): 트랜잭션이 어떻게 되었는지 모른다고 한다. 세션이 끊겼다고 기록하지 않고, 트랜잭션이
+  열렸는지도 묻지 않는다(그 질문도 같은 자리에서 기다린다).
+- 끊긴 것이 확인된 세션은 전과 같이 다룬다(위 "오류 복구와 열린 트랜잭션", "끊긴 세션의 쿼리 창").
+
+앱 안에서 PostgreSQL, Oracle, SQL Server, MariaDB로 확인했다(연결 확인 시간 2초, 네트워크를 세 차례 동안 멈춤). 열린 트랜잭션은 뒤에 커밋되어 행이 남고, 임시
+테이블도 남는다. 알림은 한 번 뜨고 답이 오면 사라진다. 앱의 읽기만 한 두 세션은 두 번째 차례에 혼자 새로 열리고, 새 연결도 막혀 있으면 네트워크가 돌아온 뒤에 열린다.
 
 ## 연결이 끊긴 쿼리 (2026-11-12, 앱 변경 #86)
 
@@ -2686,7 +2733,7 @@ B는 드라이버가 아니라 **앱에서** 기다린다(`JDBCExecutionContext`
   쓴다(QueryWindowContext.java:138-143). 두 창이 함께 실행하면 두 세션이다. 공유 세션의 Chromite Agent도 여기에 든다("단일 연결"일 때만,
   `AgentSql`의 격리 문맥은 에이전트 세션 하나).
 - **목록에 들지 않는 것**: 연결 유지 확인(`JDBCExecutionContext.checkContextAlive` → `JDBCUtils.isConnectionAlive`)과 트랜잭션 확인(`probeTransaction` →
-  방언의 `probeTransaction`)은 JDBC 연결을 직접 쓴다. 2026-12-26부터 연결이 바쁘면 유지 확인은 건너뛰고 트랜잭션 확인은 앱에서 5초까지 기다린다(아래 절).
+  방언의 `probeTransaction`)은 JDBC 연결을 직접 쓴다. 2026-12-26부터 연결이 바쁘면 유지 확인은 건너뛰고(살아 있음) 트랜잭션 확인은 앱에서 5초까지 기다린다(아래 절).
   `DatabaseMetaData` 호출(`JDBCFakeStatementImpl`)은 전처럼 드라이버 안에서 기다린다. 예외는 다른 세션이 MariaDB·MySQL에서 행을 조금씩 받는 동안뿐이다(아래 절).
 
 이 문맥들에서 실행 순서는 고치기 전 드라이버의 연결 잠금이 준 것과 같다(측정한 PostgreSQL·MariaDB·SQL Server·Oracle): 한 번에 한 세션의 문장이 드라이버에
@@ -3749,3 +3796,5 @@ DB에 묻는 네 DB(PostgreSQL 5432, SQL Server 1433, MariaDB 3306, Oracle 1521,
   [idle-transactions.md](idle-transactions.md) "문장이 1,000개를 넘을 때". 회귀 테스트는 실행하지 않았다.
 - 2026-12-29 앱의 기록이 없는 열린 세션의 트랜잭션도 닫기·끊기·종료 전에 물음(작업 1296, `chromite/task-1296-unknown-state`). [idle-transactions.md](idle-transactions.md) "앱의 기록이 없을 때".
   회귀 테스트는 실행하지 않았다.
+- 2027-01-02 네트워크가 멈춘 동안의 연결 확인이 세션을 닫거나 살아 있다고 하던 것을 고침(작업 1453, `chromite/task-1453-unanswered-check`, "답이 없는 연결 확인"). 회귀 테스트는
+  실행하지 않았다. 영향받을 수 있는 기능: 연결 유지, 끊긴 세션의 복구, 창 닫기·연결 끊기·종료의 질문, 실패한 커밋 뒤의 글.

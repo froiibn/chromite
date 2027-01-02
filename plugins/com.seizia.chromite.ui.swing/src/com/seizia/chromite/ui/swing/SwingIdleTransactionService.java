@@ -21,6 +21,7 @@ import com.seizia.chromite.ModelPreferences;
 import com.seizia.chromite.model.DBPDataSource;
 import com.seizia.chromite.model.DBPDataSourceContainer;
 import com.seizia.chromite.model.exec.DBCExecutionContext;
+import com.seizia.chromite.model.exec.DBCUnansweredCheckException;
 import com.seizia.chromite.model.exec.DBCUnansweredCommitException;
 import com.seizia.chromite.model.messages.ModelMessages;
 import com.seizia.chromite.model.qm.QMTransactionState;
@@ -106,6 +107,8 @@ import java.util.function.Consumer;
  *   알려야 한다 (작업 803, docs/chromite/transactions.md "답이 오지 않은 커밋")
  * - 2026-12-27 {@link #describeFailedEnd}: 끝내지 못한 까닭을 첫 줄 아래에 보임. 접힌 "자세히"에만 있어, 롤백해야 끝나는 트랜잭션에 커밋을 다시
  *   누르게 했다 (작업 901, docs/chromite/transactions.md "실패한 커밋 뒤의 트랜잭션")
+ * - 2027-01-02 {@link #showUnansweredSessions}. {@link #checkFailedCommit}은 답이 없는 세션을 끊긴 것으로 보지 않음: 트랜잭션이 남아 있을 수 있는데
+ *   끝난 것으로 기록했다 (작업 1453, docs/chromite/transactions.md "답이 없는 연결 확인")
  */
 public class SwingIdleTransactionService implements UIServiceIdleTransactions {
 
@@ -118,6 +121,8 @@ public class SwingIdleTransactionService implements UIServiceIdleTransactions {
     // EDT only: the shown notices of the stopped error recovery (TransactionRecoveryGuard)
     private final Map<DBCExecutionContext, Notice> abortedNotices = new IdentityHashMap<>();
     private final Map<DBPDataSourceContainer, Notice> reconnectNotices = new IdentityHashMap<>();
+    // EDT only: the shown notices of connections that do not answer
+    private final Map<DBPDataSourceContainer, NotificationToast> unansweredNotices = new IdentityHashMap<>();
 
     /**
      * A shown notice and the transaction it is about (its first statement time; 0 for a connection).
@@ -269,6 +274,32 @@ public class SwingIdleTransactionService implements UIServiceIdleTransactions {
             reconnectNotices.put(container, new Notice(NotificationToast.showWithActions(frame, ConnectionMessages.recovery_reconnect_title,
                 NLS.bind(ConnectionMessages.recovery_reconnect_message, new Object[]{container.getName(), reason, String.join("\n", items)}), //$NON-NLS-1$
                 NotificationToast.Kind.ERROR, actions, forget), 0));
+        });
+    }
+
+    @Override
+    public void showUnansweredSessions(@NotNull DBPDataSource dataSource, @NotNull List<DBCExecutionContext> sessions) {
+        SwingUtilities.invokeLater(() -> {
+            DBPDataSourceContainer container = dataSource.getContainer();
+            NotificationToast shown = unansweredNotices.remove(container);
+            if (shown != null) {
+                shown.dismiss();
+            }
+            JFrame frame = findMainFrame();
+            if (frame == null || sessions.isEmpty()) {
+                return;
+            }
+            List<String> names = sessions.stream().map(SwingIdleTransactionService::describeContext).toList();
+            log.info("Connection does not answer, sessions left as they are: " + container.getName() + ": " + names); //$NON-NLS-1$ //$NON-NLS-2$
+            Runnable forget = () -> unansweredNotices.remove(container);
+            List<Action> actions = List.of(createAction(ConnectionMessages.recovery_reconnect, () -> {
+                forget.run();
+                // Asks about the open transactions, which may still be there
+                ConnectionCommands.invalidate(frame, container);
+            }));
+            unansweredNotices.put(container, NotificationToast.showWithActions(frame, ConnectionMessages.recovery_unanswered_title,
+                NLS.bind(ConnectionMessages.recovery_unanswered_message, container.getName(), String.join("\n", names)), //$NON-NLS-1$
+                NotificationToast.Kind.WARNING, actions, forget));
         });
     }
 
@@ -457,7 +488,13 @@ public class SwingIdleTransactionService implements UIServiceIdleTransactions {
         if (DBCUnansweredCommitException.isCauseOf(error)) {
             return FailedCommit.LOST;
         }
-        if (isSessionGone(monitor, context)) {
+        try {
+            context.checkContextAlive(monitor);
+        } catch (DBCUnansweredCheckException e) {
+            // Another question would wait behind this one
+            return FailedCommit.UNKNOWN;
+        } catch (DBException e) {
+            log.debug("The session is gone after the failed commit: " + e.getMessage()); //$NON-NLS-1$
             // The caller says that the outcome is not known. A transaction still recorded as open would later be called
             // rolled back with the session
             TransactionRecoveryGuard.discardLostTransaction(context);
@@ -472,16 +509,6 @@ public class SwingIdleTransactionService implements UIServiceIdleTransactions {
             case NONE -> FailedCommit.ROLLED_BACK;
             default -> FailedCommit.UNKNOWN;
         };
-    }
-
-    private static boolean isSessionGone(@NotNull DBRProgressMonitor monitor, @NotNull DBCExecutionContext context) {
-        try {
-            context.checkContextAlive(monitor);
-            return false;
-        } catch (DBException e) {
-            log.debug("The session is gone after the failed commit: " + e.getMessage()); //$NON-NLS-1$
-            return true;
-        }
     }
 
     /**
