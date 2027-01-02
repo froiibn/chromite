@@ -55,7 +55,8 @@ import java.util.regex.Pattern;
  *     당기거나 그 폴더를 바깥 저장소에 커밋해 올린다.
  *     상태는 {@code git status --porcelain=v2 --branch -z}(사람용 문구가 아니라 기계용 형식, 경로는 저장소 최상위 기준)를 읽는다.
  *     {@code --no-optional-locks}로 상태를 읽는 동안 색인 파일을 다시 쓰지 않는다.</li>
- *     <li>Pull은 {@code git pull --no-rebase --no-edit}이다. 겹치지 않는 변경은 Git이 합치고, 같은 줄을 고친 충돌은 Git이 충돌 표시를 남긴 채 멈춘다.
+ *     <li>Pull은 {@code git fetch}({@link #fetch})와 {@code git merge --no-edit FETCH_HEAD}({@link #mergeFetched})이다. {@code git pull}이 하는 일과 같지만,
+ *     양쪽에 커밋이 있으면 병합 커밋을 만들기 전에 물으려고 나눴다. 겹치지 않는 변경은 Git이 합치고, 같은 줄을 고친 충돌은 Git이 충돌 표시를 남긴 채 멈춘다.
  *     Chromite는 충돌을 합치지 않는다: 충돌 파일을 트리에 표시하고 알린다.</li>
  *     <li>충돌 파일은 파일의 글자가 아니라 Git의 색인에서 읽는다({@link #conflicts}, 저장소 전체). Git은 바이너리로 보는 파일(UTF-16)과 한쪽이 지우거나
  *     이름을 바꾼 파일에 충돌 표시를 쓰지 않고 한쪽 것만 폴더에 남기므로, 표시가 없다고 해결된 것이 아니다. 그런 파일은 사용자가 고른 것({@link Choice})으로만
@@ -73,6 +74,7 @@ import java.util.regex.Pattern;
  *   (앱 변경 245, docs/chromite/swing-query-library.md "Git 루트")
  * - 2027-01-02 충돌을 Git의 색인에서 읽고 표시가 없는 충돌은 사용자가 고름: UTF-16 파일과 한쪽이 지운 파일의 충돌에서 다른 사람의 변경이 말없이 사라지고,
  *   UTF-8이 아닌 파일의 충돌 표시가 그대로 올라가던 문제 (작업 1449, docs/chromite/swing-query-library.md "충돌 해결")
+ * - 2027-01-02 Pull을 받기와 병합으로 나누고 병합 취소({@link #abortMerge})를 더함 (작업 1448, docs/chromite/swing-query-library.md "Git 루트")
  */
 final class QueryLibraryGit {
 
@@ -86,6 +88,8 @@ final class QueryLibraryGit {
     // An entry of "git ls-files -u -z": mode, blob, stage (1 base, 2 mine, 3 theirs) and path
     private static final Pattern UNMERGED_ENTRY = Pattern.compile("([0-7]{6}) ([0-9a-f]{40,64}) ([123])\t(.+)$", Pattern.DOTALL); //$NON-NLS-1$
     private static final String DEFAULT_REMOTE = "origin"; //$NON-NLS-1$
+    private static final String FETCH_HEAD = "FETCH_HEAD"; //$NON-NLS-1$
+    private static final String MERGE_HEAD = "MERGE_HEAD"; //$NON-NLS-1$
 
     // null until checked, then whether "git --version" ran
     @Nullable
@@ -285,11 +289,76 @@ final class QueryLibraryGit {
     }
 
     /**
-     * {@code git pull --no-rebase --no-edit} in the root. Conflicts stop the merge; read them with {@link #status}.
+     * {@code git fetch}: gets the commits of the branch's upstream without changing a file. {@link #mergeFetched} merges them.
      */
     @NotNull
-    static Result pull(@NotNull Path root) throws IOException {
-        return run(root, REMOTE_TIMEOUT_SECONDS, null, "pull", "--no-rebase", "--no-edit"); //$NON-NLS-1$ //$NON-NLS-2$ //$NON-NLS-3$
+    static Result fetch(@NotNull Path root) throws IOException {
+        Result fetched = run(root, REMOTE_TIMEOUT_SECONDS, null, "fetch"); //$NON-NLS-1$
+        // Nothing to merge: no branch, no upstream, or its branch is gone from the remote. git fetch doesn't mind, git pull says why
+        return !fetched.ok() || hasFetchedBranch(root) ? fetched
+            : run(root, REMOTE_TIMEOUT_SECONDS, null, "pull", "--no-rebase", "--no-edit"); //$NON-NLS-1$ //$NON-NLS-2$ //$NON-NLS-3$
+    }
+
+    /**
+     * Whether the last fetch got the branch that the current one is merged with: Git marks all others in FETCH_HEAD.
+     */
+    private static boolean hasFetchedBranch(@NotNull Path root) throws IOException {
+        Result path = run(root, LOCAL_TIMEOUT_SECONDS, null, "rev-parse", "--git-path", FETCH_HEAD); //$NON-NLS-1$ //$NON-NLS-2$
+        Path file = root.resolve(path.output().strip());
+        if (!path.ok() || !Files.exists(file)) {
+            return false;
+        }
+        // The address of a remote may have any character set
+        return Files.readAllLines(file, StandardCharsets.ISO_8859_1).stream().anyMatch(line -> !line.contains("\tnot-for-merge\t")); //$NON-NLS-1$
+    }
+
+    /**
+     * Merges what {@link #fetch} got, as {@code git pull} does: forward to it if there are no own commits, else with a merge
+     * commit. Conflicts stop the merge; read them with {@link #status}.
+     */
+    @NotNull
+    static Result mergeFetched(@NotNull Path root) throws IOException {
+        // A large file may be downloaded only now (Git LFS)
+        return run(root, REMOTE_TIMEOUT_SECONDS, null, "merge", "--no-edit", FETCH_HEAD); //$NON-NLS-1$ //$NON-NLS-2$
+    }
+
+    /**
+     * Whether a merge was started and neither committed nor canceled.
+     */
+    static boolean isMerging(@NotNull Path root) throws IOException {
+        return run(root, LOCAL_TIMEOUT_SECONDS, null, "rev-parse", "-q", "--verify", MERGE_HEAD).ok(); //$NON-NLS-1$ //$NON-NLS-2$ //$NON-NLS-3$
+    }
+
+    /**
+     * Cancels the merge: {@code git merge --abort}. It puts back every file of the index, so a change of the user that has nothing
+     * to do with the merge would be lost once a Commit &amp; Push that failed had staged it. Such files leave the index first.
+     */
+    @NotNull
+    static Result abortMerge(@NotNull Path workTree) throws IOException {
+        Set<String> own = listFiles(workTree, "diff", "--cached", "--no-renames", "--name-only", "-z", "HEAD"); //$NON-NLS-1$ //$NON-NLS-2$ //$NON-NLS-3$ //$NON-NLS-4$ //$NON-NLS-5$ //$NON-NLS-6$
+        own.removeAll(listFiles(workTree, "diff", "--no-renames", "--name-only", "-z", "HEAD..." + MERGE_HEAD)); //$NON-NLS-1$ //$NON-NLS-2$ //$NON-NLS-3$ //$NON-NLS-4$ //$NON-NLS-5$
+        StringBuilder output = new StringBuilder();
+        if (!own.isEmpty()) {
+            // Standard input: a command line has a limit
+            Result reset = append(output, run(workTree, LOCAL_TIMEOUT_SECONDS, String.join("\0", own), //$NON-NLS-1$
+                "--literal-pathspecs", "reset", "-q", "--pathspec-from-file=-", "--pathspec-file-nul", "HEAD")); //$NON-NLS-1$ //$NON-NLS-2$ //$NON-NLS-3$ //$NON-NLS-4$ //$NON-NLS-5$ //$NON-NLS-6$
+            if (!reset.ok()) {
+                return new Result(reset.exitCode(), output.toString());
+            }
+        }
+        Result abort = append(output, run(workTree, LOCAL_TIMEOUT_SECONDS, null, "merge", "--abort")); //$NON-NLS-1$ //$NON-NLS-2$
+        return new Result(abort.exitCode(), output.toString());
+    }
+
+    @NotNull
+    private static Set<String> listFiles(@NotNull Path workTree, @NotNull String... args) throws IOException {
+        Result result = run(workTree, LOCAL_TIMEOUT_SECONDS, null, args);
+        if (!result.ok()) {
+            throw new IOException(result.output().strip());
+        }
+        Set<String> files = new LinkedHashSet<>(List.of(result.output().split("\0"))); //$NON-NLS-1$
+        files.remove(""); //$NON-NLS-1$
+        return files;
     }
 
     /**
@@ -408,7 +477,7 @@ final class QueryLibraryGit {
         if (!add.ok()) {
             return new Result(add.exitCode(), output.toString());
         }
-        boolean merging = run(root, LOCAL_TIMEOUT_SECONDS, null, "rev-parse", "-q", "--verify", "MERGE_HEAD").ok(); //$NON-NLS-1$ //$NON-NLS-2$ //$NON-NLS-3$ //$NON-NLS-4$
+        boolean merging = isMerging(root);
         // Exit code 1: staged changes under the root
         boolean staged = run(root, LOCAL_TIMEOUT_SECONDS, null, "diff", "--cached", "--quiet", "--", ".").exitCode() == 1; //$NON-NLS-1$ //$NON-NLS-2$ //$NON-NLS-3$ //$NON-NLS-4$ //$NON-NLS-5$
         if (merging || staged) {

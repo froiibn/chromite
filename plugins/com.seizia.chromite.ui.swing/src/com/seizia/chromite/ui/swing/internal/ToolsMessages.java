@@ -608,6 +608,17 @@ public class ToolsMessages extends NLS {
     public static String library_disk_dismiss;
     public static String library_git_pull;
     public static String library_git_pull_tip;
+    public static String library_git_merge_question;
+    public static String library_git_merge;
+    public static String library_git_merging;
+    public static String library_git_cancel_merge;
+    public static String library_git_cancel_merge_tip;
+    public static String library_git_cancel_merge_question;
+    public static String library_git_keep_merging;
+    public static String library_git_cancel_merge_failed;
+    public static String library_git_unsaved;
+    public static String library_git_save_all;
+    public static String library_git_commit_without;
     public static String library_git_commit_push;
     public static String library_git_commit_push_title;
     public static String library_git_commit_push_tip;
@@ -641,6 +652,7 @@ public class ToolsMessages extends NLS {
     public static String library_tree_conflict_tip;
     public static String library_tree_git_detached;
     public static String library_tree_git_conflicts;
+    public static String library_tree_git_merging;
     public static String library_roots_secrets_note;
     public static String param_definitions_secret_default;
 

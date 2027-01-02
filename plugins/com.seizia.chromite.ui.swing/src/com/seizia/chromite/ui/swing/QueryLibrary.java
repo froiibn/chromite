@@ -69,6 +69,7 @@ import java.util.concurrent.CopyOnWriteArrayList;
  * - 2026-11-08 {@link #deleteRecursively}를 Scripts 도구 창도 쓰도록 패키지 안에 엶 (docs/chromite/swing-scripts-explorer.md)
  * - 2026-11-12 {@link #renameQuery}가 바뀐 파일을 돌려줌: 문서 탭 메뉴에서 이름을 바꾼 쿼리 창이 새 파일을 따라감(앱 변경 #42)
  *   (docs/chromite/swing-frontend.md "문서 탭 메뉴")
+ * - 2027-01-02 루트에서 끝나지 않은 병합({@link Folder#merging}) (작업 1448, docs/chromite/swing-query-library.md "Git 루트")
  */
 final class QueryLibrary {
 
@@ -107,6 +108,8 @@ final class QueryLibrary {
         Path workTree;
         @Nullable
         QueryLibraryGit.Status git;
+        // Whether a merge in the working copy is not finished
+        boolean merging;
 
         Folder(@NotNull Root root, @NotNull Path path) {
             this.root = root;
