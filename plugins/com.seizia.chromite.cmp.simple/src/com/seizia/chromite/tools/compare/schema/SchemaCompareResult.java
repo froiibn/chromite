@@ -16,7 +16,9 @@
  */
 package com.seizia.chromite.tools.compare.schema;
 
+import com.seizia.chromite.model.sql.exec.SQLSecurityPolicies;
 import com.seizia.chromite.model.struct.DBSEntity;
+import com.seizia.chromite.model.struct.DBSObject;
 import com.seizia.chromite.model.struct.DBSObjectContainer;
 import org.jkiss.code.NotNull;
 import org.jkiss.code.Nullable;
@@ -38,6 +40,8 @@ import java.util.Set;
  * - 2026-12-29 새 인덱스의 이름({@link SchemaIndexNames}) (작업 1059, docs/chromite/schema-compare.md "다른 종류의 DB의 인덱스 이름")
  * - 2026-12-30 CHECK를 읽지 않아 비교하지 않은 제품({@link LeftOut#productsWithoutChecks}) (작업 1291, docs/chromite/schema-compare.md
  *   "CHECK 제약 조건")
+ * - 2027-01-02 원본의 보안 정책({@link #getSourcePolicies})과 로그인에게 다 보이지 않아 비교하지 않은 쪽 (작업 1400, 같은 문서
+ *   "SQL Server와 Oracle의 보안 정책")
  */
 public final class SchemaCompareResult {
 
@@ -50,6 +54,8 @@ public final class SchemaCompareResult {
      * @param onlyTablesSource the source's connection lists only tables and views, so routines and sequences weren't compared
      * @param onlyTablesTarget the same of the target's connection
      * @param productsWithoutChecks the drivers that don't read the CHECK constraints, which weren't compared then
+     * @param policiesUnreadSource the source's security policies are not all visible to its login, so none were compared
+     * @param policiesUnreadTarget the same of the target
      */
     public record LeftOut(
         int filtered,
@@ -57,7 +63,9 @@ public final class SchemaCompareResult {
         boolean filteredByTarget,
         boolean onlyTablesSource,
         boolean onlyTablesTarget,
-        @NotNull List<String> productsWithoutChecks
+        @NotNull List<String> productsWithoutChecks,
+        boolean policiesUnreadSource,
+        boolean policiesUnreadTarget
     ) {
     }
 
@@ -72,6 +80,7 @@ public final class SchemaCompareResult {
     private final SchemaIndexNames indexNames;
     private final int identical;
     private final int notCompared;
+    private final SQLSecurityPolicies sourcePolicies;
     private final LeftOut leftOut;
 
     SchemaCompareResult(
@@ -85,6 +94,7 @@ public final class SchemaCompareResult {
         @Nullable SchemaIndexNames indexNames,
         int identical,
         int notCompared,
+        @NotNull SQLSecurityPolicies sourcePolicies,
         @NotNull LeftOut leftOut
     ) {
         this.source = source;
@@ -97,6 +107,7 @@ public final class SchemaCompareResult {
         this.indexNames = indexNames;
         this.identical = identical;
         this.notCompared = notCompared;
+        this.sourcePolicies = sourcePolicies;
         this.leftOut = leftOut;
     }
 
@@ -170,6 +181,14 @@ public final class SchemaCompareResult {
      */
     public int getNotComparedCount() {
         return notCompared;
+    }
+
+    /**
+     * The security policies of a table or view of the source (SQL Server, Oracle).
+     */
+    @NotNull
+    List<SQLSecurityPolicies.Policy> getSourcePolicies(@NotNull DBSObject table) {
+        return sourcePolicies.getPolicies(table);
     }
 
     @NotNull

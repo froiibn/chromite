@@ -72,6 +72,7 @@ public class CompareMessages extends NLS {
     public static String compare_summary_filtered;
     public static String compare_summary_only_tables;
     public static String compare_checks_not_compared;
+    public static String compare_policies_not_compared;
     public static String compare_side_source;
     public static String compare_side_target;
     public static String compare_side_both;

@@ -10,5 +10,6 @@ Bundle-RequiredExecutionEnvironment: JavaSE-21
 Export-Package: com.seizia.chromite.tools.compare.schema,
  com.seizia.chromite.tools.compare.simple
 Require-Bundle: com.seizia.chromite.registry;visibility:=reexport,
- com.seizia.chromite.ext.generic
+ com.seizia.chromite.ext.generic,
+ com.seizia.chromite.model.sql
 Automatic-Module-Name: com.seizia.chromite.cmp.simple
