@@ -26,13 +26,18 @@ import java.io.InputStream;
 import java.io.OutputStream;
 import java.nio.charset.StandardCharsets;
 import java.nio.file.Files;
+import java.nio.file.LinkOption;
 import java.nio.file.Path;
 import java.util.ArrayList;
 import java.util.Collections;
+import java.util.LinkedHashMap;
 import java.util.LinkedHashSet;
 import java.util.List;
+import java.util.Map;
 import java.util.Set;
 import java.util.concurrent.TimeUnit;
+import java.util.regex.Matcher;
+import java.util.regex.Pattern;
 
 /**
  * Query Library 루트가 Git 작업 사본일 때의 Git 명령: 상태(브랜치, 앞섬/뒤처짐, 충돌 파일), Pull, Commit &amp; Push.
@@ -51,10 +56,14 @@ import java.util.concurrent.TimeUnit;
  *     상태는 {@code git status --porcelain=v2 --branch -z}(사람용 문구가 아니라 기계용 형식, 경로는 저장소 최상위 기준)를 읽는다.
  *     {@code --no-optional-locks}로 상태를 읽는 동안 색인 파일을 다시 쓰지 않는다.</li>
  *     <li>Pull은 {@code git pull --no-rebase --no-edit}이다. 겹치지 않는 변경은 Git이 합치고, 같은 줄을 고친 충돌은 Git이 충돌 표시를 남긴 채 멈춘다.
- *     Chromite는 충돌을 합치지 않는다: 충돌 파일을 트리에 표시하고 알린다. 사용자가 파일을 고친 뒤 Commit &amp; Push하면 그 파일을 해결된 것으로 올린다.
- *     충돌 표시({@code <<<<<<< })가 남은 파일은 올리지 않는다.</li>
+ *     Chromite는 충돌을 합치지 않는다: 충돌 파일을 트리에 표시하고 알린다.</li>
+ *     <li>충돌 파일은 파일의 글자가 아니라 Git의 색인에서 읽는다({@link #conflicts}, 저장소 전체). Git은 바이너리로 보는 파일(UTF-16)과 한쪽이 지우거나
+ *     이름을 바꾼 파일에 충돌 표시를 쓰지 않고 한쪽 것만 폴더에 남기므로, 표시가 없다고 해결된 것이 아니다. 그런 파일은 사용자가 고른 것({@link Choice})으로만
+ *     해결하고({@link #examine}), Git이 표시를 쓴 파일은 표시가 없어지면 해결된 것으로 본다. {@code git add -A}가 충돌을 저절로 해결된 것으로 만들지 않게
+ *     {@link #commitAndPush}는 충돌을 먼저 하나씩 정하고, 정하지 않은 충돌이 있으면 커밋하지 않는다.</li>
  *     <li>Commit &amp; Push는 루트 폴더 아래만 올린다({@code git add -A -- .}, {@code git commit -- .}). 병합 중에는 Git이 일부 커밋을 받지 않으므로
- *     색인 전체를 커밋한다. 메시지는 표준 입력(UTF-8)으로 넘긴다. 올라갈 브랜치가 없으면 {@code origin}에 같은 이름으로 올린다.</li>
+ *     색인 전체를 커밋한다. 메시지는 표준 입력(UTF-8)으로 넘긴다. 올라갈 브랜치가 없으면 {@code origin}에 같은 이름으로 올린다.
+ *     루트 밖의 충돌은 해결하지 않고 멈춘다(루트 밖의 파일은 건드리지 않는다).</li>
  *     <li>Git의 사람용 출력은 언어 설정에 따라 바뀌므로 해석하지 않는다. 성공 여부는 종료 코드, 충돌은 다시 읽은 상태로 정하고, 출력은 사용자에게 그대로 보인다.</li>
  * </ul>
  *
@@ -62,6 +71,8 @@ import java.util.concurrent.TimeUnit;
  * - 2026-11-07 Query Library ④ 공유: 최초 작성 (docs/chromite/swing-query-library.md "공유")
  * - 2026-12-05 {@link #isTracked}: 저장소의 무시된·추적하지 않는 폴더인 루트가 바깥 저장소의 Git 상태와 명령을 갖던 문제
  *   (앱 변경 245, docs/chromite/swing-query-library.md "Git 루트")
+ * - 2027-01-02 충돌을 Git의 색인에서 읽고 표시가 없는 충돌은 사용자가 고름: UTF-16 파일과 한쪽이 지운 파일의 충돌에서 다른 사람의 변경이 말없이 사라지고,
+ *   UTF-8이 아닌 파일의 충돌 표시가 그대로 올라가던 문제 (작업 1449, docs/chromite/swing-query-library.md "충돌 해결")
  */
 final class QueryLibraryGit {
 
@@ -71,6 +82,9 @@ final class QueryLibraryGit {
     private static final long LOCAL_TIMEOUT_SECONDS = 30;
     private static final long REMOTE_TIMEOUT_SECONDS = 300;
     private static final String CONFLICT_MARKER = "<<<<<<< "; //$NON-NLS-1$
+    private static final String CONFLICT_END_MARKER = ">>>>>>> "; //$NON-NLS-1$
+    // An entry of "git ls-files -u -z": mode, blob, stage (1 base, 2 mine, 3 theirs) and path
+    private static final Pattern UNMERGED_ENTRY = Pattern.compile("([0-7]{6}) ([0-9a-f]{40,64}) ([123])\t(.+)$", Pattern.DOTALL); //$NON-NLS-1$
     private static final String DEFAULT_REMOTE = "origin"; //$NON-NLS-1$
 
     // null until checked, then whether "git --version" ran
@@ -84,7 +98,7 @@ final class QueryLibraryGit {
      * @param upstream    whether the branch has an upstream (ahead and behind are known)
      * @param ahead       local commits not pushed
      * @param behind      remote commits not pulled, as of the last fetch (Pull)
-     * @param conflicts   files with merge conflicts
+     * @param conflicts   files with merge conflicts, in the whole repository: one outside the root stops a commit too
      * @param changes     changed, new and deleted files under the root
      */
     record Status(
@@ -104,6 +118,44 @@ final class QueryLibraryGit {
         boolean ok() {
             return exitCode == 0;
         }
+    }
+
+    /**
+     * A file that Git could not merge.
+     *
+     * @param path   path in the repository, as Git writes it
+     * @param file   the file
+     * @param base   blob of the common version, or null if there is none
+     * @param mine   blob of the version of this working copy, or null if it was deleted (or renamed) here
+     * @param theirs blob of the version of the others, or null if they deleted (or renamed) it
+     */
+    record Conflict(@NotNull String path, @NotNull Path file, @Nullable String base, @Nullable String mine, @Nullable String theirs) {
+    }
+
+    /**
+     * What a conflict needs before it can be committed.
+     */
+    enum ConflictState {
+        /** The file is outside the root: Chromite does not touch it */
+        OUTSIDE,
+        /** The conflict markers are still in the file */
+        MARKERS,
+        /** Git wrote no markers and left one version in the folder: the user chooses between the two */
+        CHOOSE_VERSION,
+        /** Only one side still has the file: the user chooses whether it stays */
+        CHOOSE_FILE,
+        /** The user edited the markers away or deleted the file */
+        RESOLVED
+    }
+
+    /**
+     * How a conflict is resolved.
+     */
+    enum Choice {
+        /** The file as it is in the folder (also if it is deleted there) */
+        KEEP,
+        THEIRS,
+        DELETE
     }
 
     private QueryLibraryGit() {
@@ -175,16 +227,17 @@ final class QueryLibraryGit {
         if (!result.ok()) {
             throw new IOException(result.output().strip());
         }
-        return parseStatus(result.output(), workTree);
+        Set<Path> conflicts = new LinkedHashSet<>();
+        conflicts(workTree).forEach(conflict -> conflicts.add(conflict.file()));
+        return parseStatus(result.output(), workTree, conflicts);
     }
 
     @NotNull
-    private static Status parseStatus(@NotNull String output, @NotNull Path workTree) {
+    private static Status parseStatus(@NotNull String output, @NotNull Path workTree, @NotNull Set<Path> conflicts) {
         String branch = null;
         boolean upstream = false;
         int ahead = 0;
         int behind = 0;
-        Set<Path> conflicts = new LinkedHashSet<>();
         List<Path> changes = new ArrayList<>();
         String[] entries = output.split("\0"); //$NON-NLS-1$
         for (int i = 0; i < entries.length; i++) {
@@ -208,10 +261,7 @@ final class QueryLibraryGit {
                 // The original path of a rename follows as its own entry
                 i++;
             } else if (entry.startsWith("u ")) { //$NON-NLS-1$
-                Path path = addPath(changes, workTree, entry, 11);
-                if (path != null) {
-                    conflicts.add(path);
-                }
+                addPath(changes, workTree, entry, 11);
             } else if (entry.startsWith("? ")) { //$NON-NLS-1$
                 changes.add(workTree.resolve(entry.substring(2)).normalize());
             }
@@ -219,15 +269,11 @@ final class QueryLibraryGit {
         return new Status(branch, upstream, ahead, behind, Collections.unmodifiableSet(conflicts), List.copyOf(changes));
     }
 
-    @Nullable
-    private static Path addPath(@NotNull List<Path> changes, @NotNull Path workTree, @NotNull String entry, int fields) {
+    private static void addPath(@NotNull List<Path> changes, @NotNull Path workTree, @NotNull String entry, int fields) {
         String[] parts = entry.split(" ", fields); //$NON-NLS-1$
-        if (parts.length < fields) {
-            return null;
+        if (parts.length == fields) {
+            changes.add(workTree.resolve(parts[fields - 1]).normalize());
         }
-        Path path = workTree.resolve(parts[fields - 1]).normalize();
-        changes.add(path);
-        return path;
     }
 
     private static int parseCount(@NotNull String value) {
@@ -247,31 +293,117 @@ final class QueryLibraryGit {
     }
 
     /**
-     * Files of a conflict that still contain conflict markers (the user has not finished editing them).
+     * The conflicts of the whole repository, from Git's index: the markers in the files don't tell them all.
      */
     @NotNull
-    static List<Path> findUnresolved(@NotNull Set<Path> conflicts) {
-        List<Path> unresolved = new ArrayList<>();
-        for (Path file : conflicts) {
-            try {
-                if (Files.isRegularFile(file) && Files.readString(file, StandardCharsets.UTF_8).lines().anyMatch(l -> l.startsWith(CONFLICT_MARKER))) {
-                    unresolved.add(file);
-                }
-            } catch (IOException e) {
-                // Not UTF-8 or unreadable: let git decide
-                log.debug("Can't read " + file, e);
+    static List<Conflict> conflicts(@NotNull Path workTree) throws IOException {
+        Result result = run(workTree, LOCAL_TIMEOUT_SECONDS, null, "ls-files", "-u", "-z"); //$NON-NLS-1$ //$NON-NLS-2$ //$NON-NLS-3$
+        if (!result.ok()) {
+            throw new IOException(result.output().strip());
+        }
+        Map<String, String[]> blobs = new LinkedHashMap<>();
+        for (String entry : result.output().split("\0")) { //$NON-NLS-1$
+            // find, not matches: a warning of git on the error stream may stand before an entry
+            Matcher matcher = UNMERGED_ENTRY.matcher(entry);
+            if (matcher.find()) {
+                blobs.computeIfAbsent(matcher.group(4), path -> new String[3])[Integer.parseInt(matcher.group(3)) - 1] = matcher.group(2);
             }
         }
-        return unresolved;
+        List<Conflict> conflicts = new ArrayList<>();
+        blobs.forEach((path, stages) -> conflicts.add(new Conflict(path, workTree.resolve(path).normalize(), stages[0], stages[1], stages[2])));
+        return conflicts;
     }
 
     /**
-     * Stages everything under the root, commits it with the message (if there is something to commit, or a merge to
-     * conclude) and pushes. Each step's output is appended; the first failure stops.
+     * What a conflict still needs. Without markers in the file it is only resolved if Git could write them.
      */
     @NotNull
-    static Result commitAndPush(@NotNull Path root, @NotNull String message, boolean upstream) throws IOException {
+    static ConflictState examine(@NotNull Path root, @NotNull Path workTree, @NotNull Conflict conflict) throws IOException {
+        if (!conflict.file().startsWith(root.toAbsolutePath().normalize())) {
+            return ConflictState.OUTSIDE;
+        }
+        // Git leaves a file in the folder unless neither side has it: a missing one was deleted by the user
+        if (!Files.exists(conflict.file(), LinkOption.NOFOLLOW_LINKS) || conflict.mine() == null && conflict.theirs() == null) {
+            return ConflictState.RESOLVED;
+        }
+        if (hasMarkers(conflict.file())) {
+            return ConflictState.MARKERS;
+        }
+        if (conflict.mine() == null || conflict.theirs() == null) {
+            return ConflictState.CHOOSE_FILE;
+        }
+        return canWriteMarkers(workTree, conflict) ? ConflictState.RESOLVED : ConflictState.CHOOSE_VERSION;
+    }
+
+    /**
+     * Whether a file still has conflict markers, in any character set: the markers are ASCII, and the bytes that UTF-16
+     * puts between the characters (and its byte order mark) are left out.
+     */
+    private static boolean hasMarkers(@NotNull Path file) throws IOException {
+        String text = new String(Files.readAllBytes(file), StandardCharsets.ISO_8859_1).replace("\0", ""); //$NON-NLS-1$ //$NON-NLS-2$
+        if (text.startsWith("\u00FF\u00FE") || text.startsWith("\u00FE\u00FF")) { //$NON-NLS-1$ //$NON-NLS-2$
+            text = text.substring(2);
+        }
+        return text.lines().anyMatch(line -> line.startsWith(CONFLICT_MARKER) || line.startsWith(CONFLICT_END_MARKER));
+    }
+
+    /**
+     * Whether Git merges the lines of a file, so that it marked the conflict in it. It does not for a file it takes for
+     * binary (one of the three versions is enough) or whose {@code merge} attribute is off.
+     */
+    private static boolean canWriteMarkers(@NotNull Path workTree, @NotNull Conflict conflict) throws IOException {
+        Result attribute = run(workTree, LOCAL_TIMEOUT_SECONDS, null, "check-attr", "-z", "merge", "--", conflict.path()); //$NON-NLS-1$ //$NON-NLS-2$ //$NON-NLS-3$ //$NON-NLS-4$
+        if (!attribute.ok() || attribute.output().endsWith("\0unset\0") || attribute.output().endsWith("\0binary\0")) { //$NON-NLS-1$ //$NON-NLS-2$
+            return false;
+        }
+        return isText(workTree, conflict.mine(), conflict.theirs())
+            && (conflict.base() == null || isText(workTree, conflict.base(), conflict.mine()));
+    }
+
+    private static boolean isText(@NotNull Path workTree, @Nullable String blob, @Nullable String otherBlob) throws IOException {
+        // "-\t-\t" instead of the numbers of lines: one of the two is binary
+        Result result = run(workTree, LOCAL_TIMEOUT_SECONDS, null, "diff", "--numstat", blob, otherBlob); //$NON-NLS-1$ //$NON-NLS-2$
+        return result.ok() && !result.output().contains("-\t-\t"); //$NON-NLS-1$
+    }
+
+    /**
+     * Whether a branch without an upstream can be pushed: the remote that {@link #commitAndPush} sets as its upstream exists.
+     */
+    static boolean hasDefaultRemote(@NotNull Path root) throws IOException {
+        return run(root, LOCAL_TIMEOUT_SECONDS, null, "remote", "get-url", DEFAULT_REMOTE).ok(); //$NON-NLS-1$ //$NON-NLS-2$
+    }
+
+    /**
+     * Resolves the conflicts as chosen, stages everything under the root, commits it with the message (if there is something
+     * to commit, or a merge to conclude) and pushes. Each step's output is appended; the first failure stops.
+     *
+     * @param choices how each conflict ({@link Conflict#path}) is resolved; nothing is done if one has no choice
+     */
+    @NotNull
+    static Result commitAndPush(
+        @NotNull Path root,
+        @NotNull Path workTree,
+        @NotNull String message,
+        boolean upstream,
+        @NotNull Map<String, Choice> choices
+    ) throws IOException {
         StringBuilder output = new StringBuilder();
+        List<Conflict> conflicts = conflicts(workTree);
+        for (Conflict conflict : conflicts) {
+            if (!choices.containsKey(conflict.path())) {
+                // A conflict that came after the questions
+                output.append("unmerged: ").append(conflict.path()).append('\n'); //$NON-NLS-1$
+            }
+        }
+        if (!output.isEmpty()) {
+            return new Result(-1, output.toString());
+        }
+        for (Conflict conflict : conflicts) {
+            Result resolved = append(output, resolve(workTree, conflict, choices.get(conflict.path())));
+            if (!resolved.ok()) {
+                return new Result(resolved.exitCode(), output.toString());
+            }
+        }
         Result add = append(output, run(root, LOCAL_TIMEOUT_SECONDS, null, "add", "-A", "--", ".")); //$NON-NLS-1$ //$NON-NLS-2$ //$NON-NLS-3$ //$NON-NLS-4$
         if (!add.ok()) {
             return new Result(add.exitCode(), output.toString());
@@ -292,6 +424,22 @@ final class QueryLibraryGit {
             ? run(root, REMOTE_TIMEOUT_SECONDS, null, "push") //$NON-NLS-1$
             : run(root, REMOTE_TIMEOUT_SECONDS, null, "push", "-u", DEFAULT_REMOTE, "HEAD")); //$NON-NLS-1$ //$NON-NLS-2$ //$NON-NLS-3$
         return new Result(push.exitCode(), output.toString());
+    }
+
+    @NotNull
+    private static Result resolve(@NotNull Path workTree, @NotNull Conflict conflict, @NotNull Choice choice) throws IOException {
+        // The path as it is: brackets and stars in a file name are not a pattern
+        if (choice == Choice.DELETE) {
+            return run(workTree, LOCAL_TIMEOUT_SECONDS, null, "--literal-pathspecs", "rm", "-q", "-f", "--", conflict.path()); //$NON-NLS-1$ //$NON-NLS-2$ //$NON-NLS-3$ //$NON-NLS-4$ //$NON-NLS-5$
+        }
+        if (choice == Choice.THEIRS) {
+            Result result = run(workTree, LOCAL_TIMEOUT_SECONDS, null, "--literal-pathspecs", "checkout", "-q", "--theirs", "--", conflict.path()); //$NON-NLS-1$ //$NON-NLS-2$ //$NON-NLS-3$ //$NON-NLS-4$ //$NON-NLS-5$
+            if (!result.ok()) {
+                return result;
+            }
+        }
+        // With -A also for a file that is deleted in the folder
+        return run(workTree, LOCAL_TIMEOUT_SECONDS, null, "--literal-pathspecs", "add", "-A", "--", conflict.path()); //$NON-NLS-1$ //$NON-NLS-2$ //$NON-NLS-3$ //$NON-NLS-4$
     }
 
     @NotNull

@@ -617,6 +617,16 @@ public class ToolsMessages extends NLS {
     public static String library_git_pull_failed;
     public static String library_git_conflicts;
     public static String library_git_unresolved;
+    public static String library_git_conflicts_outside;
+    public static String library_git_choose_version;
+    public static String library_git_choose_file_mine;
+    public static String library_git_choose_file_theirs;
+    public static String library_git_use_mine;
+    public static String library_git_use_theirs;
+    public static String library_git_keep_file;
+    public static String library_git_delete_file;
+    public static String library_git_no_branch;
+    public static String library_git_no_remote;
     public static String library_git_nothing;
     public static String library_git_commit_title;
     public static String library_git_message;
