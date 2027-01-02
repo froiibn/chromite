@@ -1,7 +1,7 @@
 /*
  * DBeaver - Universal Database Manager
  * Copyright (C) 2010-2026 DBeaver Corp and others
- * Modifications Copyright (C) 2026 Chromite contributors
+ * Modifications Copyright (C) 2026-2027 Chromite contributors
  *
  * Licensed under the Apache License, Version 2.0 (the "License");
  * you may not use this file except in compliance with the License.
@@ -53,6 +53,8 @@ import java.util.function.Consumer;
  *   보내는 취소는 처리기를 달지 않으므로 전처럼 조용하다 (작업 787, docs/chromite/cancel-busy-connection.md "보내지 못한 취소")
  * - 2026-12-29 실패한 결과에 드라이버가 오류에 넣은 문장이 없음. 작업 관리자가 그 결과를 플랫폼 로그에 쓴다
  *   (작업 1317, docs/chromite/support-tools.md "오류에 실린 문장")
+ * - 2027-01-02 {@link #setScheduleListener}: 누가 작업을 일정에 올리는지 그 스레드에서 알림. Eclipse의 {@code scheduled} 알림은 작업을 돌릴 스레드가
+ *   대신 보낼 수 있어, 예약 실행이 올린 작업이 드물게 표시되지 않고 대화상자를 띄웠다 (작업 1416, docs/chromite/task-scheduling.md "무인 실행")
  */
 public abstract class AbstractJob extends Job {
     private static final Log log = Log.getLog(AbstractJob.class);
@@ -75,6 +77,9 @@ public abstract class AbstractJob extends Job {
     // Attached job may be used to "overwrite" current job.
     // It happens if some other AbstractJob runs in sync mode
     protected final static ThreadLocal<AbstractJob> CURRENT_JOB = new ThreadLocal<>();
+
+    @Nullable
+    private static volatile Consumer<Job> scheduleListener;
 
     protected AbstractJob(@NotNull String name)
     {
@@ -148,6 +153,28 @@ public abstract class AbstractJob extends Job {
 
     public final void schedule(@NotNull Duration delay) {
         schedule(delay.toMillis());
+    }
+
+    /**
+     * Sets who is told in the thread that schedules a job, before any other thread can run it. Eclipse's own
+     * {@code scheduled} event can come in the thread that runs the job. The listener is told of every attempt, also of one
+     * that starts nothing because the job waits or runs already, and once more when a job that was scheduled again during its
+     * run has ended. That last call holds the lock of the job manager: the listener must not wait for anything.
+     */
+    public static void setScheduleListener(@Nullable Consumer<Job> listener) {
+        scheduleListener = listener;
+    }
+
+    /**
+     * Only the place where Eclipse asks in the scheduling thread. Final, so that what the listener is told of is scheduled.
+     */
+    @Override
+    public final boolean shouldSchedule() {
+        Consumer<Job> listener = scheduleListener;
+        if (listener != null) {
+            listener.accept(this);
+        }
+        return super.shouldSchedule();
     }
 
     private boolean logErrorStatus(@NotNull IStatus status) {
