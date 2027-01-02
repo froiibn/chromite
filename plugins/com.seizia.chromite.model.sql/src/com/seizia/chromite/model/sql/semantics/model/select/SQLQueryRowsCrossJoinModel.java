@@ -39,6 +39,7 @@ import java.util.List;
  * {@code CROSS JOIN}의 오른쪽에 들어가지만 {@code c}는 {@code a}의 열도 본다. 그런 앞 테이블을 {@link #addTablesBefore}로 받는다.
  * <p>
  * 변경 이력:
+ * - 2027-01-02 Chromite: 서브쿼리 안의 {@code APPLY}와 {@code LATERAL}이 바깥 쿼리의 열도 봄 (작업 1431, 위와 같은 문서)
  * - 2027-01-02 Chromite: {@code CROSS JOIN}의 오른쪽에 든 {@code APPLY}와 {@code LATERAL}이 그 앞 테이블의 열도 봄 (작업 1426,
  *   docs/chromite/swing-sql-completion.md "CROSS APPLY와 OUTER APPLY")
  */
@@ -118,7 +119,7 @@ public class SQLQueryRowsCrossJoinModel extends SQLQueryRowsSetOperationModel
         for (SQLQueryRowsSourceModel tables : this.tablesBefore) {
             visible = tables.getRowsDataContext().combine(visible);
         }
-        return visible;
+        return defaultContext == null ? visible : visible.combineWithOuter(defaultContext);
     }
 
     @Override

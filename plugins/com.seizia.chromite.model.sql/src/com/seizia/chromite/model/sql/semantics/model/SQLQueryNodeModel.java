@@ -1,7 +1,7 @@
 /*
  * DBeaver - Universal Database Manager
  * Copyright (C) 2010-2026 DBeaver Corp and others
- * Modifications Copyright (C) 2026 Chromite contributors
+ * Modifications Copyright (C) 2026-2027 Chromite contributors
  *
  * Licensed under the Apache License, Version 2.0 (the "License");
  * you may not use this file except in compliance with the License.
@@ -36,6 +36,13 @@ import java.util.stream.Stream;
 
 /**
  * Represents a query model part in the source text. Connects model with syntax tree and text region.
+ * <p>
+ * 설계: {@code APPLY}나 {@code LATERAL}의 오른쪽 안에 또 {@code APPLY}가 있으면 안쪽은 바깥 {@code APPLY}가 보여 주는 것까지 본다. 그래서
+ * 문맥을 바꾸는 노드({@link NodeExtraContext})는 자기를 감싼 노드의 문맥을 받는다.
+ * <p>
+ * 변경 이력:
+ * - 2027-01-02 Chromite: 겹친 {@code APPLY}와 {@code LATERAL}의 문맥을 이음 (작업 1431, docs/chromite/swing-sql-completion.md
+ *   "CROSS APPLY와 OUTER APPLY")
  */
 public abstract class SQLQueryNodeModel {
 
@@ -246,10 +253,39 @@ public abstract class SQLQueryNodeModel {
         }
     }
 
-    private record NodeExtraContext<N extends SQLQueryNodeModel, C>(
-        @NotNull NodeSubtreeTraverseControl<N, C> provider,
-        @NotNull N key
-    ) {
+    private static final class NodeExtraContext<N extends SQLQueryNodeModel, C> {
+        @NotNull
+        private final NodeSubtreeTraverseControl<N, C> provider;
+        @NotNull
+        private final N key;
+        @Nullable
+        private final NodeExtraContext<N, C> enclosing;
+        @Nullable
+        private C context;
+
+        private NodeExtraContext(
+            @NotNull NodeSubtreeTraverseControl<N, C> provider,
+            @NotNull N key,
+            @Nullable NodeExtraContext<N, C> enclosing
+        ) {
+            this.provider = provider;
+            this.key = key;
+            this.enclosing = enclosing;
+        }
+
+        /**
+         * The context for the nodes of the child's subtree. It is the same for all of them, so it is combined once.
+         */
+        @Nullable
+        private C get(@Nullable C defaultContext) {
+            if (this.context == null) {
+                this.context = this.provider.getContextForChild(
+                    this.key,
+                    this.enclosing == null ? defaultContext : this.enclosing.get(defaultContext)
+                );
+            }
+            return this.context;
+        }
     }
 
     private record NodeEntry<N extends SQLQueryNodeModel, C>(
@@ -305,7 +341,7 @@ public abstract class SQLQueryNodeModel {
                                 //noinspection unchecked
                                 N child = (N) childNode;
                                 NodeExtraContext<N, C> extraContext = localContextProvider != null && localContextProvider.overridesContextForChild(child)
-                                    ? new NodeExtraContext<N, C>(localContextProvider, child)
+                                    ? new NodeExtraContext<N, C>(localContextProvider, child, entry.context)
                                     : entry.context;
                                 NodeEntry<N, C> childEntry = new NodeEntry<>(extraContext, child);
                                 if (delayChildren) {
@@ -341,7 +377,7 @@ public abstract class SQLQueryNodeModel {
         @Nullable C context,
         @NotNull BiConsumer<N, C> action
     ) {
-        C currContext = entry.context == null ? context : entry.context.provider.getContextForChild(entry.context.key, context);
+        C currContext = entry.context == null ? context : entry.context.get(context);
         action.accept(entry.node, currContext);
     }
 
