@@ -110,6 +110,8 @@ import java.util.Set;
  * - 2026-12-29 {@link Tokens}를 {@link SqlOpenBrackets}도 씀 (작업 1250)
  * - 2027-01-02 {@link #findInnerStatement}, {@link BatchStatement}: T-SQL 본문에서 {@code ;} 없이 이어 쓴 문장도 뗌. 커서 앞 문장의 이름이
  *   나왔다 (작업 1401, docs/chromite/swing-sql-completion.md "본문 안의 문장")
+ * - 2027-01-02 {@link #findInnerStatement}: 모듈 밖의 T-SQL 스크립트에서도 {@code ;} 없이 이어 쓴 문장을 뗌. 둘째 문장부터 앞 문장의
+ *   이름이 나왔다. 실행하는 글은 그대로 스크립트 파서가 정한다 (작업 1421, docs/chromite/swing-sql-completion.md "본문 안의 문장")
  */
 final class SqlProceduralBlockText {
 
@@ -276,7 +278,8 @@ final class SqlProceduralBlockText {
      * to the ";" after it. The statement itself when it has no body before the caret. In a dialect with batches the parser's
      * statement is the whole module, and its body often has no ";": where the settings let a blank line end a statement, it
      * bounds the inner one too, and the body's first statement starts after the heading. Statements with nothing between them
-     * are told apart by their words ({@link BatchStatement}).
+     * are told apart by their words ({@link BatchStatement}), also outside a module, where the parser's statement holds all of
+     * them. Only for reading names: what is executed is always the parser's statement.
      */
     @NotNull
     static InnerStatement findInnerStatement(@NotNull SQLParserContext context, @NotNull SQLQuery statement, int caret) {
@@ -302,9 +305,12 @@ final class SqlProceduralBlockText {
             ended = behind.startsWith(";") || blankLines && behind.indexOf('\n') != behind.lastIndexOf('\n');
             caret = statementEnd;
         }
-        int headingEnd = batches ? findHeading(context, statement).end() : -1;
+        Heading heading = batches ? findHeading(context, statement) : null;
+        // Several statements of a script without a ";" between them are one statement to the script parser
+        boolean script = batches && !heading.module();
+        int headingEnd = batches ? heading.end() : -1;
         // With the caret in the heading, the statement is the heading with the first one of the body
-        int start = headingEnd <= caret ? headingEnd : -1;
+        int start = script ? statement.getOffset() : headingEnd <= caret ? headingEnd : -1;
         int end = -1;
         boolean closed = false;
         boolean afterBegin = false;
@@ -317,7 +323,7 @@ final class SqlProceduralBlockText {
         int cases = 0;
         // The first DECLARE of the part being read: in front of it may stand the heading of the module
         int declareStart = -1;
-        // The statements of a T-SQL body need no ";" between them
+        // The statements of T-SQL need no ";" between them
         BatchStatement batchStatement = batches && start >= 0 ? new BatchStatement("") : null;
         List<SQLQuery> declarations = new ArrayList<>();
         try {
@@ -449,6 +455,14 @@ final class SqlProceduralBlockText {
             // The heading of a module with the first statement of its body
             start = statement.getOffset();
         }
+        if (script && !inBlock) {
+            if (start == statement.getOffset() && end < 0) {
+                return itself;
+            }
+            // Behind its ";" the last statement is still the one at the caret, as when it stands alone
+            closed |= ended && end < 0 && statementEnd < text.length() && text.charAt(statementEnd) == ';';
+            ended = false;
+        }
         if (end < 0) {
             end = statementEnd;
         }
@@ -546,7 +560,9 @@ final class SqlProceduralBlockText {
                 }
                 case "SELECT" -> !BEFORE_SELECT.contains(previous) && !isWaiting(Set.of("INSERT", "WITH"));
                 case "EXEC", "EXECUTE" -> !isWaiting(Set.of("INSERT"));
-                case "INSERT", "MERGE" -> !BEFORE_CHANGE.contains(previous) && !kind.equals("WITH");
+                case "INSERT" -> !BEFORE_CHANGE.contains(previous) && !kind.equals("WITH");
+                // Not INNER MERGE JOIN
+                case "MERGE" -> !kind.equals("WITH") && !next.equals("JOIN");
                 // Not ON DELETE CASCADE, not IF UPDATE(column) of a trigger
                 case "UPDATE", "DELETE" -> !BEFORE_CHANGE.contains(previous) && !kind.equals("WITH") && !isBracketAt(text, behind)
                     && !(previous.equals("ON") && (kind.equals(WORD_CREATE) || kind.equals("ALTER")));
@@ -928,11 +944,12 @@ final class SqlProceduralBlockText {
     /**
      * The heading of a T-SQL module.
      *
+     * @param module     whether the statement creates or changes a procedure, function or trigger
      * @param end        where the body starts: after the AS, and after the RETURN of a function without a block; -1 when the
      *                   statement is no module or its heading has no AS
      * @param parameters the parameters as the script's DECLARE would have them, at their own offsets; null without any
      */
-    record Heading(int end, @Nullable SQLQuery parameters) {
+    record Heading(boolean module, int end, @Nullable SQLQuery parameters) {
     }
 
     /**
@@ -954,7 +971,7 @@ final class SqlProceduralBlockText {
             }
             boolean trigger = tokens.word.equals(WORD_TRIGGER);
             if (!defines || !trigger && !WORDS_ROUTINE.contains(tokens.word)) {
-                return new Heading(-1, null);
+                return new Heading(false, -1, null);
             }
             boolean function = tokens.word.equals(SQLConstants.KEYWORD_FUNCTION);
             int brackets = 0;
@@ -1009,14 +1026,14 @@ final class SqlProceduralBlockText {
             }
         } catch (BadLocationException e) {
             log.debug(e);
-            return new Heading(-1, null);
+            return new Heading(true, -1, null);
         }
         if (declare.length() == SQLConstants.KEYWORD_DECLARE.length()) {
-            return new Heading(end, null);
+            return new Heading(true, end, null);
         }
         SQLQuery parameters = new SQLQuery(context.getDataSource(), declare.toString(), start, declare.length());
         parameters.setHasVariableKeyword(true);
-        return new Heading(end, parameters);
+        return new Heading(true, end, parameters);
     }
 
     /**
