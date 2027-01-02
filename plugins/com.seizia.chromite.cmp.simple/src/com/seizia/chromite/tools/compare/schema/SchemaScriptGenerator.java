@@ -376,6 +376,8 @@ import java.util.regex.Pattern;
  * - 2027-01-02 다른 제품에 만드는 rowversion 열에 주석을 씀({@link #isServerWritten}) (작업 1046, 같은 문서 "rowversion과 다른 종류의 DB")
  * - 2027-01-02 IDENTITY가 없는 서버의 열과, IDENTITY의 ON NULL을 받지 못하는 다른 제품의 열에 주석을 씀({@link #noteNotGenerated},
  *   {@link #isIdentityOnNull}) (작업 1428·1429, 같은 문서 "대상이 모르는 IDENTITY")
+ * - 2027-01-02 Oracle의 기본 키를 지우면 잃는 NOT NULL을 다시 걸고({@link #restoreNotNull}), 꺼진 NOT NULL은 지운 뒤 검({@link #dropDisabledNotNull})
+ *   (작업 1441, 같은 문서 "Oracle의 기본 키와 NOT NULL")
  */
 public final class SchemaScriptGenerator {
 
@@ -952,7 +954,12 @@ public final class SchemaScriptGenerator {
             return;
         }
         switch (item.getStatus()) {
-            case ONLY_IN_TARGET -> drop(item.getKind(), requireTarget(item));
+            case ONLY_IN_TARGET -> {
+                drop(item.getKind(), requireTarget(item));
+                if (item.getKind() == SchemaCompareItem.Kind.PRIMARY_KEY) {
+                    restoreNotNull(getSourceTable(item));
+                }
+            }
             case ONLY_IN_SOURCE -> create(item);
             case DIFFERENT -> change(item);
         }
@@ -1109,6 +1116,7 @@ public final class SchemaScriptGenerator {
                     return;
                 }
                 drop(item.getKind(), target);
+                restoreNotNull(getSourceTable(item));
                 changeDescription(item, recreated(getKeyPhase((DBSEntityConstraint) source),
                     addKey(getTargetTableName(item), getSourceTable(item), (DBSEntityConstraint) source, CLAUSE_PRIMARY_KEY)));
             }
@@ -1145,6 +1153,39 @@ public final class SchemaScriptGenerator {
                 changeDescription(item, new Replacement(action.getScript(), true));
             }
             default -> throw new IllegalStateException("Unexpected item " + item);
+        }
+    }
+
+    /**
+     * Makes the columns NOT NULL again that an Oracle table loses it for with its primary key, if the source has them NOT NULL
+     * outside of its key. The columns themselves show no difference: both are NOT NULL as long as the key is there, and Oracle
+     * refuses the statement until then (ORA-01442), so it belongs to the change of the key.
+     */
+    private void restoreNotNull(@NotNull DBSEntity sourceTable) throws DBException {
+        if (!DIALECT_ORACLE.equals(targetDataSource.getSQLDialect().getDialectId())) {
+            return;
+        }
+        for (DBSEntityAttribute sourceColumn : SchemaComparer.getColumns(monitor, sourceTable, result.isSameDialect())) {
+            DBSEntityAttribute targetColumn = getTargetColumn(sourceTable, sourceColumn.getName());
+            if (targetColumn != null && sourceColumn.isRequired() && !SchemaComparer.isPrimaryKeyColumn(monitor, sourceColumn)
+                && SchemaComparer.isRequiredByKey(monitor, targetColumn)) {
+                dropDisabledNotNull(targetColumn);
+                columns.add(new SQLDatabasePersistAction("Restore NOT NULL", //$NON-NLS-1$
+                    "ALTER TABLE " + getFullName(targetColumn.getParentObject()) + " MODIFY " + DBUtils.getQuotedIdentifier(targetColumn) //$NON-NLS-1$ //$NON-NLS-2$
+                        + " " + CLAUSE_NOT_NULL)); //$NON-NLS-1$
+            }
+        }
+    }
+
+    /**
+     * Drops a disabled NOT NULL of an Oracle column that gets an enforced one: Oracle takes no second one (ORA-01442).
+     */
+    private void dropDisabledNotNull(@NotNull DBSEntityAttribute targetColumn) throws DBException {
+        if (DIALECT_ORACLE.equals(targetDataSource.getSQLDialect().getDialectId())) {
+            DBSEntityConstraint disabled = SchemaComparer.getNotNullCheck(monitor, targetColumn, true);
+            if (disabled != null) {
+                drop(SchemaCompareItem.Kind.CHECK, disabled);
+            }
         }
     }
 
@@ -3113,6 +3154,9 @@ public final class SchemaScriptGenerator {
                 }
                 case COLLATION -> changeCollation(properties, sourceColumn, targetColumn, notes);
                 case NULLABLE -> {
+                    if (isRequired(sourceColumn)) {
+                        dropDisabledNotNull(targetColumn);
+                    }
                     setProperty(properties, targetColumn, PROP_REQUIRED, isRequired(sourceColumn));
                     changedClauses.add(CLAUSE_NOT_NULL);
                     noteNullInKey(targetColumn.getParentObject(), sourceColumn, notes);

@@ -2152,6 +2152,27 @@ SQL Server의 보안 정책(`CREATE SECURITY POLICY`)과 Oracle의 VPD 정책(`D
   - 버전은 `OracleTableColumn`만 안다. `setDefaultOnNull`이 서버가 모르는 부분을 두지 않고, 비교는 대상의 새 열에 넣어 본 뒤 다시 읽는다.
   - 23ai 이전의 Oracle 대상은 23ai 서버의 연결 하나를 앱이 19와 11로 알게 해서 확인했다. 진짜 19c와 11g에서는 확인하지 못했다.
 
+### Oracle의 기본 키와 NOT NULL (2027-01-02, 작업 1441)
+
+- 증상: 대상에만 기본 키가 있으면 스크립트가 키를 지운 뒤 `MODIFY … NULL`을 쓰는데, 키 때문에만 NOT NULL이던 열에서는 Oracle이 거절한다(ORA-01451). 스크립트는 거기서 멈추고,
+  앞에서 지운 키는 다시 만들어지지 않은 채로 남는다. 여러 테이블을 고르면 모든 테이블의 키가 없는 상태로 멈췄다. 26.6.0까지.
+- 원인: `ALL_TAB_COLUMNS.NULLABLE`은 스스로 NOT NULL인 열과 기본 키에 들어서 NOT NULL인 열을 똑같이 `N`으로 알린다. 그러나 스스로 NOT NULL인 열만 CHECK 제약 조건(`"A" IS NOT NULL`)이 있고,
+  키를 지우면 그것만 NOT NULL로 남는다. 나머지는 키와 함께 NULL 허용이 된다.
+- 같은 원인의 다른 결과: 원본의 열이 키 없이 NOT NULL이면 두 열이 모두 NOT NULL로 보여 차이가 없다고 했지만, 키를 지우면 대상의 열이 NULL 허용이 되어 다시 비교할 때 차이가 나왔다.
+- 고침
+  - 대상이 Oracle이면 키 때문에만 NOT NULL인 열(`SchemaComparer.isRequiredByKey`)은 NULL 허용의 차이로 보지 않는다. 차이는 키에 있고, 키를 바꾸면 함께 없어진다.
+    원본의 키에만 들어 NOT NULL인 열도 같다: 키를 만들면 NOT NULL이 된다(전에는 `MODIFY … NOT NULL`을 먼저 써서 원본에 없는 제약 조건이 남았다).
+  - 키를 지우거나 바꿀 때, 키에서 빠지는 열이 원본에서 스스로 NOT NULL이면 키를 지운 뒤 `MODIFY … NOT NULL`을 쓴다(`SchemaScriptGenerator.restoreNotNull`). 키가 있는 동안에는 Oracle이 이 문장을
+    거절하므로(ORA-01442) 열이 아니라 키의 변경에 속한다. 키를 고르지 않으면 쓰지 않는다.
+  - 꺼진 NOT NULL(`NOT NULL DISABLE`)이 있는 열은 NULL 허용인데도 새 NOT NULL을 받지 않는다(ORA-01442). 꺼진 제약 조건을 먼저 지운다(`dropDisabledNotNull`).
+- 서버에서 확인한 것: 키에 든 열이라도 스스로 NOT NULL이면 `MODIFY … NULL`이 된다. IDENTITY 열과 `DEFAULT ON NULL` 열은 자기 CHECK가 있어 키를 지워도 NOT NULL이다. `DEFERRABLE`이거나 꺼진 기본 키는
+  열을 NOT NULL로 만들지 않는다.
+- 남은 것: 사용자가 직접 쓴 `CHECK ("A" IS NOT NULL)`은 이름을 준 NOT NULL과 카탈로그에서 구별되지 않는다. 기본 키에 든 열에 그런 CHECK만 있으면 전처럼 `MODIFY … NULL`을 쓰고 거절된다.
+- 확인(Oracle, 빈 표 13쌍): 키가 대상에만·원본에만 있음, 두 열의 키, 키 `(A, B)` → `(A)`와 `(A)` → `(B)`, IDENTITY, `DEFAULT ON NULL`, 스스로 NOT NULL인 키 열, 꺼진 NOT NULL, 형식·기본값도 다른 열. 고치기 전에는 첫
+  `MODIFY … NULL`에서 멈췄고, 고친 뒤에는 모두 실행되고 다시 비교하면 차이가 없다. 키를 고르지 않으면 열의 문장만 나온다. PostgreSQL에서 Oracle로도 같다.
+- 다른 제품: PostgreSQL 17, SQL Server, MySQL, MariaDB는 키를 지워도 열이 NOT NULL로 남으므로 전부터 맞다. 네 서버에서 같은 네 경우를 실행하고 다시 비교해 차이가 없음을 확인했다. SQLite는 있는 테이블의 키를
+  바꾸지 못해 주석을 쓴다(코드로 확인).
+
 ### 대상이 모르는 IDENTITY (2027-01-02, 작업 1428·1429)
 
 Oracle의 IDENTITY는 12.1부터 있다. `BY DEFAULT ON NULL`은 `NULL`을 넣어도 번호를 준다.
@@ -2679,3 +2700,5 @@ SQL Server 2022(`chr_schema_compare` DB의 `cmp_ms` 스키마). 화면 문구는
   영향받을 수 있는 기능: SQL Server가 원본인 다른 제품과의 스키마 비교 스크립트
 - 2027-01-02 작업 1428·1429(`chromite/task-1428-identity-old-oracle`): 12.1 이전의 Oracle에 IDENTITY를 쓰지 않고, 옮기지 못한 IDENTITY와 `ON NULL`을 주석으로 알린다("대상이 모르는 IDENTITY"). 회귀 테스트는 실행하지 않았다.
   영향받을 수 있는 기능: 대상이나 원본이 Oracle인 스키마 비교, Oracle 테이블 디자이너의 ID 열
+- 2027-01-02 작업 1441(`chromite/task-1441-oracle-null-after-key`): Oracle에서 기본 키 때문에만 NOT NULL인 열에 `MODIFY … NULL`을 쓰지 않고, 키를 지우면 잃는 NOT NULL을 다시 건다("Oracle의 기본 키와 NOT NULL").
+  회귀 테스트는 실행하지 않았다. 영향받을 수 있는 기능: 대상이 Oracle인 스키마 비교의 열·기본 키 차이와 스크립트
