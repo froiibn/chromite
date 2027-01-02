@@ -1,7 +1,7 @@
 /*
  * DBeaver - Universal Database Manager
  * Copyright (C) 2010-2026 DBeaver Corp and others
- * Modifications Copyright (C) 2026 Chromite contributors
+ * Modifications Copyright (C) 2026-2027 Chromite contributors
  *
  * Licensed under the Apache License, Version 2.0 (the "License");
  * you may not use this file except in compliance with the License.
@@ -33,6 +33,7 @@ import com.seizia.chromite.model.data.DBDCollection;
 import com.seizia.chromite.model.data.DBDComposite;
 import com.seizia.chromite.model.data.DBDContent;
 import com.seizia.chromite.model.data.DBDDisplayFormat;
+import com.seizia.chromite.model.data.DBDInstantValueHandler;
 import com.seizia.chromite.model.data.DBDValueHandler;
 import com.seizia.chromite.model.exec.DBCException;
 import com.seizia.chromite.model.exec.DBCSession;
@@ -42,6 +43,8 @@ import com.seizia.chromite.model.exec.jdbc.JDBCSession;
 import com.seizia.chromite.model.impl.jdbc.data.JDBCCollection;
 import com.seizia.chromite.model.impl.jdbc.data.JDBCComposite;
 import com.seizia.chromite.model.impl.jdbc.data.handlers.JDBCArrayValueHandler;
+import com.seizia.chromite.model.impl.jdbc.data.handlers.JDBCNumberValueHandler;
+import com.seizia.chromite.model.impl.jdbc.struct.JDBCDataType;
 import com.seizia.chromite.model.runtime.VoidProgressMonitor;
 import com.seizia.chromite.model.sql.SQLConstants;
 import com.seizia.chromite.model.struct.DBSAttributeBase;
@@ -49,9 +52,17 @@ import com.seizia.chromite.model.struct.DBSTypedObject;
 import com.seizia.chromite.utils.ContentUtils;
 
 import java.sql.SQLException;
+import java.sql.Time;
+import java.sql.Timestamp;
 import java.sql.Types;
+import java.time.LocalDate;
+import java.time.LocalDateTime;
+import java.time.LocalTime;
+import java.time.OffsetDateTime;
+import java.time.OffsetTime;
 import java.util.HexFormat;
 import java.util.StringJoiner;
+import java.util.UUID;
 
 /**
  * PostgreArrayValueHandler
@@ -78,6 +89,8 @@ import java.util.StringJoiner;
  *   the same document, "글자 열에 넣는 배열과 복합 값").
  * - 2026-12-30 Chromite: an empty text is NULL, as for numbers and dates. It became an array of one empty text: the import of an
  *   empty CSV cell stopped, or stored that array in text[] (task 1372, docs/chromite/array-text.md "빈 글").
+ * - 2027-01-02 Chromite: an array of another database whose elements are values of Java (H2) is taken element by element
+ *   ({@link #convertCollection}). Every one was refused (task 1215, docs/chromite/swing-data-transfer.md "H2와 PostgreSQL 사이의 배열").
  */
 public class PostgreArrayValueHandler extends JDBCArrayValueHandler {
     public static final PostgreArrayValueHandler INSTANCE = new PostgreArrayValueHandler();
@@ -144,6 +157,17 @@ public class PostgreArrayValueHandler extends JDBCArrayValueHandler {
                     DBUtils.findValueHandler(session, itemType),
                     objects
                 );
+            } else if (object instanceof JDBCCollection collection && !collection.isNull()
+                && !(collection.getComponentType() instanceof PostgreDataType)
+            ) {
+                // A VARRAY of Oracle may have strings and numbers too, so the values don't tell its database. Its types are not of the
+                // common class, which the databases with arrays of plain values use
+                JDBCCollection converted = collection.getComponentType() instanceof JDBCDataType<?>
+                    ? convertCollection(session, itemType, collection) : null;
+                if (converted == null) {
+                    throw DBValueFormatting.getNotBoundError(collection, type);
+                }
+                return converted;
             }
         }
         return super.getValueFromObject(session, type, object, copy, validateValue);
@@ -162,6 +186,79 @@ public class PostgreArrayValueHandler extends JDBCArrayValueHandler {
         } else {
             super.bindParameter(session, statement, paramType, paramIndex, value);
         }
+    }
+
+    /**
+     * The same array with the elements that PostgreSQL would give.
+     *
+     * @return null if an element is not a value of {@code itemType}
+     */
+    @Nullable
+    private static JDBCCollection convertCollection(
+        @NotNull DBCSession session,
+        @NotNull PostgreDataType itemType,
+        @NotNull JDBCCollection source
+    ) throws DBCException {
+        DBDValueHandler itemHandler = DBUtils.findValueHandler(session, itemType);
+        Object[] items = new Object[source.getItemCount()];
+        for (int i = 0; i < items.length; i++) {
+            Object item = source.getItem(i);
+            if (DBUtils.isNullValue(item)) {
+                continue;
+            }
+            // The inner arrays have the type of the outer one
+            items[i] = item instanceof JDBCCollection inner
+                ? convertCollection(session, itemType, inner) : convertElement(session, itemType, itemHandler, source, item);
+            if (items[i] == null) {
+                return null;
+            }
+        }
+        return new JDBCCollection(session.getProgressMonitor(), itemType, itemHandler, items);
+    }
+
+    @Nullable
+    private static Object convertElement(
+        @NotNull DBCSession session,
+        @NotNull PostgreDataType type,
+        @NotNull DBDValueHandler handler,
+        @NotNull JDBCCollection source,
+        @NotNull Object item
+    ) throws DBCException {
+        Object value = item;
+        if (item instanceof DBDContent content) {
+            value = ContentUtils.isTextContent(content)
+                ? ContentUtils.getContentStringValue(session.getProgressMonitor(), content)
+                : ContentUtils.getContentBinaryValue(session.getProgressMonitor(), content);
+        }
+        String typeName = PostgreUtils.getValueTypeName(type);
+        DBPDataKind sourceKind = source.getComponentType().getDataKind();
+        boolean instant = item instanceof Timestamp
+            && source.getComponentValueHandler() instanceof DBDInstantValueHandler instantHandler
+            && instantHandler.getInstantText(source.getComponentType(), item) != null;
+        boolean known = switch (value) {
+            // The NaN of a DECFLOAT of H2 is a text
+            case String text when sourceKind == DBPDataKind.NUMERIC -> handler instanceof JDBCNumberValueHandler;
+            case String text -> type.getDataKind() == DBPDataKind.STRING
+                || handler instanceof PostgreJSONValueHandler || handler instanceof PostgreXMLValueHandler;
+            case Number number -> handler instanceof JDBCNumberValueHandler && number.getClass().getName().startsWith("java.");
+            case Boolean flag -> type.getDataKind() == DBPDataKind.BOOLEAN;
+            case UUID uuid -> PostgreConstants.TYPE_UUID.equals(typeName);
+            case byte[] bytes -> PostgreConstants.TYPE_BYTEA.equals(typeName);
+            case java.sql.Date date -> type.getTypeID() == Types.DATE;
+            case LocalDate date -> type.getTypeID() == Types.DATE;
+            case Time time -> PostgreConstants.TYPE_TIME.equals(typeName);
+            case LocalTime time -> PostgreConstants.TYPE_TIME.equals(typeName);
+            case OffsetTime time -> PostgreConstants.TYPE_TIMETZ.equals(typeName);
+            case Timestamp timestamp -> (instant ? PostgreConstants.TYPE_TIMESTAMPTZ : PostgreConstants.TYPE_TIMESTAMP).equals(typeName);
+            case LocalDateTime dateTime -> PostgreConstants.TYPE_TIMESTAMP.equals(typeName);
+            case OffsetDateTime dateTime -> PostgreConstants.TYPE_TIMESTAMPTZ.equals(typeName);
+            case null, default -> false;
+        };
+        if (!known) {
+            return null;
+        }
+        Object element = handler.getValueFromObject(session, type, value instanceof UUID ? value.toString() : value, false, false);
+        return DBUtils.isNullValue(element) ? null : element;
     }
 
     private JDBCCollection convertStringArrayToCollection(@NotNull DBCSession session, @NotNull PostgreDataType arrayType, @NotNull PostgreDataType itemType, @NotNull String strValue) throws DBCException {

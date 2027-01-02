@@ -3299,6 +3299,26 @@ SQL Server의 `rowversion`(서버와 드라이버가 부르는 이름은 `timest
 - 확인(H2 2.2.220): 점, SRID, Z, M, ZM, 선, 구멍이 있는 다각형, 여러 점, 모음, 빈 점, 빈 다각형, NULL, 17자리 좌표의 13행을 기하 열과 글자 열에서 복사했다. 저장된 바이트가 모두 원본과 같다. `GEOMETRY(POINT Z, 4326)` 열,
   MySQL의 점(SRID 4326)과 다각형을 H2로, CSV 가져오기, 칸 편집 네 가지도 확인했다. H2 1.x와 2.4는 실행하지 않았다.
 
+### H2와 PostgreSQL 사이의 배열
+
+- 증상(26.6.0까지): H2의 배열은 형식이 무엇이든 PostgreSQL로 옮길 때 거절되었다. PostgreSQL에서 H2로는 날짜와 시각, `bytea[]`, `xml[]`, enum의 배열에서 멈추거나 말없이 달라졌다.
+  달라진 값: 기원전 44년 3월 15일이 0010-12-02, 1500-02-28이 1500-03-08, `time[]`의 마이크로초가 밀리초까지, `timetz[]`의 오프셋, `infinity`가 기원전 292275055년, `24:00:00`이 `00:00:00`,
+  JSON이 그 글을 담은 JSON 문자열.
+- 원인: PostgreSQL은 제 형식이 아닌 요소의 글을 만들 수 없어 거절했다. H2로 보낼 때는 공통 코드가 요소의 형식을 가진 쪽, 곧 원본의 연결로 드라이버 배열을 만들었다. H2는 그 배열을 PostgreSQL 드라이버가 준 `java.sql` 값으로 읽었다.
+- 해결: 대상의 배열 처리기가 요소를 하나씩 대상의 요소 형식으로 바꾼다(`H2ArrayValueHandler.convertCollection`, `PostgreArrayValueHandler.convertCollection`). 매개 변수, 값을 문장에 쓰는 방식, 대량 로드가 같은 값을 쓴다.
+  - 요소가 자바의 값(수, 글, 참거짓, UUID, 바이트, 날짜와 시각)일 때만 바꾼다. 원본의 형식이 모델의 공통 클래스(`JDBCDataType`)일 때만 그렇게 본다. Oracle의 VARRAY에도 글과 수가 들어 있어서 값만으로는 DB를 가를 수 없고, Oracle의 형식은 제 클래스다.
+  - 순간인지는 값이 아니라 원본 처리기가 답한다(`DBDInstantValueHandler`). PostgreSQL 드라이버는 `timestamptz`도 `TIMESTAMP`라고 한다.
+  - 읽을 수 없는 요소는 NULL로 만들지 않고 행을 거절한다. H2로: `infinity`, `24:00:00`, `interval`, 날짜나 시각만 담는 열에 넣는 날짜와 시각.
+  - PostgreSQL로는 요소의 종류가 같을 때만 넣는다. 수를 `text[]`에, 글을 `int[]`에, 시간대 없는 시각을 `timestamptz[]`에 넣으면 전처럼 거절한다. 글은 `json[]`과 `xml[]`에도 들어가고, 서버가 검사한다.
+  - 행, 복합 값, 기하, 간격, 자바 객체의 배열과 Oracle의 VARRAY는 전처럼 거절한다.
+- 남은 것
+  - 첫 번호가 1이 아닌 PostgreSQL 배열(`[0:1]={a,b}`)은 H2에 `[a, b]`로 들어간다. H2의 배열에는 첫 번호가 없다.
+  - H2의 `JSON`은 공백을 지우므로 PostgreSQL의 `json[]`이 되돌아오면 공백이 없다. `jsonb[]`는 같다.
+  - `numeric[]`을 `INT ARRAY`에 넣으면 H2가 반올림한다(1.5는 2). `timetz[]`를 `TIME ARRAY`에 넣으면 H2가 세션의 시간대로 옮긴다. 둘 다 전과 같다.
+  - Agent의 `copyTable`은 이 처리기를 쓰지 않는다([ai-agent.md](ai-agent.md) "배열 열에 넣는 값").
+- 확인: H2 2.2.220과 PostgreSQL 17에서 배열 열 26개(NULL, NULL 요소, 빈 배열, 배열의 배열 포함)를 양쪽으로 옮기고 PostgreSQL → H2 → PostgreSQL로 되돌려 서버의 글을 맞췄다. 위의 첫 번호와 `json[]`의 공백만 달랐다.
+  배열이 있는 다른 DB(DuckDB, HSQLDB, Trino 등)에서 PostgreSQL로 옮기는 것도 이제 받아들이지만 그 DB로는 확인하지 못했다.
+
 ### 드라이버 객체의 글
 
 - 증상(26.5.1도 같다): H2의 기하 열을 글자 열로 복사하면 `SRID=4326;POINT ZM(1 2 3 4)`가 `POINT (1 2)`가 되었다. 알리지 않았다. SQL Server의 `geometry` 열로 복사해도 SRID, Z, M을 잃었다.
@@ -4227,3 +4247,5 @@ MySQL, MariaDB, Oracle은 사용자가 `INVISIBLE`로 선언한 열을 `SELECT *
   테이블의 XML 내보내기, XML로 내보내는 저장된 작업.
 - 2026-12-30 PostgreSQL의 `xml`을 글을 가진 값으로 읽음(작업 1193, `chromite/task-1193-postgresql-xml`, 위 "PostgreSQL의 `xml`"). 회귀 테스트는 실행하지 않았다. 영향받을 수 있는 기능: `xml` 열이 있는 결과의 표시, 편집, 복사, 행 복제,
   집계, 내보내기, SQL 생성, 데이터 전송.
+- 2027-01-02 H2와 PostgreSQL 사이에서 배열을 옮김. H2의 배열은 모두 거절되었고, PostgreSQL의 옛 날짜와 마이크로초, JSON은 H2에 다른 값으로 들어갔다(작업 1215, `chromite/task-1215-h2-postgresql-arrays`), 위 "H2와 PostgreSQL 사이의 배열".
+  회귀 테스트는 실행하지 않았다. 영향받을 수 있는 기능: 배열 열로 옮기는 데이터 전송, 다른 DB에서 복사한 배열 칸의 붙여넣기.
