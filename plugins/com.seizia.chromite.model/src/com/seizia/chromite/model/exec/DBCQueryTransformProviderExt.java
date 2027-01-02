@@ -18,11 +18,10 @@
 package com.seizia.chromite.model.exec;
 
 import com.seizia.chromite.model.sql.SQLQuery;
-import org.jkiss.code.NotNull;
 
 /**
  * 변경 이력:
- * - 2027-01-02 {@link #isScrollApplicableTo} (작업 1466, docs/chromite/model-fixes.md "columnstore 테이블의 이어 읽기")
+ * - 2027-01-02 {@link #isLimitedByTextOnly} (작업 1475, docs/chromite/model-fixes.md "함수 안을 자르던 행 수 제한")
  */
 public interface DBCQueryTransformProviderExt {
 
@@ -37,12 +36,12 @@ public interface DBCQueryTransformProviderExt {
     boolean isLimitApplicableTo(SQLQuery query);
 
     /**
-     * Whether the statement can have a scrollable result. Asked only when rows are to be skipped with one; without it the
-     * statement reads the rows before the offset and passes over them.
-     *
-     * @param queryText the text that is sent
+     * Whether only the text of a statement may limit its rows: the row limit of the driver would change what the statement
+     * answers. The transformer for {@link DBCQueryTransformType#RESULT_SET_LIMIT} then decides for every statement, and one that
+     * can't take a limit is sent without any; the reader stops at the last row it needs. To read on, the rows before the offset
+     * are read and passed over: a scrollable result without a limit would hold all the rows first.
      */
-    default boolean isScrollApplicableTo(@NotNull DBCSession session, @NotNull String queryText) {
-        return true;
+    default boolean isLimitedByTextOnly() {
+        return false;
     }
 }

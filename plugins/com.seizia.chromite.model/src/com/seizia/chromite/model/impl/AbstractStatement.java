@@ -1,7 +1,7 @@
 /*
  * DBeaver - Universal Database Manager
  * Copyright (C) 2010-2025 DBeaver Corp and others
- * Modifications Copyright (C) 2026 Chromite contributors
+ * Modifications Copyright (C) 2026-2027 Chromite contributors
  *
  * Licensed under the Apache License, Version 2.0 (the "License");
  * you may not use this file except in compliance with the License.
@@ -32,6 +32,9 @@ import org.jkiss.utils.ArrayUtils;
 
 /**
  * Manageable result set
+ *
+ * 변경 이력:
+ * - 2027-01-02 이력에 남길 글({@link #setRecordedQueryString}) (작업 1475, docs/chromite/model-fixes.md "함수 안을 자르던 행 수 제한")
  */
 public abstract class AbstractStatement<SESSION extends DBCSession> implements DBCStatement, DBPAutoCloser {
 
@@ -41,6 +44,9 @@ public abstract class AbstractStatement<SESSION extends DBCSession> implements D
     protected final SESSION connection;
     @Nullable
     private DBCExecutionSource statementSource;
+    // null: the text that is sent
+    @Nullable
+    private String recordedQueryString;
     @Nullable
     private DBPCloseableObject[] executeFinalizer;
 
@@ -63,6 +69,16 @@ public abstract class AbstractStatement<SESSION extends DBCSession> implements D
     @Override
     public void setStatementSource(@Nullable DBCExecutionSource source) {
         this.statementSource = source;
+    }
+
+    @Override
+    @Nullable
+    public String getRecordedQueryString() {
+        return recordedQueryString == null ? getQueryString() : recordedQueryString;
+    }
+
+    public void setRecordedQueryString(@NotNull String queryString) {
+        this.recordedQueryString = queryString;
     }
 
     protected boolean isQMLoggingEnabled() {

@@ -635,7 +635,7 @@ SWT 감사 3순위 "TRUNCATE·트리거 켜기/끄기·구체화된 뷰 새로 �
 ### 자리: 스크립트만의 변환 종류 `SCRIPT_ROW_LIMIT`
 
 `RESULT_SET_LIMIT`은 실행 엔진도 쓴다(`DBUtils.makeStatement`): JSQLParser가 읽은 단순 SELECT에, 연결 설정 "SQL로 가져오기 크기 제한"
-(`resultset.maxrows.sql`, 기본 꺼짐)이 켜졌을 때 편집기의 최대 행 수를 SQL로 넣는다(SQL Server는 `isForceTransform`으로 일부 표에서 늘). 이 종류를 새로 답하면
+(`resultset.maxrows.sql`, 기본 꺼짐)이 켜졌을 때 편집기의 최대 행 수를 SQL로 넣는다(SQL Server는 작업 1475부터 설정과 상관없이 늘, 자기 변환기로 넣는다). 이 종류를 새로 답하면
 그 설정을 켠 사용자의 쿼리가 이 DB들에서 바뀐다(설정은 기본값이 모든 연결에 같이 걸린다). Oracle은 upstream이 일부러 꺼 두었다.
 
 - 고른 길(b): `DBCQueryTransformType.SCRIPT_ROW_LIMIT`을 더했다. 엔진은 이 종류를 묻지 않는다(`DBUtils`는 `RESULT_SET_LIMIT`·`FETCH_ALL_TABLE`만).
