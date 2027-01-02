@@ -38,7 +38,7 @@ import java.util.Set;
  * And the other way round: the words of a {@code MERGE} statement that the lexer reads as names ({@code MERGE},
  * {@code MATCHED}, {@code OUTPUT}) as keywords there. The {@code ON} of {@code ON CONFLICT} and the one of
  * {@code ON DUPLICATE KEY} get tokens of their own, and so do the {@code RETURNING} of a statement that changes rows and
- * the bracket of {@code VALUES ()}.
+ * the bracket of {@code VALUES ()}. Some words in the heading of a T-SQL trigger have tokens of their own as well.
  * The parser does not see the colon of {@code :new.a} in an Oracle trigger, so that it reads the row like the one of other databases.
  * <p>
  * 설계: 문법은 {@code ;} 없이 이어진 문장을 {@code END}, {@code INSERT}, {@code SELECT} 같은 낱말에서 끊는다. 이 낱말은 이름이기도 한데 문법은
@@ -49,6 +49,7 @@ import java.util.Set;
  * 이름인 문장은 전과 같이 읽혀야 하고, 조인 힌트({@code INNER MERGE JOIN})로도 쓰이기 때문이다.
  * <p>
  * 변경 이력:
+ * - 2027-01-02 T-SQL 트리거의 머리 (작업 1417, docs/chromite/swing-sql-completion.md "T-SQL 트리거의 머리")
  * - 2026-12-30 첫 값이 비어 있는 {@code VALUES}의 괄호 (작업 1363, docs/chromite/swing-sql-completion.md "비어 있는 값과 열 목록")
  * - 2026-12-30 Oracle 트리거의 {@code :new}와 {@code :old} (작업 1363, docs/chromite/swing-sql-completion.md "트리거의 NEW와 OLD")
  * - 2026-12-30 {@code INSERT}, {@code UPDATE}, {@code DELETE}의 {@code RETURNING} (작업 1364, docs/chromite/swing-sql-completion.md
@@ -154,6 +155,7 @@ class KeywordNameTokenSource implements TokenSource {
     private static final Set<Integer> BETWEEN_ROWS = Set.of(SQLStandardLexer.RightParen, SQLStandardLexer.Comma);
 
     private final Lexer lexer;
+    private final boolean batchTriggers; // the dialect is T-SQL
     private final Deque<Token> readAhead = new ArrayDeque<>();
     @Nullable
     private Token previous;
@@ -167,11 +169,13 @@ class KeywordNameTokenSource implements TokenSource {
     private boolean inInsert;
     private boolean inChange; // INSERT, UPDATE or DELETE
     private boolean inTrigger;
+    private boolean inBatchTriggerHead; // between TRIGGER and the body
     private int valuesParentheses = -1; // open before the VALUES whose rows are being read, -1 outside of them
     private boolean inDuplicate; // behind the ON DUPLICATE KEY of an INSERT
 
-    KeywordNameTokenSource(@NotNull Lexer lexer) {
+    KeywordNameTokenSource(@NotNull Lexer lexer, boolean batchTriggers) {
         this.lexer = lexer;
+        this.batchTriggers = batchTriggers;
     }
 
     @Override
@@ -182,6 +186,9 @@ class KeywordNameTokenSource implements TokenSource {
         }
         boolean afterPeriod = this.previous != null && this.previous.getType() == SQLStandardLexer.Period
             && this.previous.getStopIndex() + 1 == token.getStartIndex();
+        if (this.inBatchTriggerHead) {
+            readBatchTriggerHead(token);
+        }
         switch (token.getType()) {
             case SQLStandardLexer.INSERT -> {
                 if (afterPeriod || isPrivilege()) {
@@ -235,7 +242,11 @@ class KeywordNameTokenSource implements TokenSource {
                     this.openCases++;
                 }
             }
-            case SQLStandardLexer.TRIGGER -> this.inTrigger = true;
+            case SQLStandardLexer.TRIGGER -> {
+                this.inTrigger = true;
+                this.inBatchTriggerHead = this.batchTriggers && this.previous != null
+                    && (this.previous.getType() == SQLStandardLexer.CREATE || this.previous.getType() == SQLStandardLexer.ALTER);
+            }
             case SQLStandardLexer.Colon -> {
                 if (this.inTrigger && isTriggerRow(token)) {
                     ((WritableToken) token).setChannel(Token.HIDDEN_CHANNEL);
@@ -272,6 +283,33 @@ class KeywordNameTokenSource implements TokenSource {
         }
         this.previous = token;
         return token;
+    }
+
+    /**
+     * The grammar has no T-SQL heading without these tokens: there FOR stands before a table or EACH ROW, and a comma starts the body.
+     */
+    private void readBatchTriggerHead(@NotNull Token token) {
+        int before = this.previous.getType();
+        switch (token.getType()) {
+            case SQLStandardLexer.FOR -> {
+                if (before != SQLStandardLexer.TRIGGER_OPTION && peek().getType() != SQLStandardLexer.EACH) {
+                    ((WritableToken) token).setType(SQLStandardLexer.TRIGGER_FOR);
+                }
+            }
+            case SQLStandardLexer.Comma -> ((WritableToken) token).setType(SQLStandardLexer.TRIGGER_COMMA);
+            case SQLStandardLexer.WITH -> ((WritableToken) token).setType(SQLStandardLexer.TRIGGER_OPTION);
+            case SQLStandardLexer.NOT -> {
+                if (peek().getType() == SQLStandardLexer.FOR) {
+                    ((WritableToken) token).setType(SQLStandardLexer.TRIGGER_OPTION);
+                }
+            }
+            // WITH EXECUTE AS caller
+            case SQLStandardLexer.AS ->
+                this.inBatchTriggerHead = before == SQLStandardLexer.EXECUTE || before == SQLStandardLexer.EXEC;
+            case SQLStandardLexer.BEGIN, SQLStandardLexer.Semicolon -> this.inBatchTriggerHead = false;
+            default -> {
+            }
+        }
     }
 
     private void readConflict(@NotNull Token on) {

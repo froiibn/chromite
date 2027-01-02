@@ -688,8 +688,8 @@ createTriggerStatement: (CREATE (OR (REPLACE|ALTER))?|RECREATE) routineCreateMod
 alterTriggerStatement: ALTER TRIGGER ifExistsSpec? qualifiedName triggerHeaderPart* (triggerBody|ddlStatementTail)?;
 dropTriggerStatement: DROP TRIGGER ifExistsSpec? qualifiedName (ON tableName)? (Comma qualifiedName (ON tableName)?)* dropBehaviour?;
 triggerHeaderPart: (BEFORE|AFTER|INSTEAD OF) triggerEventList?
-    | ON tableName | FOR (EACH ROW|tableName) | REFERENCING triggerTransition+ | triggerCondition | anyWord | routineSignature;
-triggerEventList: triggerEvent (OR triggerEvent)*;
+    | ON tableName | batchTriggerPart | FOR (EACH ROW|tableName) | REFERENCING triggerTransition+ | triggerCondition | anyWord | routineSignature;
+triggerEventList: triggerEvent (OR triggerEvent|batchTriggerEvent)*;
 triggerEvent: INSERT|UPDATE (OF columnNameList)?|DELETE|TRIGGER|anyWord;
 triggerTransition: (NEW|OLD) (ROW|TABLE)? AS? identifier;
 triggerBody: (AS|IS)? (dollarQuotedBody|characterStringLiteral|firebirdBlock|proceduralTryCatch|proceduralBlock|callStatement|routineBodyTokens);
@@ -895,3 +895,9 @@ indexKind: PRIMARY? Identifier Identifier?;
 indexConcurrently: CONCURRENTLY;
 // CREATE INDEX ON t (a) of PostgreSQL, CREATE FULLTEXT INDEX ON t (a) of SQL Server
 unnamedIndex: ON tableName;
+
+// The heading of a T-SQL trigger. Its first words have tokens of their own, so that the triggers of other databases are read as if this
+// rule weren't there: a predicate is not asked while the parser looks ahead
+batchTriggerPart: TRIGGER_FOR triggerEventList? | TRIGGER_OPTION (FOR anyWord|batchTriggerOption (TRIGGER_COMMA batchTriggerOption)*);
+batchTriggerEvent: TRIGGER_COMMA triggerEvent?;
+batchTriggerOption: (EXECUTE|EXEC) AS (characterStringLiteral|anyWord)|anyWord;
