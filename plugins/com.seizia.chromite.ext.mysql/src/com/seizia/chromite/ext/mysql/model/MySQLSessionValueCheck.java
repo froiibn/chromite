@@ -83,6 +83,13 @@ final class MySQLSessionValueCheck implements DBSAttributeValueGuard {
     }
 
     /**
+     * Whether the server is known to refuse a row without a value for a NOT NULL column.
+     */
+    boolean isStrict() throws DBCException {
+        return column.getDataSource().getEngine(MySQLValueCheck.SERVER_ENGINE) != null && !isLenient();
+    }
+
+    /**
      * Whether the server stores something else instead of refusing. Not known of another server than MySQL and MariaDB.
      */
     private boolean isLenient() throws DBCException {
