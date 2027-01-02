@@ -1,7 +1,7 @@
 /*
  * DBeaver - Universal Database Manager
  * Copyright (C) 2010-2025 DBeaver Corp and others
- * Modifications Copyright (C) 2026 Chromite contributors
+ * Modifications Copyright (C) 2026-2027 Chromite contributors
  *
  * Licensed under the Apache License, Version 2.0 (the "License");
  * you may not use this file except in compliance with the License.
@@ -26,12 +26,14 @@ import org.eclipse.osgi.util.NLS;
  * - 2026-12-28 좁아진 열에 들어가지 않는 값의 안내(작업 1071)
  * - 2026-12-29 {@code column_check_*}: MariaDB 열의 CHECK를 읽지 못해 열을 바꾸지 않음(작업 1149)
  * - 2026-12-30 {@link #columns_hidden}: 권한이 없어 가려진 열(작업 1370)
+ * - 2027-01-02 {@link #column_label_lost}: 문자 집합이 담지 못하는 ENUM과 SET의 값(작업 890)
  */
 public class MySQLMessages extends NLS {
     private static final String BUNDLE_NAME = "com.seizia.chromite.ext.mysql.MySQLMessages";
 
     public static String column_check_no_column;
     public static String column_check_unread;
+    public static String column_label_lost;
     public static String columns_hidden;
     public static String exception_direct_database_rename;
     public static String narrowed_column_character;

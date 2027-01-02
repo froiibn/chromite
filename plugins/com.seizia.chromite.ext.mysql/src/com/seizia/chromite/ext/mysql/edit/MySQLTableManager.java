@@ -1,7 +1,7 @@
 /*
  * DBeaver - Universal Database Manager
  * Copyright (C) 2010-2026 DBeaver Corp and others
- * Modifications Copyright (C) 2026 Chromite contributors
+ * Modifications Copyright (C) 2026-2027 Chromite contributors
  *
  * Licensed under the Apache License, Version 2.0 (the "License");
  * you may not use this file except in compliance with the License.
@@ -49,6 +49,8 @@ import java.util.Map;
  * - 2026-12-27 Chromite: 새 테이블의 생성 열도 세션의 NO_BACKSLASH_ESCAPES를 확인함 (작업 845, docs/chromite/mysql-generated-columns.md)
  * - 2026-12-29 Chromite: 이름을 바꿀 때 옛 이름을 서버의 이름으로 쌈. 따옴표로 싸인 것처럼 보이는 이름은 다른 객체를 가리켰다 (작업 869 PR 2,
  *   docs/chromite/model-fixes.md "따옴표로 싸인 것처럼 보이는 이름")
+ * - 2027-01-02 Chromite: 새 테이블의 ENUM과 SET에 문자 집합이 담지 못하는 값이 있으면 만들지 않음 (작업 890, docs/chromite/mysql-narrowed-columns.md
+ *   "ENUM과 SET의 값과 문자 집합")
  */
 public class MySQLTableManager extends SQLTableManager<MySQLTableBase, MySQLCatalog> implements DBEObjectRenamer<MySQLTableBase> {
 
@@ -126,6 +128,11 @@ public class MySQLTableManager extends SQLTableManager<MySQLTableBase, MySQLCata
         for (DBPObject object : command.getObjectCommands().keySet()) {
             if (object instanceof MySQLTableColumn column) {
                 MySQLTableColumnManager.checkBackslashEscapes(monitor, executionContext, column);
+                DBEPersistAction refusal = MySQLTableColumnManager.makeLostLabelRefusal(monitor, executionContext, column);
+                if (refusal != null) {
+                    actions.add(refusal);
+                    return;
+                }
             }
         }
 

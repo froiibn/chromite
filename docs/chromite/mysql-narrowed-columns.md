@@ -22,6 +22,7 @@ v 열: VARCHAR(5)에 넣기에 너무 긴 값이 있습니다. 예: abcdefgh
 | `MySQLTableColumnManager` (ext.mysql) | 서버에 있는 이름을 찾아 물음. 스크립트에는 주석을 씀 |
 | `MySQLNarrowedColumn` (ext.mysql) | 서버의 지금 정의와 새 정의를 비교하고, 바뀔 행을 찾는 조건을 만들어 물음 |
 | `ColumnTypeChange.checkRows` (model.ai.tools) | Agent의 `alterColumnType`이 같은 것을 물음 |
+| `MySQLLostLabel` (ext.mysql) | `ENUM`과 `SET`의 값을 새 문자 집합이 담는지 물음(아래 "ENUM과 SET의 값과 문자 집합") |
 
 ## 설계 결정
 
@@ -47,6 +48,29 @@ v 열: VARCHAR(5)에 넣기에 너무 긴 값이 있습니다. 예: abcdefgh
 - 수동 커밋이고 앞에 열린 트랜잭션이 없었으면 확인이 연 읽기 트랜잭션만 롤백하고 거절한다. 남겨 두면 다른 세션이 그 테이블을 바꾸지 못한다. 열려 있던 트랜잭션은 그대로 둔다.
 - `previewDdl`은 문장만 만들고 행을 확인하지 않는다.
 - 남은 것: 확인하지 않는 변경("거절하지 않는 것")에서 서버의 경고는 전처럼 `messages`로 모델에 간다. 서버가 쓴 글이라 값이 들어 있기도 하다(`Truncated incorrect INTEGER value: 'abc'`).
+
+## ENUM과 SET의 값과 문자 집합
+
+- 증상(26.6.0까지): 열의 문자 집합에 없는 문자가 `ENUM`이나 `SET`의 값에 있으면 서버가 그 문자를 `?`로 저장했다. latin1의 `ENUM('가','b')`는 `ENUM('?','b')`가 된다. 오류도 경고도 없고 strict 모드에서도 그렇다.
+  열을 바꿀 때는 행도 잃는다: utf8mb4의 `ENUM('가','나','b')`를 latin1의 `ENUM('가','b')`로 바꾸면 `가`와 `나`이던 행이 모두 `?`가 된다.
+- 고침: 그런 값이 있으면 저장의 첫 문장 전에 거절하고 값과 문자 집합을 알린다. 새 테이블, 새 열, 바꾸는 열에 모두 묻는다. 스크립트와 데이터 옮기기에서는 그 문장 자리에 같은 글의 주석이 들어간다. 새 테이블이면
+  `CREATE TABLE` 전체가 주석이 되고 옮기기는 시작하지 않는다.
+
+```
+c 열: 문자 집합 latin1에 값 가의 모든 문자가 있지 않습니다. 서버가 오류 없이 ?(으)로 저장하므로 이 문장을 쓰지 않습니다. 열의 문자 집합을 다른 것으로 고르세요.
+```
+
+- **서버에 묻는다.** `SELECT CONVERT(CONVERT(? USING latin1) USING utf8mb4)`에 형식의 글을 통째로 넣고 돌아온 글과 견준다. 저장이 쓰는 연결의 세션에서 묻고 테이블은 읽지 않는다. latin1, euckr, ascii, utf8mb3, ucs2, binary에서 맞았다.
+- **대부분의 저장은 묻지 않는다.** 값이 모두 ASCII이거나 문자 집합이 utf8mb4이면 잃을 것이 없다. ASCII를 다 담지 못하는 swe7은 열이나 형식에 그 이름이 있을 때만 묻는다.
+- **이미 `?`인 값은 거절하지 않는다.** 전에 잃은 값이 있는 열도 다른 값을 더하거나 주석을 바꿀 수 있다.
+- **문자 집합:** 형식의 글이 말하는 것, 열의 것, 테이블의 것, 데이터베이스의 것 순서로 본다. 같은 저장에서 테이블의 문자 집합도 바꾸면 그 문장이 앞에 있는지에 따라 서버의 것이나 새 것으로 본다. 스크립트는 그 순서를 몰라
+  두 문자 집합에서 모두 잃을 때만 주석을 쓴다.
+- **물을 수 없으면 거절하지 않는다.** 로그에만 쓴다.
+- **스크립트를 만들 때 트랜잭션을 열지 않는다.** 서버에 있는 테이블의 문자 집합은 `SHOW CREATE TABLE`에서 읽는다. `information_schema.TABLES`는 수동 커밋의 MySQL 8에서 읽기 트랜잭션을 남겨, 그 뒤 조회가 다른 세션이 커밋한 것을
+  보지 못한다. 열려 있던 트랜잭션도 그대로다. 저장은 전처럼 먼저 사용자에게 커밋할지 롤백할지 묻는다.
+- 기본값은 묻지 않는다. 문자 집합에 없는 문자가 든 `DEFAULT`는 두 서버가 `sql_mode`와 관계없이 거절한다(1067).
+- 테이블의 문자 집합만 바꾸는 저장은 `DEFAULT CHARSET`만 바꾸고 있던 열은 그대로다. 디자이너는 `CONVERT TO`를 쓰지 않는다.
+- Agent의 `changeSchema`는 값을 적은 `ENUM`과 `SET`을 형식으로 받지 않아 여기에 들지 않는다.
 
 ## 거절하는 값
 
@@ -102,3 +126,5 @@ ALTER TABLE db.t MODIFY COLUMN v VARCHAR(5) …
   회귀 테스트는 실행하지 않았다. 영향받을 수 있는 기능: 모든 DB의 테이블 디자이너 저장과 개체 탐색기의 이름 바꾸기·옮기기(저장의 첫 문장 전에 새로 부르는 곳), MySQL·MariaDB의 열 바꾸기 스크립트
 - 2026-12-28 Agent의 `alterColumnType`도 확인함(작업 1104, `chromite/task-1104-agent-narrowed-column`, 위 "Agent의 열 형식 바꾸기"). `ext.mysql`(`MySQLNarrowedColumn`을 모델의 열 없이도 만들 수 있게 나눔), `model.ai.tools`.
   회귀 테스트는 실행하지 않았다. 영향받을 수 있는 기능: MySQL·MariaDB에서 Agent의 열 형식 바꾸기, 테이블 디자이너의 열 저장과 스크립트의 주석
+- 2027-01-02 문자 집합이 담지 못하는 `ENUM`과 `SET`의 값(작업 890, `chromite/task-890-lost-labels`, 위 "ENUM과 SET의 값과 문자 집합"). `ext.mysql`(`MySQLLostLabel`, `MySQLTableColumnManager`, `MySQLTableManager`, 문구). 회귀 테스트는 실행하지 않았다.
+  영향받을 수 있는 기능: MySQL·MariaDB의 테이블 디자이너 저장, 스키마 비교의 스크립트, 새 테이블을 만드는 데이터 옮기기
