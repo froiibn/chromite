@@ -48,6 +48,7 @@ import java.sql.SQLException;
  * - 2026-12-29 SRID, Z, M을 칸을 고칠 때만이 아니라 모든 글에 씀. 배열 요소의 처리기({@code H2ElementValueHandler})를 합침 (작업 1315)
  * - 2027-01-02 값의 형식을 기하라고 답함: 결과 표의 공간 보기가 이것으로 기하 열을 안다 (작업 1323,
  *   docs/chromite/swing-result-charts-spatial.md "기하 값 읽기")
+ * - 2027-01-02 Agent의 읽는 도구도 같은 글을 씀({@link #getText}) (작업 1420, docs/chromite/ai-agent.md "H2의 JSON과 ROW")
  */
 public class H2GeometryValueHandler extends JDBCAbstractValueHandler {
 
@@ -112,20 +113,22 @@ public class H2GeometryValueHandler extends JDBCAbstractValueHandler {
         }
     }
 
+    @NotNull
+    @Override
+    public String getValueDisplayString(@NotNull DBSTypedObject column, @Nullable Object value, @NotNull DBDDisplayFormat format) {
+        return value instanceof Geometry geometry ? getText(geometry) : super.getValueDisplayString(column, value, format);
+    }
+
     /**
      * The text as H2 writes it, with the SRID, Z and M.
      */
     @NotNull
-    @Override
-    public String getValueDisplayString(@NotNull DBSTypedObject column, @Nullable Object value, @NotNull DBDDisplayFormat format) {
-        if (value instanceof Geometry geometry) {
-            WKTWriter writer = new WKTWriter(4);
-            writer.setOutputOrdinates(H2SQLDialect.getOrdinates(geometry));
-            // Every digit of a coordinate: the default rounds to 16
-            writer.setPrecisionModel(ALL_DIGITS);
-            return getSRIDPrefix(geometry.getSRID()) + writer.write(geometry);
-        }
-        return super.getValueDisplayString(column, value, format);
+    public static String getText(@NotNull Geometry geometry) {
+        WKTWriter writer = new WKTWriter(4);
+        writer.setOutputOrdinates(H2SQLDialect.getOrdinates(geometry));
+        // Every digit of a coordinate: the default rounds to 16
+        writer.setPrecisionModel(ALL_DIGITS);
+        return getSRIDPrefix(geometry.getSRID()) + writer.write(geometry);
     }
 
     @NotNull

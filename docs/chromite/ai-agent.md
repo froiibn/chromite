@@ -4426,7 +4426,7 @@ origin/command 빌드(전)와 이 변경의 빌드(후)를 각각 빈 작업 공
 - 행의 글은 결과 표의 처리기(`H2RowValueHandler.getRowText`)가 만든다. 그래서 `model.ai.tools`가 `ext.h2`를 쓴다.
 - 긴 값: 읽기 도구는 다른 글처럼 한 칸을 글자 수 한도로 자르고 `truncated.cells`에 센다. 전에는 바이트라서 64바이트만 보였다. XLSX는 32,767자에서 자르고 답이 말한다. CSV와 JSON 파일은 전부 쓴다.
 - PostgreSQL의 복합 형식은 전부터 서버의 글(`(1,"x y")`)이고 세 도구가 같다. 바꾸지 않았다.
-- 남은 것: 읽기 도구와 `exportData`가 보이는 H2의 기하에는 SRID가 없다.
+- H2의 기하도 결과 표와 같은 글이다(작업 1420): `SRID=4326;POINT (1 2)`, `POINT Z(1 2 3.5)`. 배열의 요소도 같다. 26.6.0까지는 SRID, Z, M이 말없이 빠졌다. 그래서 이 글을 `insertRows`나 `importCsv`로 다시 넣으면 같은 값이다.
 
 ## 이름이 따옴표째인 열 (작업 979, 2026-12-29)
 
@@ -4507,7 +4507,7 @@ origin/command 빌드(전)와 이 변경의 빌드(후)를 각각 빈 작업 공
   - 자릿수가 없는 소수는 MySQL·MariaDB `DECIMAL(65,30)`, SQL Server `decimal(38,18)`, PostgreSQL `numeric`, Oracle `NUMBER`, SQLite `NUMERIC`, H2 `DECFLOAT`이 된다.
   - 대상이 자릿수를 다 담지 못하는 소수(SQL Server로 가는 `DECIMAL(65,30)`)도 그렇게 만든다. 자릿수를 38로 자른 `decimal(38,30)`보다 정수 자리가 많이 남는다.
   - 소수 자릿수가 음수이거나 정밀도보다 큰 Oracle 형식은 같은 값을 담는 형식이 된다: `NUMBER(10,-2)`는 `(12,0)`, `NUMBER(2,5)`는 `(5,5)`.
-- **담지 못하는 수는 테이블을 만들기 전에 거절한다.** 규칙은 데이터 전송과 같다(`DBStructUtils.isNumberHeld`): 정수 자리가 모두 들어가고 유효 숫자가 15자리 이상 남아야 한다. NaN과 무한대도 거절한다.
+- **담지 못하는 수는 테이블을 만들기 전에 거절한다.** 규칙은 데이터 전송과 같다(`DBStructUtils.isNumberHeld`): 정수 자리가 모두 들어가고 유효 숫자가 15자리 이상 남아야 한다. NaN과 무한대는 새 열의 형식이 담을 때만 받는다(아래 "NaN과 무한대").
   오류가 행, 열, 값, 형식을 말하고, 맞는 형식의 테이블을 먼저 만든 뒤 `createTarget` 없이 복사하라고 한다. 행을 모두 읽은 뒤에 테이블을 만들므로 미리 볼 수 있다.
 - 15자리 이상 남기고 끝을 반올림한 수와 초의 소수 자리를 잃은 시각이 있으면 답의 `note`가 열과 개수를 말한다. PostgreSQL, MySQL, MariaDB는 초의 소수 6자리, SQL Server는 7자리까지 담는다.
   Oracle에는 6자리가 넘으면 `TIMESTAMP(9)`로 만든다.
@@ -5302,9 +5302,26 @@ SQL Server와 PostgreSQL의 문장은 스키마까지만 말한다. 26.5.1까지
 - 남은 것
   - 검색 경로 밖에 있는 PostgreSQL enum의 배열은 H2의 배열 열에 전처럼 거절된다. 드라이버가 준 이름으로 형식을 찾지 못한다. 글자 열에는 들어간다.
   - 첫 번호가 1이 아닌 배열은 데이터 전송처럼 H2에서 첫 번호를 잃는다.
-  - 배열이 아닌 `NaN`을 `numeric`이나 `DECFLOAT` 열에 쓰는 것은 전처럼 거절한다(`does not fit column type 2`). 글자 열과 `float8` 열은 받는다.
+  - 배열이 아닌 `NaN`과 무한대는 아래 "NaN과 무한대"에 있다.
 - 확인: H2 2.2.220과 PostgreSQL 17에서 작업 1215의 배열 열 26개를 양쪽으로, 그리고 PostgreSQL → H2 → PostgreSQL로 옮겼다. 형식이 다른 짝, `createTarget`, 글자 열(PostgreSQL, SQL Server, Oracle, H2)도 옮겼다.
   확인하지 못한 것: MySQL, MariaDB, SQLite의 글자 열, Oracle의 VARRAY 열에 넣는 H2의 배열.
+
+## NaN과 무한대 (작업 1420)
+
+26.6.0까지 `insertRows`, `updateRows`, `importCsv`, `copyTable`은 `NaN`과 `Infinity`를 `numeric`과 `DECFLOAT` 열에 넣지 못했다(`does not fit column type 2`). 이 도구들이 읽어서 보이는 값인데도 그랬다. 같은 값의 배열과 `float8`은 받았다.
+
+| 대상 열 | `NaN` | `Infinity`, `-Infinity` |
+|---|---|---|
+| PostgreSQL `numeric` | 저장 | 저장(서버 14부터) |
+| PostgreSQL `numeric(p,s)` | 저장 | 서버가 거절 |
+| H2 `DECFLOAT` | 저장 | 저장 |
+| H2 `NUMERIC(p,s)` | 서버가 거절 | 서버가 거절 |
+| 정수 열, SQL Server·MySQL·MariaDB의 `decimal`, Oracle `NUMBER` | 전처럼 거절 | 전처럼 거절 |
+
+- 원인: 수를 `BigDecimal`로 묶었고 거기에는 이 값들이 없다. 두 DB에는 글로 보내고(`AgentValues.isNoNumber`), 열의 자리가 담는지는 서버가 정한다.
+- 글은 읽기 도구가 보이는 꼴(`NaN`, `Infinity`, `-Infinity`)만 받는다.
+- `createTarget`도 새 열이 담으면 거절하지 않는다(`CopyTypes.holdsNoNumber`). 담지 못하는 형식이면 전처럼 테이블을 만들기 전에 거절한다.
+- PostgreSQL 13 이하의 무한대는 확인하지 못했다.
 
 ## 기하 열에 있는 기하가 아닌 바이트 (작업 1409)
 
@@ -5368,6 +5385,8 @@ SQL Server와 PostgreSQL의 문장은 스키마까지만 말한다. 26.5.1까지
   이제 보낼 글을 다시 읽어 확인한다(`AgentValues.toSessionTime`). `insertRows`, `updateRows`, `importCsv`에 오프셋이 있는 글을 줄 때도 이 확인을 쓴다.
 
 ## 변경 이력
+- 2027-01-02 작업 1420(`chromite/task-1420-copied-values`): 행을 쓰는 네 도구가 `NaN`과 무한대를 PostgreSQL `numeric`과 H2 `DECFLOAT`에 넣음(위 "NaN과 무한대"). 읽기 도구와 `exportData`가 H2의 기하를 SRID, Z, M과 함께 보임(위 "H2의 JSON과 ROW"). `copyTable`이 `timetz`를 `TIME` 열에 적힌 그대로 넣음([exact-times.md](exact-times.md) "오프셋이 있는 시각"). `model.ai.tools`와 `ext.h2`. 회귀 테스트는 실행하지 않았다.
+  영향받을 수 있는 기능: 수의 열에 쓰는 네 도구, H2의 기하를 읽는 도구와 `exportData`, 시각이 있는 `copyTable`, H2 기하의 표시.
 - 2027-01-02 작업 1418(`chromite/task-1418-array-fractions`): `insertRows`·`updateRows`·`importCsv`·`copyTable`이 정수의 배열에 넣는 소수를 거절함("배열 열에 주는 값"의 규칙). `model.ai.tools`의 `AgentValues`, `model`의 `WholeNumberColumns`. 회귀 테스트는 실행하지 않았다.
   영향받을 수 있는 기능: 수의 배열 열에 쓰는 네 도구.
 - 2027-01-02 작업 1406(`chromite/task-1406-sqlite-copy-numbers`): `copyTable`의 `createTarget`이 SQLite의 수 열을 모든 행의 값으로 정함(위 "SQLite에서 옮기는 수 열"). `model.ai.tools`의 `CopyTypes`, `TransferTools`. 회귀 테스트는 실행하지 않았다.

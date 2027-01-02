@@ -18,6 +18,7 @@ package com.seizia.chromite.model.ai.tools;
 
 import com.seizia.chromite.ext.oracle.model.OracleConstants;
 import com.seizia.chromite.ext.oracle.model.OracleTableColumn;
+import com.seizia.chromite.ext.postgresql.model.PostgreDataSource;
 import com.seizia.chromite.ext.sqlite.model.SQLiteAffinity;
 import com.seizia.chromite.ext.sqlite.model.SQLiteDataSource;
 import com.seizia.chromite.ext.sqlite.model.SQLiteDataType;
@@ -59,6 +60,7 @@ import java.util.regex.Pattern;
  *   docs/chromite/ai-agent.md "copyTable이 만드는 기하 열")
  * - 2027-01-02 SQLite의 수 열을 첫 행이 아니라 모든 행으로 정함({@link #getSQLiteNumberType}): REAL이 4바이트 실수가 되어 자릿수를 잃었다 (작업 1406,
  *   docs/chromite/ai-agent.md "SQLite에서 옮기는 수 열")
+ * - 2027-01-02 {@code NaN}과 무한대를 담는 새 열({@link #holdsNoNumber})에는 거절하지 않음 (작업 1420, 같은 문서 "NaN과 무한대")
  */
 final class CopyTypes {
 
@@ -219,7 +221,7 @@ final class CopyTypes {
         int rounded = 0;
         for (int r = 0; r < rows.size(); r++) {
             Object value = rows.get(r).get(column);
-            if (value == null) {
+            if (value == null || value instanceof Double number && !Double.isFinite(number) && holdsNoNumber(target, type, number)) {
                 continue;
             }
             if (!DBStructUtils.isNumberHeld(created, value)) {
@@ -241,6 +243,15 @@ final class CopyTypes {
             }
         }
         return rounded == 0 ? null : "column '" + name + "' (" + type + "): " + rounded + " number(s) have more digits than the type keeps and were rounded";
+    }
+
+    /**
+     * Whether a new column of the type holds NaN or the infinity. PostgreSQL has the infinities since version 14, and only without digits.
+     */
+    private static boolean holdsNoNumber(@NotNull DBPDataSource target, @NotNull String type, double value) {
+        return target instanceof PostgreDataSource postgre
+            ? Double.isNaN(value) || !DIGITS.matcher(type).find() && postgre.isServerVersionAtLeast(14, 0)
+            : CopiedObjects.H2_PRODUCT.equals(target.getInfo().getDatabaseProductName()) && type.startsWith("DECFLOAT"); //$NON-NLS-1$
     }
 
     /**
