@@ -96,6 +96,7 @@ public class LSMInspections {
         SQLStandardLexer.LeftParen,
         SQLStandardLexer.UNFINISHED_ROW,
         SQLStandardLexer.Comma,
+        SQLStandardLexer.TRIGGER_COMMA,
         SQLStandardLexer.TypeCast,
         SQLStandardLexer.Colon,
         SQLStandardLexer.Semicolon,
@@ -197,6 +198,10 @@ public class LSMInspections {
         SQLStandardParser.RULE_indexKind,
         SQLStandardParser.RULE_indexConcurrently,
         SQLStandardParser.RULE_unnamedIndex,
+
+        // Tokens without a text of their own
+        SQLStandardParser.RULE_batchTriggerPart,
+        SQLStandardParser.RULE_batchTriggerEvent,
 
         // The start of a statement that not every database has
         SQLStandardParser.RULE_mergeWord

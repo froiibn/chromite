@@ -767,6 +767,14 @@ Oracle이 아닌 DB의 트리거·프로시저·함수 본문에서 자동 완�
 - SQL 문장 밖의 `IF :new.|`, `:new.| := …`는 아래 "SQL 문장 밖의 행 이름".
 - 남은 것: SQL Server에서 `BEGIN` 없이 쓴 트리거 본문은 읽지 않는다.
 
+### T-SQL 트리거의 머리
+
+- **여러 이벤트.** `AFTER INSERT, UPDATE`, `FOR INSERT`, `INSTEAD OF INSERT, DELETE`를 머리로 읽는다(작업 1417). 전에는 첫 이벤트나 `FOR`까지만 머리였고, 그 뒤를 본문으로 보아 `BEGIN`부터 읽지 못했다.
+- **제안.** `FOR`, `AFTER`와 쉼표 뒤에 `INSERT`, `UPDATE`, `DELETE`가 나온다.
+- **옵션.** `WITH ENCRYPTION`, `WITH EXECUTE AS`, `NOT FOR REPLICATION`도 읽는다.
+- **토큰.** 머리의 `FOR`, 쉼표, `WITH`, `NOT`은 `KeywordNameTokenSource`가 T-SQL에서만 다른 토큰으로 바꾼다. 파서는 앞을 내다볼 때 술어를 보지 않아, 문법에 술어만 두면 다른 DB의 트리거도 달리 읽는다.
+- 남은 것: `ON ALL SERVER`.
+
 ### 비어 있는 값과 열 목록
 
 쉼표 앞이나 괄호 안이 아직 비어 있는 자리. 26.6.0까지 문법은 값이 하나는 있어야 읽어, 목록이 비어 있거나 테이블이 나왔다.
@@ -916,3 +924,4 @@ PL/SQL과 PL/pgSQL(`$$` 본문)에서 선언한 `r t%ROWTYPE`, `r c%ROWTYPE`와 
 - 2027-01-02 `CREATE INDEX … WHERE`의 조건을 읽음(작업 1388, `chromite/task-1388-index-condition`, 위 "비어 있는 값과 열 목록"). 영향받을 수 있는 기능: 위 "이 문법을 읽는 곳"의 자동 완성, 이름 이동. 회귀 테스트는 실행하지 않았다
 - 2027-01-02 T-SQL 본문에서 `;` 없이 이어 쓴 문장을 나눠 커서의 문장만 읽음(작업 1401, `chromite/task-1401-inner-statement`, 위 "본문 안의 문장"). 영향받을 수 있는 기능: SQL Server와 Sybase의 프로시저·트리거·함수 본문의 자동 완성과 이름 이동. 회귀 테스트는 실행하지 않았다
 - 2027-01-02 종류가 있는 색인, `CONCURRENTLY`, 이름 없는 색인을 읽음(작업 1415, `chromite/task-1415-index-kinds`, 위 "비어 있는 값과 열 목록"). 영향받을 수 있는 기능: 위 "이 문법을 읽는 곳"의 자동 완성, 이름 이동, DDL 뒤 탐색기 갱신. 회귀 테스트는 실행하지 않았다
+- 2027-01-02 T-SQL 트리거의 머리에 있는 여러 이벤트와 옵션을 읽음(작업 1417, `chromite/task-1417-trigger-heads`, 위 "T-SQL 트리거의 머리"). 영향받을 수 있는 기능: 위 "이 문법을 읽는 곳"의 자동 완성, 이름 이동, DDL 뒤 탐색기 갱신(SQL Server, Sybase). 회귀 테스트는 실행하지 않았다

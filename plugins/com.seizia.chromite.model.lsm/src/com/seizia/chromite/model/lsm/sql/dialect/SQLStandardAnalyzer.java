@@ -1,7 +1,7 @@
 /*
  * DBeaver - Universal Database Manager
  * Copyright (C) 2010-2026 DBeaver Corp and others
- * Modifications Copyright (C) 2026 Chromite contributors
+ * Modifications Copyright (C) 2026-2027 Chromite contributors
  *
  * Licensed under the Apache License, Version 2.0 (the "License");
  * you may not use this file except in compliance with the License.
@@ -29,6 +29,7 @@ import com.seizia.chromite.model.lsm.LSMAnalyzerParameters;
 import com.seizia.chromite.model.lsm.LSMPredictionCache;
 import com.seizia.chromite.model.lsm.sql.impl.syntax.SQLStandardLexer;
 import com.seizia.chromite.model.lsm.sql.impl.syntax.SQLStandardParser;
+import com.seizia.chromite.model.sql.SQLDialectFeatures;
 import com.seizia.chromite.model.stm.*;
 import org.jkiss.utils.Pair;
 
@@ -37,6 +38,7 @@ import org.jkiss.utils.Pair;
  * 설계: 문법은 모든 방언에 하나이므로 예측 결과({@link LSMPredictionCache})도 하나를 함께 쓴다. 한도가 연결마다가 아니라 앱 전체에 걸린다.
  *
  * 변경 이력:
+ * - 2027-01-02 {@link KeywordNameTokenSource}에 T-SQL인지 알려 줌: 트리거의 머리가 다름 (작업 1417, docs/chromite/swing-sql-completion.md)
  * - 2026-12-29 이름으로 쓴 {@code END}와 {@code INSERT}를 파서에 이름으로 줌({@link KeywordNameTokenSource}). 읽지 못한 본문은
  *   블록 없이 다시 읽음({@link LooseBlockWords}) (작업 1250)
  * - 2026-12-27 생성된 파서의 정적 캐시 대신 한도가 있는 {@link LSMPredictionCache} (작업 913, docs/chromite/sql-parser-memory.md)
@@ -45,8 +47,11 @@ public class SQLStandardAnalyzer extends LSMAnalyzerImpl<SQLStandardLexer, SQLSt
 
     private static final LSMPredictionCache PREDICTION_CACHE = new LSMPredictionCache();
 
+    private final boolean batchTriggers;
+
     public SQLStandardAnalyzer(LSMAnalyzerParameters parameters) {
         super(parameters);
+        this.batchTriggers = parameters.proceduralSyntaxFamily() == SQLDialectFeatures.ProceduralSyntaxFamily.TSQL;
     }
 
     @NotNull
@@ -66,7 +71,7 @@ public class SQLStandardAnalyzer extends LSMAnalyzerImpl<SQLStandardLexer, SQLSt
     @NotNull
     @Override
     protected TokenSource createTokenSource(@NotNull SQLStandardLexer lexer) {
-        return new KeywordNameTokenSource(lexer);
+        return new KeywordNameTokenSource(lexer, this.batchTriggers);
     }
 
     @NotNull

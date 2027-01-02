@@ -605,3 +605,6 @@ INSERT_CONFLICT: [\uFDD4]; // the ON of ON CONFLICT
 INSERT_DUPLICATE: [\uFDD5]; // the ON of ON DUPLICATE KEY
 RETURNING: [\uFDD6]; // the RETURNING of an INSERT, UPDATE or DELETE
 UNFINISHED_ROW: [\uFDD7]; // the bracket of a row of VALUES that has no first value
+TRIGGER_FOR: [\uFDD8]; // the FOR before the events of a T-SQL trigger
+TRIGGER_COMMA: [\uFDD9]; // a comma in the heading of a T-SQL trigger
+TRIGGER_OPTION: [\uFDDA]; // the WITH before its options, the NOT of NOT FOR REPLICATION
