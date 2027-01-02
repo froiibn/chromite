@@ -14,6 +14,7 @@
 | `model.jdbc` | `JDBCObjectLookupCache.refreshObject`, `JDBCStructLookupCache.refreshObject` | 그 개체 하나를 다시 읽어(`reloadObject`) 캐시의 객체에 복사한다(`deepCopyCachedObject`). 서버에 없으면 캐시에서 빼고 null을 준다. 목록이 다 읽히지 않았고 그 개체도 캐시에 없으면(캐시를 비우기 전에 얻은 개체) 목록을 읽고 캐시 키(고유 이름)로 찾은 것(없으면 null)을 준다 |
 | `model` | `DBNDatabaseNode.refreshNode` | 개체의 `refreshObject`가 null이면 `DBNModel.removeObjectNodes`로 그 개체와 딸린 개체의 노드를 모두 빼고 null을 준다 |
 | `model` | `DBNModel.removeObjectNodes` | 그 개체를 보이는 노드 전부와, 부모를 따라 올라가면 그 개체가 나오는 개체의 노드를 각자의 부모에서 뺀다(노드마다 제거 사건). 아무것도 읽지 않는다 |
+| `model` | `DBNDatabaseNode.removeMissingNodes` | 위 노드나 폴더의 새로 고침에서, 다시 읽은 목록에 없는 개체의 노드를 버린다(제거 사건). 목록이 비어도 같다 |
 | `ui.swing` | `ObjectExplorerPanel` | 제거 사건에 행을 뺀다(`databaseNodeRemoved`). 트리의 Refresh가 새로 고친 노드가 null이면 그 행도 뺀다(`loadChildren` → `removeNode`) |
 | `ext.oracle` | `OracleSchema.JavaCache`, `OracleSchema.SchedulerJobCache` | 한 개체를 읽는 캐시(`JDBCObjectLookupCache`). Java 클래스와 스케줄러 작업의 `refreshObject`가 이 캐시의 `refreshObject`를 부른다 |
 | `ext.oracle` | `OracleTablePartition.refreshObject`, `OracleTablePhysical.refreshPartition` | 파티션은 테이블의 파티션 캐시로 다시 읽는다. 하위 파티션은 파티션의 하위 파티션 목록을 다시 읽어 같은 이름의 것(없으면 null)을 준다 |
@@ -121,9 +122,21 @@ MariaDB의 1049, SQL Server의 208). SQL Server에서 지우고 다시 만든 �
 - **다시 만든 데이터베이스.** 지운 사이에 새로 고치지 않았으면 같은 객체가 새 OID를 받고 캐시를 비운다. Chromite의 세션은 전처럼 실행 복구가 다시 연다. 사이에 새로 고쳐 노드가 빠졌으면 연결을 새로 고칠 때 같은
   객체가 목록에 돌아온다. 쿼리 창은 그 전에도 실행하면 새 데이터베이스에 다시 연결된다.
 
+### 한 종류의 마지막 개체
+
+작업 1443(2027-01-02). 스키마나 폴더를 새로 고칠 때 다시 읽은 목록이 비면 `DBNDatabaseNode.loadTreeItems`가 옛 자식을 버리는 곳까지 가지 않았다(26.6.0까지). 한 종류의 마지막 개체(스키마의 하나뿐인 테이블, 뷰,
+루틴, 시퀀스)를 다른 연결이 지우면 노드는 트리에서 빠졌지만 버려지지 않았고 제거 사건도 없었다. 열린 세부 정보는 옛 내용을 그대로 보였고, 그 창의 Refresh도 소용없었다. 부모의 목록에 없는 노드는 `removeChildNode`가 건너뛰었기
+때문이다. 테이블 디자이너도 알리지 않았다. 같은 종류의 개체가 하나라도 남으면 맞게 돌았다. 드라이버와 관계없는 공통 코드다.
+
+- **빈 목록도 옛 자식을 버린다**(`removeMissingNodes`). 열린 세부 정보는 그 개체가 더 이상 없다고 보이고, 디자이너는 같은 말을 알리며 저장하지 않은 변경을 둔다.
+- **취소된 읽기의 빈 목록은 믿지 않는다.** 캐시는 취소되면 읽지 않고 빈 목록을 준다. 그때는 아무것도 버리지 않고 옛 목록을 둔다.
+- **아직 저장하지 않은 새 개체의 노드는 빈 목록에서도 남는다.** 전에는 이때 목록에서 빠졌다.
+- **필터가 가린 개체.** 창을 연 뒤 필터로 가리면 노드는 목록에만 없고 창은 계속 쓸 수 있다. 그 개체를 다른 연결이 지우면 창의 Refresh가 노드를 버린다(`removeChildNode`).
+
 ## upstream 대비 변경점
 
 - 스키마와 데이터베이스의 새로 고침이 서버에 있는지 확인한다(upstream은 자기 자신을 줌).
+- 다시 읽은 목록이 비어도 옛 자식을 버린다(upstream은 트리에서만 뺌).
 - `JDBCObjectLookupCache.refreshObject`, `JDBCStructLookupCache.refreshObject`: 서버에 없는 개체에 null을 준다(upstream은 옛 객체).
   목록이 다 읽히지 않았어도 그 개체를 다시 읽는다(upstream은 목록을 읽고 옛 객체를 그대로 둔다).
 - PostgreSQL: 스키마 하나를 이름 그대로 찾는다(upstream은 LIKE).
@@ -238,9 +251,10 @@ MariaDB의 1049, SQL Server의 208). SQL Server에서 지우고 다시 만든 �
 
 ## 남은 것
 
-- 열린 개체 세부 정보 문서는 그 개체의 노드가 빠져도 닫히거나 바뀌지 않는다. 문서 안의 Refresh로 지운 개체를 새로 고치면 노드는 빠지고 문서는
-  Properties 탭 하나에 "No properties"를 보인다(오류 없음). 전에는 지운 개체의 옛 속성과 DDL 탭을 그대로 보였다. 문서를 닫거나 지워졌다고
-  알리는 것은 화면 동작의 결정이라 하지 않았다(`ObjectDetailsPanel`, `ui.swing`, 결함 512 범위 밖).
+- 열린 개체 세부 정보 문서는 그 개체의 노드가 빠지면 닫히지 않고 그 개체가 더 이상 없다고 보이며 Refresh를 끈다(결함 585, `DocumentNodeBinding`). 그 뒤 같은 이름으로 다시 만들어도 문서는 그대로다. 다시 연결하면 그 자리를
+  다시 찾는다.
+- 지우고 바로 다시 만든 개체는 같은 노드로 남는다. 위 노드를 새로 고치면 열린 문서의 속성과 목록 탭은 옛 개체의 것이고, 문서의 Refresh가 새 개체를 읽는다. 위 노드의 새로 고침이 DDL 탭만 다시 읽게 한 것은 정한 동작이다
+  ([swing-explorer-productivity.md](swing-explorer-productivity.md) "Object Details").
 - Oracle 사용자·역할(`OracleGrantee.refreshObject`)은 자기 행을 다시 읽지 않고 하위 캐시만 비운 뒤 자기 자신을 준다. 다른 연결이 지운
   사용자·역할의 노드는 새로 고쳐도 남는다. 이들의 캐시(`OracleDataSource`의 `UserCache`, `RoleCache`)는 한 개체를 읽지 못한다. 시험 서버에서
   로그인·역할을 바꾸지 않는 규칙 때문에 확인할 수도 없어 결함 515에서 고치지 않았다.
@@ -338,6 +352,20 @@ MariaDB 11.8, MySQL 8.4(개발 빌드에 MySQL 드라이버 파일이 없어 Mar
 - HANA, CUBRID, Kingbase, GaussDB는 시험 서버가 없어 코드로만 확인했다(파티션·루틴의 새로 고침이 목록을 읽은 캐시를 거치는 것).
 - `JDBCStructLookupCache`의 대소문자 무시 대안은 `lower_case_table_names`≠0 서버가 없어 앱에서 확인하지 못했다(시험 서버는 0).
 
+## 확인 (2027-01-02, 작업 1443)
+
+개체 탐색기의 Refresh와 문서의 Refresh로 확인했다. 개체는 다른 연결이 지웠다. 고치기 전 빌드에서는 PostgreSQL 17에서 재현했다: 스키마의 하나뿐인 테이블, 뷰, 함수, 시퀀스의 문서가 모두 옛 내용으로 남고 디자이너는 알리지 않았다.
+같은 종류가 하나씩 더 있으면 넷 모두 더 이상 없다고 보였다.
+
+| 경우 | 고친 뒤 |
+|---|---|
+| 지운 뒤 스키마를 새로 고침: PostgreSQL 17, MariaDB, MySQL 8.4, SQL Server, Oracle, H2 | 테이블·뷰·루틴·시퀀스(있는 제품)의 문서가 더 이상 없다고 보임. 디자이너는 알리고 변경을 둠 |
+| 지운 뒤 폴더나 연결을 새로 고침, 문서의 Refresh만 누름, 필터로 가린 뒤 문서의 Refresh(PostgreSQL 17) | 같음 |
+| 지우고 다시 만든 뒤 스키마를 새로 고침(여섯 제품) | 같은 노드가 남음. 문서의 Refresh 뒤 새 번호(PostgreSQL, SQL Server). 디자이너는 다시 열라고 알리고 변경을 둠 |
+| 지우고 새로 고친 뒤 다시 만듦(여섯 제품) | 문서는 더 이상 없다고 보이는 채로 남음 |
+
+- H2의 루틴은 확인하지 않았다. 취소된 읽기와 저장하지 않은 새 개체는 코드로만 확인했다.
+
 ## 변경 이력
 
 - 2026-12-19 최초 작성: 노드 새로 고침이 서버에 없는 개체에서 일반 캐시의 null을 받아 그 개체와 딸린 개체의 노드를 모두 뺌, PostgreSQL 루틴 캐시의
@@ -371,3 +399,5 @@ MariaDB 11.8, MySQL 8.4(개발 빌드에 MySQL 드라이버 파일이 없어 Mar
   영향받을 수 있는 기능: 스키마와 데이터베이스의 새로 고침(SQL Server, MySQL·MariaDB, Oracle, 일반 드라이버), SQL Server의 테이블·루틴·트리거의 새로 고침, 쿼리 창 DDL 뒤의 다시 읽기, 스키마 비교
 - 2027-01-02 작업 1432(`chromite/task-1432-dropped-pg-database`): 서버에서 지운 PostgreSQL 데이터베이스의 노드를 새로 고치면 빠진다("PostgreSQL의 데이터베이스"). 회귀 테스트는 실행하지 않았다.
   영향받을 수 있는 기능: PostgreSQL과 이를 잇는 제품에서 데이터베이스와 연결의 새로 고침, 연결 끊기와 그때의 트랜잭션 질문, 지운 데이터베이스의 쿼리 창
+- 2027-01-02 작업 1443(`chromite/task-1443-last-child-dropped`): 한 종류의 마지막 개체를 다른 연결이 지운 뒤 새로 고치면 그 노드도 버려진다("한 종류의 마지막 개체"). 회귀 테스트는 실행하지 않았다.
+  영향받을 수 있는 기능: 모든 드라이버에서 노드와 폴더의 새로 고침, 열린 개체 세부 정보·테이블 디자이너·ER 다이어그램, 필터로 가린 개체의 새로 고침
