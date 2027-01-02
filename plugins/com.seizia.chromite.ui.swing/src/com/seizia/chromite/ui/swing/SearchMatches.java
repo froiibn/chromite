@@ -16,6 +16,7 @@
  */
 package com.seizia.chromite.ui.swing;
 
+import com.seizia.chromite.ui.swing.internal.CoreMessages;
 import org.fife.ui.rsyntaxtextarea.RSyntaxUtilities;
 import org.fife.ui.rtextarea.DocumentRange;
 import org.fife.ui.rtextarea.RTextArea;
@@ -25,6 +26,7 @@ import org.jkiss.code.NotNull;
 import org.jkiss.code.Nullable;
 
 import java.util.ArrayList;
+import java.util.Arrays;
 import java.util.List;
 import java.util.regex.Matcher;
 import java.util.regex.Pattern;
@@ -34,24 +36,27 @@ import javax.swing.text.DefaultCaret;
 import javax.swing.text.Document;
 
 /**
- * 편집기 글에서 찾는 글과 일치하는 모든 곳: 개수와 표시.
+ * 편집기 글에서 찾는 글과 일치하는 모든 곳: 개수, 표시, 다음 찾기, 바꾸기.
  *
  * 설계: RSyntaxTextArea의 "모두 표시"({@link SearchEngine#markAll})는 일치하는 곳마다 남은 글을 새로 복사하고, 표시마다 그 자리를 다시 계산해
  * 그린다. 그 일을 다음 찾기를 누를 때마다 다시 한다. 30,000곳이면 한 번에 1.6~1.9초, 한 줄에 3,000곳이면 4.8초가 걸렸다. 그래서
  * <ul>
- *     <li>글을 한 번만 훑어 센다({@link #search}). 일치하는 곳은 {@link SearchEngine}이 찾는 곳과 같다.</li>
+ *     <li>글을 한 번만 훑어 모두 찾는다({@link #search}). 세기, 표시, 다음 찾기({@link #select}), 바꾸기({@link #replace}), 모두 바꾸기가 이것을 쓰므로 서로
+ *     어긋나지 않는다.</li>
  *     <li>{@link #MAX_MARKS}, {@link #MAX_MARKS_IN_LINE}를 넘으면 표시하지 않는다. 개수는 모두 센 값이다.</li>
- *     <li>글과 찾는 조건이 같은 동안 결과를 편집기에 붙여 두고 다시 쓴다. 글이 바뀌면 문서가 알려 준다. 편집기에 붙이므로 편집기가 닫히면 함께 없어진다.
- *     표시는 찾을 때마다 다시 한다({@link #mark}): 라이브러리가 찾을 때마다 지운다.</li>
+ *     <li>글과 찾는 조건이 같은 동안 결과를 편집기에 붙여 두고 다시 쓴다. 글이 바뀌면 문서가 알려 준다. 편집기에 붙이므로 편집기가 닫히면 함께 없어진다.</li>
  * </ul>
  *
- * 모두 바꾸기({@link #replaceAll})는 글 전체에서 일치하는 곳을 먼저 모두 찾아 새 글을 만든 뒤 한꺼번에 넣는다. 라이브러리는 하나 바꿀 때마다 나머지 글을
- * 새 글로 보고 다시 찾아, {@code ^}가 줄 중간에도 맞고 {@code (?<=a)b}가 앞 글자를 보지 못했다. 바뀐 줄마다 한 번 고친다: 글 전체를 한 번에 바꾸면
+ * 글은 언제나 전체로 찾는다. {@link SearchEngine}의 찾기와 바꾸기는 커서 뒤의 글을 새 글로 보고 찾아, {@code ^}가 줄 중간에도 맞고
+ * {@code (?<=a)b}가 앞 글자를 보지 못하며, 빈 일치에서는 커서가 움직이지 않는다.
+ *
+ * 모두 바꾸기({@link #replaceAll})는 일치하는 곳을 먼저 모두 찾아 새 글을 만든 뒤 한꺼번에 넣는다. 바뀐 줄마다 한 번 고친다: 글 전체를 한 번에 바꾸면
  * 바뀌지 않은 줄의 책갈피, 접힘, 오류 표시와 {@link SqlDocument}가 기억한 줄바꿈을 잃고, 한 곳마다 고치면 긴 한 줄을 그때마다 다시 잰다.
  *
  * 변경 이력:
  * - 2027-01-02 최초 작성 (작업 1272, docs/chromite/swing-sql-editor-plus.md "많은 곳 찾기")
  * - 2027-01-02 {@link #replaceAll} (작업 1383, 같은 문서 "모두 바꾸기")
+ * - 2027-01-02 다음 찾기, 이전 찾기, 바꾸기도 여기서 함. 정규식에 따라 모두 바꾸기와 다른 곳을 찾았다 (작업 1392, 같은 문서 "많은 곳 찾기")
  */
 final class SearchMatches implements DocumentListener {
 
@@ -80,6 +85,16 @@ final class SearchMatches implements DocumentListener {
     }
 
     /**
+     * What {@link #select(boolean)} found.
+     */
+    enum Selected {
+        NONE,
+        FOUND,
+        // Past the end of the text, from the start again (or the other way round)
+        WRAPPED
+    }
+
+    /**
      * The new text of a piece of the document: everything from the first to the last match in a line.
      */
     private static final class Edit {
@@ -102,6 +117,9 @@ final class SearchMatches implements DocumentListener {
     private final SearchContext search;
     // The places to mark, in the order of the text; all of them are found again when the text changes
     private final List<DocumentRange> marks = new ArrayList<>();
+    // Where the matches start and end, in the order of the text
+    private int[] starts = new int[16];
+    private int[] ends = new int[16];
     private int count;
     private boolean tooMany;
 
@@ -126,6 +144,9 @@ final class SearchMatches implements DocumentListener {
         matches.find(textArea.getText());
         matches.document.addDocumentListener(matches);
         textArea.putClientProperty(PROPERTY, matches);
+        if (!matches.tooMany) {
+            textArea.markAll(matches.marks);
+        }
         return matches;
     }
 
@@ -148,13 +169,46 @@ final class SearchMatches implements DocumentListener {
     }
 
     /**
-     * Marks the matches unless they are too many. Each {@link SearchEngine#find} removes the marks: this comes after it.
+     * Selects the next or previous match from the selection, at the end of the text the first one again.
      */
-    void mark() {
-        textArea.clearMarkAllHighlights();
-        if (!tooMany) {
-            textArea.markAll(marks);
+    @NotNull
+    Selected select(boolean forward) {
+        int start = textArea.getSelectionStart();
+        int end = textArea.getSelectionEnd();
+        return select(forward, forward ? end : start, start == end);
+    }
+
+    /**
+     * @param leaveEmpty true to go on from an empty match at the place
+     */
+    @NotNull
+    private Selected select(boolean forward, int from, boolean leaveEmpty) {
+        if (count == 0) {
+            return Selected.NONE;
         }
+        int match = forward ? getNext(from) : getNext(from + 1) - 1;
+        if (leaveEmpty && match >= 0 && match < count && starts[match] == from && ends[match] == from) {
+            match += forward ? 1 : -1;
+        }
+        if (!forward && match >= 0 && ends[match] > from) {
+            match--;
+        }
+        boolean wrapped = match < 0 || match == count;
+        if (wrapped) {
+            match = forward ? 0 : count - 1;
+        }
+        // The dialog has the focus, and without it the editor wouldn't show the selection
+        textArea.getCaret().setSelectionVisible(true);
+        RSyntaxUtilities.selectAndPossiblyCenter(textArea, new DocumentRange(starts[match], ends[match]), true);
+        return wrapped ? Selected.WRAPPED : Selected.FOUND;
+    }
+
+    /**
+     * The first match that doesn't start before the place, or the count if there is none.
+     */
+    private int getNext(int from) {
+        int found = Arrays.binarySearch(starts, 0, count, from);
+        return found < 0 ? -found - 1 : found;
     }
 
     int getCount() {
@@ -175,9 +229,15 @@ final class SearchMatches implements DocumentListener {
 
     private void find(@NotNull String text) {
         int[] line = {-1, 0};
-        search(text, search, false, (start, end, matcher) -> {
+        search(text, search, (start, end, matcher) -> {
+            if (count == starts.length) {
+                starts = Arrays.copyOf(starts, count * 2);
+                ends = Arrays.copyOf(ends, count * 2);
+            }
+            starts[count] = start;
+            ends[count] = end;
             count++;
-            if (tooMany) {
+            if (tooMany || start == end) {
                 return;
             }
             if (start > line[0]) {
@@ -195,11 +255,53 @@ final class SearchMatches implements DocumentListener {
     }
 
     /**
+     * Replaces the selected match, or the next one if none is selected, and selects the one after it.
+     *
+     * @return false if there is no match
+     * @throws java.util.regex.PatternSyntaxException if the search is not a valid regular expression
+     * @throws IllegalArgumentException if the replacement is wrong for the regular expression; the text is as it was
+     */
+    static boolean replace(@NotNull RTextArea textArea, @NotNull SearchContext search) {
+        SearchMatches matches = of(textArea, search);
+        if (matches.count == 0) {
+            return false;
+        }
+        int match = matches.getNext(textArea.getSelectionStart());
+        int start = matches.starts[match == matches.count ? 0 : match];
+        int end = matches.ends[match == matches.count ? 0 : match];
+        String text = textArea.getText();
+        String[] replacement = {search.getReplaceWith()};
+        if (search.isRegularExpression()) {
+            search(text, search, (from, to, matcher) -> {
+                if (from == start) {
+                    replacement[0] = getReplacement(matcher, search.getReplaceWith());
+                }
+            });
+        }
+        if (textArea.getTabsEmulated()) {
+            int tabSize = textArea.getTabSize();
+            int column = getColumn(0, text.substring(text.lastIndexOf('\n', start - 1) + 1, start), tabSize);
+            replacement[0] = replaceTabs(replacement[0], column, tabSize);
+        }
+        textArea.beginAtomicEdit();
+        try {
+            textArea.replaceRange(replacement[0], start, end);
+        } finally {
+            textArea.endAtomicEdit();
+        }
+        int next = start + replacement[0].length();
+        textArea.setCaretPosition(next);
+        of(textArea, search).select(true, next, start == end);
+        return true;
+    }
+
+    /**
      * Replaces every match in the text as it was, as one change for Undo. Nothing is replaced if the replacement is wrong
      * for the regular expression (a group it doesn't have).
      *
      * @return the number of matches
      * @throws java.util.regex.PatternSyntaxException if the search is not a valid regular expression
+     * @throws IllegalArgumentException if the replacement is wrong for the regular expression
      */
     static int replaceAll(@NotNull RTextArea textArea, @NotNull SearchContext search) {
         clear(textArea);
@@ -208,7 +310,7 @@ final class SearchMatches implements DocumentListener {
         int tabSize = textArea.getTabsEmulated() ? textArea.getTabSize() : 0;
         List<Edit> edits = new ArrayList<>();
         int[] found = {0};
-        search(text, search, true, (start, end, matcher) -> {
+        search(text, search, (start, end, matcher) -> {
             found[0]++;
             Edit edit = edits.isEmpty() ? null : edits.getLast();
             if (edit != null && edit.lineEnd < edit.end) {
@@ -224,7 +326,7 @@ final class SearchMatches implements DocumentListener {
             }
             String replacement = search.getReplaceWith();
             if (matcher != null) {
-                replacement = SearchEngine.getReplacementText(matcher, replacement);
+                replacement = getReplacement(matcher, replacement);
             }
             append(edit, tabSize > 0 ? replaceTabs(replacement, edit.column, tabSize) : replacement, tabSize);
             edit.end = end;
@@ -254,6 +356,20 @@ final class SearchMatches implements DocumentListener {
         return found[0];
     }
 
+    /**
+     * @throws IllegalArgumentException with the text for the user
+     */
+    @NotNull
+    private static String getReplacement(@NotNull Matcher matcher, @NotNull String replacement) {
+        try {
+            return SearchEngine.getReplacementText(matcher, replacement);
+        } catch (StringIndexOutOfBoundsException e) {
+            throw new IllegalArgumentException(CoreMessages.find_replacement_unfinished, e);
+        } catch (IndexOutOfBoundsException e) {
+            throw new IllegalArgumentException(CoreMessages.find_replacement_no_group, e);
+        }
+    }
+
     private static int lineEnd(@NotNull String text, int from) {
         int end = text.indexOf('\n', from);
         return end < 0 ? text.length() : end;
@@ -262,11 +378,17 @@ final class SearchMatches implements DocumentListener {
     private static void append(@NotNull Edit edit, @NotNull String text, int tabSize) {
         edit.text.append(text);
         if (tabSize > 0) {
-            for (int i = 0; i < text.length(); i++) {
-                char c = text.charAt(i);
-                edit.column = c == '\n' ? 0 : c == '\t' ? edit.column + tabSize - edit.column % tabSize : edit.column + 1;
-            }
+            edit.column = getColumn(edit.column, text, tabSize);
         }
+    }
+
+    private static int getColumn(int column, @NotNull String text, int tabSize) {
+        int at = column;
+        for (int i = 0; i < text.length(); i++) {
+            char c = text.charAt(i);
+            at = c == '\n' ? 0 : c == '\t' ? at + tabSize - at % tabSize : at + 1;
+        }
+        return at;
     }
 
     @NotNull
@@ -291,41 +413,26 @@ final class SearchMatches implements DocumentListener {
     }
 
     /**
-     * Passes every match to the consumer.
-     *
-     * @param wholeText true for the matches of the text as a whole. False for what {@link SearchEngine#find} selects when it
-     *                  goes on from the end of the match before: it takes the rest of the text as a text of its own. So the
-     *                  rest begins with a word boundary and a line start, and an empty match is skipped.
+     * Passes every match in the text as a whole to the consumer, from the start of the text. An empty match is one too.
      */
-    static void search(@NotNull String text, @NotNull SearchContext search, boolean wholeText, @NotNull MatchConsumer consumer) {
+    private static void search(@NotNull String text, @NotNull SearchContext search, @NotNull MatchConsumer consumer) {
         if (search.isRegularExpression()) {
             String regex = search.getWholeWord() ? "\\b" + search.getSearchFor() + "\\b" : search.getSearchFor();
             Matcher matcher = Pattern.compile(regex, RSyntaxUtilities.getPatternFlags(search.getMatchCase(), Pattern.MULTILINE)).matcher(text);
-            while (wholeText && matcher.find()) {
+            while (matcher.find()) {
                 consumer.accept(matcher.start(), matcher.end(), matcher);
-            }
-            int from = 0;
-            while (!wholeText && from <= text.length() && matcher.region(from, text.length()).find()) {
-                if (matcher.end() > matcher.start()) {
-                    consumer.accept(matcher.start(), matcher.end(), matcher);
-                    from = matcher.end();
-                } else {
-                    from = matcher.end() + 1;
-                }
             }
             return;
         }
         String where = search.getMatchCase() ? text : toLowerCase(text);
         String what = search.getMatchCase() ? search.getSearchFor() : toLowerCase(search.getSearchFor());
-        int from = 0;
         int next = 0;
         for (int start = where.indexOf(what); start >= 0; start = where.indexOf(what, next)) {
             next = start + 1;
             int end = start + what.length();
-            if (!search.getWholeWord() || (start == (wholeText ? 0 : from) || !Character.isLetterOrDigit(where.charAt(start - 1)))
+            if (!search.getWholeWord() || (start == 0 || !Character.isLetterOrDigit(where.charAt(start - 1)))
                 && (end == where.length() || !Character.isLetterOrDigit(where.charAt(end)))) {
                 consumer.accept(start, end, null);
-                from = end;
                 next = end;
             }
         }
