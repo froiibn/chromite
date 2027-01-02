@@ -52,7 +52,7 @@ postgis/ - PostGIS geometry types for PostgreSQL drivers
   Source code: see SOURCE.txt.
 
 mariadb/ - MariaDB (also usable for MySQL servers)
-  mariadb-java-client-3.5.10.jar       GNU LGPL 2.1 or later (LICENSE.txt)
+  mariadb-java-client-3.5.11.jar       GNU LGPL 2.1 or later (LICENSE.txt)
   Source code: see SOURCE.txt.
 
 sqlite/ - SQLite

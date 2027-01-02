@@ -77,7 +77,7 @@
                                 <artifactItem><groupId>net.postgis</groupId><artifactId>postgis-geometry</artifactId><version>2.5.0</version><outputDirectory>${drivers.dir}/postgis</outputDirectory></artifactItem>
                                 <artifactItem><groupId>net.postgis</groupId><artifactId>postgis-jdbc-jtsparser</artifactId><version>2.5.0</version><outputDirectory>${drivers.dir}/postgis</outputDirectory></artifactItem>
                                 <!-- drivers.mariadb: MariaDB (also used for MySQL in the public edition) -->
-                                <artifactItem><groupId>org.mariadb.jdbc</groupId><artifactId>mariadb-java-client</artifactId><version>3.5.10</version><outputDirectory>${drivers.dir}/mariadb</outputDirectory></artifactItem>
+                                <artifactItem><groupId>org.mariadb.jdbc</groupId><artifactId>mariadb-java-client</artifactId><version>3.5.11</version><outputDirectory>${drivers.dir}/mariadb</outputDirectory></artifactItem>
                                 <!-- drivers.sqlite.xerial: SQLite (one jar with the native SQLite libraries of all platforms; no runtime dependencies, slf4j-api is optional) -->
                                 <artifactItem><groupId>org.xerial</groupId><artifactId>sqlite-jdbc</artifactId><version>3.54.1.0</version><outputDirectory>${drivers.dir}/sqlite/xerial</outputDirectory></artifactItem>
                             </artifactItems>
