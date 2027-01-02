@@ -221,7 +221,7 @@ final class ColumnTypeChange {
 
     @NotNull
     private String getSQLServerDefinition() throws SQLException, AIToolArgumentException {
-        String sys = (table.catalog() == null ? "" : DBUtils.getQuotedIdentifier(dataSource, table.catalog()) + ".") + "sys.";
+        String sys = (table.catalog() == null ? "" : AgentNames.quote(dataSource, table.catalog()) + ".") + "sys.";
         long tableId;
         long columnId;
         long xmlCollectionId;

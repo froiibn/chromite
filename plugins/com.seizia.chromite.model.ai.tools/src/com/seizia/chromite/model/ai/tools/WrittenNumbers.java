@@ -127,7 +127,7 @@ final class WrittenNumbers {
                 String name = table.quoted(dataSource);
                 behind.add(describe(table, column, BigDecimal.ONE, range.largest(),
                     "SELECT setval(pg_get_serial_sequence(" + SQLUtils.quoteString(dataSource, name) + ", " +
-                        SQLUtils.quoteString(dataSource, column) + "), MAX(" + DBUtils.getQuotedIdentifier(dataSource, column) + ")) FROM " + name));
+                        SQLUtils.quoteString(dataSource, column) + "), MAX(" + AgentNames.quote(dataSource, column) + ")) FROM " + name));
             }
         }
         addNote(result, behind);
