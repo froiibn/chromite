@@ -1,7 +1,7 @@
 /*
  * DBeaver - Universal Database Manager
  * Copyright (C) 2010-2026 DBeaver Corp and others
- * Modifications Copyright (C) 2026 Chromite contributors
+ * Modifications Copyright (C) 2026-2027 Chromite contributors
  *
  * Licensed under the Apache License, Version 2.0 (the "License");
  * you may not use this file except in compliance with the License.
@@ -80,6 +80,8 @@ import java.util.concurrent.ConcurrentHashMap;
  *   가짐 (작업 1063, docs/chromite/swing-data-transfer.md "PostgreSQL 값의 글")
  * - 2026-12-29 스키마 목록에 없는 스키마의 형식도 읽음({@link #getTypeSchema}, {@link #readDataType}): 필터가 가린 스키마의 형식을 쓰는 열이
  *   varchar가 되었다 (작업 1187, docs/chromite/postgresql-unlisted-types.md)
+ * - 2027-01-02 {@link #refreshObject}가 서버에서 지운 데이터베이스에 null을 줌. 노드가 남고 3D000 오류가 나오거나 아무 말이 없었다 (작업 1432,
+ *   docs/chromite/navigator-refresh-dropped-object.md "PostgreSQL의 데이터베이스")
  */
 public class PostgreDatabase extends JDBCRemoteInstance
     implements
@@ -1082,13 +1084,71 @@ public class PostgreDatabase extends JDBCRemoteInstance
 
     @Override
     public DBSObject refreshObject(@NotNull DBRProgressMonitor monitor) throws DBException {
+        if (!refreshOwnRow(monitor)) {
+            getDataSource().removeDatabase(this);
+            return null;
+        }
         if (sharedInstance == null && metaContext == null && executionContext == null) {
             // Nothing to refresh
             return this;
         }
         readDatabaseInfo(monitor);
 
-        // Clear all caches
+        clearCaches();
+        cacheDataTypes(monitor, true);
+        enumValueCache.clearCache();
+
+        return this;
+    }
+
+    /**
+     * Reads this database's row again in the session of the default database. A session of this one would be refused if it was
+     * dropped, and would be opened only to ask if it has none.
+     *
+     * @return false if the server has the database no longer. The default database itself is not asked for, as the connection
+     * works in it. A read that fails, or doesn't show the default database either, doesn't say that this one is gone
+     */
+    private boolean refreshOwnRow(@NotNull DBRProgressMonitor monitor) {
+        PostgreDataSource source = getDataSource();
+        if (this == source.getDefaultInstance() || isSharedDatabase()) {
+            return true;
+        }
+        long knownId = oid;
+        boolean named = false;
+        boolean sameId = false;
+        boolean readable = false;
+        try (
+            JDBCSession session = DBUtils.openMetaSession(monitor, source, "Read database information");
+            // Also by the OID: the server gives names in the encoding of the session's database
+            JDBCPreparedStatement dbStat = session.prepareStatement(
+                "SELECT db.oid,db.* FROM pg_catalog.pg_database db WHERE db.datname=? OR db.oid=? OR db.datname=current_database()")
+        ) {
+            dbStat.setString(1, name);
+            dbStat.setLong(2, knownId);
+            try (JDBCResultSet dbResult = dbStat.executeQuery()) {
+                while (dbResult.nextRow()) {
+                    if (name.equals(JDBCUtils.safeGetString(dbResult, "datname"))) {
+                        named = true;
+                        loadInfo(dbResult);
+                    } else if (JDBCUtils.safeGetLong(dbResult, "oid") == knownId) {
+                        sameId = true;
+                    } else {
+                        readable = true;
+                    }
+                }
+            }
+        } catch (DBException | SQLException e) {
+            log.debug("Can't read whether database '" + name + "' still exists", e);
+            return true;
+        }
+        if (named && oid != knownId) {
+            // Dropped and created again
+            clearCaches();
+        }
+        return named || sameId || !readable;
+    }
+
+    private void clearCaches() {
         roleCache.clearCache();
         accessMethodCache.clearCache();
         foreignDataWrapperCache.clearCache();
@@ -1104,10 +1164,7 @@ public class PostgreDatabase extends JDBCRemoteInstance
         jobClassCache.clearCache();
         cronScheduler = null;
         schemaCache.clearCache();
-        cacheDataTypes(monitor, true);
         enumValueCache.clearCache();
-
-        return this;
     }
 
     public Collection<? extends PostgreRole> getUsers(DBRProgressMonitor monitor) throws DBException {

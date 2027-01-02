@@ -1,7 +1,7 @@
 /*
  * DBeaver - Universal Database Manager
  * Copyright (C) 2010-2026 DBeaver Corp and others
- * Modifications Copyright (C) 2026 Chromite contributors
+ * Modifications Copyright (C) 2026-2027 Chromite contributors
  *
  * Licensed under the Apache License, Version 2.0 (the "License");
  * you may not use this file except in compliance with the License.
@@ -37,6 +37,13 @@ import java.sql.ResultSet;
 import java.sql.SQLException;
 import java.util.Collection;
 
+/**
+ * 설계: PostgreSQL의 데이터베이스에 Kingbase의 언어 목록과 호환 모드를 더한다. 새로 고침은 PostgreSQL의 답(서버에 없으면 null)을 그대로 준다.
+ * <p>
+ * 변경 이력:
+ * - 2027-01-02 {@link #refreshObject}가 서버에서 지운 데이터베이스에 null을 줌. 부모의 답을 버리고 자신을 줘서 노드가 남을 수 있었다
+ *   (작업 1432, docs/chromite/navigator-refresh-dropped-object.md "PostgreSQL의 데이터베이스")
+ */
 public class KingbaseDatabase extends PostgreDatabase {
 
     private String characterType;
@@ -125,11 +132,12 @@ public class KingbaseDatabase extends PostgreDatabase {
         return languageCache.getAllObjects(monitor, this);
     }
     
+    @Nullable
     @Override
     public DBSObject refreshObject(@NotNull DBRProgressMonitor monitor) throws DBException {
-        super.refreshObject(monitor);
+        DBSObject refreshed = super.refreshObject(monitor);
         languageCache.clearCache();
-        return this;
+        return refreshed;
     }
     
     public static class LanguageCache extends PostgreDatabaseJDBCObjectCache<PostgreLanguage> {
