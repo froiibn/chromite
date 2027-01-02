@@ -1,7 +1,7 @@
 /*
  * DBeaver - Universal Database Manager
  * Copyright (C) 2010-2026 DBeaver Corp and others
- * Modifications Copyright (C) 2026 Chromite contributors
+ * Modifications Copyright (C) 2026-2027 Chromite contributors
  *
  * Licensed under the Apache License, Version 2.0 (the "License");
  * you may not use this file except in compliance with the License.
@@ -48,6 +48,8 @@ import java.util.stream.Stream;
  * 설계: 목록이 쉼표로 끝나면 범위를 닫지 않는다. 다음 항목은 아래 줄에 쓸 수 있고, 그 뒤에 오는 것은 블록의 {@code END}뿐이다.
  * <p>
  * 변경 이력:
+ * - 2027-01-02 Chromite: 서브쿼리에서 안쪽 이름이 바깥 이름을 이기고, 별표가 자기 FROM의 열만 나타냄 (작업 1437,
+ *   docs/chromite/swing-sql-completion.md "서브쿼리의 이름")
  * - 2026-12-30 Chromite: FROM 없는 SELECT의 WHERE를 읽음 (작업 1363, docs/chromite/swing-sql-completion.md "트리거의 NEW와 OLD")
  * - 2026-12-29 Chromite: 블록 안의 {@code SELECT a, ⏎ |}도 목록의 자리로 봄 (작업 1250, docs/chromite/swing-sql-completion.md
  *   "세미콜론 없이 이어진 문장")
@@ -190,16 +192,17 @@ public class SQLQueryRowsProjectionModel extends SQLQueryRowsSourceModel {
         @NotNull SQLQueryRowsDataContext context,
         @NotNull SQLQueryRecognitionContext statistics
     ) {
-        SQLQueryRowsDataContext unresolvedResult = context.combine(this.fromSource.getRowsDataContext());
+        SQLQueryRowsDataContext ownRows = this.fromSource.getRowsDataContext();
+        SQLQueryRowsDataContext unresolvedResult = ownRows.combineWithOuter(context);
         this.selectListScope.setSymbolsOrigin(new SQLQuerySymbolOrigin.RowsDataRef(unresolvedResult));
         EnumSet<ProjectionAliasVisibilityScope> aliasVisibilities = this.getRowsSources().getDialect().getDialectFeatures().getProjectionAliasVisibilityScope();
 
         List<SQLQueryResultColumn> resultColumns = this.result.expandColumns(unresolvedResult, this, statistics);
-        List<SQLQueryResultPseudoColumn> resultPseudoColumns = unresolvedResult.getPseudoColumnsList().stream()
+        List<SQLQueryResultPseudoColumn> resultPseudoColumns = ownRows.getPseudoColumnsList().stream()
             .filter(s -> s.propagationPolicy.projected).toList();
         SQLQueryRowsDataContext resolvedResult = this.getRowsSources().makeTuple(this, resultColumns, resultPseudoColumns);
 
-        SQLQueryRowsDataContext filtersContext = unresolvedResult.combine(resolvedResult);
+        SQLQueryRowsDataContext filtersContext = ownRows.combine(resolvedResult).combineWithOuter(context);
         if (this.filterExprs.whereClause != null) {
             SQLQueryRowsDataContext clauseCtx = aliasVisibilities.contains(ProjectionAliasVisibilityScope.WHERE)
                 ? filtersContext

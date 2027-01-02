@@ -1,7 +1,7 @@
 /*
  * DBeaver - Universal Database Manager
  * Copyright (C) 2010-2025 DBeaver Corp and others
- * Modifications Copyright (C) 2026 Chromite contributors
+ * Modifications Copyright (C) 2026-2027 Chromite contributors
  *
  * Licensed under the Apache License, Version 2.0 (the "License");
  * you may not use this file except in compliance with the License.
@@ -32,6 +32,11 @@ import java.util.LinkedList;
 
 /**
  * Describes all columns of the table of a selection result
+ * <p>
+ * 설계: 별표는 자기 쿼리의 FROM만 펼친다. 서브쿼리의 다른 식이 보는 바깥 쿼리의 열은 들어가지 않는다.
+ * <p>
+ * 변경 이력:
+ * - 2027-01-02 Chromite: 바깥 쿼리의 열을 뺌 (작업 1437, docs/chromite/swing-sql-completion.md "서브쿼리의 이름")
  */
 public class SQLQuerySelectionResultCompleteTupleSpec extends SQLQuerySelectionResultSublistSpec {
 
@@ -59,10 +64,11 @@ public class SQLQuerySelectionResultCompleteTupleSpec extends SQLQuerySelectionR
         @NotNull SQLQueryRecognitionContext statistics,
         @NotNull LinkedList<SQLQueryResultColumn> resultColumns
     ) {
+        SQLQueryRowsDataContext ownRows = rowsSourceModel.getFromSource().getRowsDataContext();
         this.tupleRefEntry.setOrigin(
-            new SQLQuerySymbolOrigin.ExpandableRowsTupleRef(this.tupleRefEntry.getSyntaxNode(), knownValues, null)
+            new SQLQuerySymbolOrigin.ExpandableRowsTupleRef(this.tupleRefEntry.getSyntaxNode(), ownRows, null)
         );
-        this.collectForeignColumns(knownValues.getColumnsList(), rowsSourceModel, resultColumns);
+        this.collectForeignColumns(ownRows.getColumnsList(), rowsSourceModel, resultColumns);
     }
 
     @Override

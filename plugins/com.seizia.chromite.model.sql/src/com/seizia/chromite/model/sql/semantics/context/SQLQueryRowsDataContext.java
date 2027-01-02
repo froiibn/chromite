@@ -1,7 +1,7 @@
 /*
  * DBeaver - Universal Database Manager
  * Copyright (C) 2010-2025 DBeaver Corp and others
- * Modifications Copyright (C) 2026 Chromite contributors
+ * Modifications Copyright (C) 2026-2027 Chromite contributors
  *
  * Licensed under the Apache License, Version 2.0 (the "License");
  * you may not use this file except in compliance with the License.
@@ -36,6 +36,12 @@ import java.util.stream.Collectors;
 
 /**
  * Provides information about query sources (tables, subqueries, etc.) and columns used in the query
+ * <p>
+ * 설계: 서브쿼리에서 이름은 안쪽 쿼리에서 먼저 찾고, 없을 때만 바깥 쿼리에서 찾는다. 열을 한 목록으로 잇기만 하면 철자가 정확히 같은 바깥 열이
+ * 대소문자만 다른 안쪽 열을 이기므로 안쪽과 바깥쪽을 {@link Nesting}에 따로 둔다.
+ * <p>
+ * 변경 이력:
+ * - 2027-01-02 Chromite: 안쪽 이름이 바깥 이름을 이김 (작업 1437, docs/chromite/swing-sql-completion.md "서브쿼리의 이름")
  */
 public class SQLQueryRowsDataContext {
 
@@ -53,6 +59,8 @@ public class SQLQueryRowsDataContext {
     private final List<SQLQueryResultPseudoColumn> pseudoColumns;
     @Nullable
     private final JoinInfo  joinInfo;
+    @Nullable
+    private final Nesting nesting;
 
     public SQLQueryRowsDataContext(
         @NotNull SQLQueryRowsSourceContext rowsSources,
@@ -68,15 +76,29 @@ public class SQLQueryRowsDataContext {
         @NotNull List<SQLQueryResultPseudoColumn> pseudoColumns,
         @Nullable JoinInfo joinInfo
     ) {
+        this(rowsSources, columns, pseudoColumns, joinInfo, null);
+    }
+
+    private SQLQueryRowsDataContext(
+        @NotNull SQLQueryRowsSourceContext rowsSources,
+        @NotNull List<SQLQueryResultColumn> columns,
+        @NotNull List<SQLQueryResultPseudoColumn> pseudoColumns,
+        @Nullable JoinInfo joinInfo,
+        @Nullable Nesting nesting
+    ) {
         rowsSources.registerConsumingContext(this);
         this.rowsSources = rowsSources;
         this.columns = columns;
         this.realSources = columns.stream().map(c -> c.realSource).filter(Objects::nonNull).collect(Collectors.toSet());
         this.pseudoColumns = pseudoColumns;
         this.joinInfo = joinInfo;
+        this.nesting = nesting;
     }
 
     public record JoinInfo(SQLQueryRowsDataContext left, SQLQueryRowsDataContext right) {
+    }
+
+    private record Nesting(@NotNull SQLQueryRowsDataContext inner, @NotNull SQLQueryRowsDataContext outer) {
     }
 
     @NotNull
@@ -109,6 +131,11 @@ public class SQLQueryRowsDataContext {
      */
     @Nullable
     public SQLQueryResultColumn resolveColumn(@NotNull DBRProgressMonitor monitor, @NotNull String columnName) {
+        if (this.nesting != null) {
+            SQLQueryResultColumn inner = this.nesting.inner.resolveColumn(monitor, columnName);
+            return inner != null ? inner : this.nesting.outer.resolveColumn(monitor, columnName);
+        }
+
         // TODO consider reporting ambiguity
         SQLQueryResultColumn result = this.columns.stream()
             .filter(
@@ -169,6 +196,21 @@ public class SQLQueryRowsDataContext {
             STMUtils.combineLists(this.getColumnsList(), other.getColumnsList()),
             // TODO consider ambiguity and/or propagation policy of pseudo-columns here
             STMUtils.combineLists(this.getPseudoColumnsList(), other.getPseudoColumnsList())
+        );
+    }
+
+    /**
+     * Combine what a subquery reads with what its outer query shows to it. A name that both have is the subquery's.
+     */
+    @NotNull
+    public SQLQueryRowsDataContext combineWithOuter(@NotNull SQLQueryRowsDataContext outer) {
+        return new SQLQueryRowsDataContext(
+            // of two sources with the same alias the one combined last is found
+            outer.rowsSources.combine(this.rowsSources),
+            STMUtils.combineLists(this.getColumnsList(), outer.getColumnsList()),
+            STMUtils.combineLists(this.getPseudoColumnsList(), outer.getPseudoColumnsList()),
+            null,
+            new Nesting(this, outer)
         );
     }
 
