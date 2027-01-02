@@ -1,7 +1,7 @@
 /*
  * DBeaver - Universal Database Manager
  * Copyright (C) 2010-2024 DBeaver Corp and others
- * Modifications Copyright (C) 2026 Chromite contributors
+ * Modifications Copyright (C) 2026-2027 Chromite contributors
  *
  * Licensed under the Apache License, Version 2.0 (the "License");
  * you may not use this file except in compliance with the License.
@@ -17,15 +17,20 @@
  */
 package com.seizia.chromite.ext.postgresql.model.jdbc;
 
+import com.seizia.chromite.ext.postgresql.PostgreUtils;
 import com.seizia.chromite.model.exec.jdbc.JDBCResultSet;
 import com.seizia.chromite.model.impl.jdbc.JDBCUtils;
 import com.seizia.chromite.model.impl.jdbc.exec.JDBCResultSetMetaDataImpl;
 
 import java.lang.reflect.InvocationTargetException;
 import java.sql.SQLException;
+import java.sql.Types;
 
 /**
  * PostgreResultSetMetaDataImpl
+ *
+ * 변경 이력:
+ * - 2027-01-02 드라이버가 2047로 주는 음수의 소수 자리를 바로잡음({@link #getScale}) (작업 1422, docs/chromite/postgresql-negative-scale.md)
  */
 public class PostgreResultSetMetaDataImpl extends JDBCResultSetMetaDataImpl
 {
@@ -40,6 +45,13 @@ public class PostgreResultSetMetaDataImpl extends JDBCResultSetMetaDataImpl
     @Override
     public String getCatalogName(int column) throws SQLException {
         return resultSet.getSession().getExecutionContext().getOwnerInstance().getName();
+    }
+
+    @Override
+    public int getScale(int column) throws SQLException {
+        int scale = super.getScale(column);
+        int type = getColumnType(column);
+        return type == Types.NUMERIC || type == Types.ARRAY ? PostgreUtils.getNumericScale(scale) : scale;
     }
 
     @Override

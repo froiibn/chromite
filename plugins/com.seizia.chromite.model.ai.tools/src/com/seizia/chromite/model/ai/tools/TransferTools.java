@@ -199,6 +199,7 @@ import java.util.StringJoiner;
  * - 2027-01-02 {@code copyTable}이 새 열의 형식을 행을 읽은 뒤에 정함({@link SourceColumn}): SQLite는 행마다 값의 형식이 다르다 (작업 1406)
  * - 2027-01-02 {@code exportData}가 H2의 {@code JSON}과 {@code ROW}를 글로 씀({@link AgentJson#readShownObject}) (작업 1414, docs/chromite/ai-agent.md
  *   "H2의 JSON과 ROW")
+ * - 2027-01-02 {@code copyTable}이 PostgreSQL의 음수인 소수 자리를 바로 읽음({@link AgentValues#getScale}) (작업 1422, docs/chromite/postgresql-negative-scale.md)
  */
 public class TransferTools extends AgentTool
     implements AIToolAccessClassifier, AIToolOtherConnections, AIToolPreviewProvider, AIToolTransactionGuard,
@@ -1288,7 +1289,7 @@ public class TransferTools extends AgentTool
                 CommonUtils.notEmpty(meta.getColumnTypeName(column)),
                 meta.getColumnType(column),
                 meta.getPrecision(column),
-                meta.getScale(column),
+                AgentValues.getScale(meta, column),
                 meta.getColumnDisplaySize(column),
                 meta.isNullable(column) == ResultSetMetaData.columnNoNulls);
         }

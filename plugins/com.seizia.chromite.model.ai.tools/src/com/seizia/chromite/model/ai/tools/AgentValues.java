@@ -35,6 +35,7 @@ import com.seizia.chromite.ext.mssql.model.data.SQLServerDateTimeValueHandler;
 import com.seizia.chromite.ext.mysql.MySQLConstants;
 import com.seizia.chromite.ext.mysql.MySQLUtils;
 import com.seizia.chromite.ext.postgresql.PostgreConstants;
+import com.seizia.chromite.ext.postgresql.PostgreUtils;
 import com.seizia.chromite.ext.sqlite.SQLiteUtils;
 import com.seizia.chromite.ext.sqlite.model.SQLiteDataSource;
 import com.seizia.chromite.ext.sqlite.model.data.SQLiteGeometryValueHandler;
@@ -191,6 +192,8 @@ import java.util.regex.Pattern;
  *   docs/chromite/ai-agent.md "배열 열에 주는 값")
  * - 2027-01-02 {@code NaN}과 무한대를 PostgreSQL {@code numeric}과 H2 {@code DECFLOAT}에 글로 보냄({@link #isNoNumber}). 그 열이 담는 값인데 거절했다 (작업 1420,
  *   docs/chromite/ai-agent.md "NaN과 무한대")
+ * - 2027-01-02 PostgreSQL의 음수인 소수 자리를 바로 읽음({@link #getScale}). {@code numeric(10,-1)}에 소수가 말없이 0으로 들어갔다 (작업 1422,
+ *   docs/chromite/postgresql-negative-scale.md)
  */
 final class AgentValues {
 
@@ -224,6 +227,7 @@ final class AgentValues {
     private static final Pattern POSTGRESQL_CHAR_OCTAL = Pattern.compile("\\\\[0-7]{3}");
     private static final String DECFLOAT = "DECFLOAT";
     private static final String POSTGRESQL_BYTEA_ARRAY = "_bytea";
+    private static final String POSTGRESQL_NUMERIC = "numeric";
     private static final String POSTGRESQL_NUMERIC_ARRAY = "_numeric";
     private static final Set<String> POSTGRESQL_TEXT_ARRAYS = Set.of("_text", "_varchar", "_bpchar");
     private static final Pattern POSTGRESQL_ARRAY_PUNCTUATION = Pattern.compile("[{},\"\\s]+");
@@ -497,7 +501,7 @@ final class AgentValues {
         if (postgresql) {
             // The driver gives the digits of the elements
             boolean wholeNumbers = WholeNumberColumns.isWholeNumberArray(type.equals(POSTGRESQL_NUMERIC_ARRAY) && meta.getPrecision(column) > 0
-                ? "numeric(" + meta.getPrecision(column) + "," + meta.getScale(column) + ")[]" : type); //$NON-NLS-1$ //$NON-NLS-2$ //$NON-NLS-3$
+                ? "numeric(" + meta.getPrecision(column) + "," + getScale(meta, column) + ")[]" : type); //$NON-NLS-1$ //$NON-NLS-2$ //$NON-NLS-3$
             return new ArrayForm(true, type.equals(POSTGRESQL_BYTEA_ARRAY), POSTGRESQL_TEXT_ARRAYS.contains(type), wholeNumbers);
         }
         return SQL_ARRAY.matcher(type).find()
@@ -509,8 +513,20 @@ final class AgentValues {
         // A decimal type without a precision keeps decimals, and so do FLOAT of Oracle and DECFLOAT, whose precision says nothing
         // of the scale
         return (type == Types.NUMERIC || type == Types.DECIMAL) && meta.getPrecision(column) > 0
-            && meta.getScale(column) <= 0 && meta.getScale(column) != CopyTypes.ORACLE_NO_SCALE
+            && getScale(meta, column) <= 0 && meta.getScale(column) != CopyTypes.ORACLE_NO_SCALE
             && !CommonUtils.notEmpty(meta.getColumnTypeName(column)).toUpperCase(Locale.ROOT).startsWith(DECFLOAT);
+    }
+
+    /**
+     * @return the scale of the column. The driver of PostgreSQL tells 2047 for the -1 of numeric(10,-1)
+     */
+    static int getScale(@NotNull ResultSetMetaData meta, int column) throws SQLException {
+        return getScale(meta.getColumnTypeName(column), meta.getScale(column));
+    }
+
+    static int getScale(@Nullable String typeName, int scale) {
+        return POSTGRESQL_NUMERIC.equals(typeName) || POSTGRESQL_NUMERIC_ARRAY.equals(typeName)
+            ? PostgreUtils.getNumericScale(scale) : scale;
     }
 
     private static boolean isSpatial(@Nullable String typeName) {

@@ -150,6 +150,7 @@ import java.util.regex.Pattern;
  *   SDO_GEOMETRY as geometry does. They were VARCHAR2(100) (task 1355, docs/chromite/swing-data-transfer.md "다른 DB의 기하를 옮길 새 열").
  * - 2027-01-02 Chromite: {@link #getUnlimitedDecimalType}: DECIMAL without precision of SQLite is NUMBER instead of DOUBLE PRECISION
  *   (task 1404, docs/chromite/swing-data-transfer.md "정밀도 없는 수").
+ * - 2027-01-02 Chromite: {@link #takesAnyScale} (task 1422, docs/chromite/postgresql-negative-scale.md).
  */
 public class OracleSQLDialect extends JDBCSQLDialect
     implements SQLDataTypeConverter, SQLDialectDDLExtension, SQLDialectSchemaController, JDBCTransactionProbe,
@@ -828,6 +829,11 @@ public class OracleSQLDialect extends JDBCSQLDialect
     @Override
     public String getUnlimitedDecimalType() {
         return OracleConstants.TYPE_NUMBER;
+    }
+
+    @Override
+    public boolean takesAnyScale() {
+        return true;
     }
 
     @Override

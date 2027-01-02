@@ -135,6 +135,7 @@ upstream의 전체 구조는 [AGENTS.md](../../AGENTS.md)와 [AGENTS-Architectur
 | [postgresql-type-names-in-sql.md](postgresql-type-names-in-sql.md) | PostgreSQL 계열의 SQL에 쓰는 형식 이름: format_type처럼 씀(카탈로그 `"char"`·`"any"`와 길이 없는 `"bit"`에 따옴표, 다른 형식은 스키마·따옴표). 테이블 DDL·ALTER COLUMN TYPE·복합 형식 DDL(멤버의 형식 수식자 포함, 수식자 있는 배열은 `varchar(5)[]`)·Generate SQL ▸ CALL의 캐스트, KingbaseES 머리글의 매개 변수 이름 |
 | [postgresql-unlisted-types.md](postgresql-unlisted-types.md) | PostgreSQL 계열에서 스키마 필터가 가렸거나 목록보다 새로운 스키마의 형식(enum, 도메인, 복합 형식, 범위, 배열)을 번호로 읽음: 전에는 `varchar`로 써서 DDL과 Schema Compare가 형식을 바꿨음. 읽지 못하면 서버의 `format_type` 이름, 그것도 없으면 읽지 못한 열 |
 | [postgresql-column-type-change.md](postgresql-column-type-change.md) | PostgreSQL 열의 형식 바꾸기: 새 길이보다 긴 값을 자르지 않고 서버가 거절하게 하는 `USING`, 속성에 친 `char(5)`, 서버가 거절하지 않는 변경 |
+| [postgresql-negative-scale.md](postgresql-negative-scale.md) | PostgreSQL `numeric(10,-1)`과 `numeric(3,5)`: 소수 자리를 2047로 읽던 것, 그 열에 넣는 소수의 거절, 다른 DB에 만드는 새 열의 자릿수 |
 | [postgresql-references-after-refresh.md](postgresql-references-after-refresh.md) | 새로 고친 뒤 PostgreSQL 테이블의 References: 참조 테이블을 OID로 비교하는 까닭 |
 | [column-key-icons.md](column-key-icons.md) | 열 목록의 열쇠 아이콘: 열을 보일 때 그 테이블의 키를 백그라운드에서 함께 읽음(PostgreSQL 계열, Generic, SQL Server, Oracle 등), 드라이버별 상태 |
 | [postgresql-foreign-options.md](postgresql-foreign-options.md) | PostgreSQL 계열 외부 개체(래퍼, 서버, 사용자 매핑, 외부 테이블과 열)의 DDL: 이름과 `OPTIONS`의 따옴표, `TYPE`·`VERSION`, 처리기와 검증 함수, `PUBLIC` 매핑 |

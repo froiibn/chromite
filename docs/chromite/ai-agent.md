@@ -5385,6 +5385,8 @@ SQL Server와 PostgreSQL의 문장은 스키마까지만 말한다. 26.5.1까지
   이제 보낼 글을 다시 읽어 확인한다(`AgentValues.toSessionTime`). `insertRows`, `updateRows`, `importCsv`에 오프셋이 있는 글을 줄 때도 이 확인을 쓴다.
 
 ## 변경 이력
+- 2027-01-02 작업 1422(`chromite/task-1422-negative-scale`): `insertRows`·`updateRows`·`importCsv`·`copyTable`이 PostgreSQL `numeric(10,-1)`과 그 배열에 넣는 소수를 거절하고, `describeTable`과 `createTarget`이 그 소수 자리를 바로 읽음([postgresql-negative-scale.md](postgresql-negative-scale.md)). 회귀 테스트는 실행하지 않았다.
+  영향받을 수 있는 기능: PostgreSQL의 수 열을 읽고 쓰는 도구.
 - 2027-01-02 작업 1420(`chromite/task-1420-copied-values`): 행을 쓰는 네 도구가 `NaN`과 무한대를 PostgreSQL `numeric`과 H2 `DECFLOAT`에 넣음(위 "NaN과 무한대"). 읽기 도구와 `exportData`가 H2의 기하를 SRID, Z, M과 함께 보임(위 "H2의 JSON과 ROW"). `copyTable`이 `timetz`를 `TIME` 열에 적힌 그대로 넣음([exact-times.md](exact-times.md) "오프셋이 있는 시각"). `model.ai.tools`와 `ext.h2`. 회귀 테스트는 실행하지 않았다.
   영향받을 수 있는 기능: 수의 열에 쓰는 네 도구, H2의 기하를 읽는 도구와 `exportData`, 시각이 있는 `copyTable`, H2 기하의 표시.
 - 2027-01-02 작업 1418(`chromite/task-1418-array-fractions`): `insertRows`·`updateRows`·`importCsv`·`copyTable`이 정수의 배열에 넣는 소수를 거절함("배열 열에 주는 값"의 규칙). `model.ai.tools`의 `AgentValues`, `model`의 `WholeNumberColumns`. 회귀 테스트는 실행하지 않았다.

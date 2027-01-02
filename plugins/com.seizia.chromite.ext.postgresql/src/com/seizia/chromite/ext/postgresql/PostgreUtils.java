@@ -1,7 +1,7 @@
 /*
  * DBeaver - Universal Database Manager
  * Copyright (C) 2010-2026 DBeaver Corp and others
- * Modifications Copyright (C) 2026 Chromite contributors
+ * Modifications Copyright (C) 2026-2027 Chromite contributors
  *
  * Licensed under the Apache License, Version 2.0 (the "License");
  * you may not use this file except in compliance with the License.
@@ -107,6 +107,8 @@ import java.util.regex.Pattern;
  *   docs/chromite/model-fixes.md "따옴표로 싸인 것처럼 보이는 이름")
  * - 2026-12-30 Chromite: {@link #getAlwaysQuotedName}: a quote in the name is doubled (task 1334,
  *   docs/chromite/quoted-names.md)
+ * - 2027-01-02 Chromite: {@link #getNumericScale}: the scale of numeric(10,-1) was read as 2047 (task 1422,
+ *   docs/chromite/postgresql-negative-scale.md)
  */
 public class PostgreUtils {
 
@@ -114,7 +116,18 @@ public class PostgreUtils {
 
     private static final int UNKNOWN_LENGTH = -1;
 
+    public static final int NUMERIC_MAX_SCALE = 1000;
+    // The type modifier has the scale in 11 bits, with its sign
+    private static final int NUMERIC_SCALE_VALUES = 0x0800;
+
     private static final Pattern ROLE_TYPE_PATTERN = Pattern.compile("^\\w+\\s+");
+
+    /**
+     * @param scale the scale as the type modifier and the JDBC driver have it: 2047 for the -1 of numeric(10,-1)
+     */
+    public static int getNumericScale(int scale) {
+        return scale > NUMERIC_MAX_SCALE ? scale - NUMERIC_SCALE_VALUES : scale;
+    }
 
     public static String getObjectComment(
         @NotNull DBRProgressMonitor monitor,
