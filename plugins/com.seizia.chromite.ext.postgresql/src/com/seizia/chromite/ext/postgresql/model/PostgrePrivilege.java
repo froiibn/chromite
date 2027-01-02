@@ -1,7 +1,7 @@
 /*
  * DBeaver - Universal Database Manager
  * Copyright (C) 2010-2024 DBeaver Corp and others
- * Modifications Copyright (C) 2026 Chromite contributors
+ * Modifications Copyright (C) 2026-2027 Chromite contributors
  *
  * Licensed under the Apache License, Version 2.0 (the "License");
  * you may not use this file except in compliance with the License.
@@ -191,18 +191,6 @@ public abstract class PostgrePrivilege implements DBAPrivilege, Comparable<Postg
                 break;
             }
         }
-    }
-
-    /**
-     * Checks all privileges
-     */
-    public boolean hasAllPrivileges(Object object) {
-        for (PostgrePrivilegeType pt : getDataSource().getSupportedPrivilegeTypes()) {
-            if (pt.isValid() && pt.supportsType(object.getClass()) && getPermission(pt) == 0) {
-                return false;
-            }
-        }
-        return true;
     }
 
 }

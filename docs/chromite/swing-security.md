@@ -87,7 +87,7 @@ Execute를 고르면 실행한다. "스크립트" 단추는 실행 없이 스크
   DB별 문으로 만들고 문 모양은 위 표의 DBeaver 클래스와 같게 했다. 모델 쪽 재사용은 객체 식별(탐색기 객체), 권한 종류 목록
   (`PostgrePrivilegeType`, `MySQLPrivilege`), 서버 기능 판단(`PostgreServerExtension`, `MySQLUtils.isAlterUSerSupported`), 실행 문맥이다.
 - **읽기는 시스템 카탈로그를 직접.** 모델 캐시는 이 창이 바꾼 뒤 낡고, 모델의 권한 읽기는 빠진 정보가 있다:
-  PostgreSQL `PostgreRole.getPrivileges`는 스키마·시퀀스 권한의 WITH GRANT OPTION을 버리고(`PostgreRole.java:629-636`에서 `grantable=false`로 만듦),
+  PostgreSQL `PostgreRole.getPrivileges`는 읽지 못한 권한을 빠뜨리고,
   MySQL `MySQLUser.getGrants`는 `SHOW GRANTS` 줄을 통째로 대문자로 바꿔(`MySQLUser.java:185`) 대소문자를 가리는 서버에서 객체 이름이 틀린다.
   그래서 PostgreSQL은 ACL 열을 `aclexplode`로, SQL Server는 `[db].sys.database_permissions`·`sys.server_principals`로,
   MySQL/MariaDB는 `information_schema.SCHEMA_PRIVILEGES`·`TABLE_PRIVILEGES`와 `mysql.procs_priv`로 읽는다.

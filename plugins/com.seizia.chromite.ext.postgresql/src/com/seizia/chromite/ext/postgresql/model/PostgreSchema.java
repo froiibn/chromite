@@ -106,6 +106,7 @@ import java.util.stream.Collectors;
  *   docs/chromite/script-comments.md)
  * - 2027-01-02 Chromite: {@link #getRoleNames}. 스키마 비교가 정책의 역할이 대상에 있는지 본다 (작업 1399,
  *   docs/chromite/schema-compare.md "PostgreSQL의 행 보안")
+ * - 2027-01-02 Chromite: {@link #getPrivileges}: 읽지 못한 권한을 빈 권한과 구별함 (작업 1460, docs/chromite/postgresql-ddl-permissions.md)
  */
 public class PostgreSchema implements
     DBSSchema,
@@ -247,8 +248,11 @@ public class PostgreSchema implements
 
     @Override
     public Collection<PostgrePrivilege> getPrivileges(@NotNull DBRProgressMonitor monitor, boolean includeNestedObjects) throws DBException {
-        List<PostgrePrivilege> postgrePrivileges = new ArrayList<>(
-            PostgreUtils.extractPermissionsFromACL(monitor, this, schemaAcl, false));
+        List<PostgrePrivilege> schemaPrivileges = PostgreUtils.extractPermissionsFromACL(monitor, this, schemaAcl, false);
+        if (schemaPrivileges == PostgreUtils.UNREAD_PERMISSIONS) {
+            return schemaPrivileges;
+        }
+        List<PostgrePrivilege> postgrePrivileges = new ArrayList<>(schemaPrivileges);
         if (defaultPrivileges == null) {
             defaultPrivileges = new ArrayList<>();
             if (getDataSource().getServerType().supportsDefaultPrivileges()) {

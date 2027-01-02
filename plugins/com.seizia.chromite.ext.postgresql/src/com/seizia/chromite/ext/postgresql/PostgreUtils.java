@@ -31,6 +31,7 @@ import com.seizia.chromite.ext.postgresql.model.*;
 import com.seizia.chromite.ext.postgresql.model.impls.PostgreServerPostgreSQL;
 import com.seizia.chromite.ext.postgresql.model.impls.PostgreServerType;
 import com.seizia.chromite.ext.postgresql.model.impls.PostgreServerTypeRegistry;
+import com.seizia.chromite.ext.postgresql.model.impls.cockroach.PostgreServerCockroachDB;
 import com.seizia.chromite.model.DBPDataKind;
 import com.seizia.chromite.model.DBPDataSource;
 import com.seizia.chromite.model.DBPEvaluationContext;
@@ -109,6 +110,9 @@ import java.util.regex.Pattern;
  *   docs/chromite/quoted-names.md)
  * - 2027-01-02 Chromite: {@link #getNumericScale}: the scale of numeric(10,-1) was read as 2047 (task 1422,
  *   docs/chromite/postgresql-negative-scale.md)
+ * - 2027-01-02 Chromite: {@link #getObjectGrantPermissionActions} revokes what the owner and PUBLIC of a new object have and those of
+ *   the original don't, also for an empty ACL, which {@link #UNREAD_PERMISSIONS} tells apart from one that can't be read
+ *   (task 1460, docs/chromite/postgresql-ddl-permissions.md)
  */
 public class PostgreUtils {
 
@@ -121,6 +125,12 @@ public class PostgreUtils {
     private static final int NUMERIC_SCALE_VALUES = 0x0800;
 
     private static final Pattern ROLE_TYPE_PATTERN = Pattern.compile("^\\w+\\s+");
+
+    /**
+     * The permissions of an object whose ACL can't be read, to compare by identity. Any other empty list means that nobody has
+     * any, not even the owner.
+     */
+    public static final List<PostgrePrivilege> UNREAD_PERMISSIONS = Collections.unmodifiableList(new ArrayList<>());
 
     /**
      * @param scale the scale as the type modifier and the JDBC driver have it: 2047 for the -1 of numeric(10,-1)
@@ -888,14 +898,15 @@ public class PostgreUtils {
                 }
                 return permissions;
             }
-            return Collections.emptyList();
+            log.warn("Can't read the permissions of " + owner.getName() + " from " + acl.getClass().getName());
+            return UNREAD_PERMISSIONS;
         }
         Object itemArray;
         try {
             itemArray = ((java.sql.Array) acl).getArray();
         } catch (SQLException e) {
             log.error(e);
-            return Collections.emptyList();
+            return UNREAD_PERMISSIONS;
         }
         int aclValuesCount = Array.getLength(itemArray);
         String[] aclValues = new String[aclValuesCount];
@@ -989,45 +1000,91 @@ public class PostgreUtils {
 
             // Permissions
             Collection<PostgrePrivilege> permissions = object.getPrivileges(monitor, true);
-            if (object instanceof PostgreProcedure && !CommonUtils.isEmpty(permissions) && !hasPublicGrantee(permissions)) {
-                // Functions and procedures grant EXECUTE to PUBLIC on creation, so re-running the DDL
-                // must revoke it when the ACL no longer has it, as pg_dump does.
-                // An empty list means the ACL couldn't be read, so PUBLIC may still be there.
-                PostgreObjectPrivilege publicPrivilege = new PostgreObjectPrivilege(
-                    object,
-                    new PostgreRoleReference(object.getDatabase(), PostgreConstants.PUBLIC_ROLE_NAME, null),
-                    Collections.emptyList()
-                );
-                Collections.addAll(actions,
-                    new PostgreCommandGrantPrivilege(object, false, object, publicPrivilege, new PostgrePrivilegeType[]{PostgrePrivilegeType.ALL})
-                        .getPersistActions(monitor, executionContext, options));
+            if (permissions == UNREAD_PERMISSIONS) {
+                actions.add(new SQLDatabasePersistActionComment(object.getDataSource(), "Permissions: the access list could not be read"));
+                return;
             }
-            if (!CommonUtils.isEmpty(permissions)) {
-
-                for (PostgrePrivilege permission : permissions) {
-                    if (permission.hasAllPrivileges(object)) {
-                        Collections.addAll(actions,
-                                new PostgreCommandGrantPrivilege(permission.getOwner(), true, object, permission, new PostgrePrivilegeType[]{PostgrePrivilegeType.ALL})
-                                        .getPersistActions(monitor, executionContext, options));
-                    } else {
-                        PostgreCommandGrantPrivilege grant = new PostgreCommandGrantPrivilege(permission.getOwner(), true, object, permission, permission.getPrivileges());
-                        Collections.addAll(actions, grant.getPersistActions(monitor, executionContext, options));
-                    }
+            if (permissions == null) {
+                return;
+            }
+            // A new object has permissions of its own, so re-running the DDL must revoke those that the ACL no longer has, as pg_dump does
+            if (object instanceof PostgreProcedure && getGrantedTypes(object, permissions, PostgreConstants.PUBLIC_ROLE_NAME).isEmpty()) {
+                // EXECUTE of a function or procedure
+                addRevokeAll(monitor, object, PostgreConstants.PUBLIC_ROLE_NAME, actions, executionContext, options);
+            }
+            // CockroachDB lists grants only, and the owner has everything without one
+            if (owner != null && !(object instanceof PostgreRole) && !(object.getDataSource().getServerType() instanceof PostgreServerCockroachDB)) {
+                Set<PostgrePrivilegeType> granted = getGrantedTypes(object, permissions, owner.getName());
+                if (!granted.contains(PostgrePrivilegeType.ALL)
+                    && !granted.containsAll(getAllPrivilegeTypes(object.getDataSource(), object.getClass()))
+                ) {
+                    addRevokeAll(monitor, object, owner.getName(), actions, executionContext, options);
                 }
+            }
+            for (PostgrePrivilege permission : permissions) {
+                DBSObject target = permission.getOwner() instanceof PostgreTableColumn column ? column : object;
+                Collections.addAll(actions,
+                    new PostgreCommandGrantPrivilege(permission.getOwner(), true, target, permission, permission.getPrivileges())
+                        .getPersistActions(monitor, executionContext, options));
             }
         }
     }
 
-    private static boolean hasPublicGrantee(@NotNull Collection<PostgrePrivilege> permissions) {
+    private static void addRevokeAll(
+        @NotNull DBRProgressMonitor monitor,
+        @NotNull PostgrePrivilegeOwner object,
+        @NotNull String roleName,
+        @NotNull List<DBEPersistAction> actions,
+        @NotNull DBCExecutionContext executionContext,
+        @NotNull Map<String, Object> options
+    ) {
+        PostgreObjectPrivilege privilege = new PostgreObjectPrivilege(
+            object,
+            new PostgreRoleReference(object.getDatabase(), roleName, null),
+            Collections.emptyList()
+        );
+        Collections.addAll(actions,
+            new PostgreCommandGrantPrivilege(object, false, object, privilege, new PostgrePrivilegeType[]{PostgrePrivilegeType.ALL})
+                .getPersistActions(monitor, executionContext, options));
+    }
+
+    /**
+     * What a role has of the object itself, without the permissions of its columns and the default ones of a schema.
+     */
+    @NotNull
+    private static Set<PostgrePrivilegeType> getGrantedTypes(
+        @NotNull PostgrePrivilegeOwner object,
+        @NotNull Collection<PostgrePrivilege> permissions,
+        @NotNull String roleName
+    ) {
+        Set<PostgrePrivilegeType> types = EnumSet.noneOf(PostgrePrivilegeType.class);
         for (PostgrePrivilege permission : permissions) {
             if (permission instanceof PostgreObjectPrivilege objectPrivilege
+                && !(permission instanceof PostgreDefaultPrivilege)
+                && permission.getOwner() == object
                 && objectPrivilege.getGrantee() != null
-                && PostgreConstants.PUBLIC_ROLE_NAME.equals(objectPrivilege.getGrantee().getRoleName())
+                && roleName.equals(objectPrivilege.getGrantee().getRoleName())
             ) {
-                return true;
+                types.addAll(Arrays.asList(permission.getPrivileges()));
             }
         }
-        return false;
+        return types;
+    }
+
+    /**
+     * The types that ALL means for an object. For the server a view is a table here, also where the type is of no use for it.
+     */
+    @NotNull
+    public static Set<PostgrePrivilegeType> getAllPrivilegeTypes(@NotNull PostgreDataSource dataSource, @NotNull Class<?> objectClass) {
+        Class<?> typesOf = PostgreTableBase.class.isAssignableFrom(objectClass) && !PostgreSequence.class.isAssignableFrom(objectClass) ?
+            PostgreTable.class : objectClass;
+        Set<PostgrePrivilegeType> types = EnumSet.noneOf(PostgrePrivilegeType.class);
+        for (PostgrePrivilegeType type : dataSource.getSupportedPrivilegeTypes()) {
+            if (type.isValid() && type.supportsType(typesOf)) {
+                types.add(type);
+            }
+        }
+        return types;
     }
 
     public static boolean isGISDataType(@NotNull String typeName) {

@@ -1,7 +1,7 @@
 /*
  * DBeaver - Universal Database Manager
  * Copyright (C) 2010-2026 DBeaver Corp and others
- * Modifications Copyright (C) 2026 Chromite contributors
+ * Modifications Copyright (C) 2026-2027 Chromite contributors
  *
  * Licensed under the Apache License, Version 2.0 (the "License");
  * you may not use this file except in compliance with the License.
@@ -62,6 +62,8 @@ import java.util.*;
  *   docs/chromite/postgresql-routine-signature.md).
  * - 2026-12-30 Chromite: the commented DROP has the comment sign before each line of the name (task 1324,
  *   docs/chromite/script-comments.md)
+ * - 2027-01-02 Chromite: a role called PUBLIC is not everybody, and the role's DDL keeps WITH GRANT OPTION of schemas, sequences
+ *   and materialized views (task 1460, docs/chromite/postgresql-ddl-permissions.md)
  */
 public class PostgreRole implements
     PostgreObject,
@@ -201,7 +203,8 @@ public class PostgreRole implements
      * represented by the 'PUBLIC' keyword (cannot be quoted) and by zero grantee id in ACLs.
      */
     public boolean isPublicRole() {
-        return PostgreConstants.PUBLIC_ROLE_NAME.equalsIgnoreCase(getName());
+        // The server reserves the lower case name only: a role can be called PUBLIC
+        return PostgreConstants.PUBLIC_ROLE_NAME.equals(getName());
     }
 
     @Override
@@ -653,7 +656,7 @@ public class PostgreRole implements
                                                 getDatabase().getName(),
                                                 schema.getName(),
                                                 objectName, perm.getPrivilegeType(),
-                                                false,
+                                                CommonUtils.isBitSet(perm.getPermissions(), PostgrePrivilege.WITH_GRANT_OPTION),
                                                 false
                                             ));
                                         }

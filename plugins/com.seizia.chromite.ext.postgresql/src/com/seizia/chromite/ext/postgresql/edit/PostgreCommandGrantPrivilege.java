@@ -1,7 +1,7 @@
 /*
  * DBeaver - Universal Database Manager
  * Copyright (C) 2010-2026 DBeaver Corp and others
- * Modifications Copyright (C) 2026 Chromite contributors
+ * Modifications Copyright (C) 2026-2027 Chromite contributors
  *
  * Licensed under the Apache License, Version 2.0 (the "License");
  * you may not use this file except in compliance with the License.
@@ -35,6 +35,7 @@ import com.seizia.chromite.model.struct.DBSObject;
 import org.jkiss.utils.CommonUtils;
 
 import java.util.*;
+import java.util.stream.Collectors;
 
 /**
  * Grant/Revoke privilege command
@@ -42,6 +43,8 @@ import java.util.*;
  * 변경 이력:
  * - 2026-12-29 Chromite: 서버의 이름은 따옴표로 싸인 것처럼 보여도 다시 쌈. 다른 객체를 가리켰다 (작업 869 PR 2,
  *   docs/chromite/model-fixes.md "따옴표로 싸인 것처럼 보이는 이름")
+ * - 2027-01-02 Chromite: GRANT OPTION이 있는 권한과 없는 권한을 다른 문장으로 쓰고, 열 권한은 권한마다 열을 쓰며, "PUBLIC"이라는 역할과 모두를
+ *   구별함. 원본보다 많거나 적은 권한을 주었다 (작업 1460, docs/chromite/postgresql-ddl-permissions.md)
  */
 public class PostgreCommandGrantPrivilege extends DBECommandAbstract<PostgrePrivilegeOwner> {
     private final boolean grant;
@@ -75,18 +78,28 @@ public class PostgreCommandGrantPrivilege extends DBECommandAbstract<PostgrePriv
             return new DBEPersistAction[0];
         }
 
-        boolean withGrantOption = false;
-        final StringJoiner privName = new StringJoiner(", ");
-
-        if (hasAllPrivilegeTypes()) {
-            privName.add(PostgrePrivilegeType.ALL.name());
-        } else {
-            for (PostgrePrivilegeType pn : privilegeTypes) {
-                privName.add(pn.name());
-                withGrantOption |= CommonUtils.isBitSet(privilege.getPermission(pn), PostgrePrivilege.WITH_GRANT_OPTION);
-            }
+        // WITH GRANT OPTION belongs to a whole statement
+        Set<PostgrePrivilegeType> plain = new LinkedHashSet<>(privilegeTypes);
+        Set<PostgrePrivilegeType> grantable = new LinkedHashSet<>();
+        if (grant) {
+            plain.removeIf(type -> CommonUtils.isBitSet(privilege.getPermission(type), PostgrePrivilege.WITH_GRANT_OPTION) && grantable.add(type));
         }
+        List<DBEPersistAction> actions = new ArrayList<>();
+        if (!plain.isEmpty()) {
+            actions.add(makeAction(plain, false, options));
+        }
+        if (!grantable.isEmpty()) {
+            actions.add(makeAction(grantable, true, options));
+        }
+        return actions.toArray(new DBEPersistAction[0]);
+    }
 
+    @NotNull
+    private DBEPersistAction makeAction(
+        @NotNull Set<PostgrePrivilegeType> types,
+        boolean withGrantOption,
+        @NotNull Map<String, Object> options
+    ) {
         PostgrePrivilegeOwner object = getObject();
         String objectName = "", roleName;
         String roleType = null;
@@ -123,6 +136,7 @@ public class PostgreCommandGrantPrivilege extends DBECommandAbstract<PostgrePriv
 
         String grantedCols = "", grantedTypedObject;
         if (object instanceof PostgreTableColumn) {
+            // Without it the privilege is for the whole table
             grantedCols = "(" + DBUtils.getQuotedIdentifier(object) + ")";
             grantedTypedObject = ((PostgreTableColumn) object).getTable().getFullyQualifiedName(DBPEvaluationContext.DDL);
         } else if (privilege instanceof PostgreDefaultPrivilege) {
@@ -148,21 +162,22 @@ public class PostgreCommandGrantPrivilege extends DBECommandAbstract<PostgrePriv
             }
             ddl.append(" IN SCHEMA ").append(DBUtils.getQuotedIdentifier(privilege.getOwner())).append(" ");
         }
-        ddl.append(grant ? "GRANT " : "REVOKE ").append(privName).append(grantedCols).append(" ON ").append(grantedTypedObject);
+        ddl.append(grant ? "GRANT " : "REVOKE ");
+        if (isAllPrivileges(types)) {
+            ddl.append(PostgrePrivilegeType.ALL.name()).append(grantedCols);
+        } else {
+            ddl.append(types.stream().map(Enum::name).collect(Collectors.joining(grantedCols + ", ", "", grantedCols)));
+        }
+        ddl.append(" ON ").append(grantedTypedObject);
         ddl.append(grant ? " TO" : " FROM");
         if (roleType != null) {
             ddl.append(" ").append(roleType.toUpperCase());
         }
         ddl.append(" ").append(roleName);
-        if (grant && withGrantOption) {
+        if (withGrantOption) {
             ddl.append(" WITH GRANT OPTION");
         }
-        return new DBEPersistAction[] {
-            new SQLDatabasePersistAction(
-                grant ? "Grant" : "Revoke",
-                ddl.toString()
-            )
-        };
+        return new SQLDatabasePersistAction(grant ? "Grant" : "Revoke", ddl.toString());
     }
 
     @Nullable
@@ -207,7 +222,10 @@ public class PostgreCommandGrantPrivilege extends DBECommandAbstract<PostgrePriv
         }
     }
 
-    private boolean hasAllPrivilegeTypes() {
+    private boolean isAllPrivileges(@NotNull Set<PostgrePrivilegeType> types) {
+        if (types.contains(PostgrePrivilegeType.ALL)) {
+            return true;
+        }
         Class<? extends DBSObject> ownerClass = null;
         if (privilegeOwner instanceof DBNDatabaseFolder) {
             ownerClass = ((DBNDatabaseFolder) privilegeOwner).getChildrenClass();
@@ -215,12 +233,7 @@ public class PostgreCommandGrantPrivilege extends DBECommandAbstract<PostgrePriv
         if (ownerClass == null) {
             ownerClass = privilegeOwner.getClass();
         }
-        for (PostgrePrivilegeType type : getObject().getDataSource().getSupportedPrivilegeTypes()) {
-            if (type.supportsType(ownerClass) && !privilegeTypes.contains(type)) {
-                return false;
-            }
-        }
-        return true;
+        return !(privilege instanceof PostgreDefaultPrivilege) && types.containsAll(PostgreUtils.getAllPrivilegeTypes(getObject().getDataSource(), ownerClass));
     }
 
     @NotNull
@@ -230,13 +243,12 @@ public class PostgreCommandGrantPrivilege extends DBECommandAbstract<PostgrePriv
 
     /**
      * Returns the grantee name for the generated DDL.
-     * The PUBLIC pseudo-role is a PostgreSQL keyword and must never be quoted:
-     * {@code GRANT SELECT ON TABLE mytab TO "PUBLIC"} is invalid,
-     * the only correct form is {@code GRANT SELECT ON TABLE mytab TO PUBLIC}.
+     * The PUBLIC pseudo-role is a PostgreSQL keyword and must never be quoted: {@code "PUBLIC"} is a role of that name. Only
+     * the lower case name can't be one, the server reserves it.
      */
     @NotNull
     private static String getGranteeName(@NotNull PostgrePrivilegeOwner object, @NotNull String roleName) {
-        if (PostgreConstants.PUBLIC_ROLE_NAME.equalsIgnoreCase(roleName)) {
+        if (PostgreConstants.PUBLIC_ROLE_NAME.equals(roleName)) {
             return PostgreConstants.PUBLIC_ROLE_NAME.toUpperCase();
         }
         return object.getDataSource().getSQLDialect().getQuotedObjectName(roleName);
