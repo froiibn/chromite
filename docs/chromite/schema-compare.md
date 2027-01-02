@@ -776,11 +776,13 @@ CREATE OR REPLACE VIEW s2.v_base AS SELECT id, a, b FROM s2.t; -- PostgreSQL
   지우거나 형식·NULL 허용을 바꾸는 테이블, 기본 키를 바꾸는 테이블의 이름이 대상 뷰의 정의에 낱말로 나오면(대소문자 무시) 그 뷰는 전처럼 먼저 지우고 테이블
   다음에 만든다. `DROP` 앞 주석이 그 테이블을 적는다. 글로 찾으므로 그 테이블을 읽지 않는 뷰도(이름이 주석·문자열에 있거나 다른 스키마의 같은 이름) 지우고
   다시 만들 수 있고, `SCHEMABINDING` 없는 SQL Server 뷰도 그렇게 한다.
-  Oracle은 예외다(`SQLDialect.isTableChangeUnderViewAllowed()`, `OracleSQLDialect`만 참): 뷰가 있어도 그 테이블을 지우거나 열을 지우거나 형식을 바꿀 수 있고,
-  뷰는 INVALID가 되며 테이블 변경 뒤에 오는 `CREATE OR REPLACE VIEW`가 다시 VALID로 만든다(23.26에서 확인). 그래서 Oracle 뷰는 테이블 때문에 지우지 않고
+  Oracle은 예외다(`SQLDialect.isTableChangeUnderViewAllowed()`, `OracleSQLDialect`와 `MySQLDialect`가 참): 뷰가 있어도 그 테이블을 지우거나 열을 지우거나 형식을 바꿀 수 있고,
+  뷰는 INVALID가 되며 테이블 변경 뒤에 오는 `CREATE OR REPLACE VIEW`가 다시 VALID로 만든다(23.26에서 확인). MySQL·MariaDB도 그렇다. 그래서 Oracle 뷰는 테이블 때문에 지우지 않고
   주석도 쓰지 않으며, 대상에만 있던 권한이 남는다. `OracleSQLDialect`를 물려받는 YashanDB 방언도 참이다(YashanDB 서버에서는 확인하지 않음).
-- **다른 DB.** MySQL·MariaDB 뷰의 정의는 이미 `CREATE OR REPLACE`이고 `DROP VIEW`가 권한을 지우지 않으며 뷰에 트리거·주석이 없다. 스크립트 글은 전과 바이트 단위로
-  같다. jTDS·일반 드라이버의 SQL Server 뷰(`SQLServerGenericView`)는 이 옵션을 알리지 않아 지우고 다시 만든다(아래 "알려진 한계").
+  - MySQL·MariaDB(`MySQLView`, 작업 1452): 뷰의 DDL 글 그대로(`CREATE OR REPLACE`). 이 글에는 정의자가 있어 접속한 계정에 그 권한이 없으면 서버가 거절하는데,
+    먼저 지우면 대상의 뷰가 사라진다. 열이 달라져도 그 자리에서 바뀌고, 뷰가 읽는 테이블을 바꾸거나 지울 수 있어(`MySQLDialect.isTableChangeUnderViewAllowed()`가
+    참, MariaDB 11.8과 MySQL 8.4에서 확인) 테이블 때문에 지우지도 않는다.
+- **다른 DB.** jTDS·일반 드라이버의 SQL Server 뷰(`SQLServerGenericView`)는 이 옵션을 알리지 않아 지우고 다시 만든다(아래 "알려진 한계").
 - 확인(SQL Server 2022, PostgreSQL 17, MariaDB 11.8, 사설 작업 공간의 앱 사본, 앱 안 시험 에이전트가 비교하고 Generate Script로 연 쿼리 창의 Execute로 실행,
   카탈로그는 컨테이너 안의 별도 세션으로 읽음). SQL Server `chr_601a.dbo` → `chr_601b.dbo`: INSTEAD OF 트리거·`GRANT SELECT`·설명이 있는 바뀐 뷰, 인덱스 둘과
   `GRANT`가 있는 바뀐 인덱스된 뷰, 열 형식이 바뀌는 테이블을 읽는 `SCHEMABINDING` 뷰. PostgreSQL `chr_601`의 `s1` → `s2`: 끝에 열이 더해지고 다른 뷰가 읽으며
@@ -2720,3 +2722,5 @@ SQL Server 2022(`chr_schema_compare` DB의 `cmp_ms` 스키마). 화면 문구는
   회귀 테스트는 실행하지 않았다. 영향받을 수 있는 기능: 대상이 Oracle인 스키마 비교의 열·기본 키 차이와 스크립트
 - 2027-01-02 작업 1465(`chromite/task-1465-h2-not-null`): 드라이버가 바꾸지 못하는 NOT NULL과 기본값을 H2에서는 문장으로, 다른 대상에서는 주석으로 쓴다("드라이버가 바꾸지 못하는 NOT NULL과 기본값").
   회귀 테스트는 실행하지 않았다. 영향받을 수 있는 기능: 대상이 H2, SQLite와 공통 드라이버인 스키마 비교의 스크립트
+- 2027-01-02 MySQL·MariaDB의 바뀐 뷰를 지우지 않고 그 자리에서 바꿈. 정의자와 보안 방식만 다른 뷰도 다르다고 함(작업 1452, `chromite/task-1452-view-definer`,
+  위 "뷰 바꾸기", [table-ddl-read-errors.md](table-ddl-read-errors.md) "MySQL·MariaDB 뷰의 정의자와 보안 방식"). 회귀 테스트는 실행하지 않았다.

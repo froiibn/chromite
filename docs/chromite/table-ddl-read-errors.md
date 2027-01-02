@@ -46,7 +46,7 @@ H2 2.x 뷰의 정의는 질의만이 아니라 H2가 스스로 쓰는 꼴의 `CR
 | `ext.mysql` | `MySQLTrigger`, `MySQLSequence`, `MySQLProcedure`, `MySQLView`, `MySQLCatalog`, `MySQLTableBase.getDDL` | MySQL·MariaDB 트리거·시퀀스·프로시저·함수·뷰·데이터베이스·표의 정의(`SHOW CREATE …`)를 읽지 못하거나 서버가 행을 주지 않으면 정의 필드를 비운 채(뷰는 읽기를 마친 표시 없이) 오류를 올린다. 다음 읽기는 서버에서 다시 읽는다(아래 "MySQL·MariaDB 개체의 정의") |
 | `ext.mysql` | `MySQLTrigger`, `MySQLProcedure`, `MySQLView`, `MySQLSequence`, `MySQLPackage`의 `getObjectDefinitionText` | 새로 읽기 옵션(`DBPScriptObject.OPTION_REFRESH`)이면 읽어 둔 정의를 버리고 서버에서 다시 읽는다(아래 "새로 읽기") |
 | `ext.mysql` | `MySQLEvent.getObjectDefinitionText`, `readInfo` | 이벤트의 글은 목록 행(`information_schema.EVENTS`)의 값으로 만든다. 새로 읽기 옵션이면 그 이벤트의 행을 다시 읽고, 행이 없으면 오류를 올린다(아래 "새로 읽기") |
-| `ext.mysql` | `MySQLView.loadAdditionalInfo` | 뷰의 정의는 서버가 저장한 질의(`information_schema.VIEWS.VIEW_DEFINITION`)와 DB 이름을 붙인 뷰 이름으로 쓴다. 알고리즘과 확인 옵션 절은 `SHOW CREATE VIEW`의 글에서, 확인 옵션 속성(`MySQLView.CheckOption`)은 `VIEWS.CHECK_OPTION`에서(아래 "MySQL·MariaDB 뷰의 이름", "MySQL·MariaDB 뷰의 확인 옵션") |
+| `ext.mysql` | `MySQLView.loadAdditionalInfo` | 뷰의 정의는 서버가 저장한 질의(`information_schema.VIEWS.VIEW_DEFINITION`)와 DB 이름을 붙인 뷰 이름으로 쓴다. 알고리즘, 정의자와 보안 방식, 확인 옵션 절은 `SHOW CREATE VIEW`의 글에서, 확인 옵션 속성(`MySQLView.CheckOption`)은 `VIEWS.CHECK_OPTION`에서(아래 "MySQL·MariaDB 뷰의 이름", "MySQL·MariaDB 뷰의 정의자와 보안 방식", "MySQL·MariaDB 뷰의 확인 옵션") |
 | `ext.mysql` | `MySQLViewManager.createOrReplaceViewQuery` | 뷰의 `CREATE`·Modify·속성 변경 문. 정의 글 끝의 확인 옵션 절이 속성과 다를 때만 그 절을 속성의 절로 바꾼다(아래 "MySQL·MariaDB 뷰의 확인 옵션") |
 | `ext.mysql` | `MySQLEventManager`, `MySQLEvent.STATUSES`·`getStatusClause`·`toIntervalValue`, `scheduler.MySQLEventDefinition` | 이벤트의 속성 변경·만들기·정의 글 변경 문(`USE` 없음)과 이벤트 속성 대화상자의 문. 상태 절과 간격 값은 한 규칙으로 쓴다(아래 "MySQL·MariaDB 이벤트의 속성 변경", "MySQL·MariaDB 이벤트 속성 대화상자") |
 | `ui.swing` | `MySQLEventDialog`, `ObjectPropertyEdits.apply`, `ExplorerObjectCommands.runChange` | 이벤트 창의 상태 칸, 속성 저장이 성공한 뒤의 개체 변경 알림(열린 DDL 탭이 다시 읽음)(아래 "MySQL·MariaDB 이벤트 속성 대화상자") |
@@ -192,6 +192,15 @@ H2 2.x 뷰의 정의는 질의만이 아니라 H2가 스스로 쓰는 꼴의 `CR
     (`USE`는 DB 이름을 받음), 뷰마다 연결을 여는 것은 무겁다.
   - 연결의 기본 DB가 아닌 DB의 뷰는 MariaDB에서 글이 전과 같다. 연결의 기본 DB의 뷰(두 서버)와 MySQL의 다른 DB 뷰는 이름에 DB가 붙는다(의도한 변경).
     표의 DDL(`SHOW CREATE TABLE`)은 서버가 표 이름에 DB를 붙이지 않아 전처럼 그 표의 DB에서 실행하는 글이다.
+- **MySQL·MariaDB 뷰의 정의자와 보안 방식(작업 1452).** 정의 글에 `DEFINER`와 `SQL SECURITY`가 없었다. 서버는 `CREATE OR REPLACE VIEW`에 이 절이 없으면
+  접속한 계정을 정의자로, `SQL SECURITY DEFINER`를 보안 방식으로 정한다. 그래서 Modify로 질의만 고쳐 저장해도 부르는 사람의 권한으로 읽던
+  뷰(`INVOKER`)가 저장한 계정의 권한으로 읽는 뷰가 되었다. 스키마 비교는 이 절만 다른 뷰를 같다고 했고, 대상에 없는 뷰를 접속한 계정의 것으로 만들었다.
+  - 이제 `SHOW CREATE VIEW` 글의 두 절을 그대로 쓴다. 같은 글을 쓰는 DDL 탭, Generate SQL ▸ DDL, Modify, 스키마 비교, Agent의 DDL에 모두 나온다.
+    프로시저·함수·트리거·이벤트의 글은 전부터 `DEFINER`를 담았다.
+  - 그 정의자를 쓸 권한이 접속한 계정에 없으면 저장은 서버의 오류로 끝나고 뷰는 그대로다. 절을 빼고 다시 보내지 않는다. 자기를 정의자로 하려면
+    Modify의 글에서 `DEFINER` 절을 지운다.
+  - 스키마 비교는 정의자나 보안 방식만 다른 뷰도 다르다고 한다(전부터 프로시저가 그랬다). 계정 이름이 다른 두 서버를 비교하면 그런 뷰가 나온다.
+  - 머리 글은 따옴표로 묶은 이름을 통째로 넘기며 찾는다. 정의자의 이름에 `` VIEW ` ``나 `SQL SECURITY`가 들어 있을 수 있다.
 - **MySQL·MariaDB 뷰의 확인 옵션(결함 543).** 뷰의 확인 옵션 속성(`MySQLView.CheckOption`, 속성 창의 Check Option)은
   `information_schema.VIEWS.CHECK_OPTION`(`NONE`·`CASCADED`·`LOCAL`)을 `valueOf`로 읽는데, 상수 이름이 `CASCADE`라 `CASCADED`에서 실패했다(경고
   로그만 남음). 그래서 `WITH CASCADED CHECK OPTION` 뷰의 Check Option이 비었고, 새로 읽어도 앞의 값이 남아 `LOCAL` 뷰를 다른 연결이 `CASCADED`로
@@ -1138,3 +1147,5 @@ PostgreSQL 17에서 앱을 띄워 확인했다.
   `chromite/task-1083-unread-parts`, [unread-table-parts.md](unread-table-parts.md)). 회귀 테스트는 실행하지 않았다. 영향받을 수 있는 기능: 테이블 DDL.
 - 2026-12-29 PostgreSQL 테이블 DDL이 상위 테이블, 테이블스페이스, 외부 서버의, 시퀀스 DDL이 값의 읽기 오류로 멈추고, 가려진 스키마의 상위 테이블을 읽음(작업 1083,
   `chromite/task-1083-unread-parts-3`). 회귀 테스트는 실행하지 않았다. 영향받을 수 있는 기능: PostgreSQL 계열의 테이블·시퀀스 DDL과 속성, 상위 테이블 목록.
+- 2027-01-02 MySQL·MariaDB 뷰의 정의 글이 `DEFINER`와 `SQL SECURITY`를 담음(작업 1452, `chromite/task-1452-view-definer`, 위 "MySQL·MariaDB 뷰의 정의자와 보안 방식").
+  회귀 테스트는 실행하지 않았다. 영향받을 수 있는 기능: MySQL·MariaDB 뷰의 DDL 보기와 저장, 스키마 비교, Agent의 DDL.

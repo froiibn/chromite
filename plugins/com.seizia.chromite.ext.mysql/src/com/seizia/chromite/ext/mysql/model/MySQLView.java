@@ -1,7 +1,7 @@
 /*
  * DBeaver - Universal Database Manager
  * Copyright (C) 2010-2025 DBeaver Corp and others
- * Modifications Copyright (C) 2026 Chromite contributors
+ * Modifications Copyright (C) 2026-2027 Chromite contributors
  *
  * Licensed under the Apache License, Version 2.0 (the "License");
  * you may not use this file except in compliance with the License.
@@ -24,6 +24,7 @@ import com.seizia.chromite.Log;
 import com.seizia.chromite.ext.mysql.MySQLConstants;
 import com.seizia.chromite.model.DBPEvaluationContext;
 import com.seizia.chromite.model.DBPScriptObject;
+import com.seizia.chromite.model.DBPScriptObjectExt2;
 import com.seizia.chromite.model.DBUtils;
 import com.seizia.chromite.model.exec.DBCException;
 import com.seizia.chromite.model.exec.jdbc.JDBCPreparedStatement;
@@ -57,7 +58,7 @@ import java.util.regex.Pattern;
  * {@code SHOW CREATE VIEW}는 저장된 질의를 세션의 현재 DB에 맞춰 다시 써서, MySQL은 현재 DB의 이름을 모두 빼고(다른 DB의 뷰라도),
  * MariaDB는 현재 DB가 뷰의 DB이면 그 DB의 이름과 뷰 이름의 DB를 뺀다. 메타 세션의 현재 DB는 연결의 기본 DB라, 그 글을 다른 DB의 쿼리 창에서
  * 실행하면 이름이 그 DB에서 찾아져 실패하거나 다른 DB에 만들어졌다. 저장된 질의는 읽는 표·뷰를 모두 {@code `DB`.`이름`}으로 쓴다(MySQL은 열도).
- * 알고리즘과 확인 옵션({@code WITH … CHECK OPTION})은 저장된 질의에 없어 {@code SHOW CREATE VIEW}의 글에서 읽는다. 저장된 질의가 비면
+ * 알고리즘, 정의자와 보안 방식({@code DEFINER}, {@code SQL SECURITY}), 확인 옵션({@code WITH … CHECK OPTION})은 저장된 질의에 없어 {@code SHOW CREATE VIEW}의 글에서 읽는다. 저장된 질의가 비면
  * (읽을 권한 없음) 전처럼 {@code SHOW CREATE VIEW}의 글을 쓴다.
  * 정의를 읽지 못하면(오류, 행 없음) 읽기를 마친 표시를 하지 않고 오류를 올려, 다음 읽기가 서버에서 다시 읽는다. DDL 생성기와 Modify가 새로 읽기
  * ({@link DBPScriptObject#OPTION_REFRESH})를 청하면 서버에서 다시 읽는다({@link MySQLTrigger}와 같음).
@@ -72,8 +73,12 @@ import java.util.regex.Pattern;
  *   속성이 비었다. 확인 옵션 절의 패턴을 관리자와 함께 씀(결함 543, 같은 문서 "MySQL·MariaDB 뷰의 확인 옵션")
  * - 2026-12-20 Chromite: {@code CHECK_OPTION}이 NULL이면 {@code valueOf(null)}의 NullPointerException이 읽기를 깨뜨렸다. NULL과 모르는 값은
  *   모르는 확인 옵션(null)으로 읽고 앞의 값을 남기지 않음(결함 545, 같은 문서 "MySQL·MariaDB 뷰의 확인 옵션")
+ * - 2027-01-02 Chromite: 정의 글이 {@code DEFINER}와 {@code SQL SECURITY}를 담음. 빠져 있어서 뷰를 저장하면 서버가 접속한 계정과
+ *   {@code SQL SECURITY DEFINER}로 바꿨다(작업 1452, 같은 문서 "MySQL·MariaDB 뷰의 정의자와 보안 방식")
+ * - 2027-01-02 Chromite: {@link #supportsObjectDefinitionOption}: 스키마 비교가 바뀐 뷰를 지우지 않고 그 자리에서 바꿈. 정의자를 쓸 권한이 없어
+ *   만들기가 실패하면 뷰가 사라졌을 것이다(작업 1452, docs/chromite/schema-compare.md "뷰 바꾸기")
  */
-public class MySQLView extends MySQLTableBase implements DBSView
+public class MySQLView extends MySQLTableBase implements DBSView, DBPScriptObjectExt2
 {
     private static final Log log = Log.getLog(MySQLView.class);
 
@@ -82,6 +87,17 @@ public class MySQLView extends MySQLTableBase implements DBSView
      * stored query, VIEWS.VIEW_DEFINITION, has none). Group 1 is the option as the server writes it (CASCADED or LOCAL).
      */
     public static final Pattern CHECK_OPTION = Pattern.compile("\\s+WITH\\s+(CASCADED|LOCAL)\\s+CHECK\\s+OPTION\\s*$", Pattern.CASE_INSENSITIVE);
+
+    /**
+     * SHOW CREATE VIEW's text before the view's name. Quoted names are passed over whole: a definer may be named {@code `a VIEW `}.
+     */
+    private static final Pattern VIEW_HEAD = Pattern.compile("^((?:[^`]|`[^`]*`)*?) VIEW `");
+
+    /**
+     * The definer and security clauses at the end of that head, as the server writes them. Without them the server gives a
+     * replaced view the connected account as its definer and SQL SECURITY DEFINER.
+     */
+    private static final Pattern SECURITY_CLAUSES = Pattern.compile("\\b(?:DEFINER\\s*=|SQL\\s+SECURITY\\s).*$", Pattern.DOTALL);
 
     /**
      * The view's check option. The constant names are the values of {@code information_schema.VIEWS.CHECK_OPTION}
@@ -248,12 +264,17 @@ public class MySQLView extends MySQLTableBase implements DBSView
                     if (dbResult.next()) {
                         String definition = JDBCUtils.safeGetString(dbResult, "Create View");
                         if (definition != null) {
-                            int divPos = definition.indexOf(" VIEW `");
-                            if (divPos != -1) {
-                                additionalInfo.algorithm = parseAlgorithm(definition.substring(0, divPos));
+                            Matcher viewHead = VIEW_HEAD.matcher(definition);
+                            if (viewHead.find()) {
+                                String head = viewHead.group(1);
+                                additionalInfo.algorithm = parseAlgorithm(head);
                                 String params = "";
                                 if (!CommonUtils.isEmpty(additionalInfo.algorithm)) {
                                     params += " ALGORITHM=" + additionalInfo.algorithm + " ";
+                                }
+                                Matcher securityClauses = SECURITY_CLAUSES.matcher(head);
+                                if (securityClauses.find()) {
+                                    params += securityClauses.group();
                                 }
                                 String statement;
                                 if (getDataSource().supportsAlterView()) {
@@ -261,7 +282,7 @@ public class MySQLView extends MySQLTableBase implements DBSView
                                 } else {
                                     statement = "CREATE OR REPLACE";
                                 }
-                                String view = definition.substring(divPos);
+                                String view = definition.substring(head.length());
                                 if (!CommonUtils.isEmpty(storedQuery)) {
                                     Matcher checkOption = CHECK_OPTION.matcher(view);
                                     view = " VIEW " + quoteName(getContainer().getName()) + "." + quoteName(getName()) + " AS " + storedQuery
@@ -314,6 +335,14 @@ public class MySQLView extends MySQLTableBase implements DBSView
     @NotNull
     private static String quoteName(@NotNull String name) {
         return "`" + name.replace("`", "``") + "`";
+    }
+
+    /**
+     * {@link DBPScriptObject#OPTION_OBJECT_ALTER}: the definition of a saved view replaces the view in place as it is.
+     */
+    @Override
+    public boolean supportsObjectDefinitionOption(@NotNull String option) {
+        return DBPScriptObject.OPTION_OBJECT_ALTER.equals(option);
     }
 
     @NotNull
