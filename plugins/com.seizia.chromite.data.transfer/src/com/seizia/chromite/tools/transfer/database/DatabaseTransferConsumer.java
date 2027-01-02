@@ -44,6 +44,7 @@ import com.seizia.chromite.model.edit.DBEPersistAction;
 import com.seizia.chromite.model.exec.*;
 import com.seizia.chromite.model.gis.DBGeometry;
 import com.seizia.chromite.model.impl.AbstractExecutionSource;
+import com.seizia.chromite.model.impl.data.DBDValueError;
 import com.seizia.chromite.model.impl.data.DateTimeCustomValueHandler;
 import com.seizia.chromite.model.impl.data.InstantReader;
 import com.seizia.chromite.model.impl.data.RefusedValue;
@@ -268,6 +269,8 @@ import java.util.regex.Pattern;
  *   docs/chromite/swing-data-transfer.md "번호를 옮기지 않는 새 테이블")
  * - 2027-01-02 그런 열은 INSERT IGNORE 같은 변형을 골라도 거절함({@link #isLeftToServer}). 서버가 모든 행에 같은 키를 넣거나 행을 건너뛰어, 첫 행만
  *   남거나 한 행도 남지 않았다 (작업 1436, 같은 문서의 같은 곳)
+ * - 2027-01-02 식과 가상 열은 원본 행을 읽음({@code sourceRow}): 대상의 순서로 놓이고 앞의 변환이 바꾼 값을 원본의 순서로 읽어, 건너뛴 열이 있으면
+ *   다른 열의 값이 저장되었다 (작업 1456, docs/chromite/swing-data-transfer.md "식이 읽는 원본 행")
  */
 @DBSerializable(DatabaseTransferConsumer.NODE_ID)
 public class DatabaseTransferConsumer implements IDataTransferConsumer<DatabaseConsumerSettings, IDataTransferProcessor>,
@@ -297,6 +300,10 @@ public class DatabaseTransferConsumer implements IDataTransferConsumer<DatabaseC
     private DatabaseMappingContainer containerMapping;
     private ColumnMapping[] columnMappings;
     private DBDAttributeBinding[] sourceBindings;
+    // For expressions, which read the columns of the source row by name, also those that are not copied. 0 if there are none
+    private int sourceRowLength;
+    // Large values of the source row whose storage a value for the target uses, which is read when the row is inserted
+    private final Set<Object> sharedContents = Collections.newSetFromMap(new IdentityHashMap<>());
     private boolean selectedColumnsOnly;
     private DBCExecutionContext targetContext;
     private DBCSession targetSession;
@@ -514,6 +521,7 @@ public class DatabaseTransferConsumer implements IDataTransferConsumer<DatabaseC
 
         columnMappings = new ColumnMapping[rsAttributes.length];
         sourceBindings = rsAttributes;
+        sourceRowLength = 0;
         targetAttributes = new ArrayList<>(columnMappings.length);
         rowRefusal = null;
         for (int i = 0; i < rsAttributes.length; i++) {
@@ -576,6 +584,11 @@ public class DatabaseTransferConsumer implements IDataTransferConsumer<DatabaseC
                 } catch (DBException e) {
                     throw new DBCException("Can't create attribute transformer", e);
                 }
+            }
+            if (columnMapping.sourceAttr instanceof DBDAttributeBindingCustom
+                || columnMapping.valueTransformer != null && columnMapping.valueTransformer.isRowRead()
+            ) {
+                sourceRowLength = Arrays.stream(rsAttributes).mapToInt(DBDAttributeBinding::getOrdinalPosition).max().orElse(-1) + 1;
             }
             DBSAttributeBase targetAttr = columnMapping.targetAttr.getTarget();
             if (targetAttr == null) {
@@ -782,16 +795,22 @@ public class DatabaseTransferConsumer implements IDataTransferConsumer<DatabaseC
         }
 
         Object[] rowValues = new Object[targetAttributes.size()];
+        // By the position in the source. The values for the target are in the order of its columns, and transformers replace them
+        Object[] sourceRow = sourceRowLength > 0 && document == null ? new Object[sourceRowLength] : null;
         for (int i = 0; i < columnMappings.length; i++) {
             ColumnMapping column = columnMappings[i];
             if (column == null || column.targetIndex < 0) {
+                if (sourceRow != null && !(rsAttributes[i] instanceof DBDAttributeBindingCustom)) {
+                    sourceRow[rsAttributes[i].getOrdinalPosition()] = readValueNotCopied(session, resultSet, i);
+                }
                 continue;
             }
             column.instant = false;
             Object attrValue;
             if (column.sourceValueHandler != null) {
                 if (column.sourceAttr instanceof DBDAttributeBindingCustom) {
-                    attrValue = DBUtils.getAttributeValue(column.sourceAttr, sourceBindings, rowValues);
+                    attrValue = DBUtils.getAttributeValue(
+                        column.sourceAttr, sourceBindings, sourceRow == null ? rowValues : sourceRow);
                 } else {
                     try {
                         attrValue = column.sourceValueHandler.fetchValueObject(
@@ -801,6 +820,7 @@ public class DatabaseTransferConsumer implements IDataTransferConsumer<DatabaseC
                             column.sourceAttr.getOrdinalPosition());
                     } catch (DBCException | RuntimeException e) {
                         rowValues[column.targetIndex] = refuseValue(column, null, e);
+                        setSourceValue(sourceRow, column, rowValues[column.targetIndex]);
                         continue;
                     }
                 }
@@ -808,6 +828,7 @@ public class DatabaseTransferConsumer implements IDataTransferConsumer<DatabaseC
                 // No value handler - get raw value
                 attrValue = resultSet.getAttributeValue(i);
             }
+            setSourceValue(sourceRow, column, attrValue);
 
             if (containerMapping != null && containerMapping.getTarget() instanceof DBSDocumentContainer) {
                 rowValues[column.targetIndex] = attrValue;
@@ -822,8 +843,7 @@ public class DatabaseTransferConsumer implements IDataTransferConsumer<DatabaseC
                     } catch (DBCException | RuntimeException e) {
                         attrValue = refuseValue(column, content, e);
                     } finally {
-                        if (!(column.sourceAttr instanceof DBDAttributeBindingCustom)) {
-                            // The value of a virtual column can be that of another column of the row
+                        if (sourceRow == null) {
                             content.release();
                         }
                     }
@@ -847,8 +867,12 @@ public class DatabaseTransferConsumer implements IDataTransferConsumer<DatabaseC
                 attrValue = attrValue instanceof DBGeometry && objectText instanceof String text
                     ? refuseTooLongGeometry(column, targetType, text) : objectText;
                 attrValue = checkDateText(column, targetType, attrValue);
+                if (!(attrValue instanceof RefusedValue)) {
+                    // As text or a number what only the driver or the server of the source reads
+                    setSourceValue(sourceRow, column, attrValue);
+                }
                 if (column.sourceSessionTime && column.targetInstant && attrValue != null) {
-                    attrValue = getSourceInstant(column, resultSet, attrValue);
+                    attrValue = getSourceInstant(column.sourceAttr, column.targetSessionTime, resultSet, attrValue);
                 }
                 // A text without a zone, which the options show and read as if the session had the app's zone
                 boolean shownTime = false;
@@ -857,7 +881,7 @@ public class DatabaseTransferConsumer implements IDataTransferConsumer<DatabaseC
                     shownTime = instant != attrValue && !column.fileZone;
                     attrValue = instant;
                 }
-                column.instant = column.targetSessionTime && !shownTime && isInstant(column, attrValue);
+                column.instant = column.targetSessionTime && !shownTime && isInstant(column.sourceAttr, attrValue);
                 if (!(session.getDataSource() instanceof StreamDataSource)) {
                     attrValue = getTextBytes(column, targetType, attrValue);
                 } else if (targetType.getDataKind() == DBPDataKind.NUMERIC && "".equals(attrValue)) { //$NON-NLS-1$
@@ -915,10 +939,22 @@ public class DatabaseTransferConsumer implements IDataTransferConsumer<DatabaseC
                         : refuseValue(column, attrValue, e);
                 }
                 rowValues[column.targetIndex] = targetValue;
-                if (attrValue instanceof DBDContent content && !(rowValues[column.targetIndex] instanceof DBDContent)
-                    && !(column.sourceAttr instanceof DBDAttributeBindingCustom)) {
-                    // The target took the text itself. A long one is in a temporary file
-                    content.release();
+                if (attrValue instanceof DBDContent content) {
+                    if (targetValue instanceof DBDContent) {
+                        sharedContents.add(content);
+                    } else if (sourceRow == null) {
+                        // The target took the text itself. A long one is in a temporary file
+                        content.release();
+                    }
+                }
+            }
+        }
+
+        if (session.getDataSource() instanceof StreamDataSource && sourceRow != null) {
+            // A file has only texts, and JEXL puts the texts 1 and 2 together to 12. So each is what its column takes it for
+            for (ColumnMapping column : columnMappings) {
+                if (column != null && column.targetIndex >= 0) {
+                    setSourceValue(sourceRow, column, rowValues[column.targetIndex]);
                 }
             }
         }
@@ -931,13 +967,18 @@ public class DatabaseTransferConsumer implements IDataTransferConsumer<DatabaseC
             if (column.valueTransformer != null) {
                 Object attrValue = rowValues[column.targetIndex];
                 try {
-                    rowValues[column.targetIndex] = column.valueTransformer.transformAttribute(
+                    Object newValue = column.valueTransformer.transformAttribute(
                         session,
                         rsAttributes,
-                        document != null ? new Object[]{document} : rowValues,
+                        document != null ? new Object[]{document} : sourceRow != null ? sourceRow : rowValues,
                         column.sourceAttr,
                         document != null ? document : attrValue,
                         column.valueTransformerProperties);
+                    rowValues[column.targetIndex] = sourceRow == null
+                        ? newValue : getCopiedValue(column, resultSet, sourceRow, newValue, attrValue);
+                    if (rowValues[column.targetIndex] instanceof DBDContent) {
+                        sharedContents.add(newValue);
+                    }
                 } catch (DBException e) {
                     // The settings of the transformer: no row can be written
                     throw getTransformError(column, e);
@@ -963,6 +1004,14 @@ public class DatabaseTransferConsumer implements IDataTransferConsumer<DatabaseC
                 rowValues[column.targetIndex] = refuseTooLongText(column, rowValues[column.targetIndex]);
             }
         }
+        if (sourceRow != null) {
+            for (Object value : sourceRow) {
+                if (value instanceof DBDContent content && !sharedContents.contains(content)) {
+                    content.release();
+                }
+            }
+        }
+        sharedContents.clear();
 
         if (bulkLoadManager != null) {
             bulkLoadManager.addRow(targetSession, rowValues);
@@ -984,11 +1033,91 @@ public class DatabaseTransferConsumer implements IDataTransferConsumer<DatabaseC
         insertBatch(false);
     }
 
+    private void setSourceValue(@Nullable Object[] sourceRow, @NotNull ColumnMapping column, @Nullable Object value) {
+        // The position of a virtual column is behind those of the source, its value is calculated wherever it is read
+        if (sourceRow != null && !(column.sourceAttr instanceof DBDAttributeBindingCustom)) {
+            int position = column.sourceAttr.getOrdinalPosition();
+            if (sourceRow[position] instanceof DBDContent content && content != value && !sharedContents.contains(content)) {
+                // Replaced by its text
+                content.release();
+            }
+            sourceRow[position] = value;
+        }
+    }
+
+    /**
+     * A source value that only expressions can read. One that can't be read stops no row but those whose expression names it.
+     * A number of a file is its text, and the import has found out which columns have numbers.
+     */
+    @Nullable
+    private Object readValueNotCopied(@NotNull DBCSession session, @NotNull DBCResultSet resultSet, int index) {
+        DBDAttributeBinding attribute = rsAttributes[index];
+        try {
+            Object value = attribute.getValueHandler().fetchValueObject(
+                session, resultSet, attribute, attribute.getOrdinalPosition());
+            return session.getDataSource() instanceof StreamDataSource && attribute.getDataKind() == DBPDataKind.NUMERIC
+                && value instanceof String text ? CommonUtils.isEmptyTrimmed(text) ? null : new BigDecimal(text.trim()) : value;
+        } catch (DBCException | RuntimeException e) {
+            return new DBDValueError(e);
+        }
+    }
+
+    /**
+     * An expression can give a value of the source row as it is. An object of the source, such as a large value, an array or a
+     * time of its session, has to be made one of the target. So has a text that goes into a column of large values.
+     *
+     * @param ownValue the value of the column itself, made ready for the target
+     */
+    @Nullable
+    private Object getCopiedValue(
+        @NotNull ColumnMapping column,
+        @NotNull DBCResultSet resultSet,
+        @NotNull Object[] sourceRow,
+        @Nullable Object value,
+        @Nullable Object ownValue
+    ) throws DBCException {
+        if (value == null) {
+            return null;
+        }
+        if (!(column.sourceAttr instanceof DBDAttributeBindingCustom) && sourceRow[column.sourceAttr.getOrdinalPosition()] == value) {
+            return ownValue;
+        }
+        DBSAttributeBase target = targetAttributes.get(column.targetIndex);
+        Object given = value;
+        if (value instanceof String text) {
+            if (!DBDContent.class.isAssignableFrom(column.targetValueHandler.getValueObjectType(target))) {
+                return value;
+            }
+            if (takesBytes(target, column.targetValueHandler)) {
+                given = text.getBytes(StandardCharsets.UTF_8);
+            }
+        } else {
+            DBDAttributeBinding giver = value instanceof Number || value instanceof Boolean ? null : Arrays.stream(rsAttributes)
+                .filter(attribute -> !(attribute instanceof DBDAttributeBindingCustom) && sourceRow[attribute.getOrdinalPosition()] == value)
+                .findFirst()
+                .orElse(null);
+            if (giver == null) {
+                return value;
+            }
+            if (sourceZone != null && column.targetInstant && isSessionTime(giver.getDataSource(), giver)) {
+                given = getSourceInstant(giver, column.targetSessionTime, resultSet, value);
+            }
+            column.instant = column.targetSessionTime && isInstant(giver, given);
+        }
+        try {
+            return column.targetValueHandler.getValueFromObject(targetSession, target, given, false, false);
+        } catch (DBCException | RuntimeException e) {
+            return refuseValue(column, value, e);
+        }
+    }
+
     @NotNull
     private static DBCException getTransformError(@NotNull ColumnMapping column, @NotNull Exception error) {
+        // A task keeps only this message. Wrong settings end it, and the user has to see what is wrong
         return new DBCException(
             "Error transforming attribute '" + column.sourceAttr.getName() +
-                "' value with transformer '" + column.targetAttr.getTransformer().getName() + "'", error);
+                "' value with transformer '" + column.targetAttr.getTransformer().getName() + "'" +
+                (error instanceof DBException ? ": " + error.getMessage() : ""), error);
     }
 
     /**
@@ -1184,13 +1313,16 @@ public class DatabaseTransferConsumer implements IDataTransferConsumer<DatabaseC
         if (reader == null || containerMapping == null || targetContainer == null) {
             return;
         }
-        for (DatabaseMappingAttribute attribute : containerMapping.getAttributeMappings(session.getProgressMonitor())) {
-            if (attribute.getMappingType() != DatabaseMappingType.skip && reader.isSessionTime(attribute.getSource())
-                && (attribute.getTarget() == null || isInstantColumn(targetContainer.getDataSource(), attribute.getTarget()))
-            ) {
-                sourceZone = reader.readZone(session);
-                return;
-            }
+        Collection<DatabaseMappingAttribute> instants = containerMapping.getAttributeMappings(session.getProgressMonitor()).stream()
+            .filter(attribute -> attribute.getMappingType() != DatabaseMappingType.skip
+                && (attribute.getTarget() == null || isInstantColumn(targetContainer.getDataSource(), attribute.getTarget())))
+            .toList();
+        // An expression can give the time of any column
+        boolean expression = instants.stream().anyMatch(attribute -> attribute.getTransformer() != null);
+        if ((expression ? containerMapping.getAttributeMappings(session.getProgressMonitor()) : instants).stream()
+            .anyMatch(attribute -> reader.isSessionTime(attribute.getSource()))
+        ) {
+            sourceZone = reader.readZone(session);
         }
     }
 
@@ -1210,9 +1342,14 @@ public class DatabaseTransferConsumer implements IDataTransferConsumer<DatabaseC
      * @return the value itself if it is the instant already, or no time
      */
     @NotNull
-    private Object getSourceInstant(@NotNull ColumnMapping column, @NotNull DBCResultSet resultSet, @NotNull Object value) {
-        LocalDateTime sessionTime = sourceZone.readTime(resultSet, column.sourceAttr.getOrdinalPosition(), value);
-        if (sessionTime == null || !column.targetSessionTime && value instanceof Timestamp timestamp
+    private Object getSourceInstant(
+        @NotNull DBDAttributeBinding sourceAttr,
+        boolean targetSessionTime,
+        @NotNull DBCResultSet resultSet,
+        @NotNull Object value
+    ) {
+        LocalDateTime sessionTime = sourceZone.readTime(resultSet, sourceAttr.getOrdinalPosition(), value);
+        if (sessionTime == null || !targetSessionTime && value instanceof Timestamp timestamp
             && sourceZone.toSessionTime(timestamp.toInstant()).equals(sessionTime)
         ) {
             return value;
@@ -1220,10 +1357,10 @@ public class DatabaseTransferConsumer implements IDataTransferConsumer<DatabaseC
         return sourceZone.toInstant(sessionTime);
     }
 
-    private static boolean isInstant(@NotNull ColumnMapping column, @Nullable Object value) {
+    private static boolean isInstant(@NotNull DBDAttributeBinding sourceAttr, @Nullable Object value) {
         return value instanceof OffsetDateTime || value instanceof ZonedDateTime
-            || value instanceof Timestamp && column.sourceValueHandler instanceof DBDInstantValueHandler handler
-            && handler.getInstantText(column.sourceAttr, value) != null;
+            || value instanceof Timestamp && sourceAttr.getValueHandler() instanceof DBDInstantValueHandler handler
+            && handler.getInstantText(sourceAttr, value) != null;
     }
 
     /**
