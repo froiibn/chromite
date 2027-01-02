@@ -128,6 +128,8 @@ import java.util.function.Consumer;
  *   docs/chromite/swing-query-library.md "새 커밋 확인", "Git 루트")
  * - 2027-01-02 루트를 Git 저장소로 만들고, 원격이 없으면 처음 Commit &amp; Push 할 때 주소를 물음 (작업 1448,
  *   docs/chromite/swing-query-library.md "복제와 저장소 만들기")
+ * - 2027-01-02 Pull과 Commit &amp; Push가 성공하면 로그인을 거절한 서버의 확인을 다시 시작함 (작업 1448,
+ *   docs/chromite/swing-query-library.md "새 커밋 확인")
  */
 final class QueryLibraryPanel extends JPanel {
 
@@ -1217,7 +1219,7 @@ final class QueryLibraryPanel extends JPanel {
             return () -> showOutput(ToolsMessages.library_git_pull, ToolsMessages.library_git_pull_failed, result.output(),
                 JOptionPane.ERROR_MESSAGE);
         }
-        SwingUtilities.invokeLater(() -> fetcher.fetched(workTree));
+        fetcher.reached(root.path, workTree, before.branch());
         QueryLibraryGit.Incoming incoming = QueryLibraryGit.readIncoming(root.path);
         if (!incoming.isDiverged()) {
             return merge(root, workTree, incoming);
@@ -1410,7 +1412,9 @@ final class QueryLibraryPanel extends JPanel {
             QueryLibraryGit.Result added = address == null ? null : QueryLibraryGit.addRemote(root.path, address);
             QueryLibraryGit.Result result = added != null && !added.ok() ? added
                 : QueryLibraryGit.commitAndPush(root.path, workTree, message, status.upstream(), choices);
-            if (added != null && added.ok() && !result.ok()) {
+            if (result.ok()) {
+                fetcher.reached(root.path, workTree, status.branch());
+            } else if (added != null && added.ok()) {
                 QueryLibraryGit.removeRemote(root.path);
             }
             return () -> {

@@ -91,6 +91,8 @@ import java.util.stream.Stream;
  *   병합함({@link Incoming}) (작업 1448, docs/chromite/swing-query-library.md "새 커밋 확인", "Git 루트")
  * - 2027-01-02 복제({@link #cloneRepository}), 저장소 만들기({@link #init}), 원격 더하기({@link #addRemote}) (작업 1448,
  *   docs/chromite/swing-query-library.md "복제와 저장소 만들기")
+ * - 2027-01-02 거절된 로그인을 알아봄({@link #isSignInRefused}), 원격의 서버({@link #getServer}) (작업 1448,
+ *   docs/chromite/swing-query-library.md "새 커밋 확인")
  */
 final class QueryLibraryGit {
 
@@ -109,6 +111,9 @@ final class QueryLibraryGit {
     // An entry of "git ls-files -u -z": mode, blob, stage (1 base, 2 mine, 3 theirs) and path
     private static final Pattern UNMERGED_ENTRY = Pattern.compile("([0-7]{6}) ([0-9a-f]{40,64}) ([123])\t(.+)$", Pattern.DOTALL); //$NON-NLS-1$
     private static final String DEFAULT_REMOTE = "origin"; //$NON-NLS-1$
+    // Scheme, and host with port, of the address of a remote
+    private static final Pattern SERVER = Pattern.compile("([a-z][a-z0-9+.-]*)://(?:[^/]*@)?([^/]+)", Pattern.CASE_INSENSITIVE); //$NON-NLS-1$
+    private static final Pattern PROXY_REFUSED = Pattern.compile("(?:error:|HTTP code|response) 407\\b"); //$NON-NLS-1$
     // scheme://user:password@host
     private static final Pattern ADDRESS_WITH_PASSWORD = Pattern.compile("[a-z][a-z0-9+.-]*://[^/?#]*:[^/?#]*@.*", Pattern.CASE_INSENSITIVE); //$NON-NLS-1$
     private static final String FETCH_HEAD = "FETCH_HEAD"; //$NON-NLS-1$
@@ -361,7 +366,7 @@ final class QueryLibraryGit {
     /**
      * Gets the commits of the upstream of a branch without anybody waiting for it: nothing is asked, and only the remote-tracking
      * branch changes. Only the remote of the branch is contacted, also if Git is set to fetch from all. It fails where the user has
-     * to sign in or to accept a host key; {@link #fetch} asks for that.
+     * to sign in or to accept a host key; {@link #fetch} asks for that. Its output is in English, for {@link #isSignInRefused}.
      */
     @NotNull
     static Result fetchInBackground(@NotNull Path root, @NotNull String branch) throws IOException {
@@ -378,6 +383,7 @@ final class QueryLibraryGit {
                 // Git Credential Manager uses what it has stored and shows no window
                 environment.put("GCM_INTERACTIVE", "never"); //$NON-NLS-1$ //$NON-NLS-2$
                 environment.put("GIT_SSH_COMMAND", ssh); //$NON-NLS-1$
+                environment.put("LC_ALL", "C"); //$NON-NLS-1$ //$NON-NLS-2$
             },
             "-c", "core.askPass=", "-c", "credential.interactive=false", //$NON-NLS-1$ //$NON-NLS-2$ //$NON-NLS-3$ //$NON-NLS-4$
             // No clean-up of the repository, which could hold up a command of the user
@@ -386,6 +392,40 @@ final class QueryLibraryGit {
             "-c", "http.lowSpeedLimit=1", "-c", "http.lowSpeedTime=" + BACKGROUND_TIMEOUT_SECONDS, //$NON-NLS-1$ //$NON-NLS-2$ //$NON-NLS-3$ //$NON-NLS-4$
             // FETCH_HEAD belongs to the user's own git fetch
             "fetch", "-q", "--no-tags", "--no-recurse-submodules", "--no-write-fetch-head", "--", remote, remoteBranch); //$NON-NLS-1$ //$NON-NLS-2$ //$NON-NLS-3$ //$NON-NLS-4$ //$NON-NLS-5$ //$NON-NLS-6$
+    }
+
+    /**
+     * Whether the server took no stored sign-in. Git has no exit code for it. It is another failure if nothing was stored.
+     */
+    static boolean isSignInRefused(@NotNull Result fetched) {
+        return !fetched.ok() && fetched.output().contains("Authentication failed"); //$NON-NLS-1$
+    }
+
+    /**
+     * Whether the proxy in Git's configuration wants a sign-in, or took none of the one it got.
+     */
+    static boolean isProxyRefused(@NotNull Result fetched) {
+        return !fetched.ok() && PROXY_REFUSED.matcher(fetched.output()).find();
+    }
+
+    /**
+     * The server a branch is fetched from: scheme, host and port of its remote's address, or the whole address if it has none (a
+     * folder, "host:path"). Null without a remote. Nothing is contacted.
+     */
+    @Nullable
+    static String getServer(@NotNull Path root, @NotNull String branch) throws IOException {
+        String remote = getConfig(root, "branch." + branch + ".remote"); //$NON-NLS-1$ //$NON-NLS-2$
+        if (remote == null) {
+            return null;
+        }
+        // The address as Git uses it, after url.<base>.insteadOf
+        String address = run(root, LOCAL_TIMEOUT_SECONDS, null, "ls-remote", "--get-url", "--", remote).output().strip(); //$NON-NLS-1$ //$NON-NLS-2$ //$NON-NLS-3$
+        Matcher matcher = SERVER.matcher(address);
+        if (!matcher.lookingAt()) {
+            return address;
+        }
+        String server = (matcher.group(1) + "://" + matcher.group(2)).toLowerCase(Locale.ROOT); //$NON-NLS-1$
+        return server.replaceFirst("^(https://.*):443$|^(http://.*):80$", "$1$2"); //$NON-NLS-1$ //$NON-NLS-2$
     }
 
     /**

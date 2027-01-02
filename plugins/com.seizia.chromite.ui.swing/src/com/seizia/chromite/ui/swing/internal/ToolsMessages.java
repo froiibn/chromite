@@ -668,6 +668,8 @@ public class ToolsMessages extends NLS {
     public static String library_git_checked;
     public static String library_git_check_failed;
     public static String library_git_fetch_timeout;
+    public static String library_git_sign_in_refused;
+    public static String library_git_proxy_refused;
     public static String library_tree_conflict;
     public static String library_tree_conflict_tip;
     public static String library_tree_git_detached;
