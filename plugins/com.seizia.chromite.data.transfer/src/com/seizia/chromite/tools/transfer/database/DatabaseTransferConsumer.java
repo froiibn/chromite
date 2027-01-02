@@ -21,6 +21,7 @@ import org.jkiss.code.NotNull;
 import org.jkiss.code.Nullable;
 import org.jkiss.dbeaver.DBException;
 import com.seizia.chromite.Log;
+import com.seizia.chromite.data.gis.handlers.GISGeometryLimits;
 import com.seizia.chromite.model.*;
 import com.seizia.chromite.model.app.DBPProject;
 import com.seizia.chromite.model.data.DBDAttributeBinding;
@@ -76,6 +77,7 @@ import com.seizia.chromite.tools.transfer.stream.model.StreamDataSource;
 import com.seizia.chromite.utils.ContentUtils;
 import org.eclipse.osgi.util.NLS;
 import org.jkiss.utils.CommonUtils;
+import org.locationtech.jts.geom.Geometry;
 
 import java.io.BufferedReader;
 import java.io.ByteArrayInputStream;
@@ -256,6 +258,8 @@ import java.util.regex.Pattern;
  *   길면 행과 열을 말하며 거절함({@link #refuseTooLongGeometry}) (작업 1355, docs/chromite/swing-data-transfer.md "글자 열에 넣는 기하")
  * - 2027-01-02 원본 열의 형식이 있어야 아는 것(순간, 비트)을 대상의 값 처리기에 물음({@link DBDCopiedValueHandler}) (작업 1356·1380,
  *   docs/chromite/swing-data-transfer.md "원본 열의 형식을 아는 값")
+ * - 2027-01-02 앱이 기하 형식으로 만든 새 열이 담지 못하는 기하를 행과 열, 피할 방법을 말하며 거절함({@link #refuseGeometry}). 전에 만들던 글자 열은
+ *   모든 기하를 받았다 (작업 1355, docs/chromite/swing-data-transfer.md "다른 DB의 기하를 옮길 새 열")
  */
 @DBSerializable(DatabaseTransferConsumer.NODE_ID)
 public class DatabaseTransferConsumer implements IDataTransferConsumer<DatabaseConsumerSettings, IDataTransferProcessor>,
@@ -777,6 +781,9 @@ public class DatabaseTransferConsumer implements IDataTransferConsumer<DatabaseC
                     // Else the column refuses the text
                     attrValue = number == null ? text : number;
                 }
+                if (targetAttr.isChosenGeometryType()) {
+                    attrValue = refuseGeometry(column, targetType, attrValue);
+                }
                 Object objectText = getDriverObjectText(
                     column.sourceAttr, column.sourceValueHandler, targetType, column.targetValueHandler, attrValue);
                 attrValue = attrValue instanceof DBGeometry && objectText instanceof String text
@@ -998,6 +1005,35 @@ public class DatabaseTransferConsumer implements IDataTransferConsumer<DatabaseC
         DBCException error = new DBCException(NLS.bind(DTMessages.database_transfer_consumer_geometry_too_long, new Object[]{
             String.valueOf(rowsExported + 1), column.targetAttr.getTargetName(), targetType.getFullTypeName(),
             CommonUtils.truncateString(text, MAX_REFUSED_TEXT_LENGTH)}));
+        if (bulkLoadManager != null) {
+            // A bulk load binds nothing
+            throw error;
+        }
+        return new RefusedValue(text, error);
+    }
+
+    /**
+     * A geometry that the column doesn't store. The user didn't choose its type, so the message tells the one that stores it.
+     */
+    @Nullable
+    private Object refuseGeometry(
+        @NotNull ColumnMapping column,
+        @NotNull DBSTypedObject targetType,
+        @Nullable Object value
+    ) throws DBCException {
+        String refusedPart = value == null || value instanceof RefusedValue
+            ? null : GISGeometryLimits.findRefusedPart(
+                column.targetValueHandler, value, bulkLoadManager == null && settings.isSkipBindValues());
+        if (refusedPart == null) {
+            return value;
+        }
+        if (!(value instanceof DBGeometry) && !(value instanceof Geometry)) {
+            // Bytes that are no geometry, which SQLite can have: a text column would not hold them
+            return refuseDamagedText(column, targetType);
+        }
+        String text = CommonUtils.truncateString(value.toString(), MAX_REFUSED_TEXT_LENGTH);
+        DBCException error = new DBCException(NLS.bind(DTMessages.database_transfer_consumer_geometry_not_held, new Object[]{
+            String.valueOf(rowsExported + 1), column.targetAttr.getTargetName(), targetType.getFullTypeName(), text, refusedPart}));
         if (bulkLoadManager != null) {
             // A bulk load binds nothing
             throw error;

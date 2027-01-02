@@ -16,6 +16,7 @@
  */
 package com.seizia.chromite.ext.mssql.model.data;
 
+import com.seizia.chromite.data.gis.handlers.GISGeometryLimits;
 import com.seizia.chromite.ext.mssql.SQLServerConstants;
 import com.seizia.chromite.model.DBPDataSource;
 import com.seizia.chromite.model.data.DBDContent;
@@ -31,6 +32,8 @@ import com.seizia.chromite.model.struct.DBSTypedObject;
 import org.jkiss.code.NotNull;
 import org.jkiss.code.Nullable;
 import org.jkiss.utils.CommonUtils;
+import org.locationtech.jts.geom.Coordinate;
+import org.locationtech.jts.geom.Geometry;
 
 import java.util.regex.Matcher;
 import java.util.regex.Pattern;
@@ -49,8 +52,11 @@ import java.util.regex.Pattern;
  * - 2026-12-28 {@link #checkSRID}: Agent도 같은 규칙을 씀 (작업 1108, docs/chromite/ai-agent.md "SQL Server의 기하 열")
  * - 2026-12-29 다른 SRID의 값을 거절하지 않고 SRID와 함께 저장함({@link #makeQueryBind}). 글자 열과 CSV의 WKT를 16진수로 읽지 않고 받음
  *   (작업 1100, docs/chromite/swing-data-transfer.md "SQL Server의 기하 열")
+ * - 2027-01-02 서버가 받지 않는 기하를 넣기 전에 답함({@link #getRefusedPart}). 서버가 읽지 못하는 30자 넘는 좌표를 지수로 씀({@link #shortenNumbers}):
+ *   {@code 1.2246467991473532E-16}처럼 0에 가까운 좌표도 거절되었다. SQLite 기하 열의
+ *   빈 글은 글자 열의 것처럼 NULL이 됨 (작업 1355, 같은 문서 "다른 DB의 기하를 옮길 새 열")
  */
-public class SQLServerSpatialValueHandler extends JDBCContentValueHandler implements DBDValueBinder {
+public class SQLServerSpatialValueHandler extends JDBCContentValueHandler implements DBDValueBinder, GISGeometryLimits {
 
     public static final SQLServerSpatialValueHandler INSTANCE = new SQLServerSpatialValueHandler();
 
@@ -67,6 +73,11 @@ public class SQLServerSpatialValueHandler extends JDBCContentValueHandler implem
     private static final Pattern WKT = Pattern.compile(
         "\\s*(?:SRID\\s*=\\s*(\\d{1,9})\\s*;)?\\s*([A-Z]+(?:\\s+(?:Z|M|ZM))?(?:\\s*\\(.*|\\s+EMPTY\\s*)|FULLGLOBE\\s*)",
         Pattern.CASE_INSENSITIVE | Pattern.DOTALL);
+    // The server reads at most 30 characters of a number, and WKT is written without exponents
+    private static final Pattern LONG_NUMBER = Pattern.compile("[-+.0-9]{31,}");
+    // Curves, which the app doesn't read
+    private static final Pattern CURVE = Pattern.compile("\\b(?:CIRCULARSTRING|COMPOUNDCURVE|CURVEPOLYGON)\\b", Pattern.CASE_INSENSITIVE);
+    private static final int MAX_SRID = 999_999;
     private static final Pattern Z_WORD = Pattern.compile("\\bZM?(?=\\s*(?:\\(|EMPTY))", Pattern.CASE_INSENSITIVE);
 
     @Override
@@ -77,13 +88,13 @@ public class SQLServerSpatialValueHandler extends JDBCContentValueHandler implem
         boolean copy,
         boolean validateValue
     ) throws DBCException {
-        if (object instanceof String string && string.isBlank()) {
-            // As for a number: no value of these types is empty
-            return super.getValueFromObject(session, type, null, copy, validateValue);
-        }
         String text = object instanceof DBGeometry geometry && !geometry.isNull() ? geometry.toString()
             : object instanceof String string ? string
             : null;
+        if (text != null && text.isBlank()) {
+            // As for a number: no value of these types is empty. SQLite gives such a text of a geometry column as a geometry
+            return super.getValueFromObject(session, type, null, copy, validateValue);
+        }
         Matcher wkt = text == null ? null : WKT.matcher(text);
         if (wkt == null || !wkt.matches()) {
             if (text != null && object instanceof DBGeometry geometry) {
@@ -93,10 +104,44 @@ public class SQLServerSpatialValueHandler extends JDBCContentValueHandler implem
         }
         int srid = wkt.group(1) != null ? Integer.parseInt(wkt.group(1)) : object instanceof DBGeometry geometry ? geometry.getSRID() : 0;
         // The server reads the third and the fourth number as Z and M, and refuses the words for them
-        String shape = Z_WORD.matcher(wkt.group(2)).replaceAll("");
+        String shape = shortenNumbers(Z_WORD.matcher(wkt.group(2)).replaceAll(""));
         return new JDBCContentChars(
             session.getExecutionContext(),
             isServerSRID(srid, type.getTypeName()) ? shape : SRID_PREFIX + srid + ";" + shape);
+    }
+
+    @NotNull
+    private static String shortenNumbers(@NotNull String wkt) {
+        return LONG_NUMBER.matcher(wkt).replaceAll(number -> {
+            try {
+                return Double.toString(Double.parseDouble(number.group()));
+            } catch (NumberFormatException e) {
+                // For the server to refuse
+                return number.group();
+            }
+        });
+    }
+
+    @Nullable
+    @Override
+    public String getRefusedPart(@NotNull Geometry geometry, int srid) {
+        if (srid < 0 || srid > MAX_SRID) {
+            return "SRID " + srid;
+        }
+        for (Coordinate coordinate : geometry.getCoordinates()) {
+            if (!Double.isFinite(coordinate.getX()) || !Double.isFinite(coordinate.getY())) {
+                return "NaN or infinite coordinates";
+            }
+            if (!Double.isNaN(coordinate.getM()) && Double.isNaN(coordinate.getZ())) {
+                return "M without Z";
+            }
+        }
+        return null;
+    }
+
+    @Override
+    public boolean isReadByServer(@NotNull String text) {
+        return CURVE.matcher(text).find();
     }
 
     /**

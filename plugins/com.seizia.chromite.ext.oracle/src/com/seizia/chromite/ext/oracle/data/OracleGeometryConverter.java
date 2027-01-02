@@ -52,6 +52,8 @@ import java.util.List;
  * 변경 이력:
  * - 2026-12-30 처음 만듦 (작업 1263, docs/chromite/swing-data-transfer.md "Oracle의 SDO_GEOMETRY 열")
  * - 2027-01-02 도형과 요소의 번호를 {@link OracleGeometryReader}와 함께 씀 (작업 1384)
+ * - 2027-01-02 담지 못하는 값을 묶기 전에도 앎({@link #getRefusedPart}). {@code NUMBER}를 넘는 좌표를 드라이버의 오류 대신 좌표를 말하며 거절함
+ *   (작업 1355, 같은 문서 "다른 DB의 기하를 옮길 새 열")
  */
 final class OracleGeometryConverter {
 
@@ -76,6 +78,9 @@ final class OracleGeometryConverter {
     // SDO_INTERPRETATION: one point, or straight lines between the points
     static final int INTERPRETATION_SIMPLE = 1;
 
+    // The first number that NUMBER doesn't hold
+    private static final double ORDINATE_LIMIT = 1e126;
+
     private static final int MAX_ERROR_VALUE_LENGTH = 100;
 
     private final boolean hasZ;
@@ -98,6 +103,19 @@ final class OracleGeometryConverter {
         String typeName = type.getTypeName();
         return OracleConstants.TYPE_FQ_GEOMETRY.equals(typeName)
             || OracleConstants.TYPE_FQ_GEOMETRY.substring(OracleConstants.TYPE_FQ_GEOMETRY.indexOf('.') + 1).equals(typeName);
+    }
+
+    /**
+     * @return why Oracle can't store the geometry, null if it can
+     */
+    @Nullable
+    static String getRefusedPart(@NotNull Geometry geometry) {
+        try {
+            new OracleGeometryConverter(geometry).addElements(geometry);
+            return null;
+        } catch (IllegalArgumentException e) {
+            return e.getMessage();
+        }
     }
 
     /**
@@ -218,7 +236,7 @@ final class OracleGeometryConverter {
     }
 
     private void addOrdinate(double ordinate) {
-        if (!Double.isFinite(ordinate)) {
+        if (!(Math.abs(ordinate) < ORDINATE_LIMIT)) {
             throw new IllegalArgumentException("Oracle can't store the coordinate " + ordinate);
         }
         // The digits that the other databases show for the number

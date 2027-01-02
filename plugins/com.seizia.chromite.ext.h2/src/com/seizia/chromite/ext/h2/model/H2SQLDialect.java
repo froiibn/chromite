@@ -1,7 +1,7 @@
 /*
  * DBeaver - Universal Database Manager
  * Copyright (C) 2010-2026 DBeaver Corp and others
- * Modifications Copyright (C) 2026 Chromite contributors
+ * Modifications Copyright (C) 2026-2027 Chromite contributors
  *
  * Licensed under the Apache License, Version 2.0 (the "License");
  * you may not use this file except in compliance with the License.
@@ -19,6 +19,7 @@ package com.seizia.chromite.ext.h2.model;
 
 import org.jkiss.code.NotNull;
 import org.jkiss.code.Nullable;
+import com.seizia.chromite.data.gis.handlers.GISGeometryLimits;
 import com.seizia.chromite.ext.generic.model.GenericSQLDialect;
 import com.seizia.chromite.model.DBPDataKind;
 import com.seizia.chromite.model.DBPDataSource;
@@ -81,6 +82,8 @@ import java.util.Set;
  * - 2026-12-29 Chromite: 배열을 {@code ARRAY[…]}로, NaN과 무한대를 CAST로 씀({@link #escapeScriptValue}). {@code {1,2}}와 {@code NaN}은 H2가
  *   거절했음 (작업 1204, docs/chromite/swing-result-generate-sql.md "H2의 배열")
  * - 2026-12-29 Chromite: {@link #getExtendedWKB}를 값 처리기도 씀 (작업 1315, docs/chromite/swing-data-transfer.md "H2의 기하 열")
+ * - 2027-01-02 Chromite: MySQL과 MariaDB의 기하 형식을 GEOMETRY로 만듦. POINT 등은 INTERVAL이 되어 모든 값이 거절되었고, GEOMETRY는 글의 바이트가 되어
+ *   SRID를 잃었다 (작업 1355, docs/chromite/swing-data-transfer.md "다른 DB의 기하를 옮길 새 열")
  */
 public class H2SQLDialect extends GenericSQLDialect {
 
@@ -88,6 +91,7 @@ public class H2SQLDialect extends GenericSQLDialect {
     private static final long MAX_VARYING_LENGTH = 1048576;
     // More characters than a value of any other database here has
     private static final int MAX_TEXT_LENGTH = 1073741823;
+    private static final String TYPE_GEOMETRY = "GEOMETRY";
     private static final String TYPE_TIME = "TIME";
     private static final String TYPE_TIMESTAMP = "TIMESTAMP";
     private static final String TYPE_ARRAY = "ARRAY";
@@ -105,6 +109,7 @@ public class H2SQLDialect extends GenericSQLDialect {
     private static final Pattern ARRAY_PATTERN = Pattern.compile(".*\\sARRAY(?:\\s*\\[\\s*\\d+\\s*])?", Pattern.CASE_INSENSITIVE | Pattern.DOTALL);
     // What the common code reads: VARCHAR(5), NUMERIC(9, 3)
     private static final Pattern DIGITS_AT_END_PATTERN = Pattern.compile("[^()]+\\(\\s*\\d+\\s*(?:,\\s*\\d+\\s*)?\\)");
+    private static final String SQLITE_DIALECT_ID = "sqlite"; //$NON-NLS-1$
     private static final String SQLSERVER_DIALECT_ID = "sqlserver"; //$NON-NLS-1$
 
     @NotNull
@@ -259,6 +264,10 @@ public class H2SQLDialect extends GenericSQLDialect {
             return textLength > 0 && textLength <= MAX_VARYING_LENGTH
                 ? addModifiers(getLocalTypeName(targetTypeProvider, "CHARACTER VARYING", "VARCHAR"), "(" + textLength + ")")
                 : getLongTextType(source, targetTypeProvider);
+        }
+        if (!SQLITE_DIALECT_ID.equals(sourceDialect.getDialectId()) && GISGeometryLimits.isGeometryColumn(source)) {
+            // Such a column of SQLite can hold any text, which H2 would refuse without telling the row. It stays a text column
+            return getLocalTypeName(targetTypeProvider, TYPE_GEOMETRY);
         }
         if (DBStructUtils.isEnumOrSet(source) && source.getMaxLength() > 0) {
             return addModifiers(getLocalTypeName(targetTypeProvider, "CHARACTER VARYING", "VARCHAR"), "(" + source.getMaxLength() + ")");

@@ -1824,9 +1824,7 @@ SQLite의 기하 열은 글자(WKT)나 GeoPackage의 이진 값(머리말, 좌�
   - 내보낸 SQL을 실행해 `typeof`와 `hex`를 원본과 맞췄다. SQL 생성과 Copy As SQL은 글을 읽어 확인했다.
   - CSV 가져오기: GeoPackage 열과 글자 열.
 - 남은 것
-  - MySQL·MariaDB의 기하 열을 SQLite의 새 테이블로 옮기면 열이 `BLOB`이 되고 값은 WKT 글자다. SRID가 없어진다.
-  - MySQL·MariaDB의 기하 열을 새 테이블로 옮기면 SQL Server, PostgreSQL, Oracle은 형식이 맞지 않는다고 거절한다. 대상의 열을 글자로 만들어 두면 WKT로 들어간다.
-    SQL Server는 열을 `geometry`나 `geography`로 만들어 두어도 된다(아래 "SQL Server의 기하 열").
+  - 새 테이블의 열은 아래 "다른 DB의 기하를 옮길 새 열"의 형식이다(작업 1355).
   - WKT 글자는 좌표의 열일곱째 유효 숫자를 잃을 수 있다. GeoPackage 값끼리는 바이트라서 해당하지 않는다.
   - 그리드에서 기하 칸은 고칠 수 없다. 전과 같다.
   - 확인하지 못한 것: LibSQL과 Cloudflare D1, SQL Server의 기하를 SQLite의 기하 열로 옮기기, 글자로 나타낼 수 없는 값의 거절(앱에서 이 거절에 닿은 복사가 없었다).
@@ -1871,7 +1869,7 @@ SQLite의 기하 열은 글자(WKT)나 GeoPackage의 이진 값(머리말, 좌�
   - 작업 1100: MariaDB와 MySQL의 SRID 0, 4326, 4269, 4258, 26910과 NULL, CSV와 PostgreSQL 글자 열의 WKT(SRID가 있는 것과 없는 것, Z, ZM, 빈 도형, 16진수, 빈 글)를 두 형식의 열로. 묶음, 한 행씩, 여러 행 INSERT, 값을
     글자로 쓰기. MySQL의 위도와 경도도 그대로다. 테이블의 UPDATE와 그 스크립트.
 - 남은 것
-  - `POINT M (1 2 3)`처럼 M만 있는 WKT는 서버가 거절한다(24142).
+  - `POINT M (1 2 3)`처럼 M만 있는 WKT는 서버가 거절한다(24142). 앱이 만든 새 열에서는 앱이 먼저 행과 열을 말하며 거절한다(아래 "다른 DB의 기하를 옮길 새 열").
   - Chromite Agent의 `copyTable`도 이 처리기를 쓴다(작업 1329, [ai-agent.md](ai-agent.md) "copyTable의 기하와 객체").
   - 확인하지 못한 것: PostGIS(시험 서버에 확장이 없다), SQL Server 2025의 `json`과 `vector`, 사용자 CLR 형식.
 
@@ -2854,7 +2852,7 @@ SQL Server의 `rowversion`(서버와 드라이버가 부르는 이름은 `timest
 - 거절하는 값: 빈 도형(`POINT EMPTY`), 곡선, 읽지 못하는 글. 묶을 때 거절하므로 "건너뛰기"를 고르면 그 행만 빠진다.
 - 남은 것
   - SQL Server의 `geometry`와 `geography`는 서버의 이진 형식 그대로 와서 바꾸지 못한다. 전과 같이 멈추고, 이제 이유를 말한다. 원본 쿼리에서 `g.ToString()`으로 읽어 이미 있는 `SDO_GEOMETRY` 열에 넣으면 된다. SRID는 빠진다.
-  - "값을 문장에 직접 쓰기"는 Oracle의 객체를 쓰지 못한다(ORA-00936).
+  - "값을 문장에 직접 쓰기"는 Oracle의 객체를 쓰지 못한다(ORA-00936). 앱이 만든 새 열에서는 앱이 먼저 행과 열을 말하며 거절한다(아래 "다른 DB의 기하를 옮길 새 열").
   - Z가 있는 값의 SRID가 4326이면 저장은 되지만 Oracle의 검사(`VALIDATE_GEOMETRY_WITH_CONTEXT`)가 ORA-13029를 준다. 번호를 말없이 바꾸지 않는다.
   - PostGIS가 있는 서버가 없어 PostgreSQL의 기하는 확인하지 못했다.
 
@@ -2918,6 +2916,46 @@ SQL Server의 `rowversion`(서버와 드라이버가 부르는 이름은 `timest
   - 파일과 결과 표: MySQL, MariaDB, SQLite의 글에는 SRID가 없다. SQL 내보내기는 전부터 SRID를 쓴다.
   - 값이 글(WKT)인 SQLite의 기하 열로 옮긴 값은 그 열의 다른 값처럼 SRID가 없는 글이다("기하 값").
 - 확인: MySQL 8.4와 MariaDB 11.8의 점(SRID 0, 3857, 4269, 4326), 다각형, 빈 묶음, NULL과 SQLite의 GeoPackage 값, WKT를 PostgreSQL, SQL Server, Oracle, MariaDB, SQLite의 글자 열로. 전송과 `copyTable`의 결과가 같다.
+
+## 다른 DB의 기하를 옮길 새 열 (2027-01-02, 작업 1355)
+
+- 증상(26.6.0까지): MySQL과 MariaDB의 기하를 새 테이블로 옮기면 대상이 만든 열에 값이 들어가지 않거나 글로만 남았다. 형식을 원본 형식의 이름으로 골랐기 때문이다: 이름이 같은 다른 형식(PostgreSQL `point`),
+  이름을 모를 때의 기본값(`varchar(100)`, H2 `INTERVAL`), 이진 형식(`bytea`, `varbinary(max)`).
+- 지금은 원본 열의 값이 앱이 읽는 기하이면(`GISGeometryLimits.isGeometryColumn`) 대상의 방언이 기하 형식을 고른다. 이름은 보지 않는다.
+
+| 원본 → 새 열 | 26.6.0까지 | 지금 |
+|---|---|---|
+| MySQL·MariaDB `geometry` → SQL Server, PostgreSQL | `varbinary(max)`, `bytea`. 거절 | SQL Server `geometry`, PostgreSQL 아래 |
+| MySQL·MariaDB `point`, `polygon` → PostgreSQL | `point`, `polygon`. 거절 | 아래 |
+| 그 밖의 도형 형식, H2 `geometry` → PostgreSQL | `varchar`. 글 | 아래 |
+| MySQL·MariaDB의 도형 형식, H2와 SQLite의 기하 → SQL Server | `varchar(100)`, `nvarchar(max)`. 글. 100자가 넘으면 거절 | `geometry` |
+| MySQL·MariaDB의 도형 형식 → Oracle | `VARCHAR2(100)`. 글. 100자가 넘으면 거절 | `SDO_GEOMETRY`. `geometry`는 전부터 |
+| MySQL·MariaDB의 도형 형식 → H2 | `INTERVAL`. 거절 | `GEOMETRY` |
+| MariaDB `geometry` → H2 | `BINARY VARYING`. 글의 바이트만 있고 SRID가 없었다 | `GEOMETRY` |
+
+- **PostgreSQL:** PostGIS가 있으면 `geometry`, 없으면 `text`다. `text`에는 `SRID=4326;POINT (1 2)`가 들어간다("글자 열에 넣는 기하").
+- **Oracle:** 서버에 `SDO_GEOMETRY`가 없으면 `CLOB`이다.
+- **SQL Server:** PostGIS `geography`도 `geometry`가 된다. SQL Server의 `geography`는 다각형의 점이 도는 방향으로 안과 밖을 정하므로 옮긴 다각형이 지구의 나머지가 될 수 있다.
+- **SRID와 좌표:** SRID는 값의 것이 그대로 들어가고 좌표의 순서는 바뀌지 않는다. 경도가 x다. Oracle은 모르는 SRID(12345, 1000000)도 저장한다.
+- **달라지지 않는 것:** 있는 테이블, 매핑에서 고른 형식, 저장된 작업에 적힌 형식. SQL Server와 Oracle의 기하를 다른 DB로 옮기는 것, PostgreSQL의 `point`와 `polygon`.
+- **저장된 작업:** 열의 형식을 적지 않은 작업이 테이블을 새로 만들거나 다시 만들면 이제 기하 열을 만든다. 글자 열을 원하면 매핑에서 열의 형식을 글자 형식으로 고른다.
+
+기하 형식은 글자 열과 달리 모든 기하를 담지 못한다. 앱이 형식을 고른 열이면 담지 못하는 값을 행과 열, 피할 방법을 말하며 거절한다(`DatabaseTransferConsumer.refuseGeometry`):
+`Row 2, column V (MDSYS.SDO_GEOMETRY): this type can't hold the geometry POINT EMPTY (Oracle has no empty shape). Choose a text type for the column in the mapping.`
+다른 거절처럼 건너뛸 수 있다. 기하가 아닌 바이트(SQLite)는 글자 열도 담지 못하므로 이진 형식을 권한다. 무엇을 담지 못하는지는 대상의 처리기가 안다(`GISGeometryLimits.getRefusedPart`).
+
+| 대상 | 담지 못하는 값 |
+|---|---|
+| Oracle | 빈 도형(모음 안의 것도), 절댓값이 1e126 이상인 좌표, 곡선과 읽지 못하는 글, "값을 문장에 직접 쓰기"로 쓰는 모든 기하 |
+| SQL Server | Z 없이 M만 있는 값, 0~999999가 아닌 SRID, NaN과 무한대 좌표, 읽지 못하는 글 |
+
+- **SQL Server의 긴 좌표:** 서버는 수 하나를 30자까지만 읽는다. 지수 없이 쓴 `0.00000000000000012246467991473532`나 1e300이 거절되었다. 30자가 넘는 수는 지수로 쓴다(`1.2246467991473532E-16`). 있는 기하 열에도 이제 들어간다.
+- **빈 글:** SQLite의 기하 열에 있는 빈 글은 SQL Server와 Oracle의 기하 열에서 NULL이 된다. CSV의 빈 글과 같다.
+- **SQLite → MySQL, MariaDB, H2:** 전처럼 긴 글자 열이다. SQLite의 기하 열은 아무 글이나 담고, MySQL은 Z, M, 빈 도형, 모르는 SRID, 범위 밖의 위도와 경도까지 거절한다. 마지막 둘은 서버만 알아 행과 피할 방법을 말할 수 없다.
+- Schema Compare가 만드는 테이블도 같은 방언의 매핑을 쓴다.
+- 확인: MySQL 8.4, MariaDB 11.8, H2 2.2, SQLite(WKT와 GeoPackage)에서 SQL Server 2022, Oracle 23.26, PostgreSQL(PostGIS 없음), SQLite, MySQL, MariaDB, H2의 새 테이블로. 일곱 도형 형식, NULL, SRID 0, 3857, 4326, 5179, 12345, 1000000, Z, M, ZM,
+  빈 도형, 200개 점의 선, 아주 크고 작은 좌표. 저장된 값의 SRID와 좌표를 서버에서 읽었다. 거절되는 값은 형식을 글자로 고른 매핑으로 다시 옮겼다. 묶음, 여러 행 INSERT, 값을 문장에 직접 쓰기, 쿼리 원본, 다시 만들기.
+- 확인하지 못한 것: PostGIS(시험 서버에 확장이 없다)로 가는 것과 거기서 오는 것, Oracle Spatial이 없는 Oracle, Sybase, TiDB.
 
 ## MariaDB의 VECTOR 열 (2026-12-30, 작업 1333)
 
@@ -3084,7 +3122,7 @@ SQL Server의 `rowversion`(서버와 드라이버가 부르는 이름은 `timest
 | PostgreSQL `interval` | 날짜시각 열이 되어 거절 | 글 100자 |
 | PostgreSQL `inet`·`cidr`, `macaddr`, `macaddr8`, `"char"`, `xid`·`cid`, `xid8`, `tid`, `pg_lsn` | 100자까지의 글, H2는 `INTERVAL YEAR` | 글 49, 17, 23, 4, 10, 20, 18, 17자 |
 | PostgreSQL `oid` | 21억이 넘으면 거절 | `bigint`, Oracle `INTEGER` |
-| PostgreSQL 범위 형식, `point`·`polygon` 등 기하 형식 | 100자가 넘으면 거절, MySQL의 같은 이름 형식은 모든 값을 거절 | 긴 글 |
+| PostgreSQL 범위 형식, `point`·`polygon` 등 PostGIS가 아닌 기하 형식 | 100자가 넘으면 거절, MySQL의 같은 이름 형식은 모든 값을 거절 | 긴 글 |
 | SQL Server `sql_variant`, Oracle `VECTOR` | 100자가 넘으면 거절, H2는 `INTERVAL YEAR` | 긴 글. `VECTOR` 열이 있는 대상은 그대로 |
 | Oracle `INTERVAL` | 글 5자, 11자. 더 길면 거절 | 글 13자(`-999999999-11`), 29자(`-999999999 23:59:59.999999999`) |
 | Oracle `SDO_GEOMETRY` | PostGIS가 없는 PostgreSQL에서 100자까지의 글 | `text` |
@@ -3618,6 +3656,8 @@ MariaDB `items`·`tags`, SQL Server `dbo.customers`에 지울 행 2개). 한국�
 
 - 2027-01-02 행 보안이 있는 테이블의 복사(작업 1399, `chromite/task-1399b-copy-notes`): 요약과 결과가 행 보안 없이 만드는 새 테이블과, 행이 숨겨질 수 있는 원본을 말함(위 "행 보안이 있는 테이블의 복사").
   `model.sql`, `data.transfer`, `model.ai.tools`, `ui.swing`. 회귀 테스트는 실행하지 않았다. 영향받을 수 있는 기능: 테이블 복사 마법사, 저장한 복사 작업, Agent의 `copyTable`.
+- 2027-01-02 작업 1355(`chromite/task-1355a-spatial-columns`): 다른 DB의 기하를 옮길 새 열을 기하 형식으로 만들고, 그 형식이 담지 못하는 값을 행과 열, 피할 방법을 말하며 거절함("다른 DB의 기하를 옮길 새 열"). `data.gis`, `data.transfer`, `ext.mssql`, `ext.oracle`, `ext.postgresql`, `ext.h2`.
+  새 회귀 테스트는 쓰지 않았고 기존 테스트는 전체를 실행했다. 영향받을 수 있는 기능: 기하 열을 다른 DB의 새 테이블로 옮기는 데이터 전송과 저장된 작업, Schema Compare가 만드는 테이블, SQL Server 기하 열에 넣는 긴 좌표와 빈 글.
 - 2027-01-02 작업 1355(`chromite/task-1355c-rowversion`): `rowversion` 열이 있는 테이블을 SQL Server의 새 테이블로 옮김("rowversion의 복사"). `SQLDataTypeConverter`, `DatabaseMappingAttribute`, `SQLServerDialectMssql`, `SQLServerTableBase`, `TransferTools`.
   새 회귀 테스트는 쓰지 않았고 기존 테스트는 전체를 실행했다. 영향받을 수 있는 기능: 계산 열, `rowversion`, identity 열이 있는 SQL Server 테이블로 가는 데이터 전송과 저장된 작업, SQL Server 사이의 `copyTable`.
 - 2027-01-02 작업 1356·1380(`chromite/task-1356b-local-zone-target`): 원본 열의 형식이 있어야 아는 순간과 비트를 대상의 처리기가 정함(`DBDCopiedValueHandler`, 위 "원본 열의 형식을 아는 값"). `model`, `data.transfer`, `ext.oracle`, `ext.mssql`, `model.ai.tools`.

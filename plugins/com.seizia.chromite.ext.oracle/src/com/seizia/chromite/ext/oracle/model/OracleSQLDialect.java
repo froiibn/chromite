@@ -1,7 +1,7 @@
 /*
  * DBeaver - Universal Database Manager
  * Copyright (C) 2010-2026 DBeaver Corp and others
- * Modifications Copyright (C) 2026 Chromite contributors
+ * Modifications Copyright (C) 2026-2027 Chromite contributors
  *
  * Licensed under the Apache License, Version 2.0 (the "License");
  * you may not use this file except in compliance with the License.
@@ -21,6 +21,7 @@ import org.jkiss.code.NotNull;
 import org.jkiss.code.Nullable;
 import org.jkiss.dbeaver.DBException;
 import com.seizia.chromite.Log;
+import com.seizia.chromite.data.gis.handlers.GISGeometryLimits;
 import com.seizia.chromite.ext.oracle.data.OracleBinaryFormatter;
 import com.seizia.chromite.ext.oracle.internal.OracleMessages;
 import com.seizia.chromite.model.*;
@@ -145,6 +146,8 @@ import java.util.regex.Pattern;
  *   docs/chromite/swing-data-transfer.md "정밀도 없는 수").
  * - 2026-12-29 Chromite: {@link #getImplicitCommit} knows CREATE PRIVATE TEMPORARY TABLE … ON COMMIT PRESERVE DEFINITION, which
  *   commits too (task 1175, docs/chromite/idle-transactions.md "커밋하는 다른 문장").
+ * - 2027-01-02 Chromite: {@link #convertExternalDataType}: the point, linestring, polygon … columns of MySQL and MariaDB become
+ *   SDO_GEOMETRY as geometry does. They were VARCHAR2(100) (task 1355, docs/chromite/swing-data-transfer.md "다른 DB의 기하를 옮길 새 열").
  */
 public class OracleSQLDialect extends JDBCSQLDialect
     implements SQLDataTypeConverter, SQLDialectDDLExtension, SQLDialectSchemaController, JDBCTransactionProbe,
@@ -870,6 +873,10 @@ public class OracleSQLDialect extends JDBCSQLDialect
                 dataTypeModifies = "4";
                 break;
         }
+        boolean geometry = !(sourceDialect instanceof OracleSQLDialect) && GISGeometryLimits.isGeometryColumn(sourceTypedObject);
+        if (geometry) {
+            localDataType = OracleConstants.TYPE_FQ_GEOMETRY;
+        }
         if (localDataType == null && !(sourceDialect instanceof OracleSQLDialect)) {
             String moneyModifiers = DBStructUtils.getMoneyModifiers(sourceTypedObject);
             Integer textLength = DBStructUtils.getForeignTextLength(sourceTypedObject, targetTypeProvider);
@@ -925,8 +932,8 @@ public class OracleSQLDialect extends JDBCSQLDialect
             try {
                 DBSDataType dataType = targetTypeProvider.resolveDataType(new VoidProgressMonitor(), localDataType);
                 if (dataType == null) {
-                    return null;
-
+                    // A server without Oracle Spatial keeps the text of a geometry
+                    return geometry ? OracleConstants.TYPE_CLOB : null;
                 }
                 String targetTypeName = DBUtils.getObjectFullName(dataType, DBPEvaluationContext.DDL);
                 if (dataTypeModifies != null) {
