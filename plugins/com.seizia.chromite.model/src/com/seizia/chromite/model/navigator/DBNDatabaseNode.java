@@ -1,7 +1,7 @@
 /*
  * DBeaver - Universal Database Manager
  * Copyright (C) 2010-2026 DBeaver Corp and others
- * Modifications Copyright (C) 2026 Chromite contributors
+ * Modifications Copyright (C) 2026-2027 Chromite contributors
  *
  * Licensed under the Apache License, Version 2.0 (the "License");
  * you may not use this file except in compliance with the License.
@@ -77,6 +77,9 @@ import java.util.function.Function;
  * - 2026-12-28 {@link #readItemObjects}: 필터가 가린 객체까지 읽음. {@link #createDetachedNode}: 트리에 없는 객체(테이블을 합쳐 보이는 연결의
  *   스키마)의 노드. 스키마 비교가 가려진 것과 없는 것을 가른다 (작업 1073,
  *   docs/chromite/schema-compare.md "읽지 못한 것과 없는 것")
+ * - 2027-01-02 새로 고친 목록이 비어도 옛 자식을 버림({@link #removeMissingNodes}). 한 종류의 마지막 객체를 다른 연결이 지우면 노드가 트리에서만
+ *   빠지고 버려지지 않아, 열린 세부 정보와 디자이너가 지운 것을 몰랐다. 부모의 목록에 없는 노드도 객체가 지워지면 버림({@link #removeChildNode})
+ *   (작업 1443, docs/chromite/navigator-refresh-dropped-object.md "한 종류의 마지막 개체")
  */
 public abstract class DBNDatabaseNode extends DBNNode implements DBNLazyNode, DBSWrapper, DBPContextProvider, DBPDataSourceContainerProvider {
 
@@ -364,22 +367,21 @@ public abstract class DBNDatabaseNode extends DBNNode implements DBNLazyNode, DB
 
     /**
      * Removes this child node itself, not the first child showing its object: the model removes every node of a removed
-     * object ({@link DBNModel#removeObjectNodes}). A node that is no longer a child (removed already) is left as it is.
+     * object ({@link DBNModel#removeObjectNodes}). A node that is not listed (hidden by a filter set after a window opened it)
+     * is disposed too, which tells the window that the object is gone.
      */
     void removeChildNode(@NotNull DBNDatabaseNode child) {
-        boolean found = false;
         synchronized (this) {
             if (childNodes != null) {
                 for (int i = 0; i < childNodes.length; i++) {
                     if (childNodes[i] == child) {
                         childNodes = ArrayUtils.remove(DBNDatabaseNode.class, childNodes, i);
-                        found = true;
                         break;
                     }
                 }
             }
         }
-        if (found) {
+        if (!child.isDisposed()) {
             DBNUtils.disposeNode(child, true);
         }
     }
@@ -798,6 +800,7 @@ public abstract class DBNDatabaseNode extends DBNNode implements DBNLazyNode, DB
         }
         final Object propertyValue = valueReader.propertyValue;
         if (propertyValue == null) {
+            removeAllMissingNodes(monitor, meta, oldListCmp, toList);
             return false;
         }
         if (!(propertyValue instanceof Collection<?> itemList)) {
@@ -811,6 +814,7 @@ public abstract class DBNDatabaseNode extends DBNNode implements DBNLazyNode, DB
             filter.setCaseSensitive(dataSource.getSQLDialect().hasCaseSensitiveFiltration());
         }
         if (itemList.isEmpty()) {
+            removeAllMissingNodes(monitor, meta, oldListCmp, toList);
             return false;
         }
         readAttributeKeys(monitor, valueObject, itemList);
@@ -890,35 +894,59 @@ public abstract class DBNDatabaseNode extends DBNNode implements DBNLazyNode, DB
             }
         }
 
-        {
-            // Now remove all non-existing items
-            for (DBNDatabaseNode oldChild : oldList) {
-                if (oldChild.getMeta() != meta) {
-                    // Wrong type
-                    continue;
-                }
-                if (isNonPersistedChild(oldChild)) {
-                    // Preserve newly-created (non-persisted) child across refresh.
-                    // Its underlying DBSObject isn't visible to the database query yet,
-                    // so the matching loop above can't find it. Disposing it would close
-                    // the in-progress entity editor and lose the user's work (#40920).
-                    toList.add(oldChild);
-                    continue;
-                }
-                boolean found = false;
-                for (Object childItem : itemList) {
-                    if (childItem instanceof DBSObject && equalObjects(oldChild.getObject(), (DBSObject) childItem)) {
-                        found = true;
-                        break;
-                    }
-                }
-                if (!found) {
-                    // Remove old child object
-                    DBNUtils.disposeNode(oldChild, true);
+        removeMissingNodes(meta, oldList, itemList, toList);
+        return true;
+    }
+
+    /**
+     * The read gave no object of this type: its old nodes go as from a list that still has some. An empty list of a cancelled
+     * read says nothing about the objects.
+     */
+    private void removeAllMissingNodes(
+        @NotNull DBRProgressMonitor monitor,
+        @NotNull DBXTreeItem meta,
+        @Nullable DBNDatabaseNode[] oldList,
+        @NotNull List<DBNDatabaseNode> toList
+    ) {
+        if (oldList != null && !monitor.isCanceled() && !isDisposed()) {
+            removeMissingNodes(meta, List.of(oldList), List.of(), toList);
+        }
+    }
+
+    /**
+     * Disposes the old nodes of this type whose objects the read didn't give.
+     */
+    private static void removeMissingNodes(
+        @NotNull DBXTreeItem meta,
+        @NotNull List<DBNDatabaseNode> oldList,
+        @NotNull Collection<?> itemList,
+        @NotNull List<DBNDatabaseNode> toList
+    ) {
+        for (DBNDatabaseNode oldChild : oldList) {
+            if (oldChild.getMeta() != meta) {
+                // Wrong type
+                continue;
+            }
+            if (isNonPersistedChild(oldChild)) {
+                // Preserve newly-created (non-persisted) child across refresh.
+                // Its underlying DBSObject isn't visible to the database query yet,
+                // so the read can't find it. Disposing it would close
+                // the in-progress entity editor and lose the user's work (#40920).
+                toList.add(oldChild);
+                continue;
+            }
+            boolean found = false;
+            for (Object childItem : itemList) {
+                if (childItem instanceof DBSObject && equalObjects(oldChild.getObject(), (DBSObject) childItem)) {
+                    found = true;
+                    break;
                 }
             }
+            if (!found) {
+                // Remove old child object
+                DBNUtils.disposeNode(oldChild, true);
+            }
         }
-        return true;
     }
 
     // Preserve in-progress (non-persisted) children across a parent-node refresh: the
