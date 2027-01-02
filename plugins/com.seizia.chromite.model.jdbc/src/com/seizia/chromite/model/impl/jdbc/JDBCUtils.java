@@ -21,7 +21,6 @@ import org.jkiss.code.NotNull;
 import org.jkiss.code.Nullable;
 import org.jkiss.dbeaver.DBException;
 import com.seizia.chromite.Log;
-import com.seizia.chromite.ModelPreferences;
 import com.seizia.chromite.model.*;
 import com.seizia.chromite.model.exec.DBCException;
 import com.seizia.chromite.model.exec.DBCResultSet;
@@ -36,7 +35,6 @@ import com.seizia.chromite.model.sql.SQLUtils;
 import com.seizia.chromite.model.struct.DBSObject;
 import com.seizia.chromite.model.struct.DBSObjectFilter;
 import com.seizia.chromite.model.struct.rdb.DBSForeignKeyModifyRule;
-import com.seizia.chromite.utils.RuntimeUtils;
 import org.jkiss.utils.ArrayUtils;
 import org.jkiss.utils.CommonUtils;
 import org.jkiss.utils.StringUtils;
@@ -61,6 +59,8 @@ import java.util.function.Predicate;
  *   docs/chromite/oracle-new-types.md)
  * - 2026-12-30 Chromite: {@link #escapeWildCards}가 이름에 든 이스케이프 문자도 가림 (작업 1119, docs/chromite/model-fixes.md "패턴으로 읽히는 이름")
  * - 2027-01-02 Chromite: MySQL Connector/J에서도 이스케이프 문자를 가림 (작업 1382, 같은 문서 같은 절)
+ * - 2027-01-02 Chromite: {@link #isConnectionAlive}가 드라이버에 시간 제한을 주지 않음. 제한이 지나면 드라이버가 세션을 닫았다. 얼마나
+ *   기다릴지는 {@link JDBCExecutionContext#checkContextAlive}가 정한다 (작업 1453, docs/chromite/transactions.md "답이 없는 연결 확인")
  */
 public class JDBCUtils {
     public static boolean LOG_JDBC_WARNINGS = CommonUtils.toBoolean(System.getProperty("chromite.jdbc.log.warnings"));
@@ -476,13 +476,28 @@ public class JDBCUtils {
         return value == null ? null : value.trim();
     }
 
-    public static boolean isConnectionAlive(DBPDataSource dataSource, Connection connection) {
+    /**
+     * Whether the driver knows that the connection is gone, without a question to the server. A driver that fails to say
+     * counts as closed.
+     */
+    public static boolean isConnectionClosed(@Nullable Connection connection) {
         try {
-            if (connection == null || connection.isClosed()) {
-                return false;
-            }
-        } catch (SQLException e) {
+            return connection == null || connection.isClosed();
+        } catch (SQLException | RuntimeException e) {
             log.debug(e);
+            return true;
+        }
+    }
+
+    /**
+     * Asks the server whether the connection is there. Waits for the answer without a limit: a driver whose limit passes closes
+     * the connection (PostgreSQL, MariaDB and Oracle in {@link Connection#isValid}) or ends the statement, which aborts a
+     * PostgreSQL transaction. Call in a thread that may wait.
+     *
+     * @return false if the connection is closed or the question failed
+     */
+    public static boolean isConnectionAlive(@NotNull DBPDataSource dataSource, @Nullable Connection connection) {
+        if (isConnectionClosed(connection)) {
             return false;
         }
 
@@ -495,34 +510,25 @@ public class JDBCUtils {
 
         // Run ping query
         final String testSQL = dataSource.getSQLDialect().getTestSQL();
-        int invalidateTimeout = dataSource.getContainer().getPreferenceStore().getInt(ModelPreferences.CONNECTION_VALIDATION_TIMEOUT);
-
-        // Invalidate in non-blocking task.
-        // Timeout is CONNECTION_VALIDATION_TIMEOUT + 2 seconds
-        // isValid is true by default. Otherwise it may cause issues with long-running queries
-        final boolean[] isValid = new boolean[] { true };
-        RuntimeUtils.runTask(monitor -> {
-            try {
-                if (!CommonUtils.isEmpty(testSQL)) {
-                    // Execute test SQL
-                    try (Statement dbStat = connection.createStatement()) {
-                        dbStat.execute(testSQL);
-                    }
-                } else {
-                    try {
-                        // isValid takes seconds, the preference is in milliseconds (rounded up, at least 1 s)
-                        isValid[0] = connection.isValid(Math.max(1, (int) ((invalidateTimeout + 999L) / 1000)));
-                    } catch (Throwable e) {
-                        // isValid may be unsupported by driver
-                        // Let's try to read table list
-                        connection.getMetaData().getTables(null, null, "CHROMITEFAKETABLENAMEFORPING", null);
-                    }
+        try {
+            if (!CommonUtils.isEmpty(testSQL)) {
+                // Execute test SQL
+                try (Statement dbStat = connection.createStatement()) {
+                    dbStat.execute(testSQL);
                 }
-            } catch (SQLException e) {
-                isValid[0] = false;
+                return true;
             }
-        }, "Ping connection " + dataSource.getContainer().getName(), invalidateTimeout + 2000, true);
-        return isValid[0];
+            try {
+                return connection.isValid(0);
+            } catch (Throwable e) {
+                // isValid may be unsupported by driver
+                // Let's try to read table list
+                connection.getMetaData().getTables(null, null, "CHROMITEFAKETABLENAMEFORPING", null);
+                return true;
+            }
+        } catch (SQLException e) {
+            return false;
+        }
     }
 
     public static void scrollResultSet(ResultSet dbResult, long offset, boolean forceFetch) throws SQLException {

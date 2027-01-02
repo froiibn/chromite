@@ -1,7 +1,7 @@
 /*
  * DBeaver - Universal Database Manager
  * Copyright (C) 2010-2025 DBeaver Corp and others
- * Modifications Copyright (C) 2026 Chromite contributors
+ * Modifications Copyright (C) 2026-2027 Chromite contributors
  *
  * Licensed under the Apache License, Version 2.0 (the "License");
  * you may not use this file except in compliance with the License.
@@ -23,6 +23,7 @@ import org.jkiss.code.NotNull;
 import com.seizia.chromite.Log;
 import com.seizia.chromite.model.DBPDataSource;
 import com.seizia.chromite.model.exec.DBCExecutionContext;
+import com.seizia.chromite.model.exec.DBCUnansweredCheckException;
 import com.seizia.chromite.model.runtime.AbstractJob;
 import com.seizia.chromite.model.runtime.DBRProgressMonitor;
 import com.seizia.chromite.model.struct.DBSInstance;
@@ -42,6 +43,8 @@ import java.util.Map;
  *   docs/chromite/transactions.md "끊긴 세션의 쿼리 창")
  * - 2026-12-27 서버 알림의 세션은 핑하지 않음: 스스로 서버에 묻고 있고, 끊겼을 때 다시 여는 때도 스스로 정한다
  *   (작업 816, docs/chromite/server-alerts.md "알림 세션")
+ * - 2027-01-02 답이 없는 문맥은 끊긴 문맥과 따로 다룸({@link UnansweredSessions}). 전에는 살아 있다고 보아 아무것도 하지 않거나, 드라이버가 제한
+ *   시간에 닫은 세션을 끊긴 것으로 보았다 (작업 1453, docs/chromite/transactions.md "답이 없는 연결 확인")
  */
 class KeepAlivePingJob extends AbstractJob {
     private static final Log log = Log.getLog(KeepAlivePingJob.class);
@@ -63,14 +66,24 @@ class KeepAlivePingJob extends AbstractJob {
     @Override
     protected IStatus run(@NotNull DBRProgressMonitor monitor) {
         Exception deadContextError = null;
+        boolean reconnectUnanswered = false;
+        UnansweredSessions unanswered = UnansweredSessions.of(dataSource);
         for (final DBSInstance instance : dataSource.getAvailableInstances()) {
             for (final DBCExecutionContext context : instance.getAllContexts()) {
                 if (DBServiceServerAlerts.isAlertContext(context)) {
                     continue;
                 }
+                if (unanswered.isReopening(context)) {
+                    reconnectUnanswered |= unanswered.reopen(monitor, context);
+                    continue;
+                }
                 try {
                     context.checkContextAlive(monitor);
+                    unanswered.answered(context);
+                } catch (DBCUnansweredCheckException e) {
+                    reconnectUnanswered |= unanswered.unanswered(monitor, context, e);
                 } catch (Exception e) {
+                    unanswered.answered(context);
                     log.debug("Context [" + dataSource.getName() + "::" + context.getContextName() + "] check failed: " + e.getMessage());
                     if (TransactionRecoveryGuard.reopenLostSession(monitor, context, e, null)) {
                         // Only this isolated session was lost: it was reopened alone, the others keep theirs
@@ -83,9 +96,10 @@ class KeepAlivePingJob extends AbstractJob {
         }
         if (deadContextError != null && TransactionRecoveryGuard.holdReconnect(dataSource, deadContextError, null, true)) {
             // Reconnecting would end open transactions without asking: leave the connection as it is, the user was told
+            unanswered.roundEnded(monitor, dataSource);
             return Status.OK_STATUS;
         }
-        if (deadContextError != null) {
+        if (deadContextError != null || reconnectUnanswered) {
             // Invalidate whole datasource. Do not log errors (as it can spam tons of logs)
             final List<InvalidateJob.ContextInvalidateResult> results = InvalidateJob.invalidateDataSource(
                 monitor,
@@ -111,6 +125,7 @@ class KeepAlivePingJob extends AbstractJob {
                 }
             }
         }
+        unanswered.roundEnded(monitor, dataSource);
         return Status.OK_STATUS;
     }
 

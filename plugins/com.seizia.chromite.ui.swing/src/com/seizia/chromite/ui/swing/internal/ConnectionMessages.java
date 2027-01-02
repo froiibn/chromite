@@ -553,6 +553,8 @@ public class ConnectionMessages extends NLS {
     public static String recovery_session_lost_message;
     public static String recovery_session_reopened_title;
     public static String recovery_session_reopened_message;
+    public static String recovery_unanswered_title;
+    public static String recovery_unanswered_message;
 
     // Open transactions before a disconnect (ExitTransactionCheck.confirmDisconnect)
     public static String disconnect_txn_message;

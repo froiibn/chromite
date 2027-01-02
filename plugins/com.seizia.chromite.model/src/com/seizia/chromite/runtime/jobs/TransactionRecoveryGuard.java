@@ -20,6 +20,7 @@ import com.seizia.chromite.Log;
 import com.seizia.chromite.model.DBPDataSource;
 import com.seizia.chromite.model.DBPDataSourceContainer;
 import com.seizia.chromite.model.exec.DBCExecutionContext;
+import com.seizia.chromite.model.exec.DBCUnansweredCheckException;
 import com.seizia.chromite.model.qm.QMTransactionState;
 import com.seizia.chromite.model.qm.QMUtils;
 import com.seizia.chromite.model.runtime.DBRProgressMonitor;
@@ -76,6 +77,8 @@ import java.util.concurrent.atomic.AtomicBoolean;
  * - 2026-11-08 주석만: 열린 트랜잭션의 기준이 DB의 답으로 바뀜 (docs/chromite/idle-transactions.md "트랜잭션 상태")
  * - 2026-12-27 {@link #reopenLostSession}: 답이 오지 않은 커밋 뒤에는 문장을 잃었다고 알리지 않음. 서버가 커밋했을 수 있다
  *   (작업 803, docs/chromite/transactions.md "답이 오지 않은 커밋")
+ * - 2027-01-02 {@link #isSessionLost}: 확인이 답이 없다고 해도 살아 있다고 봄. 확인의 제한 시간이 여기보다 짧으면 끊긴 것으로 읽혔다
+ *   (작업 1453, docs/chromite/transactions.md "답이 없는 연결 확인")
  */
 public final class TransactionRecoveryGuard {
 
@@ -278,6 +281,8 @@ public final class TransactionRecoveryGuard {
             checkMonitor -> {
                 try {
                     context.checkContextAlive(checkMonitor);
+                } catch (DBCUnansweredCheckException e) {
+                    log.debug("Session " + context.getContextName() + " has not answered");
                 } catch (Exception e) {
                     log.debug("Session " + context.getContextName() + " check failed: " + e.getMessage());
                     lost.set(true);

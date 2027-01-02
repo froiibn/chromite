@@ -1,7 +1,7 @@
 /*
  * DBeaver - Universal Database Manager
  * Copyright (C) 2010-2026 DBeaver Corp and others
- * Modifications Copyright (C) 2026 Chromite contributors
+ * Modifications Copyright (C) 2026-2027 Chromite contributors
  *
  * Licensed under the Apache License, Version 2.0 (the "License");
  * you may not use this file except in compliance with the License.
@@ -26,6 +26,7 @@ import org.jkiss.code.NotNull;
 import org.jkiss.code.Nullable;
 import org.jkiss.dbeaver.DBException;
 import com.seizia.chromite.Log;
+import com.seizia.chromite.ModelPreferences;
 import com.seizia.chromite.model.DBPAdaptable;
 import com.seizia.chromite.model.DBPTransactionIsolation;
 import com.seizia.chromite.model.connection.DBPWriteHours;
@@ -76,10 +77,13 @@ import java.util.Map;
 import java.util.Queue;
 import java.util.Set;
 import java.util.WeakHashMap;
+import java.util.concurrent.CompletableFuture;
 import java.util.concurrent.ConcurrentHashMap;
 import java.util.concurrent.ConcurrentLinkedQueue;
 import java.util.concurrent.CopyOnWriteArrayList;
+import java.util.concurrent.ExecutionException;
 import java.util.concurrent.TimeUnit;
+import java.util.concurrent.TimeoutException;
 import java.util.concurrent.atomic.AtomicInteger;
 import java.util.concurrent.locks.Condition;
 import java.util.concurrent.locks.ReentrantLock;
@@ -229,6 +233,9 @@ import java.util.stream.Stream;
  *   "첫 질의 전의 트랜잭션")
  * - 2026-12-29 {@link #disconnect(boolean)}: 닫았다고 알린 뒤에 연결을 비움. 전에는 그 사이 다른 스레드가 다시 연 세션을 쿼리 관리자가 닫힌 것으로
  *   알아 그 트랜잭션이 보이지 않았다 (작업 1296, docs/chromite/idle-transactions.md "앱의 기록이 없을 때")
+ * - 2027-01-02 {@link #checkContextAlive}: 답이 없으면 살아 있다고 하지 않고 {@link DBCUnansweredCheckException}을 던짐. 드라이버에 시간 제한을 주지
+ *   않고 여기서만 그만 기다린다. 제한이 지나면 드라이버가 열린 트랜잭션이 있는 세션도 닫았다. 세션마다 기다리는 확인은 하나다
+ *   (작업 1453, docs/chromite/transactions.md "답이 없는 연결 확인")
  */
 public class JDBCExecutionContext extends AbstractExecutionContext<JDBCDataSource, JDBCRemoteInstance>
     implements DBCTransactionManager, DBCTransactionProbe, DBPAdaptable {
@@ -257,6 +264,8 @@ public class JDBCExecutionContext extends AbstractExecutionContext<JDBCDataSourc
     private static final int APP_READ_WAIT_SECONDS = 5;
     // The reader may start to wait for a lock of the waiting thread only later
     private static final long APP_READ_CHECK_MS = 50;
+    // The shortest wait for the answer of a connection check, whatever the validation timeout says
+    private static final long MIN_ALIVE_CHECK_MS = 1000;
     private static final String SAVEPOINT_WORD = "SAVEPOINT"; //$NON-NLS-1$
     // SET [SESSION | @@]autocommit = 0, SET AUTOCOMMIT FALSE, ALTER SESSION SET AUTOCOMMIT = FALSE
     private static final Pattern SET_AUTO_COMMIT = Pattern.compile(
@@ -352,6 +361,16 @@ public class JDBCExecutionContext extends AbstractExecutionContext<JDBCDataSourc
     private final List<TrackedSavepoint> ownSavepoints = new ArrayList<>();
     // Direct calls that wait for a tracked one. Changed holding connectionLock, read without it (driverCallEnded)
     private volatile int waitingDirectCalls;
+    // The check whose answer has not come yet (checkContextAlive). Guarded by connectionLock
+    @Nullable
+    private AliveCheck aliveCheck;
+    // Whether a statement other than a metadata read has started in the session (isMetadataReadsOnly)
+    private volatile boolean workStarted;
+    // Whether an AI agent statement has started in the session: the query manager does not know what it left open
+    private volatile boolean agentWorkStarted;
+    // The thread in connect: what it runs (bootstrap queries, the context's state) runs again in every new session
+    @Nullable
+    private volatile Thread connectingThread;
     // A cancel goes to the driver only while holding the gate, and a tracked driver call (statement execute, result open, next
     // result or close, transaction control) or a direct call starts only after passing it: a cancel being sent cannot reach a
     // call that started after the cancel checked its target. Fair, so a call queued behind one cancel starts before a later
@@ -392,6 +411,16 @@ public class JDBCExecutionContext extends AbstractExecutionContext<JDBCDataSourc
     }
 
     protected void connect(@NotNull DBRProgressMonitor monitor, Boolean autoCommit, @Nullable Integer txnLevel, JDBCExecutionContext initFrom, boolean addContext) throws DBCException {
+        try {
+            openConnection(monitor, autoCommit, txnLevel, initFrom, addContext);
+        } finally {
+            if (connectingThread == Thread.currentThread()) {
+                connectingThread = null;
+            }
+        }
+    }
+
+    private void openConnection(@NotNull DBRProgressMonitor monitor, Boolean autoCommit, @Nullable Integer txnLevel, JDBCExecutionContext initFrom, boolean addContext) throws DBCException {
         if (connection != null && addContext) {
             log.error("Reopening not-closed connection");
             close();
@@ -412,6 +441,9 @@ public class JDBCExecutionContext extends AbstractExecutionContext<JDBCDataSourc
             if (this.connection == null) {
                 throw new DBCException("Null connection returned");
             }
+            workStarted = false;
+            agentWorkStarted = false;
+            connectingThread = Thread.currentThread();
             monitor.subTask("Set connection defaults");
             // Get defaults from preferences
             if (autoCommit == null) {
@@ -481,7 +513,6 @@ public class JDBCExecutionContext extends AbstractExecutionContext<JDBCDataSourc
             } catch (DBException e) {
                 log.warn("Error while running context bootstrap", e);
             }
-
             if (addContext) {
                 // Add self to context list
                 currentInstance.addContext(this);
@@ -637,6 +668,7 @@ public class JDBCExecutionContext extends AbstractExecutionContext<JDBCDataSourc
                 super.closeContext();
                 reopenInQueryManager = true;
             }
+            forgetAliveCheck();
             this.connection = null;
         }
         forgetOpenResults();
@@ -689,18 +721,149 @@ public class JDBCExecutionContext extends AbstractExecutionContext<JDBCDataSourc
         return dataSource.createConnection(monitor, this, purpose, taskTitle);
     }
 
+    /**
+     * The question goes to the server in a job of its own and waits there for the answer, however long that takes: a driver
+     * with a limit closes the session when it passes ({@link JDBCUtils#isConnectionAlive}). Only the wait here has a limit, the
+     * connection's validation timeout. While a question waits there is no second one: later calls wait for the same answer,
+     * and statements wait for it as for any call past the statement layer.
+     */
     @Override
     public void checkContextAlive(DBRProgressMonitor monitor) throws DBException {
-        if (!startDirectCall(false)) {
-            // It is at work: that work keeps it alive and reports when it is dead
-            return;
+        Connection dbCon = getConnection();
+        AliveCheck check;
+        boolean first;
+        connectionLock.lock();
+        try {
+            first = aliveCheck == null;
+            if (first) {
+                aliveCheck = new AliveCheck(dbCon);
+            }
+            check = aliveCheck;
+        } finally {
+            connectionLock.unlock();
+        }
+        if (first) {
+            AbstractJob job = new AbstractJob("Ping connection " + dataSource.getContainer().getName()) {
+                @NotNull
+                @Override
+                protected IStatus run(@NotNull DBRProgressMonitor jobMonitor) {
+                    askAlive(check);
+                    return Status.OK_STATUS;
+                }
+            };
+            job.setSystem(true);
+            job.schedule();
+        }
+        long limit = Math.max(MIN_ALIVE_CHECK_MS, dataSource.getContainer().getPreferenceStore().getInt(ModelPreferences.CONNECTION_VALIDATION_TIMEOUT));
+        boolean alive;
+        try {
+            alive = check.answer.get(TimeUnit.MILLISECONDS.toNanos(limit) - (System.nanoTime() - check.start), TimeUnit.NANOSECONDS);
+        } catch (InterruptedException e) {
+            Thread.currentThread().interrupt();
+            throw new DBCUnansweredCheckException(this, check.start);
+        } catch (TimeoutException | ExecutionException e) {
+            throw new DBCUnansweredCheckException(this, check.start);
+        }
+        if (!alive) {
+            throw new DBCException("Connection is dead");
+        }
+    }
+
+    private void askAlive(@NotNull AliveCheck check) {
+        boolean alive = true;
+        try {
+            // At work: that work keeps it alive and reports when it is dead
+            if (startDirectCall(false)) {
+                try {
+                    if (isCurrent(check)) {
+                        // First what is known without the server: also a session that is not asked may be closed already
+                        alive = !JDBCUtils.isConnectionClosed(check.connection)
+                            && (!isAliveCheckHarmless(check.connection) || JDBCUtils.isConnectionAlive(dataSource, check.connection));
+                    }
+                } finally {
+                    endDirectCall();
+                }
+            }
+        } catch (RuntimeException e) {
+            // An error of the driver's own says nothing about the session: it must not end a live one
+            log.debug("Can't check connection", e);
+        } finally {
+            connectionLock.lock();
+            try {
+                if (aliveCheck == check) {
+                    aliveCheck = null;
+                }
+            } finally {
+                connectionLock.unlock();
+            }
+            check.answer.complete(alive);
+        }
+    }
+
+    // Called in the thread that asks, after it started a direct call: from here on the end of the session takes that call away
+    private boolean isCurrent(@NotNull AliveCheck check) {
+        connectionLock.lock();
+        try {
+            check.thread = Thread.currentThread();
+            return aliveCheck == check;
+        } finally {
+            connectionLock.unlock();
+        }
+    }
+
+    /**
+     * Whether the check cannot end an open transaction: a limit of the driver's own on every answer (a socket timeout in the
+     * connection's settings) closes the session when it passes. Such a session is not asked until its transaction ends, and
+     * counts as alive until a statement finds it dead. A driver that can't tell its limit counts as having one.
+     */
+    private boolean isAliveCheckHarmless(@NotNull Connection dbCon) {
+        if (!isTransactionPossible()) {
+            return true;
         }
         try {
-            if (!JDBCUtils.isConnectionAlive(getDataSource(), getConnection())) {
-                throw new DBCException("Connection is dead");
+            return dbCon.getNetworkTimeout() == 0;
+        } catch (SQLException | AbstractMethodError | UnsupportedOperationException e) {
+            log.debug("Can't read the driver's network timeout: " + e.getMessage());
+            return false;
+        }
+    }
+
+    // Whether the session may hold a transaction: also when that is not known
+    private boolean isTransactionPossible() {
+        return agentWorkStarted || QMUtils.getTransactionState(this).isOpen();
+    }
+
+    private void noteWork() {
+        if (Thread.currentThread() != connectingThread) {
+            workStarted = true;
+        }
+    }
+
+    // The session ends: nobody waits for its answer any more, and the next session's statements must not
+    private void forgetAliveCheck() {
+        connectionLock.lock();
+        try {
+            if (aliveCheck != null) {
+                directCalls.remove(aliveCheck.thread);
+                aliveCheck = null;
+                connectionFree.signalAll();
             }
         } finally {
-            endDirectCall();
+            connectionLock.unlock();
+        }
+    }
+
+    /**
+     * {@inheritDoc}
+     * A statement that waits for its turn counts as started.
+     */
+    @Override
+    public boolean isMetadataReadsOnly() {
+        connectionLock.lock();
+        try {
+            return !workStarted && waiters.stream().noneMatch(waiter -> isWork(waiter.session));
+        } finally {
+            connectionLock.unlock();
         }
     }
 
@@ -1404,6 +1567,9 @@ public class JDBCExecutionContext extends AbstractExecutionContext<JDBCDataSourc
         try {
             awaitOtherSessions(session);
             executingStatements.add(new ExecutingStatement(hold, session, Thread.currentThread()));
+            if (isWork(session)) {
+                noteWork();
+            }
         } catch (SQLException e) {
             throw new JDBCException(e, this);
         } finally {
@@ -1916,6 +2082,20 @@ public class JDBCExecutionContext extends AbstractExecutionContext<JDBCDataSourc
     private record PendingEnd(@NotNull DBCSession session, boolean commit) {
     }
 
+    /** A question whether the session is there, until its answer comes. */
+    private static final class AliveCheck {
+        private final Connection connection;
+        private final long start = System.nanoTime();
+        private final CompletableFuture<Boolean> answer = new CompletableFuture<>();
+        // The thread that waits in the driver. Guarded by connectionLock
+        @Nullable
+        private Thread thread;
+
+        AliveCheck(@NotNull Connection connection) {
+            this.connection = connection;
+        }
+    }
+
     private record SessionWork(@NotNull DBCSession session, long number) {
     }
 
@@ -2013,7 +2193,9 @@ public class JDBCExecutionContext extends AbstractExecutionContext<JDBCDataSourc
                 pendingEnd = null;
             }
             executingStatements.add(new ExecutingStatement(stmt, session, Thread.currentThread()));
+            agentWorkStarted |= !(stmt instanceof DBCStatement);
             if (isWork(session)) {
+                noteWork();
                 if (lastWork != null && lastWork.session() != session) {
                     lastOtherWork = lastWork;
                 }

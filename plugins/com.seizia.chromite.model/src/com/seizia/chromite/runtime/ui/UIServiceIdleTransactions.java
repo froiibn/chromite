@@ -43,6 +43,7 @@ import java.util.Map;
  * - 2026-11-07 오류 복구가 멈췄다는 알림 두 가지({@link #showTransactionAborted}, {@link #showReconnectHeld})
  *   (docs/chromite/transactions.md "오류 복구와 열린 트랜잭션")
  * - 2026-11-08 끊긴 격리 세션만 다시 열었다는 알림({@link #showSessionReopened}) (docs/chromite/transactions.md "끊긴 세션의 쿼리 창")
+ * - 2027-01-02 답이 없는 세션의 알림({@link #showUnansweredSessions}) (작업 1453, docs/chromite/transactions.md "답이 없는 연결 확인")
  */
 public interface UIServiceIdleTransactions {
 
@@ -92,6 +93,15 @@ public interface UIServiceIdleTransactions {
         @NotNull Map<DBCExecutionContext, QMTransactionState> transactions,
         @NotNull List<DBPDataSourceContainer> agentSessions,
         @NotNull Throwable error);
+
+    /**
+     * Shows a notice that stays until answered or dismissed: the server has not answered the keep-alive check of these
+     * sessions, which were left as they are. Offers Reconnect with the questions of the user's own command. One notice per
+     * connection at a time.
+     *
+     * @param sessions the sessions, or an empty list when all answer again: the notice is closed
+     */
+    void showUnansweredSessions(@NotNull DBPDataSource dataSource, @NotNull List<DBCExecutionContext> sessions);
 
     /**
      * Shows a notice: the context's own session was lost and the error recovery reopened that context alone
