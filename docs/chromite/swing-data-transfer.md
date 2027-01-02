@@ -3213,8 +3213,8 @@ SQL Server의 `rowversion`(서버와 드라이버가 부르는 이름은 `timest
 - 화면에서 바뀐 것은 결과 열의 형식 글뿐이다(메타데이터 패널, 머리글 도움말, 열 필터). `NUMBER(38,-127)` 대신 `NUMBER`, `TIMESTAMP` 대신 `TIMESTAMP(9)`, `INTERVALDS` 대신
   `INTERVAL DAY(9) TO SECOND(9)`이다. 셀의 값, 복사, CSV 내보내기는 같다.
 - 테이블의 열을 그대로 고른 결과(`SELECT * FROM 테이블`)는 전처럼 테이블 열의 형식을 쓴다.
-- 그대로 둔 것: `NUMBER(5,-2)`처럼 소수 자릿수가 음수인 열은 SQL Server와
-  PostgreSQL이 받지 않아 메시지와 함께 멈춘다. SQL Server는 테이블 복사도 같다. YashanDB는 드라이버가 무엇을 말하는지 확인하지 못해서 전과 같다.
+- `NUMBER(5,-2)`처럼 소수 자릿수가 음수인 열은 SQL Server, MySQL, MariaDB, H2에 `numeric(7,0)`이 된다(작업 1422, [postgresql-negative-scale.md](postgresql-negative-scale.md)).
+  PostgreSQL은 15부터 그대로 받고, 그보다 낮은 서버는 거절한다. YashanDB는 드라이버가 무엇을 말하는지 확인하지 못해서 전과 같다.
 
 ### MySQL 쿼리 결과의 소수 초
 
@@ -4302,3 +4302,5 @@ MySQL, MariaDB, Oracle은 사용자가 `INVISIBLE`로 선언한 열을 `SELECT *
   회귀 테스트는 실행하지 않았다. 영향받을 수 있는 기능: 배열 열로 옮기는 데이터 전송, 다른 DB에서 복사한 배열 칸의 붙여넣기.
 - 2027-01-02 정수의 배열에 넣는 소수를 거절하고, `timetz[]`를 H2 `TIME ARRAY`에 적힌 시각으로 넣음(작업 1411, `chromite/task-1411-h2-written-values`), 위 "정수 열로 옮기는 소수"의 "정수의 배열"과 "H2와 PostgreSQL 사이의 배열".
   회귀 테스트는 실행하지 않았다. 영향받을 수 있는 기능: 정수의 배열 열로 옮기는 데이터 전송과 저장한 작업(소수가 있으면 이제 그 행에서 멈춘다).
+- 2027-01-02 소수 자릿수가 음수이거나 전체 자리보다 큰 수 열을 다른 DB에 같은 수를 담는 자릿수로 만듦(작업 1422, `chromite/task-1422-negative-scale`), [postgresql-negative-scale.md](postgresql-negative-scale.md).
+  회귀 테스트는 실행하지 않았다. 영향받을 수 있는 기능: 그런 열이 있는 PostgreSQL과 Oracle 테이블을 새 테이블로 옮기는 데이터 전송과 Schema Compare.

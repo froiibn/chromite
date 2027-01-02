@@ -31,6 +31,7 @@ import com.seizia.chromite.model.edit.DBERegistry;
 import com.seizia.chromite.model.exec.DBCException;
 import com.seizia.chromite.model.exec.DBCExecutionContext;
 import com.seizia.chromite.model.exec.DBCExecutionContextDefaults;
+import com.seizia.chromite.model.impl.SimpleTypedObject;
 import com.seizia.chromite.model.impl.sql.BasicSQLDialect;
 import com.seizia.chromite.model.impl.sql.edit.SQLObjectEditor;
 import com.seizia.chromite.model.impl.sql.edit.struct.SQLTableManager;
@@ -148,6 +149,8 @@ import java.util.stream.Stream;
  *   docs/chromite/sqlite-type-mapping.md "SQLite가 담지 못하는 수")
  * - 2027-01-02 Chromite: {@link #copyDigits} gives a number without precision no scale either. Oracle made NUMBER(38,10) of a NUMERIC
  *   of SQLite, whose driver tells a scale of 10 for it (task 1045, docs/chromite/schema-compare.md "서버가 바꿔 저장하는 형식 이름")
+ * - 2027-01-02 Chromite: {@link #mapTargetDataType} writes numeric(10,-1) and numeric(3,5) as numeric(11,0) and numeric(5,5) for other
+ *   databases (task 1422, docs/chromite/postgresql-negative-scale.md)
  */
 public final class DBStructUtils {
 
@@ -185,6 +188,8 @@ public final class DBStructUtils {
     private static final String[] DECIMAL_TYPE_NAMES = {"numeric", "decimal", "number"};
     // MySQL takes no more decimals
     private static final int MAX_COMMON_SCALE = 30;
+    // Of Oracle. Its driver tells -127 for a FLOAT, which has no scale
+    private static final int MIN_DECIMAL_SCALE = -84;
     private static final String TYPE_NAME_DECFLOAT = "decfloat";
 
     private static final String INT_DATA_TYPE = "int";
@@ -951,7 +956,9 @@ public final class DBStructUtils {
         if (addModifiers && objectContainer != null) {
             DBPDataSource dataSource = objectContainer.getDataSource();
             SQLDialect dialect = dataSource.getSQLDialect();
-            String modifiers = dialect.getColumnTypeModifiers(dataSource, srcTypedObject, typeName, dataKind);
+            SQLDataTypeConverter converter = DBUtils.getAdapter(SQLDataTypeConverter.class, dialect);
+            DBSTypedObject digits = converter != null && converter.takesAnyScale() ? srcTypedObject : getCommonDigits(srcTypedObject);
+            String modifiers = dialect.getColumnTypeModifiers(dataSource, digits, typeName, dataKind);
             if (modifiers != null) {
                 typeName += modifiers;
             } else if (!isTextWithoutLength(srcTypedObject) &&
@@ -964,6 +971,46 @@ public final class DBStructUtils {
             }
         }
         return typeName;
+    }
+
+    /**
+     * The digits of a decimal as every database takes them. numeric(10,-1) holds 99999999990 and numeric(3,5) holds 0.00999, but most
+     * databases refuse a scale below 0 or above the precision.
+     */
+    @NotNull
+    private static DBSTypedObject getCommonDigits(@NotNull DBSTypedObject type) {
+        if (!isDecimalWithPrecision(type) || type.getScale() == null || type.getScale() < MIN_DECIMAL_SCALE) {
+            return type;
+        }
+        int precision = type.getPrecision();
+        int scale = type.getScale();
+        if (scale >= 0 && scale <= precision) {
+            return type;
+        }
+        return new SimpleTypedObject(type.getTypeName()) {
+            @Override
+            public int getTypeID() {
+                return type.getTypeID();
+            }
+
+            @NotNull
+            @Override
+            public DBPDataKind getDataKind() {
+                return type.getDataKind();
+            }
+
+            @NotNull
+            @Override
+            public Integer getPrecision() {
+                return scale < 0 ? precision - scale : scale;
+            }
+
+            @NotNull
+            @Override
+            public Integer getScale() {
+                return Math.max(scale, 0);
+            }
+        };
     }
 
     private static boolean isTextWithoutLength(@NotNull DBSTypedObject type) {

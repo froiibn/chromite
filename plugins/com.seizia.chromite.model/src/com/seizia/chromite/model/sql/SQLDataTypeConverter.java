@@ -29,6 +29,7 @@ import com.seizia.chromite.model.struct.DBSTypedObject;
  * 변경 이력:
  * - 2026-12-29 Chromite: {@link #getUnlimitedDecimalType} (작업 914, docs/chromite/swing-data-transfer.md "정밀도 없는 수")
  * - 2027-01-02 Chromite: {@link #getCopiedType} (작업 1355, docs/chromite/swing-data-transfer.md "rowversion의 복사")
+ * - 2027-01-02 Chromite: {@link #takesAnyScale} (작업 1422, docs/chromite/postgresql-negative-scale.md)
  */
 public interface SQLDataTypeConverter {
 
@@ -56,6 +57,14 @@ public interface SQLDataTypeConverter {
     @Nullable
     default String getCopiedType(@NotNull DBSTypedObject type) {
         return null;
+    }
+
+    /**
+     * Whether a decimal takes a scale below 0 and one above its precision, as NUMBER(10,-1) and NUMBER(3,5) of Oracle. The types that the
+     * drivers list don't tell: that of MySQL gives -308 for DECIMAL. If not, a new column gets digits that hold the same numbers.
+     */
+    default boolean takesAnyScale() {
+        return false;
     }
 
 }

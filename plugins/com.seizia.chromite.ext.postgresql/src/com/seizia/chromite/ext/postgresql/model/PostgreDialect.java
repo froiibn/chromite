@@ -138,6 +138,7 @@ import java.util.regex.Pattern;
  *   MySQL's were bytea, point and polygon, which refused the values, or varchar(100) (task 1355, docs/chromite/swing-data-transfer.md "다른 DB의 기하를 옮길 새 열").
  * - 2027-01-02 Chromite: {@link #getUnlimitedDecimalType}: DECIMAL without precision of SQLite is numeric instead of double precision,
  *   which kept 16 digits (task 1405, docs/chromite/swing-data-transfer.md "정밀도 없는 수").
+ * - 2027-01-02 Chromite: {@link #getColumnTypeModifiers} writes a scale below 0 (task 1422, docs/chromite/postgresql-negative-scale.md)
  */
 public class PostgreDialect extends JDBCSQLDialect implements TPRuleProvider, SQLDataTypeConverter,
     SQLDialectDDLExtension, SQLDialectSchemaController, JDBCTransactionProbe, JDBCServerSessionIdReader {
@@ -1641,6 +1642,10 @@ public class PostgreDialect extends JDBCSQLDialect implements TPRuleProvider, SQ
             }
             if (precision > NUMERIC_MAX_PRECISION) {
                 return null;
+            }
+            if (column.getScale() != null && column.getScale() < 0 && precision > 0) {
+                // The generic code writes none
+                return "(" + precision + "," + column.getScale() + ")";
             }
         }
         return super.getColumnTypeModifiers(dataSource, column, typeName, dataKind);

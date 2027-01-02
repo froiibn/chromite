@@ -113,6 +113,7 @@ import java.util.Set;
  *   (작업 1216, docs/chromite/ai-agent.md "호출의 DB와 드라이버")
  * - 2026-12-29 SQLite 기본 키의 열을 드라이버가 아니라 DB에서 읽음({@link AgentValues#readSQLiteKey}). {@code describeTable}이 정렬 규칙을 붙인 이름과 주석에 적힌 열을 키라고 했다
  *   (작업 1081, docs/chromite/ai-agent.md "SQLite의 기본 키")
+ * - 2027-01-02 {@code describeTable}이 PostgreSQL의 음수인 소수 자리를 바로 말함 (작업 1422, docs/chromite/postgresql-negative-scale.md)
  */
 public class MetadataTools extends AgentTool {
 
@@ -377,7 +378,7 @@ public class MetadataTools extends AgentTool {
                 }
                 int digits = rs.getInt("DECIMAL_DIGITS");
                 if (!rs.wasNull() && digits != 0) {
-                    column.addProperty("scale", digits);
+                    column.addProperty("scale", AgentValues.getScale(rs.getString("TYPE_NAME"), digits));
                 }
                 column.addProperty("nullable", rs.getInt("NULLABLE") != DatabaseMetaData.columnNoNulls);
                 String def = rs.getString("COLUMN_DEF");
