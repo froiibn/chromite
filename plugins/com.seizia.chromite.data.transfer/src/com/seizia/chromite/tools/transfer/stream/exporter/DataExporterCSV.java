@@ -1,7 +1,7 @@
 /*
  * DBeaver - Universal Database Manager
  * Copyright (C) 2010-2026 DBeaver Corp and others
- * Modifications Copyright (C) 2026 Chromite contributors
+ * Modifications Copyright (C) 2026-2027 Chromite contributors
  *
  * Licensed under the Apache License, Version 2.0 (the "License");
  * you may not use this file except in compliance with the License.
@@ -47,6 +47,7 @@ import java.nio.file.Files;
 import java.nio.file.Path;
 import java.util.Date;
 import java.util.Map;
+import java.util.regex.Matcher;
 import java.util.regex.Pattern;
 
 /**
@@ -58,6 +59,8 @@ import java.util.regex.Pattern;
  * - 2026-12-28 Chromite: 이진 값의 글을 따옴표로 묶고({@link #writeBinaryValue}), NULL인 LOB을 다른 NULL처럼 씀. 쉼표나 따옴표가 든 이진 값이
  *   있는 파일은 다시 읽을 수 없었고, NULL이 0x나 빈 글이 되었다 (작업 1007, docs/chromite/swing-data-transfer.md "내보낸 이진 값")
  * - 2026-12-29 Chromite: 시각의 소수 초를 모든 자리로 씀 (작업 1184, docs/chromite/exact-times.md "CSV와 XML")
+ * - 2027-01-02 Chromite: 줄 바꿈을 대신하는 글을 한 번만 읽고({@link #readLineBreakText}) 그대로 씀. 정규식의 치환 글로도 읽혀 $1과
+ *   역슬래시 하나는 오류였다 (작업 1457, docs/chromite/swing-data-transfer.md "CSV의 줄 바꿈을 대신하는 글")
  */
 public class DataExporterCSV extends StreamExporterAbstract implements IAppendableDataExporter {
 
@@ -78,6 +81,7 @@ public class DataExporterCSV extends StreamExporterAbstract implements IAppendab
     public static final String PROP_LINE_FEED_ESCAPE_STRING = "lineFeedEscapeString";
     private static final String PROP_FORMAT_ARRAY = "formatArray";
     private static final Pattern LINE_BREAK_REGEX = Pattern.compile("\\r\\n|\\n");
+    private static final Pattern LINE_BREAK_TEXT_ESCAPE_REGEX = Pattern.compile("\\\\([\\\\tnr])");
 
     private static final String DEF_QUOTE_CHAR = "\"";
     private static final String DEFAULT_ARRAY_BRACKETS = "{ }";
@@ -132,10 +136,7 @@ public class DataExporterCSV extends StreamExporterAbstract implements IAppendab
         if (ROW_DELIMITER_DEFAULT.equalsIgnoreCase(this.rowDelimiter.trim())) {
             this.rowDelimiter = GeneralUtils.getDefaultLineSeparator();
         }
-        this.lineFeedEscapeString = CommonUtils.toString(properties.get(PROP_LINE_FEED_ESCAPE_STRING), "")
-            .replace("\\t", "\t")
-            .replace("\\n", "\n")
-            .replace("\\r", "\r");
+        this.lineFeedEscapeString = readLineBreakText(CommonUtils.toString(properties.get(PROP_LINE_FEED_ESCAPE_STRING), ""));
         Object quoteProp = properties.get(PROP_QUOTE_CHAR);
         String quoteStr = quoteProp == null ? DEF_QUOTE_CHAR : quoteProp.toString();
         if (!CommonUtils.isEmpty(quoteStr)) {
@@ -381,6 +382,20 @@ public class DataExporterCSV extends StreamExporterAbstract implements IAppendab
         return startsWithFormulaInitiator ? "'" + value : value;
     }
 
+    /**
+     * Read once from left to right, so that a doubled backslash before an n gives the two characters and not a line break.
+     * Every other backslash is an ordinary character.
+     */
+    @NotNull
+    private static String readLineBreakText(@NotNull String option) {
+        return LINE_BREAK_TEXT_ESCAPE_REGEX.matcher(option).replaceAll(escape -> switch (escape.group(1)) {
+            case "t" -> "\t";
+            case "n" -> "\n";
+            case "r" -> "\r";
+            default -> Matcher.quoteReplacement("\\");
+        });
+    }
+
     private void writeCellValue(@NotNull String value, boolean isQuote) {
         writeCellValue(value, isQuote, true, true);
     }
@@ -389,7 +404,7 @@ public class DataExporterCSV extends StreamExporterAbstract implements IAppendab
         boolean isNeedQuote = isQuote;
         String preparedValue = value;
         if (CommonUtils.isNotEmpty(lineFeedEscapeString) && LINE_BREAK_REGEX.matcher(value).find()) {
-            preparedValue = LINE_BREAK_REGEX.matcher(value).replaceAll(lineFeedEscapeString);
+            preparedValue = LINE_BREAK_REGEX.matcher(value).replaceAll(Matcher.quoteReplacement(lineFeedEscapeString));
             isNeedQuote = true;
         }
 
