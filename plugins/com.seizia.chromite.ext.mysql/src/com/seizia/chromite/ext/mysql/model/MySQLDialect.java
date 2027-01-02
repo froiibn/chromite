@@ -148,6 +148,8 @@ import java.util.regex.Pattern;
  *   16자리만 말없이 남겼다(작업 914, docs/chromite/swing-data-transfer.md "정밀도 없는 수").
  * - 2027-01-02 Chromite: {@link #getDecimalLimits}: how many digits a new column can have (task 1407,
  *   docs/chromite/swing-data-transfer.md "대상보다 긴 십진수")
+ * - 2027-01-02 Chromite: {@link #isTableChangeUnderViewAllowed}: MySQL과 MariaDB는 뷰가 읽는 테이블도 바꾸거나 지운다(작업 1452,
+ *   docs/chromite/schema-compare.md "뷰 바꾸기")
  */
 public class MySQLDialect extends JDBCSQLDialect implements SQLDialectSchemaController, SQLDialectDDLExtension, JDBCTransactionProbe,
     JDBCServerSessionIdReader {
@@ -827,6 +829,11 @@ public class MySQLDialect extends JDBCSQLDialect implements SQLDialectSchemaCont
     @Override
     public String getTestSQL() {
         return "SELECT 1";
+    }
+
+    @Override
+    public boolean isTableChangeUnderViewAllowed() {
+        return true;
     }
 
     @NotNull
