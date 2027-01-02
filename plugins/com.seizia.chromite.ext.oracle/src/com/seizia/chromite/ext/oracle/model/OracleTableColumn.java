@@ -113,6 +113,8 @@ import java.util.regex.Pattern;
  *   (작업 1398, 같은 문서)
  * - 2027-01-02 Chromite: {@link #startNumbering}: 번호를 옮기지 않는 데이터 전송의 새 테이블에서 열이 스스로 번호를 매김 (작업 1395,
  *   docs/chromite/swing-data-transfer.md "번호를 옮기지 않는 새 테이블")
+ * - 2027-01-02 Chromite: {@link #getIdentity}: 12.1 이전의 서버에서는 보이지 않고 정할 수 없음. 그 서버에 없는 GENERATED … AS
+ *   IDENTITY를 적었다 (작업 1428, 같은 문서 "대상이 모르는 IDENTITY")
  */
 public class OracleTableColumn extends JDBCTableColumn<OracleTableBase> implements
     DBSTableColumn, DBSTypedObjectEx, DBSTypedObjectExt3, DBPHiddenObject, DBPNamedObject2, DBSTypedObjectExt4<OracleDataType>, DBPObjectWithLazyDescription, DBSDescriptionEditable,
@@ -519,13 +521,20 @@ public class OracleTableColumn extends JDBCTableColumn<OracleTableBase> implemen
      * existing column an identity (ORA-30673).
      */
     @Nullable
-    @Property(viewable = true, editableExpr = "!object.table.view", order = 65)
+    @Property(viewable = true, editableExpr = "!object.table.view", visibleIf = IdentityVisibility.class, order = 65)
     public OracleTableColumnIdentity getIdentity() {
         return identity;
     }
 
+    /**
+     * Keeps none on a server that has no identity columns: the value may come from a newer server.
+     */
     public void setIdentity(@Nullable OracleTableColumnIdentity identity) {
-        this.identity = identity;
+        this.identity = isIdentitySupported() ? identity : null;
+    }
+
+    private boolean isIdentitySupported() {
+        return getDataSource().isServerVersionAtLeast(12, 1);
     }
 
     @Override
@@ -669,6 +678,13 @@ public class OracleTableColumn extends JDBCTableColumn<OracleTableBase> implemen
     public void checkWrittenValue(@Nullable Object value) throws DBCException {
         if (value != null && getDataKind() == DBPDataKind.DATETIME && !OracleTimestampConverter.isOracleDate(value, getTypeID())) {
             throw DBValueFormatting.getOtherCalendarError(value, this);
+        }
+    }
+
+    public static class IdentityVisibility implements IPropertyValueValidator<OracleTableColumn, Object> {
+        @Override
+        public boolean isValidValue(@NotNull OracleTableColumn object, @Nullable Object value) {
+            return object.isIdentitySupported();
         }
     }
 
