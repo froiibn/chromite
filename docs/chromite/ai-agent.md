@@ -1165,11 +1165,11 @@ PostgreSQL 17(읽기 전용 SELECT만, 개체 없음), 사설 작업 공간에 �
 | ID | 목적 | 분류 | 주요 매개변수 | 결과 | DB | 단계 |
 |---|---|---|---|---|---|---|
 | `previewDdl` | `changeSchema` 호출의 DDL만 만든다(실행하지 않음)(26.1.0 전 `generateDdl`) | R | `operation` + 해당 인수 | `sql` | MS PG MY OR | 1 |
-| `changeSchema` | 테이블·뷰·인덱스 만들기·바꾸기·지우기를 `operation`으로 고름: `createTable`(`columns`, `primaryKey`), `alterTable`(`action`, `column`, `columnType`, `nullable`, `default`, `newName`), `dropTable`, `createView`(`view`, `select`, `replace`), `dropView`, `createIndex`(`table`, `index`, `columns`, `unique`, `include`), `dropIndex`. 26.1.0에서 작업별 도구 7개를 합침(옛 ID는 26.1.x까지 별칭) | W (호출마다: 지우기 3개는 D) | `connection`, `operation` + 해당 인수 | `operation`, `sql`, 결과 | MS PG MY OR | 1 |
+| `changeSchema` | 테이블·뷰·인덱스 만들기·바꾸기·지우기를 `operation`으로 고름: `createTable`(`columns`, `primaryKey`), `alterTable`(`action`, `column`, `columnType`, `nullable`, `default`, `newName`), `dropTable`, `createView`(`view`, `select`, `replace`), `dropView`, `createIndex`(`table`, `index`, `columns`, `unique`, `include`), `dropIndex`. 26.1.0에서 작업별 도구 7개를 합침(옛 ID는 26.1.x까지 별칭) | W (호출마다: 지우기 3개와 `dropColumn`은 D) | `connection`, `operation` + 해당 인수 | `operation`, `sql`, 결과 | MS PG MY OR | 1 |
 
 `changeSchema`는 실행 전 확인 요청에 만든 DDL을 그대로 보여 준다(`AIToolPreviewProvider`). 분류는 호출마다 작업으로 정한다(`DdlTools.classify`):
-`dropTable`·`dropView`·`dropIndex`는 DANGEROUS, 나머지는 WRITE(모르는 작업은 DANGEROUS). `dropIndex`는 26.1.0 전에 WRITE였다(`runSql`은 모든 DROP을 DANGEROUS로
-본다). 미리 보기는 READ 도구 `previewDdl`로 따로 둔다(아래 "도구 정리"). 프로시저 다시 쓰기 같은 임의 DDL은 `runSql`·`runScript`로 적용하고
+`dropTable`·`dropView`·`dropIndex`와 `alterTable`의 `dropColumn`은 DANGEROUS, 나머지는 WRITE(모르는 작업과 `action`은 DANGEROUS). `dropIndex`는 26.1.0 전에, `dropColumn`은
+26.6.0까지 WRITE였다(`runSql`은 모든 DROP을 DANGEROUS로 보고, 지운 열의 값은 돌아오지 않는다). 미리 보기는 READ 도구 `previewDdl`로 따로 둔다(아래 "도구 정리"). 프로시저 다시 쓰기 같은 임의 DDL은 `runSql`·`runScript`로 적용하고
 확인 요청에 문장 전체가 보인다. `alterColumnType`은 호출에 없는 열의 성질을 지킨다(아래 "열 형식 바꾸기").
 
 ### 전송 (`agent.transfer`)
@@ -1287,7 +1287,7 @@ PostgreSQL 17(읽기 전용 SELECT만, 개체 없음), 사설 작업 공간에 �
   READ다. 읽기가 아닌 글은 연결된 연결에서와 같은 분류로 묻거나 거절된다. 질문이 이미 있었던 호출(WRITE로 물은 `runScript`)이 연결 뒤 DANGEROUS로
   올라가면 DANGEROUS로 한 번 더 묻는다. 거부·막힘·거절이면 아무것도 실행하지 않고, 연결은 열린 채 남는다(도구가 실행됐어도 열렸을 연결).
   정책이 처음부터 막거나 사용자가 거부한 호출은 연결하지 않는다.
-- **분류가 데이터 소스를 묻지 않는 도구는 해당하지 않는다.** 정적 분류만 쓰는 도구, 인수 이름으로 정하는 `changeSchema`(작업 이름),
+- **분류가 데이터 소스를 묻지 않는 도구는 해당하지 않는다.** 정적 분류만 쓰는 도구, 인수 이름으로 정하는 `changeSchema`(작업과 `action`),
   드라이버로 정하는 `backupDatabase`의 `writes`는 연결 상태와 상관없이 같은 분류다. 모델이 쓴 SQL을 받는 읽기 도구(`runReadOnlySql`, `sampleRows`,
   `compareQueryResults` 등)는 정적 READ이고, 연결한 뒤 데이터 소스로 `requireReadOnly`를 해 읽기가 아니면 실행 전에 거절한다. `explainQuery`와
   `comparePlans`(actual=false)는 분류가 데이터 소스를 묻는다(MariaDB 시퀀스를 바꾸는 `SELECT`는 연결한 뒤 WRITE, 위 "MariaDB·MySQL 데이터 변경의 예상 계획").
@@ -5424,6 +5424,8 @@ SQL Server와 PostgreSQL의 문장은 스키마까지만 말한다. 26.5.1까지
 - 등급은 그대로다. `changeSchema`의 등급은 작업이 정하므로, 이름·형식·기본값이 다른 절이나 문장이 될 수 없어야 등급과 실행하는 문장이 맞는다.
 
 ## 변경 이력
+- 2027-01-02 작업 1470(`chromite/task-1470-drop-column-dangerous`): `changeSchema`의 `dropColumn`이 WRITE에서 DANGEROUS로(위 "DDL"). `DdlTools`, `plugin.xml`. 회귀 테스트는 실행하지 않았다.
+  영향받을 수 있는 기능: `changeSchema`의 확인 요청, 자동 실행과 막음 규칙, MCP로 부른 `changeSchema`.
 - 2027-01-02 작업 1447(`chromite/task-1447-agent-identifiers`): 이름 인자는 식별자 하나, 열의 형식과 기본값은 하나만 받고 나머지는 묻기 전에 거절함(위 "문장에 들어가는 이름과 글"). `ColumnClauses`(새로), `AgentNames`, `DdlTools`, `ColumnTypeChange`, `DataTools`, `TransferTools`, `AgentValues`, `WrittenNumbers`, `SqlReadings`. 회귀 테스트는 실행하지 않았다.
   영향받을 수 있는 기능: `changeSchema`, `previewDdl`, 그리고 테이블이나 열 이름을 SQL에 쓰는 모든 Agent 도구.
 - 2027-01-02 작업 1439(`chromite/task-1439-agent-quoted-names`): 따옴표로 싼 이름 안의 두 번 쓴 따옴표를 한 글자로 읽고, SQL Server의 `renameColumn`이 따옴표로 싼 새 이름을 벗겨 씀(위 "따옴표가 든 이름"). `AgentNames`, `DdlTools`. 회귀 테스트는 실행하지 않았다.
