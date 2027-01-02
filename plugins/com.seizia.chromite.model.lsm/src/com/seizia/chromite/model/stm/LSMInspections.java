@@ -45,7 +45,8 @@ import java.util.stream.StreamSupport;
  *
  * 변경 이력:
  * - 2027-01-02 Chromite: 여는 괄호 바로 뒤에 빈칸이 이어지면 괄호 앞이 아니라 안의 자리로 봄: {@code CAST(| AS int)}
- *   (작업 1388, docs/chromite/swing-sql-completion.md "비어 있는 값과 열 목록"). 값이 없는 CAST에 {@code AS}를 제안하지 않음
+ *   (작업 1388, docs/chromite/swing-sql-completion.md "비어 있는 값과 열 목록"). 값이 없는 CAST에 {@code AS}를,
+ *   {@code CREATE INDEX}의 열 뒤에 {@code WHERE}를 제안하지 않음
  * - 2026-12-30 Chromite: INSERT의 별칭 앞에 {@code AS}를 제안하지 않음 (작업 1363, docs/chromite/swing-sql-completion.md)
  * - 2026-12-30 Chromite: 트리거의 {@code WHEN}과 {@code FROM} 없는 {@code SELECT}의 {@code WHERE}를 그 앞에 제안하지 않음 (작업 1363, docs/chromite/swing-sql-completion.md)
  * - 2026-12-30 Chromite: {@code RETURNING}과 괄호로 묶은 INSERT의 쿼리를 그 앞에 제안하지 않음 (작업 1364, docs/chromite/swing-sql-completion.md)
@@ -189,6 +190,7 @@ public class LSMInspections {
 
         // Conditions that not every database takes there
         SQLStandardParser.RULE_triggerCondition,
+        SQLStandardParser.RULE_indexCondition,
         SQLStandardParser.RULE_selectCondition,
 
         // The start of a statement that not every database has

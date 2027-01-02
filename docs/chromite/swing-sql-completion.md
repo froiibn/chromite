@@ -762,7 +762,9 @@ T-SQL에서 `BEGIN` 없이 `IF 조건`이나 `WHILE 조건` 바로 뒤에 쓴 �
 - **`CAST(| AS int)`.** 값이 없는 `CAST`의 `AS`는 규칙을 따로 둔다(`unfinishedCast`). 값을 쓸 자리에 `AS`를 제안하지 않기 위해서다.
 - **여는 괄호 바로 뒤에 빈칸이 이어지는 자리**(`f(| , 1)`, `CAST(| AS int)`). 괄호 안의 자리로 본다(`LSMInspections`). 전에는 괄호 앞에서 올 수 있는 것을 찾았다.
 - **`DELETE`의 조건 안.** `DELETE FROM t WHERE (id = |)`처럼 문장 끝이 아닌 자리에도 `t`의 열이 나온다. 전에는 낱말만 나왔다.
-- 남은 것: `CREATE INDEX i ON t USING btree (|)`, `CREATE INDEX … WHERE |`, `(a, b) IN ((1, 2), (|))`, `AS`도 없는 `CAST(|)`, 닫히지 않은 `VALUES (|`.
+- **`CREATE INDEX … WHERE |`**(PostgreSQL, SQLite, SQL Server). 조건에 `t`의 열과 식에 쓸 낱말이 나온다. 전에는 괄호 뒤를 낱말의 나열로만 읽어 비어 있었다. 괄호와 `WHERE` 사이의 `INCLUDE`, `WITH`, `USING`은 여전히 낱말의 나열이다(`indexOptions`).
+  조건에서 읽지 못하는 부분(`~~`, `= ANY (…)`)부터는 전처럼 `ddlStatementTail`이 받으므로 오류가 늘지 않는다. `WHERE`는 받지 않는 DB가 있어 제안하지 않는다.
+- 남은 것: `CREATE INDEX i ON t USING btree (|)`, `CREATE INDEX … WHERE (|)`와 `WHERE t.|`, `(a, b) IN ((1, 2), (|))`, `AS`도 없는 `CAST(|)`, 닫히지 않은 `VALUES (|`.
 
 ### INSERT의 별칭
 
@@ -834,6 +836,7 @@ PL/SQL과 PL/pgSQL(`$$` 본문)에서 선언한 `r t%ROWTYPE`, `r c%ROWTYPE`와 
 | SQL 문장 밖의 행 이름 | 비어 있거나 테이블이 나오던 트리거 본문의 식 22곳(로컬 SQLite 파일과 Oracle 각각)에 트리거를 건 테이블의 열만 나옴. `\|\|` 뒤와 글자를 친 자리를 더한 SQLite 64곳, Oracle 60곳도 고친 뒤 열만 나옴. 다른 완성 자리 약 9,000곳은 같음 | 없음(문법을 바꾸지 않음) | 읽기 전용과 `DROP` 판정, 문장 나누기, DDL 작업이 글 731개에서 DB 네 종류 모두 같음 |
 | 선언한 레코드와 반복문의 행 | 비어 있던 Oracle 63곳, PostgreSQL 6곳에 그 레코드나 쿼리의 열만 나옴. 글자를 친 2곳은 열이 더 나옴. 레코드와 이름이 같은 테이블·별칭의 목록, 반복문 뒤, 숫자 반복문은 전과 같음. 다른 완성 자리 약 9,000곳은 같음 | 없음(문법을 바꾸지 않음) | 읽기 전용과 `DROP` 판정, 문장 나누기, DDL 작업이 글 731개에서 DB 네 종류 모두 같음. Ctrl+클릭은 SQL 문장 안의 `r.열`에서 그 열이나 쿼리의 별칭으로 감. 쿼리 반복문 200개, 2,000줄 블록의 완성은 약 2.3초에서 2.6~3.1초(다른 빌드가 돌 때 잰 어림값) |
 | `IN`과 `CAST`의 빈 값, 여는 괄호 뒤의 빈칸, `DELETE`의 조건 안 | 새로 고른 자리 101곳(로컬 SQLite 파일). 비어 있거나 그 자리에 올 수 없는 낱말이 나오던 곳에 열과 값의 낱말이 나옴. 앞의 자리 약 9,000곳은 같은 모양의 글 말고는 같음. 그중 `WITH w AS (\|`에는 `SELECT`와 테이블이 나오고, `WITH w (\|`에서는 거기에 올 수 없는 `AS`가 빠짐 | 글 약 5,000개 중 `CAST( AS int)`가 있는 1개, 오류는 그대로 | 읽기 전용과 `DROP` 판정, 문장 나누기, 별칭 목록, Outline, DDL 작업은 글 730개와 저장소·시험의 글에서 같음. 읽는 이름에 `CAST( AS int)`의 형식이 더 있음. 값 1,000개의 `IN`, 25겹의 `IN (SELECT …)`, 2,000줄 본문을 읽을 때 쓰는 메모리의 양이 바이트까지 같음 |
+| `CREATE INDEX … WHERE` | 조건을 쓰는 자리 32곳(로컬 SQLite 파일). 비어 있던 19곳에 테이블의 열과 식의 낱말이 나옴, 나머지는 같음. 다른 자리 약 9,000곳은 같음 | 글 약 5,000개 중 `CREATE INDEX … WHERE`가 있는 2개. 오류가 있던 `ALTER TABLE` 글 하나는 오류 뒤에 남기는 글이 세 낱말 길어짐 | `CREATE INDEX` 글 42개의 읽기 전용과 `DROP` 판정, 문장 나누기, DDL 작업, Outline이 SQLite·SQL Server·PostgreSQL·Oracle 방언에서 같음. 읽는 이름에 조건의 열이 더 있음. 긴 본문과 인덱스 300개를 읽을 때 쓰는 메모리의 양이 같음 |
 
 회귀 테스트는 실행하지 않았다.
 
@@ -892,3 +895,4 @@ PL/SQL과 PL/pgSQL(`$$` 본문)에서 선언한 `r t%ROWTYPE`, `r c%ROWTYPE`와 
 - 2027-01-02 트리거 본문의 조건, 대입, 호출에서 `NEW.`, `OLD.`, `:new.`, `:old.` 뒤에 열이 나옴(작업 1381, `chromite/task-1381-plsql-expressions`, 위 "SQL 문장 밖의 행 이름"). 영향받을 수 있는 기능: 자동 완성. 회귀 테스트는 실행하지 않았다
 - 2027-01-02 `r t%ROWTYPE`, `r c%ROWTYPE`, 커서와 쿼리 `FOR`의 `r.` 뒤에 열이 나옴(작업 1387, `chromite/task-1387-records`, 위 "선언한 레코드와 반복문의 행"). 영향받을 수 있는 기능: 자동 완성, PL/SQL과 PL/pgSQL 안 이름의 색과 Ctrl+클릭. 회귀 테스트는 실행하지 않았다
 - 2027-01-02 `IN (|)`, `IN (1, |)`, `CAST(| AS int)`와 `DELETE` 조건의 괄호 안에 열이 나오고, 여는 괄호 뒤에 빈칸이 이어지는 자리를 괄호 안으로 봄(작업 1388, `chromite/task-1388-in-cast`, 위 "비어 있는 값과 열 목록"). 영향받을 수 있는 기능: 위 "이 문법을 읽는 곳"의 자동 완성. 회귀 테스트는 실행하지 않았다
+- 2027-01-02 `CREATE INDEX … WHERE`의 조건을 읽음(작업 1388, `chromite/task-1388-index-condition`, 위 "비어 있는 값과 열 목록"). 영향받을 수 있는 기능: 위 "이 문법을 읽는 곳"의 자동 완성, 이름 이동. 회귀 테스트는 실행하지 않았다

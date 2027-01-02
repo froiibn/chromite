@@ -528,7 +528,7 @@ viewColumnList: columnNameList;
 levelsClause: (CASCADED|LOCAL);
 
 // schema ddl
-createIndexStatement: CREATE (OR REPLACE)? UNIQUE? INDEX (IF NOT EXISTS)? qualifiedName ON tableName indexColumns? ddlStatementTail?;
+createIndexStatement: CREATE (OR REPLACE)? UNIQUE? INDEX (IF NOT EXISTS)? qualifiedName ON tableName indexColumns? indexCondition? ddlStatementTail?;
 createNamedObjectStatement: (CREATE (OR (REPLACE|ALTER))?|RECREATE) routineCreateModifier* createObjectKind (IF NOT EXISTS)? qualifiedName
     (routineDefinition|ddlStatementTail)?;
 createObjectKind: FUNCTION|PROCEDURE|PROC|TABLE FUNCTION|SEQUENCE|SYNONYM|ROLE|USER;
@@ -881,3 +881,9 @@ insertRowAlias: AS (identifier (LeftParen columnNameList RightParen)?)?;
 
 // CAST( AS int): the value is not written yet. A rule of its own, so that no AS is proposed where the value goes
 unfinishedCast: AS;
+
+// CREATE INDEX … WHERE …: an index of some of the rows. A rule of its own, because not every database takes it
+indexCondition: indexOptions?? WHERE (searchCondition unfinishedCondition?)?;
+indexOptions: (~(WHERE|Semicolon))+;
+// WHERE a = 1 AND: without it ddlStatementTail takes the AND. The factor behind it is never there: it says what can be written at this place
+unfinishedCondition: (AND|OR) booleanFactor?;
