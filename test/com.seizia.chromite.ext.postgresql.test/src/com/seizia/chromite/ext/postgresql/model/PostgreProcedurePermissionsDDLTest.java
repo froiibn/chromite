@@ -1,7 +1,7 @@
 /*
  * DBeaver - Universal Database Manager
  * Copyright (C) 2010-2026 DBeaver Corp and others
- * Modifications Copyright (C) 2026 Chromite contributors
+ * Modifications Copyright (C) 2026-2027 Chromite contributors
  *
  * Licensed under the Apache License, Version 2.0 (the "License");
  * you may not use this file except in compliance with the License.
@@ -18,6 +18,7 @@
 package com.seizia.chromite.ext.postgresql.model;
 
 import org.jkiss.code.NotNull;
+import org.jkiss.code.Nullable;
 import org.jkiss.dbeaver.DBException;
 import com.seizia.chromite.ext.postgresql.PostgreUtils;
 import com.seizia.chromite.model.DBPDataSourceContainer;
@@ -95,8 +96,8 @@ public class PostgreProcedurePermissionsDDLTest extends ChromiteUnitTest {
 
     @Test
     public void noRevokeWhenAclIsUnknown() throws DBException {
-        // extractPermissionsFromACL returns an empty list when proacl can't be read
-        String ddl = generatePermissionsDDL(PostgreProcedureKind.f);
+        // An empty list is a proacl that leaves nobody a permission, one that can't be read is UNREAD_PERMISSIONS
+        String ddl = generatePermissionsDDL(PostgreProcedureKind.f, (String[]) null);
 
         Assertions.assertFalse(ddl.contains("REVOKE"), ddl);
     }
@@ -110,7 +111,7 @@ public class PostgreProcedurePermissionsDDLTest extends ChromiteUnitTest {
     }
 
     @NotNull
-    private String generatePermissionsDDL(@NotNull PostgreProcedureKind kind, @NotNull String... aclItems) throws DBException {
+    private String generatePermissionsDDL(@NotNull PostgreProcedureKind kind, @Nullable String... aclItems) throws DBException {
         PostgreProcedure procedure = new PostgreProcedure(testSchema) {
             @Override
             public PostgreRole getOwner(DBRProgressMonitor monitor) {
@@ -119,7 +120,7 @@ public class PostgreProcedurePermissionsDDLTest extends ChromiteUnitTest {
 
             @Override
             public Collection<PostgrePrivilege> getPrivileges(@NotNull DBRProgressMonitor monitor, boolean includeNestedObjects) {
-                return PostgreUtils.extractPermissionsFromACL(this, aclItems, false);
+                return aclItems == null ? PostgreUtils.UNREAD_PERMISSIONS : PostgreUtils.extractPermissionsFromACL(this, aclItems, false);
             }
         };
         procedure.setName("acltest");

@@ -36,6 +36,7 @@ import org.jkiss.utils.CommonUtils;
 import java.sql.Types;
 import java.util.ArrayList;
 import java.util.Arrays;
+import java.util.Collection;
 import java.util.List;
 import java.util.Map;
 
@@ -56,6 +57,7 @@ import java.util.Map;
  *   (작업 1405, docs/chromite/swing-data-transfer.md "정밀도 없는 수")
  * - 2027-01-02 Chromite: {@link #supportsBaseColumnsInResults}는 기본 거짓 (작업 1027, docs/chromite/swing-grid-editing.md
  *   "PostgreSQL이 알려 주는 열")
+ * - 2027-01-02 Chromite: {@link #readObjectPermissions}: 읽지 못한 열 권한을 빈 권한과 구별함 (작업 1460, docs/chromite/postgresql-ddl-permissions.md)
  */
 public abstract class PostgreServerExtensionBase implements PostgreServerExtension {
 
@@ -397,7 +399,7 @@ public abstract class PostgreServerExtensionBase implements PostgreServerExtensi
     @Override
     public List<PostgrePrivilege> readObjectPermissions(@NotNull DBRProgressMonitor monitor, @NotNull PostgreTableBase object, boolean includeNestedObjects) throws DBException {
         List<PostgrePrivilege> tablePermissions = PostgreUtils.extractPermissionsFromACL(monitor, object, object.getAcl(), false);
-        if (!includeNestedObjects) {
+        if (!includeNestedObjects || tablePermissions == PostgreUtils.UNREAD_PERMISSIONS) {
             return tablePermissions;
         }
         tablePermissions = new ArrayList<>(tablePermissions);
@@ -405,7 +407,11 @@ public abstract class PostgreServerExtensionBase implements PostgreServerExtensi
             if (column.getAcl() == null || column.isHidden()) {
                 continue;
             }
-            tablePermissions.addAll(column.getPrivileges(monitor, true));
+            Collection<PostgrePrivilege> columnPermissions = column.getPrivileges(monitor, true);
+            if (columnPermissions == PostgreUtils.UNREAD_PERMISSIONS) {
+                return PostgreUtils.UNREAD_PERMISSIONS;
+            }
+            tablePermissions.addAll(columnPermissions);
         }
 
         return tablePermissions;
