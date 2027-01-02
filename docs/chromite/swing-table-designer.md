@@ -876,6 +876,20 @@ PK 확인란 → 저장 → 미리 보기 실행, 다른 연결에서 `sys.index
 - `decimal`과 `numeric`은 칸이 비어 있어도 0과 같아 `(38,0)`이다. 길이 칸은 전처럼 100으로 시작한다.
 - 이 값은 디자이너에서 만든 새 열에만 쓰였다. 스키마 비교와 데이터 전송은 원본의 자릿수를 넣고, Agent는 받은 형식을 그대로 쓴다.
 
+## 형식이 받지 않는 숫자 (작업 1474, 2027-01-02)
+
+- 길이, 정밀도, 소수 자릿수 칸은 열의 형식이 그 숫자를 받을 때만 편집할 수 있다. 26.6.0까지는 `int`의 정밀도처럼 형식이 받지 않는 숫자도 적을 수 있었고, 저장하면 말없이 없어졌다.
+- 이 칸이 있는 제품은 Oracle과 SQL Server(새 열과 저장된 열), H2, SQLite와 그 밖의 Generic 계열(새 열)이다. 칸을 따로 정한 CUBRID, Firebird, Vertica, Db2, Exasol은 시험할 서버가 없어 그대로다. PostgreSQL, MySQL, MariaDB는 숫자를 형식 칸에 함께 적는다.
+- **무엇을 받는지는 제품의 방언이 정한다**(`TypeNumberProbe`). 숫자 하나만 다른 같은 형식을 방언(`SQLDialect.getColumnTypeModifiers`)에 두 번 쓰게 해서 글이 같으면 받지 않는 것이다. 형식 이름의 목록이 없어서 새 드라이버도
+  자기 방언대로 된다. 모르는 형식이나 오류면 칸을 막지 않는다.
+  - 견주는 값은 3과 4다. 기본값(`datetime2`의 7, `FLOAT`의 126, `TIMESTAMP`의 6, `INTERVAL DAY`의 2)은 방언이 글에서 빼기도 한다.
+  - 방언 밖에서 쓰는 것은 열이 답한다: Oracle `FLOAT`의 정밀도, `TIMESTAMP`와 `INTERVAL`의 자릿수(`OracleTableColumn`), 서버가 거절하는 SQL Server `bit`의 정밀도(`SQLServerTableColumn`).
+- 칸은 `@Property`의 `editableExpr`·`updatableExpr`로 막으므로 디자이너와 속성 탭이 같다.
+- **형식을 바꾸면 새 형식이 받지 않는 숫자를 비운다**(`AbstractAttribute.clearUnusedNumbers`). 비운 숫자는 열이 기억했다가 다음에 바꿀 때 되돌린 뒤 다시 정한다. 그래서 `decimal(9,2)`를 `int`로 바꿨다가 되돌리면 9와 2가 돌아오고,
+  만드는 문장은 비우지 않았을 때와 같다. 저장된 열의 처음 형식에서는 카탈로그가 준 숫자(`int`의 10)를 그대로 보여 준다.
+- 비우는 것은 사용자가 칸을 바꿀 때뿐이다(`PropertySourceEditable`). Agent, 데이터 전송, 스키마 비교는 열의 숫자를 코드로 정하므로 달라지지 않는다.
+- Oracle의 LOB 열은 `MODIFY`에 형식을 쓰지 않는다. 남는 것이 이름뿐이면 문장을 쓰지 않는다.
+
 ## 남긴 것
 
 - **New View…:** 뷰는 SQL 정의를 편집해야 해서 디자이너 표가 맞지 않는다. 다음에 "CREATE VIEW 틀을 쿼리 창으로 열기"로 만든다.
@@ -969,3 +983,5 @@ PK 확인란 → 저장 → 미리 보기 실행, 다른 연결에서 `sys.index
   영향받을 수 있는 기능: Oracle 테이블 디자이너의 기본 키와 NOT NULL.
 - 2027-01-02 작업 1476(`chromite/task-1476-new-column-fractions`): SQL Server의 새 `datetime2`·`time`·`datetimeoffset` 열이 소수 초를 지킴("SQL Server 새 열의 소수 초"). 회귀 테스트는 실행하지 않았다.
   영향받을 수 있는 기능: SQL Server 테이블 디자이너의 새 열, 스키마 비교와 데이터 전송이 만드는 새 열.
+- 2027-01-02 작업 1474(`chromite/task-1474-unused-numbers`): 형식이 받지 않는 길이·정밀도·소수 자릿수 칸을 편집할 수 없게 하고, 형식을 바꾸면 비움("형식이 받지 않는 숫자"). 회귀 테스트는 실행하지 않았다.
+  영향받을 수 있는 기능: Oracle, SQL Server, Generic 계열의 테이블 디자이너와 속성 탭에서 열의 형식과 숫자 칸.

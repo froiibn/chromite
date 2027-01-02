@@ -1,7 +1,7 @@
 /*
  * DBeaver - Universal Database Manager
  * Copyright (C) 2010-2026 DBeaver Corp and others
- * Modifications Copyright (C) 2026 Chromite contributors
+ * Modifications Copyright (C) 2026-2027 Chromite contributors
  *
  * Licensed under the Apache License, Version 2.0 (the "License");
  * you may not use this file except in compliance with the License.
@@ -30,6 +30,7 @@ import com.seizia.chromite.model.impl.sql.edit.SQLObjectEditor;
 import com.seizia.chromite.model.rm.RMConstants;
 import com.seizia.chromite.model.runtime.DBRProgressMonitor;
 import com.seizia.chromite.model.struct.DBSObject;
+import com.seizia.chromite.model.struct.DBSTypeNumbers;
 import com.seizia.chromite.model.struct.cache.DBSObjectCache;
 import com.seizia.chromite.runtime.DBWorkbench;
 import org.jkiss.utils.CommonUtils;
@@ -40,6 +41,10 @@ import java.util.List;
 
 /**
  * PropertySourceEditable
+ *
+ * 변경 이력:
+ * - 2027-01-02 Chromite: 열의 형식을 바꾸면 새 형식이 받지 않는 숫자를 비움({@link DBSTypeNumbers}). 사용자가 바꾼 것에만 하고, 코드가 정한 열에는
+ *   하지 않는다 (작업 1474, docs/chromite/swing-table-designer.md "형식이 받지 않는 숫자")
  */
 public class PropertySourceEditable extends PropertySourceAbstract implements DBPObject, IPropertySourceEditable {
     private static final Log log = Log.getLog(PropertySourceEditable.class);
@@ -205,7 +210,17 @@ public class PropertySourceEditable extends PropertySourceAbstract implements DB
                 return false;
             }
 
-            prop.writeValue(editableValue, value);
+            if (editableValue instanceof DBSTypeNumbers column) {
+                String typeName = column.getTypeName();
+                column.restoreUnusedNumbers();
+                try {
+                    prop.writeValue(editableValue, value);
+                } finally {
+                    column.clearUnusedNumbers(typeName);
+                }
+            } else {
+                prop.writeValue(editableValue, value);
+            }
             // Fire object update event
             if (editableValue instanceof DBSObject) {
                 DBUtils.fireObjectUpdate((DBSObject) editableValue, prop);

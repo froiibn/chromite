@@ -32,6 +32,7 @@ import com.seizia.chromite.model.exec.jdbc.JDBCSession;
 import com.seizia.chromite.model.impl.jdbc.JDBCUtils;
 import com.seizia.chromite.model.impl.jdbc.struct.JDBCColumnKeyType;
 import com.seizia.chromite.model.impl.jdbc.struct.JDBCTableColumn;
+import com.seizia.chromite.model.impl.struct.TypeNumberProbe;
 import com.seizia.chromite.model.meta.*;
 import com.seizia.chromite.model.runtime.DBRProgressMonitor;
 import com.seizia.chromite.model.runtime.VoidProgressMonitor;
@@ -121,10 +122,13 @@ import java.util.regex.Pattern;
  *   되었다 (작업 1471, 같은 문서)
  * - 2027-01-02 Chromite: {@link #getOwnNotNull}, {@link #isRequiredOnServer}: 기본 키를 지우면 NOT NULL이 남는지와, 서버의 열이 지금 NOT NULL인지
  *   (작업 1469, 같은 문서 "Oracle의 기본 키와 NOT NULL")
+ * - 2027-01-02 Chromite: 형식이 받지 않는 길이·정밀도·소수 자릿수 칸은 편집할 수 없음({@link DBSTypeNumbers}). 적은 숫자가 말없이 없어졌다
+ *   (작업 1474, docs/chromite/swing-table-designer.md "형식이 받지 않는 숫자")
  */
 public class OracleTableColumn extends JDBCTableColumn<OracleTableBase> implements
     DBSTableColumn, DBSTypedObjectEx, DBSTypedObjectExt3, DBPHiddenObject, DBPNamedObject2, DBSTypedObjectExt4<OracleDataType>, DBPObjectWithLazyDescription, DBSDescriptionEditable,
-    DBSAttributeCounter, DBSAttributeGenerated, DBSAttributeNumbering, DBSAttributeValueGuard, DBSLimitedDecimal, JDBCColumnKeyType
+    DBSAttributeCounter, DBSAttributeGenerated, DBSAttributeNumbering, DBSAttributeValueGuard, DBSLimitedDecimal, JDBCColumnKeyType,
+    DBSTypeNumbers
 {
 
     // Length qualifier of VARCHAR2(n CHAR) and CHAR(n CHAR)
@@ -434,7 +438,7 @@ public class OracleTableColumn extends JDBCTableColumn<OracleTableBase> implemen
         return super.getTypeName();
     }
 
-    @Property(viewable = false, editableExpr = "!object.table.view", updatableExpr = "!object.table.view", order = 40)
+    @Property(viewable = false, editableExpr = "!object.table.view && object.lengthTaken", updatableExpr = "!object.table.view && object.lengthTaken", order = 40)
     @Override
     public long getMaxLength()
     {
@@ -442,10 +446,26 @@ public class OracleTableColumn extends JDBCTableColumn<OracleTableBase> implemen
     }
 
     @Override
-    @Property(viewable = false, editableExpr = "!object.table.view", updatableExpr = "!object.table.view", order = 41)
+    @Property(viewable = false, editableExpr = "!object.table.view && object.precisionTaken", updatableExpr = "!object.table.view && object.precisionTaken", order = 41)
     public Integer getPrecision()
     {
         return super.getPrecision();
+    }
+
+    @Override
+    public boolean isPrecisionTaken() {
+        String name = getTypeName();
+        // Written by the column, not by the dialect
+        return OracleFloatValueHandler.TYPE_NAME_FLOAT.equals(name)
+            || !Objects.equals(getTypeWithDigits(name, TypeNumberProbe.FIRST, null), getTypeWithDigits(name, TypeNumberProbe.SECOND, null))
+            || DBSTypeNumbers.super.isPrecisionTaken();
+    }
+
+    @Override
+    public boolean isScaleTaken() {
+        String name = getTypeName();
+        return !Objects.equals(getTypeWithDigits(name, null, TypeNumberProbe.FIRST), getTypeWithDigits(name, null, TypeNumberProbe.SECOND))
+            || DBSTypeNumbers.super.isScaleTaken();
     }
 
     @Override
@@ -462,7 +482,7 @@ public class OracleTableColumn extends JDBCTableColumn<OracleTableBase> implemen
 
     @Nullable
     @Override
-    @Property(viewable = false, editableExpr = "!object.table.view", updatableExpr = "!object.table.view", order = 42)
+    @Property(viewable = false, editableExpr = "!object.table.view && object.scaleTaken", updatableExpr = "!object.table.view && object.scaleTaken", order = 42)
     public Integer getScale()
     {
         return scaleTens ? Integer.valueOf(SCALE_TENS) : super.getScale();

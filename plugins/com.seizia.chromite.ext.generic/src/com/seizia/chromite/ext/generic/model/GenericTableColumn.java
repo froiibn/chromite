@@ -24,6 +24,7 @@ import com.seizia.chromite.model.DBPNamedObject2;
 import com.seizia.chromite.model.DBPOrderedObject;
 import com.seizia.chromite.model.exec.DBCException;
 import com.seizia.chromite.model.exec.DBCSession;
+import com.seizia.chromite.model.impl.DBDummyNumberTransformer;
 import com.seizia.chromite.model.impl.DBPositiveNumberTransformer;
 import com.seizia.chromite.model.impl.jdbc.struct.JDBCColumnKeyType;
 import com.seizia.chromite.model.impl.jdbc.struct.JDBCTableColumn;
@@ -31,6 +32,7 @@ import com.seizia.chromite.model.meta.Property;
 import com.seizia.chromite.model.meta.PropertyLength;
 import com.seizia.chromite.model.struct.DBSAttributeNumbering;
 import com.seizia.chromite.model.struct.DBSDescriptionEditable;
+import com.seizia.chromite.model.struct.DBSTypeNumbers;
 import com.seizia.chromite.model.struct.rdb.DBSTableColumn;
 import org.jkiss.utils.CommonUtils;
 
@@ -47,8 +49,10 @@ import java.util.Collection;
  * - 2027-01-02 {@link #isNumbering} says whether it is an auto-increment column, so that a new table of another database can number
  *   its rows too. {@link #startNumbering} changes nothing here: the clauses and their rules differ and are known for H2 and SQLite
  *   (task 1395, docs/chromite/swing-data-transfer.md "번호를 옮기지 않는 새 테이블").
+ * - 2027-01-02 the cells of the length and the scale can be edited only if the type takes them ({@link DBSTypeNumbers}). A number for
+ *   another type was lost without a word (task 1474, docs/chromite/swing-table-designer.md "형식이 받지 않는 숫자").
  */
-public class GenericTableColumn extends JDBCTableColumn<GenericTableBase> implements DBSTableColumn, DBPNamedObject2, JDBCColumnKeyType, DBPOrderedObject, DBSDescriptionEditable, DBSAttributeNumbering {
+public class GenericTableColumn extends JDBCTableColumn<GenericTableBase> implements DBSTableColumn, DBPNamedObject2, JDBCColumnKeyType, DBPOrderedObject, DBSDescriptionEditable, DBSAttributeNumbering, DBSTypeNumbers {
     private int radix;
     private String remarks;
     private int sourceType;
@@ -115,9 +119,15 @@ public class GenericTableColumn extends JDBCTableColumn<GenericTableBase> implem
         return charLength;
     }
 
+    @Override
+    @Property(viewable = true, editableExpr = "object.lengthTaken", valueRenderer = DBDummyNumberTransformer.class, order = 40)
+    public long getMaxLength() {
+        return super.getMaxLength();
+    }
+
     @Nullable
     @Override
-    @Property(viewable = true, editable = true, valueRenderer = DBPositiveNumberTransformer.class, order = 41)
+    @Property(viewable = true, editableExpr = "object.scaleTaken", valueRenderer = DBPositiveNumberTransformer.class, order = 41)
     public Integer getScale()
     {
         return super.getScale();

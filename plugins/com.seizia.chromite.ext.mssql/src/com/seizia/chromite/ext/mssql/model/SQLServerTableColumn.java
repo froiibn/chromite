@@ -105,12 +105,14 @@ import java.util.Set;
  *   대상의 기본값을 지웠고, 계산 열이 보통 열로 보였다 (작업 1368, docs/chromite/schema-compare.md "SQL Server의 숨은 기본값과 식")
  * - 2027-01-02 Chromite: {@link #startNumbering}: 번호를 옮기지 않는 데이터 전송의 새 테이블에서 열이 스스로 번호를 매김 (작업 1395,
  *   docs/chromite/swing-data-transfer.md "번호를 옮기지 않는 새 테이블")
+ * - 2027-01-02 Chromite: 형식이 받지 않는 길이·정밀도·소수 자릿수 칸은 편집할 수 없음({@link DBSTypeNumbers}). 적은 숫자가 말없이 없어졌다
+ *   (작업 1474, docs/chromite/swing-table-designer.md "형식이 받지 않는 숫자")
  */
 public class SQLServerTableColumn extends JDBCTableColumn<SQLServerTableBase> implements
     DBSTableColumn, DBSTypedObjectEx, DBPNamedObject2, DBPOrderedObject, DBPHiddenObject,
     SQLServerObject, JDBCColumnKeyType, DBSTypedObjectExt4<SQLServerDataType>, DBPRefreshableObject,
     SQLServerExtendedPropertyOwner, DBSDescriptionEditable, DBSAttributeCollation, DBSAttributeGenerated,
-    DBSAttributeValueGuard, DBSAttributeNumbering {
+    DBSAttributeValueGuard, DBSAttributeNumbering, DBSTypeNumbers {
     private static final Log log = Log.getLog(SQLServerTableColumn.class);
 
     private static final int GENERATED_AS_ROW_START = 1;
@@ -427,16 +429,24 @@ public class SQLServerTableColumn extends JDBCTableColumn<SQLServerTableBase> im
     }
 
     @Override
-    @Property(viewable = true, editable = true, updatable = true, order = 41)
+    @Property(viewable = true, editableExpr = "object.lengthTaken", updatableExpr = "object.lengthTaken", order = 41)
     public long getMaxLength() {
         return super.getMaxLength();
     }
 
     @Nullable
     @Override
-    @Property(viewable = true, editable = true, updatable = true, valueRenderer = DBPositiveNumberTransformer.class, order = 43)
+    @Property(viewable = true, editableExpr = "object.scaleTaken", updatableExpr = "object.scaleTaken", valueRenderer = DBPositiveNumberTransformer.class, order = 43)
     public Integer getScale() {
         return super.getScale();
+    }
+
+    /**
+     * The dialect writes {@code bit(7)}, which the server refuses.
+     */
+    @Override
+    public boolean isPrecisionTaken() {
+        return !SQLServerConstants.TYPE_BIT.equalsIgnoreCase(getTypeName()) && DBSTypeNumbers.super.isPrecisionTaken();
     }
 
     @Override
@@ -447,7 +457,7 @@ public class SQLServerTableColumn extends JDBCTableColumn<SQLServerTableBase> im
 
     @Nullable
     @Override
-    @Property(viewable = true, editable = true, updatable = true, valueRenderer = DBPositiveNumberTransformer.class, order = 44)
+    @Property(viewable = true, editableExpr = "object.precisionTaken", updatableExpr = "object.precisionTaken", valueRenderer = DBPositiveNumberTransformer.class, order = 44)
     public Integer getPrecision() {
         return super.getPrecision();
     }
