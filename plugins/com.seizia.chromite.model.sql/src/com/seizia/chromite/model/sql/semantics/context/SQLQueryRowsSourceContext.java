@@ -44,6 +44,7 @@ import java.util.stream.Collectors;
  * 설계: 바꾸지 않고 새 맥락을 만들어 넘긴다. 같은 맥락을 쿼리의 여러 부분이 함께 쓰기 때문이다.
  * <p>
  * 변경 이력:
+ * - 2027-01-02 Chromite: 서브쿼리 안 조인의 조건이 보는 맥락 (작업 1445, docs/chromite/swing-sql-completion.md "서브쿼리의 이름")
  * - 2027-01-02 Chromite: 레코드 변수와 이름이 같은 테이블이 FROM에 있으면 테이블이 앞섬 (작업 1387,
  *   docs/chromite/swing-sql-completion.md "선언한 레코드와 반복문의 행")
  * - 2026-12-30 Chromite: {@code excluded.}처럼 행을 가리키는 이름 바로 뒤의 점에서도 그 열을 찾음
@@ -366,6 +367,16 @@ public class SQLQueryRowsSourceContext {
             null
         );
         other.registerConsumingContext(result);
+        return result;
+    }
+
+    /**
+     * {@link #combine} for the condition of a join. What is joined later stays known to it through the context of the join.
+     */
+    @NotNull
+    SQLQueryRowsSourceContext combineForCondition(@NotNull SQLQueryRowsSourceContext joined) {
+        SQLQueryRowsSourceContext result = this.combine(joined);
+        result.registerConsumingContext(joined);
         return result;
     }
 
