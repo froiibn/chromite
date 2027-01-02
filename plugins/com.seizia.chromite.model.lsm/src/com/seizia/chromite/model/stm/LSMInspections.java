@@ -1,7 +1,7 @@
 /*
  * DBeaver - Universal Database Manager
  * Copyright (C) 2010-2026 DBeaver Corp and others
- * Modifications Copyright (C) 2026 Chromite contributors
+ * Modifications Copyright (C) 2026-2027 Chromite contributors
  *
  * Licensed under the Apache License, Version 2.0 (the "License");
  * you may not use this file except in compliance with the License.
@@ -44,6 +44,8 @@ import java.util.stream.StreamSupport;
  * 앞의 토큰으로 ATN을 돌린다.
  *
  * 변경 이력:
+ * - 2027-01-02 Chromite: 여는 괄호 바로 뒤에 빈칸이 이어지면 괄호 앞이 아니라 안의 자리로 봄: {@code CAST(| AS int)}
+ *   (작업 1388, docs/chromite/swing-sql-completion.md "비어 있는 값과 열 목록"). 값이 없는 CAST에 {@code AS}를 제안하지 않음
  * - 2026-12-30 Chromite: INSERT의 별칭 앞에 {@code AS}를 제안하지 않음 (작업 1363, docs/chromite/swing-sql-completion.md)
  * - 2026-12-30 Chromite: 트리거의 {@code WHEN}과 {@code FROM} 없는 {@code SELECT}의 {@code WHERE}를 그 앞에 제안하지 않음 (작업 1363, docs/chromite/swing-sql-completion.md)
  * - 2026-12-30 Chromite: {@code RETURNING}과 괄호로 묶은 INSERT의 쿼리를 그 앞에 제안하지 않음 (작업 1364, docs/chromite/swing-sql-completion.md)
@@ -83,6 +85,8 @@ public class LSMInspections {
         SQLStandardLexer.DelimitedIdentifier,
         SQLStandardLexer.Quotted
     );
+
+    private static final Set<Integer> OPENING_TOKENS = Set.of(SQLStandardLexer.LeftParen, SQLStandardLexer.UNFINISHED_ROW);
 
     public static final Set<Integer> KNOWN_SEPARATOR_TOKENS = Set.of(
         SQLStandardLexer.EqualsOperator,
@@ -179,6 +183,9 @@ public class LSMInspections {
         SQLStandardParser.RULE_insertBracketQuery,
         SQLStandardParser.RULE_insertAlias,
         SQLStandardParser.RULE_insertRowAlias,
+
+        // The AS of a CAST whose value is not written yet
+        SQLStandardParser.RULE_unfinishedCast,
 
         // Conditions that not every database takes there
         SQLStandardParser.RULE_triggerCondition,
@@ -300,6 +307,9 @@ public class LSMInspections {
                     if (prevNode != null && isAnySomething(node) && !isAnySomething(prevNode)) {
                         node = prevNode;
                         initialState =  atn.states.get(node.getAtnState()).getTransitions()[0].target;
+                    } else if (nodeRange.b + 1 == position && OPENING_TOKENS.contains(node.symbol.getType())) {
+                        // right behind the bracket, with a space after the position: what stands in the bracket is asked for
+                        initialState = atn.states.get(node.getAtnState()).getTransitions()[0].target;
                     } else if (prevNode != null
                         && (KNOWN_SEPARATOR_TOKENS.contains(node.symbol.getType()) || nodeRange.a == position)
                     ) {
