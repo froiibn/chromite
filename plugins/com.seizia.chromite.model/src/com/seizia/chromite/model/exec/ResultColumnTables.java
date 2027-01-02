@@ -190,7 +190,7 @@ final class ResultColumnTables {
      */
     @Nullable
     private SourceTable getUnreportedTable(@NotNull SQLResultColumnOrigins.Origin origin) {
-        // Grouped rows are bound only with the word of the driver: ROLLUP makes rows that are not in the table
+        // Grouped rows are bound only with the word of the driver
         return tables[origin.source()] == null || origin.isValueWord() || origins.isGrouped() || origin.column() == null && tables.length > 1
             ? null : new SourceTable(origin.source(), tables[origin.source()]);
     }

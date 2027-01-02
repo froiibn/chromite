@@ -622,7 +622,7 @@ PostgreSQL은 결과의 열마다 그것이 어느 테이블의 몇 번째 열�
 
 - 세는 일은 글이 한다(`SQLResultColumnOrigins.isReadOnce`). 행을 만드는 곳(FROM, 조인, 그 안의 하위 쿼리)만 센다. 조건과 선택 목록의 하위 쿼리는 값만 준다. CTE는 쓰는 곳마다 그 안의 테이블을 센다.
 - 스키마가 달라도 이름이 같으면 같은 테이블로 센다.
-- 데이터를 바꾸는 CTE, `WITH RECURSIVE`, `UNION` 같은 집합 연산이 행을 만드는 곳에 있는 쿼리는 세지 않고 전의 규칙만 쓴다.
+- 데이터를 바꾸는 CTE, `WITH RECURSIVE`, `UNION` 같은 집합 연산, 여러 묶음의 `GROUP BY`(아래 "여러 묶음의 쿼리")가 행을 만드는 곳에 있는 쿼리는 세지 않고 전의 규칙만 쓴다.
 - 글이 증명한 열이 있으면 그 테이블의 열만 더한다. 두 테이블의 열이 이어진 결과는 편집되지 않으므로, 전에 편집되던 조인이 읽기 전용이 되지 않게 한다.
 - 키의 열이 결과에 없으면 전처럼 읽기 전용이다. 바깥 조인이 만든 빈 행은 키가 NULL이라 저장이 실패하고 아무 행도 바뀌지 않는다.
 - PostgreSQL 서버 형식(TimescaleDB, Google Cloud SQL 포함)만 쓴다(`PostgreServerExtension.supportsBaseColumnsInResults`). 다른 계열 서버가 같은 답을 주는지는 확인하지 않았다.
@@ -641,6 +641,26 @@ PostgreSQL은 결과의 열마다 그것이 어느 테이블의 몇 번째 열�
 이은 열은 직접 읽은 테이블의 열과 같다: 저장, 삭제, 새 행, SQL 생성이 테이블의 열 이름을 쓰고, 쿼리의 데이터 전송은 새 테이블의 열 형식을 그 열에서 정한다.
 
 데이터를 바꾸는 CTE를 FROM에 쓴 쿼리는 26.6.0까지 글을 읽다가 내부 오류가 나서 다른 테이블의 열도 읽기 전용이었다. 이제 그 CTE의 열만 잇지 않는다.
+
+### 여러 묶음의 쿼리 (2027-01-02, 작업 1425)
+
+`ROLLUP`, `CUBE`, `GROUPING SETS`, MySQL·MariaDB의 `WITH ROLLUP`은 열을 빼고 묶은 행도 준다. 빠진 열은 그 행에서 NULL로 보인다. 키가 함께 보이는 행이면 그 칸을 고칠 수 있었고, 저장은 보이지 않던 실제 값을 덮어썼다.
+PostgreSQL과 MariaDB의 결과가 그랬다(드라이버가 묶은 쿼리의 열에도 테이블 이름을 준다). MySQL, SQL Server, Oracle의 결과는 전에도 읽기 전용이었고, H2는 이런 묶음을 거절한다.
+
+**규칙:** 이런 묶음이 있는 쿼리의 열은 하나도 잇지 않는다(`SQLResultColumnOrigins.isTableRowQuery`). 결과는 읽기 전용이고, 삭제, 새 행, 행으로 만드는 SQL도 되지 않는다.
+
+- 맨 위의 쿼리와, 그것을 감싼 쿼리, 그것을 읽는 하위 쿼리와 CTE에 모두 적용한다.
+- 모든 묶음에 드는 열도 잇지 않는다(`GROUP BY id, ROLLUP(i)`의 `id`). 키가 맞아도 편집할 수 있는 값이 남지 않는다.
+- 묶음 열이 하나의 조합뿐인 `GROUP BY`는 전과 같다.
+- 이런 쿼리를 테이블과 조인하면 그 테이블의 열은 전처럼 편집된다. 테이블의 행은 비워지지 않는다.
+- `GROUP BY id, GROUPING SETS (…)`과 SQL Server의 `WITH CUBE`는 글을 분석하지 못해 전에도 읽기 전용이었다.
+- 쿼리의 데이터 전송에서도 잇지 않으므로 새 테이블의 열 형식을 결과의 형식에서 정한다.
+
+| 쿼리(`t`의 키는 `id`) | 26.6.0까지 | 지금 |
+|---|---|---|
+| `SELECT id, i FROM t GROUP BY ROLLUP(id, i)`(PostgreSQL) | 편집됨 | 읽기 전용 |
+| `SELECT id, i FROM t GROUP BY id, i WITH ROLLUP`(MariaDB) | 편집됨 | 읽기 전용 |
+| `SELECT id, i FROM t GROUP BY id, i` | 편집됨 | 편집됨 |
 
 ### 다른 연결이 만든 테이블의 결과 (2026-12-28, 작업 1011)
 
@@ -1867,3 +1887,5 @@ INSERT가 두 번 들어간다. 같은 글이 롤백이 실패했을 때, 그리
 - 2027-01-02 작업 1027(`chromite/task-1027-postgresql-column-origin`): PostgreSQL에서 하위 쿼리와 CTE를 지난 열도 서버가 알려 주는 테이블 열에 잇고, 그 테이블을 한 번만 읽는 쿼리만 편집함("PostgreSQL이 알려 주는 열").
   데이터를 바꾸는 CTE를 쓴 쿼리의 내부 오류도 고침. `model`의 `SQLResultColumnOrigins`·`ResultColumnTables`·`DBCAttributeMetaData`, `ext.postgresql`의 `PostgreColumnMetaData`(새로 만듦)·
   `PostgreResultSetMetaDataImpl`·`PostgreServerExtension`. 회귀 테스트는 실행하지 않았다. 영향받을 수 있는 기능: PostgreSQL의 쿼리 결과 편집·삭제·새 행, SQL 생성, Copy As SQL INSERT, 쿼리 결과의 데이터 전송(새 테이블의 열 형식)
+- 2027-01-02 작업 1425(`chromite/task-1425-empty-groups`): `ROLLUP`·`CUBE`·`GROUPING SETS`로 묶은 쿼리의 결과를 읽기 전용으로 함("여러 묶음의 쿼리"). `model`의 `SQLResultColumnOrigins`·`ResultColumnTables`. 회귀 테스트는 실행하지 않았다.
+  영향받을 수 있는 기능: 묶은 쿼리 결과의 편집·삭제·새 행, SQL 생성, 그 결과의 데이터 전송(새 테이블의 열 형식)
