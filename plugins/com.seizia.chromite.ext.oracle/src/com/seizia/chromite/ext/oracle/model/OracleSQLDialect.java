@@ -226,7 +226,7 @@ public class OracleSQLDialect extends JDBCSQLDialect
     // Text form of a UUID (8-4-4-4-12 hex digits)
     private static final int UUID_TEXT_LENGTH = 36;
     // Longest VARCHAR2 with the default MAX_STRING_SIZE = STANDARD and with MAX_STRING_SIZE = EXTENDED (12c and later)
-    private static final long MAX_VARCHAR2_LENGTH_STANDARD = 4000;
+    static final long MAX_VARCHAR2_LENGTH_STANDARD = 4000;
     private static final long MAX_VARCHAR2_LENGTH_EXTENDED = 32767;
     private static final String MAX_STRING_SIZE_EXTENDED = "EXTENDED";
     private static final String TYPE_NAME_TIMESTAMP_WITH_TIME_ZONE = "TIMESTAMP WITH TIME ZONE";

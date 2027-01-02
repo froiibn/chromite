@@ -16,6 +16,7 @@
  */
 package com.seizia.chromite.ext.oracle.model;
 
+import com.seizia.chromite.model.DBPDataKind;
 import com.seizia.chromite.model.impl.jdbc.exec.JDBCColumnMetaData;
 import com.seizia.chromite.model.impl.jdbc.exec.JDBCResultSetMetaDataImpl;
 import com.seizia.chromite.model.meta.Property;
@@ -34,6 +35,8 @@ import java.sql.SQLException;
  *
  * 변경 이력:
  * - 2026-12-29 최초 작성 (작업 1150, docs/chromite/swing-data-transfer.md "Oracle 쿼리 결과의 형식")
+ * - 2027-01-02 {@link #getMaxLength}: BLOB 같은 큰 값은 길이가 없음. 드라이버가 말하는 4000은 값의 한도가 아닌데 H2의 새 열이
+ *   BINARY LARGE OBJECT(4000)이 되어 더 긴 값을 거절했다 (작업 1477, 같은 문서 "Oracle의 큰 값과 길이")
  */
 class OracleColumnMetaData extends JDBCColumnMetaData {
 
@@ -44,6 +47,12 @@ class OracleColumnMetaData extends JDBCColumnMetaData {
 
     OracleColumnMetaData(@NotNull JDBCResultSetMetaDataImpl resultSetMeta, int ordinalPosition) throws SQLException {
         super(resultSetMeta, ordinalPosition);
+    }
+
+    @Property(viewable = true, category = PROP_CATEGORY_COLUMN, order = 20)
+    @Override
+    public long getMaxLength() {
+        return getDataKind() == DBPDataKind.CONTENT ? OracleTableColumn.CONTENT_MAX_LENGTH : super.getMaxLength();
     }
 
     @Nullable

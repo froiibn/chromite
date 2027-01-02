@@ -308,7 +308,7 @@ public class H2SQLDialect extends GenericSQLDialect {
 
     /**
      * A CLOB for every value of the source. The statement for a new table adds the length of the source's column to a type
-     * without one, and that isn't the length of the text: 8200 for an Oracle JSON, 1 for an object type.
+     * without one, and that isn't the length of the text: 1 for an object type of Oracle.
      */
     @Nullable
     private static String getLongTextType(@NotNull DBSTypedObject source, @NotNull DBPDataTypeProvider targetTypeProvider) {
