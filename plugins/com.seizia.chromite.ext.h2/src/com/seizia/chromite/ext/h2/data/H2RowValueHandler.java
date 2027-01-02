@@ -46,6 +46,7 @@ import java.util.regex.Pattern;
  * 변경 이력:
  * - 2026-12-29 최초 작성 (작업 909, docs/chromite/swing-data-transfer.md "H2의 JSON과 ROW")
  * - 2026-12-29 표가 읽은 행에서도 값을 받음: "가져온 행 내보내기"가 ClassCastException으로 멈췄다 (작업 1082, 같은 문서)
+ * - 2027-01-02 Agent의 읽는 도구도 행의 글을 씀({@link #getRowText(ResultSet)}) (작업 1414, docs/chromite/ai-agent.md "H2의 JSON과 ROW")
  */
 public class H2RowValueHandler extends DefaultValueHandler {
 
@@ -93,6 +94,16 @@ public class H2RowValueHandler extends DefaultValueHandler {
         } finally {
             row.lock().unlock();
         }
+    }
+
+    /**
+     * The value as it is shown: {@code ROW (1, 'a')}.
+     *
+     * @param row the row as the driver gives it
+     */
+    @NotNull
+    public static String getRowText(@NotNull ResultSet row) throws SQLException {
+        return getRowText(row, false);
     }
 
     /**

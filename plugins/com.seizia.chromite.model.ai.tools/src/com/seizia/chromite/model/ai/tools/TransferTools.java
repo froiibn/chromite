@@ -195,6 +195,8 @@ import java.util.StringJoiner;
  * - 2027-01-02 copyTable이 다른 DB의 기하를 옮길 새 열을 데이터 전송과 같은 형식으로 만들고 답에 적음({@link CopyTypes#getGeometryType}) (작업 1355,
  *   docs/chromite/ai-agent.md "copyTable이 만드는 기하 열")
  * - 2027-01-02 {@code copyTable}이 대상을 {@link CopiedObjects}에 알림: 배열을 읽는 방법이 대상에 따라 다름 (작업 1410)
+ * - 2027-01-02 {@code exportData}가 H2의 {@code JSON}과 {@code ROW}를 글로 씀({@link AgentJson#readShownObject}) (작업 1414, docs/chromite/ai-agent.md
+ *   "H2의 JSON과 ROW")
  */
 public class TransferTools extends AgentTool
     implements AIToolAccessClassifier, AIToolOtherConnections, AIToolPreviewProvider, AIToolTransactionGuard,
@@ -442,7 +444,7 @@ public class TransferTools extends AgentTool
                     break;
                 }
                 for (int i = 1; i <= count; i++) {
-                    Object value = AgentJson.readObject(rs, i, meta.getColumnType(i));
+                    Object value = AgentJson.readShownObject(rs, i, meta.getColumnType(i));
                     out.write((i > 1 ? delimiter : "") + (value == null ? "" : csv(text(value), delimiter)));
                 }
                 out.write("\r\n");
@@ -516,7 +518,7 @@ public class TransferTools extends AgentTool
                 }
                 Row row = sheet.createRow((int) rows);
                 for (int i = 1; i <= count; i++) {
-                    Object value = AgentJson.readObject(rs, i, meta.getColumnType(i));
+                    Object value = AgentJson.readShownObject(rs, i, meta.getColumnType(i));
                     if (value == null) {
                         continue;
                     }

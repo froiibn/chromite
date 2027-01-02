@@ -4408,6 +4408,24 @@ origin/command 빌드(전)와 이 변경의 빌드(후)를 각각 빈 작업 공
 - Oracle의 VARRAY는 전에도 값이 맞았다: 수, 글, 날짜, `TIMESTAMP(9)`, 시간대가 있는 시각, `RAW`, VARRAY의 VARRAY. MySQL, MariaDB, SQL Server, SQLite에는 배열 형식이 없다.
 - 남은 것: `exportData`의 CSV는 Oracle의 VARRAY와 객체를 드라이버 객체의 이름(`oracle.sql.ARRAY@…`)으로 쓴다. PostgreSQL 배열은 서버의 글이다.
 
+## H2의 JSON과 ROW (작업 1414, 2027-01-02)
+
+`sampleRows`, `runReadOnlySql`과 그 밖의 읽기 도구, `exportData`(CSV, XLSX, JSON)가 H2의 값을 드라이버의 객체로 보였다. 모델은 그 값을 읽을 수 없었다.
+
+| H2의 값 | 26.6.0까지 | 지금 |
+|---|---|---|
+| `JSON` | `0x7B2261223A…` | `{"a":[1,"x"]}` |
+| `ROW(a INT, b VARCHAR)` | `rs72: org.h2.result.SimpleResult@…` | `ROW (1, 'x')`. 결과 표와 같은 글 |
+| `UUID`(읽기 도구와 JSON 파일) | `0x0B8CD5A7…` | `0b8cd5a7-1f0c-…`. CSV와 XLSX는 전부터 이렇게 썼다 |
+| `NaN`이나 무한대가 있는 `DECFLOAT` | 질의 전체가 실패 | `"NaN"`, `"-Infinity"`. XLSX의 칸은 다른 `NaN`처럼 `#NUM!` |
+| `JSON`, `ROW`, `DECFLOAT`의 배열 | 위와 같음 | 요소마다 위의 글 |
+
+- `AgentJson.readShownObject`가 글로 바꾼다. `copyTable`은 대상 열에 맞춰 바꾸므로 드라이버의 객체가 필요하고, 전처럼 `readObject`를 쓴다.
+- 행의 글은 결과 표의 처리기(`H2RowValueHandler.getRowText`)가 만든다. 그래서 `model.ai.tools`가 `ext.h2`를 쓴다.
+- 긴 값: 읽기 도구는 다른 글처럼 한 칸을 글자 수 한도로 자르고 `truncated.cells`에 센다. 전에는 바이트라서 64바이트만 보였다. XLSX는 32,767자에서 자르고 답이 말한다. CSV와 JSON 파일은 전부 쓴다.
+- PostgreSQL의 복합 형식은 전부터 서버의 글(`(1,"x y")`)이고 세 도구가 같다. 바꾸지 않았다.
+- 남은 것: 읽기 도구와 `exportData`가 보이는 H2의 기하에는 SRID가 없다.
+
 ## 이름이 따옴표째인 열 (작업 979, 2026-12-29)
 
 `insertRows`, `updateRows`, `deleteRows`, `importCsv`, `copyTable`은 열 이름을 사용자가 친 이름처럼 SQL에 썼다. 그래서 이름이 따옴표째 `"v"`인 열의 값이 열 `v`로 갔고, 답은 성공이었다. 26.5.1까지 전용
@@ -5269,7 +5287,7 @@ SQL Server와 PostgreSQL의 문장은 스키마까지만 말한다. 26.5.1까지
 - 남은 것
   - 검색 경로 밖에 있는 PostgreSQL enum의 배열은 H2의 배열 열에 전처럼 거절된다. 드라이버가 준 이름으로 형식을 찾지 못한다. 글자 열에는 들어간다.
   - 첫 번호가 1이 아닌 배열은 데이터 전송처럼 H2에서 첫 번호를 잃는다.
-  - 읽는 도구(`sampleRows` 등)와 `exportData`는 H2의 `JSON`을 16진수로, `ROW`를 객체의 이름으로 보이고, `DECFLOAT ARRAY`에 `NaN`이 있으면 오류다.
+  - 배열이 아닌 `NaN`을 `numeric`이나 `DECFLOAT` 열에 쓰는 것은 전처럼 거절한다(`does not fit column type 2`). 글자 열과 `float8` 열은 받는다.
 - 확인: H2 2.2.220과 PostgreSQL 17에서 작업 1215의 배열 열 26개를 양쪽으로, 그리고 PostgreSQL → H2 → PostgreSQL로 옮겼다. 형식이 다른 짝, `createTarget`, 글자 열(PostgreSQL, SQL Server, Oracle, H2)도 옮겼다.
   확인하지 못한 것: MySQL, MariaDB, SQLite의 글자 열, Oracle의 VARRAY 열에 넣는 H2의 배열.
 
@@ -5335,6 +5353,8 @@ SQL Server와 PostgreSQL의 문장은 스키마까지만 말한다. 26.5.1까지
   이제 보낼 글을 다시 읽어 확인한다(`AgentValues.toSessionTime`). `insertRows`, `updateRows`, `importCsv`에 오프셋이 있는 글을 줄 때도 이 확인을 쓴다.
 
 ## 변경 이력
+- 2027-01-02 작업 1414(`chromite/task-1414-h2-read-tools`): 읽기 도구와 `exportData`가 H2의 `JSON`, `ROW`, `UUID`를 글로 보이고, `DECFLOAT`의 `NaN`이 질의를 실패시키지 않음(위 "H2의 JSON과 ROW"). `model.ai.tools`의 `AgentJson`, `TransferTools`와 `ext.h2`. 회귀 테스트는 실행하지 않았다.
+  영향받을 수 있는 기능: H2 연결의 읽기 도구와 `exportData`, H2가 원본인 `copyTable`.
 - 2027-01-02 작업 1409(`chromite/task-1409-copytable-bytes`): `copyTable`이 SQLite의 기하 열에 있는 기하가 아닌 바이트를 글자 열에 넣지 않고 거절함(위 "기하 열에 있는 기하가 아닌 바이트"). `model.ai.tools`의 `CopiedObjects`. 새 회귀 테스트는 쓰지 않았고 기존 테스트는 전체를 실행했다.
   영향받을 수 있는 기능: SQLite의 기하 열이 있는 테이블을 다른 DB의 이진이 아닌 열로 옮기는 `copyTable`.
 - 2027-01-02 작업 1410(`chromite/task-1410-agent-arrays`): `copyTable`이 H2와 PostgreSQL의 배열을 데이터 전송의 값 처리기로 옮기거나 거절함(위 "copyTable이 옮기는 배열"). `model.ai.tools`의 `CopiedObjects`, `AgentValues`. 회귀 테스트는 실행하지 않았다.
