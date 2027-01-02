@@ -474,6 +474,7 @@ import java.util.stream.Collectors;
  * - 2026-12-29 읽을 수 없는 드라이버, 연결 유형, 네트워크 프로필, 작업도 알림 (작업 1262, docs/chromite/settings-files.md)
  * - 2026-12-29 쿼리 창의 문장을 쿼리 디자이너로 여는 항목: Query 메뉴와 편집기의 오른쪽 클릭 (docs/chromite/query-designer.md "쿼리 창의 문장")
  * - 2026-12-30 Modify 창에 서버의 줄바꿈을 둠({@link #openSourceScript}) (작업 1325, docs/chromite/swing-sql-editor-plus.md "줄바꿈")
+ * - 2027-01-02 디스크에서 바뀌었다고 알린 창은 저장할 때 덮어쓸지 물음 (작업 1448, docs/chromite/swing-query-library.md "바뀐 SQL 파일의 창")
  */
 final class MainFrame extends JFrame implements SqlEditorPanel.Host, ObjectExplorerPanel.QueryWindows, TableDesignerPanel.Host, QueryLibraryPanel.Host,
     QueryWindowRecovery.Host, DocumentTabMenu.Host, QueryWindowFrame.Host {
@@ -2801,6 +2802,11 @@ final class MainFrame extends JFrame implements SqlEditorPanel.Host, ObjectExplo
                 return false;
             }
             file = selected;
+        }
+        if (editor.isFileChanged() && file.equals(editor.getFile()) && !SwingPlatformUI.confirmChange(getDialogParent(editor),
+            NLS.bind(CoreMessages.main_file_changed, file.getFileName()), CoreMessages.common_save,
+            CoreMessages.common_replace, JOptionPane.WARNING_MESSAGE)) {
+            return false;
         }
         SqlFileContent content = editor.getContent();
         try {

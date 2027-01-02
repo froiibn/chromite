@@ -38,6 +38,7 @@ import com.seizia.chromite.ui.swing.internal.LifecycleMessages;
 import com.seizia.chromite.ui.swing.internal.PlanMessages;
 import com.seizia.chromite.ui.swing.internal.QueryCommandMessages;
 import com.seizia.chromite.ui.swing.internal.RoutineMessages;
+import com.seizia.chromite.ui.swing.internal.ToolsMessages;
 import org.eclipse.core.runtime.IStatus;
 import org.eclipse.core.runtime.Status;
 import org.eclipse.core.runtime.jobs.IJobChangeEvent;
@@ -137,6 +138,7 @@ import java.nio.charset.StandardCharsets;
 import java.nio.file.Files;
 import java.nio.file.Path;
 import java.sql.SQLException;
+import java.time.LocalTime;
 import java.time.OffsetDateTime;
 import java.time.format.DateTimeFormatter;
 import java.util.ArrayList;
@@ -528,6 +530,8 @@ import java.util.regex.Pattern;
  * - 2026-12-30 문장을 들어온 줄바꿈 그대로 실행하고 저장({@link SqlDocument}, {@link SqlSentText}): 실행의 자리는 모두 보내는 글의 것이고
  *   편집기에 보일 때만 문서의 자리로 바꾼다. 전에는 CRLF 파일의 문자열 값이 LF로 저장됐다 (작업 1325, docs/chromite/swing-sql-editor-plus.md "줄바꿈")
  * - 2026-12-30 {@code @include} 파일의 오류 자리도 편집기처럼 홀로 있는 CR을 줄 끝으로 셈: 그 파일을 열어 보이는 자리다 (작업 1325)
+ * - 2027-01-02 파일을 쿼리 라이브러리의 Git 명령이 바꾸면 새로 읽거나 알림({@link #fileChanged}) (작업 1448,
+ *   docs/chromite/swing-query-library.md "바뀐 SQL 파일의 창")
  */
 final class SqlEditorPanel extends JPanel {
 
@@ -658,6 +662,10 @@ final class SqlEditorPanel extends JPanel {
      * Format (charset, BOM, line separator) of the file; its text is not kept up to date.
      */
     private SqlFileContent fileFormat;
+    // The file differs on disk, and the window keeps its text: Save asks
+    private boolean fileChanged;
+    @Nullable
+    private DiskNotice diskNotice;
     private boolean dirty;
     private long maxRows;
     private final JComboBox<Object> schemaCombo = new JComboBox<>();
@@ -1082,6 +1090,7 @@ final class SqlEditorPanel extends JPanel {
         textArea.setCaretPosition(0);
         textArea.discardAllEdits();
         fileFormat = content;
+        clearFileChange();
         if (file != null) {
             this.file = file;
             this.fileName = file.getFileName().toString();
@@ -1100,11 +1109,59 @@ final class SqlEditorPanel extends JPanel {
         this.fileName = file.getFileName().toString();
         // A new query's lines have the platform's line breaks in the file now, and in the runs that follow
         this.fileFormat = content.written();
+        clearFileChange();
         textArea.setLineSeparator(fileFormat.lineSeparator());
         boolean wasDirty = dirty;
         dirty = false;
         host.titleChanged(this);
         firePropertyChange(DIRTY_PROPERTY, wasDirty, false);
+    }
+
+    /**
+     * A Git command of the query library changed or deleted the window's file. A window without changes shows the new version and
+     * says so; a changed window keeps its text and offers Reload, as {@link QueryLibraryEditor} does for a query.
+     *
+     * @param onDisk the file as it is now, null if it is gone
+     */
+    void fileChanged(@Nullable SqlFileContent onDisk) {
+        if (onDisk != null && onDisk.text().equals(getContent().text())) {
+            clearFileChange();
+            return;
+        }
+        boolean reload = onDisk != null && !dirty;
+        if (reload) {
+            setContent(onDisk, file);
+        }
+        fileChanged = !reload;
+        if (diskNotice == null) {
+            diskNotice = new DiskNotice(this::reloadFile, () -> { });
+            add(diskNotice, BorderLayout.NORTH);
+        }
+        String time = LocalTime.now().withNano(0).toString();
+        diskNotice.show(!reload, NLS.bind(reload ? CoreMessages.sql_file_reloaded
+            : onDisk == null ? CoreMessages.sql_file_gone : CoreMessages.sql_file_changed, time), onDisk != null && !reload);
+    }
+
+    /**
+     * Whether the file is not the one the window's text comes from any more: writing it would undo somebody's change.
+     */
+    boolean isFileChanged() {
+        return fileChanged;
+    }
+
+    private void clearFileChange() {
+        fileChanged = false;
+        if (diskNotice != null) {
+            diskNotice.setVisible(false);
+        }
+    }
+
+    private void reloadFile() {
+        try {
+            setContent(SqlFileContent.read(file), file);
+        } catch (IOException e) {
+            DBWorkbench.getPlatformUI().showError(ToolsMessages.library_disk_reload, NLS.bind(CoreMessages.main_cant_open, file), e);
+        }
     }
 
     /**
