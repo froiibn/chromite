@@ -41,6 +41,7 @@ import com.seizia.chromite.model.runtime.DBRProgressMonitor;
 import com.seizia.chromite.model.struct.DBSEntityConstraintType;
 import com.seizia.chromite.model.struct.DBSObject;
 import com.seizia.chromite.model.struct.cache.DBSObjectCache;
+import com.seizia.chromite.model.struct.rdb.DBSTableIndex;
 import org.jkiss.utils.CommonUtils;
 
 import java.util.LinkedHashMap;
@@ -72,6 +73,8 @@ import java.util.Map;
  *   docs/chromite/model-fixes.md "따옴표로 싸인 것처럼 보이는 이름")
  * - 2027-01-02 Chromite: 설명을 비우면 서버에서도 지움. 값이 null이라 아무 문장도 쓰지 않았다
  *   (작업 1461, docs/chromite/swing-object-properties.md "비운 설명")
+ * - 2027-01-02 Chromite: 저장된 키를 복사 원본으로 받은 새 키에 그 키와 인덱스의 설명을 씀. 테이블 디자이너가 다시 만든 기본 키가 설명을
+ *   잃었다 (작업 1484, docs/chromite/swing-table-designer.md "다시 만드는 키의 설명")
  */
 public class PostgreConstraintManager extends SQLConstraintManager<PostgreTableConstraintBase<?>, PostgreTableBase> implements DBEObjectRenamer<PostgreTableConstraintBase<?>> {
 
@@ -104,9 +107,44 @@ public class PostgreConstraintManager extends SQLConstraintManager<PostgreTableC
         @NotNull DBECommandContext context,
         @NotNull Object container,
         @Nullable Object from,
-        @NotNull Map<String, Object> options)
-    {
-        return new PostgreTableConstraint((PostgreTableBase) container, "NewConstraint", DBSEntityConstraintType.UNIQUE_KEY);
+        @NotNull Map<String, Object> options
+    ) throws DBException {
+        PostgreTableBase table = (PostgreTableBase) container;
+        PostgreTableConstraint constraint = new PostgreTableConstraint(table, "NewConstraint", DBSEntityConstraintType.UNIQUE_KEY);
+        if (from instanceof PostgreTableConstraintBase<?> key && key.isPersisted() && key.getTable() == table) {
+            // The table designer drops that key and makes this one with other columns
+            PostgreIndex keyIndex = null;
+            for (DBSTableIndex tableIndex : CommonUtils.safeCollection(table.getIndexes(monitor))) {
+                if (tableIndex instanceof PostgreIndex index && index.getObjectId() == key.getIndexId()) {
+                    keyIndex = index;
+                }
+            }
+            constraint.replace(key, keyIndex);
+        }
+        return constraint;
+    }
+
+    @Override
+    protected void addObjectCreateActions(
+        @NotNull DBRProgressMonitor monitor,
+        @NotNull DBCExecutionContext executionContext,
+        @NotNull List<DBEPersistAction> actions,
+        @NotNull ObjectCreateCommand command,
+        @NotNull Map<String, Object> options
+    ) {
+        super.addObjectCreateActions(monitor, executionContext, actions, command, options);
+        if (command.getObject() instanceof PostgreTableConstraint constraint && !constraint.isPersisted()) {
+            if (!CommonUtils.isEmpty(constraint.getDescription())) {
+                addConstraintCommentAction(actions, constraint);
+            }
+            PostgreIndex index = constraint.getReplacedIndex();
+            if (index != null && !CommonUtils.isEmpty(index.getDescription())) {
+                // The index of a key has the key's name
+                actions.add(new SQLDatabasePersistAction(
+                    "Comment index",
+                    index.getDescriptionStatement(constraint.getName(), index.getDescription())));
+            }
+        }
     }
 
     @Override

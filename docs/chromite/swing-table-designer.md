@@ -702,7 +702,7 @@ Generic 메타 모델은 CHECK, COLLATE, 생성 식, ON CONFLICT, DEFERRABLE, WI
 - SQL Server 모델(`ext.mssql`): 같은 테이블의 저장된 키를 원본으로 받은 새 키가 그 키의 인덱스를 든다. 그 키의 선언은 옛 키의 클러스터형과 놓인 곳을
   쓰고, 디자이너가 더한 열은 옛 인덱스에서의 방향을 가진다
   ([mssql-schema-ddl.md](mssql-schema-ddl.md) "키의 클러스터형"의 "다시 만드는 키").
-- 다른 DB의 키 관리자는 복사 원본을 쓰지 않으므로 글이 같다.
+- PostgreSQL, MySQL, MariaDB의 키 관리자는 복사 원본에서 설명만 가져온다(아래 "다시 만드는 키의 설명"). 다른 DB의 키 관리자는 쓰지 않는다.
 
 **확인(이 브랜치 빌드, scratch 작업 공간·설정·데이터 폴더, 앱 안 테스트 에이전트, SQL Server 2022·PostgreSQL 17·MariaDB 11, scratch 객체 `chr_609`(끝에 지움)).
 PK 확인란 → 저장 → 미리 보기 실행, 다른 연결에서 `sys.indexes`·`sys.index_columns`:**
@@ -889,6 +889,12 @@ PK 확인란 → 저장 → 미리 보기 실행, 다른 연결에서 `sys.index
   만드는 문장은 비우지 않았을 때와 같다. 저장된 열의 처음 형식에서는 카탈로그가 준 숫자(`int`의 10)를 그대로 보여 준다.
 - 비우는 것은 사용자가 칸을 바꿀 때뿐이다(`PropertySourceEditable`). Agent, 데이터 전송, 스키마 비교는 열의 숫자를 코드로 정하므로 달라지지 않는다.
 - Oracle의 LOB 열은 `MODIFY`에 형식을 쓰지 않는다. 남는 것이 이름뿐이면 문장을 쓰지 않는다.
+## 다시 만드는 키의 설명 (작업 1484, 2027-01-02)
+
+- 증상(26.6.0까지): PK 확인란으로 저장된 기본 키의 열을 바꾸면 키의 설명이 말없이 없어졌다(PostgreSQL, SQL Server, MySQL, MariaDB).
+- 고침: 디자이너가 넘기는 옛 키(복사 원본, 위 "저장된 기본 키의 열 바꾸기")에서 설명도 가져온다. PostgreSQL과 SQL Server는 새 키 뒤에 설명 문장을 쓰고,
+  키의 인덱스에 따로 있는 설명도 쓴다. MySQL과 MariaDB는 키의 설명이 같은 이름의 인덱스에 있고 선언의 `COMMENT`로만 쓸 수 있다.
+- 같은 저장에서 고친 설명이 있으면 그것을 쓴다.
 
 ## 남긴 것
 
@@ -985,3 +991,5 @@ PK 확인란 → 저장 → 미리 보기 실행, 다른 연결에서 `sys.index
   영향받을 수 있는 기능: SQL Server 테이블 디자이너의 새 열, 스키마 비교와 데이터 전송이 만드는 새 열.
 - 2027-01-02 작업 1474(`chromite/task-1474-unused-numbers`): 형식이 받지 않는 길이·정밀도·소수 자릿수 칸을 편집할 수 없게 하고, 형식을 바꾸면 비움("형식이 받지 않는 숫자"). 회귀 테스트는 실행하지 않았다.
   영향받을 수 있는 기능: Oracle, SQL Server, Generic 계열의 테이블 디자이너와 속성 탭에서 열의 형식과 숫자 칸.
+- 2027-01-02 작업 1484(`chromite/task-1484c-designer-key-comments`): PK 확인란이 다시 만든 기본 키에 설명이 남음("다시 만드는 키의 설명"). 회귀 테스트는 실행하지 않았다.
+  영향받을 수 있는 기능: PostgreSQL, SQL Server, MySQL, MariaDB의 새 키와 기본 키 바꾸기.

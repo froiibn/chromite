@@ -1,7 +1,7 @@
 /*
  * DBeaver - Universal Database Manager
  * Copyright (C) 2010-2026 DBeaver Corp and others
- * Modifications Copyright (C) 2026 Chromite contributors
+ * Modifications Copyright (C) 2026-2027 Chromite contributors
  *
  * Licensed under the Apache License, Version 2.0 (the "License");
  * you may not use this file except in compliance with the License.
@@ -36,6 +36,7 @@ import com.seizia.chromite.model.impl.sql.edit.SQLObjectEditor;
 import com.seizia.chromite.model.impl.sql.edit.struct.SQLConstraintManager;
 import com.seizia.chromite.model.messages.ModelMessages;
 import com.seizia.chromite.model.runtime.DBRProgressMonitor;
+import com.seizia.chromite.model.sql.SQLUtils;
 import com.seizia.chromite.model.struct.DBSEntityConstraintType;
 import com.seizia.chromite.model.struct.cache.DBSObjectCache;
 import org.jkiss.utils.CommonUtils;
@@ -79,6 +80,8 @@ import java.util.Map;
  *   보내기 전에 거절(앱 변경 #280, docs/chromite/swing-table-designer.md "MySQL·MariaDB 기본 키 바꾸기")
  * - 2026-12-15 Chromite: 키를 지운 뒤 같은 이름의 인덱스가 새로 고침 전까지 모델에 남던 것을 고침(앱 변경 382,
  *   docs/chromite/swing-explorer-object-actions.md "MariaDB·MySQL·PostgreSQL 키를 지운 뒤 남던 인덱스")
+ * - 2027-01-02 Chromite: 저장된 기본 키를 복사 원본으로 받은 새 키에 그 키의 설명(같은 이름의 인덱스에 있다)을 {@code COMMENT}로 씀 (작업 1484,
+ *   docs/chromite/swing-table-designer.md "다시 만드는 키의 설명")
  */
 public class MySQLConstraintManager extends SQLConstraintManager<MySQLTableConstraint, MySQLTable> {
 
@@ -427,11 +430,15 @@ public class MySQLConstraintManager extends SQLConstraintManager<MySQLTableConst
         @NotNull Object container,
         @Nullable Object from,
         @NotNull Map<String, Object> options
-    ) {
+    ) throws DBException {
+        MySQLTable table = (MySQLTable) container;
+        // The table designer drops a saved key and makes it again with other columns. The server describes its index
+        MySQLTableIndex replaced = from instanceof MySQLTableConstraint key && key.isPersisted() && key.getTable() == table
+            ? DBUtils.findObject(table.getIndexes(monitor), key.getName(), true) : null;
         return new MySQLTableConstraint(
-            (MySQLTable) container,
+            table,
             "NewConstraint",
-            null,
+            replaced == null ? null : replaced.getDescription(),
             DBSEntityConstraintType.PRIMARY_KEY,
             false);
     }
@@ -473,6 +480,9 @@ public class MySQLConstraintManager extends SQLConstraintManager<MySQLTableConst
         StringBuilder decl = new StringBuilder(40);
         decl.append(getAddConstraintTypeClause(command.getObject()));
         appendConstraintDefinition(decl, command);
+        if (!CommonUtils.isEmpty(command.getObject().getDescription())) {
+            decl.append(" COMMENT ").append(SQLUtils.quoteString(command.getObject(), command.getObject().getDescription())); //$NON-NLS-1$
+        }
         return decl;
     }
 
