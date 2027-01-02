@@ -307,7 +307,7 @@ final class SqlCompletionAnalysis {
             return null;
         }
         if (hasOnlyKeywords(result) && !hasOnlyKeywords(whole)) {
-            // Statements without a ";" between them (T-SQL), or the condition of an IF before the statement
+            // What the grammar reads only in a block (T-SQL), or the condition of an IF before the statement
             return whole;
         }
         // The parameters and variables of the body are declared outside the statement at the caret (T-SQL: also in the same
