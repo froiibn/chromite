@@ -33,6 +33,7 @@ import com.seizia.chromite.model.data.*;
 import com.seizia.chromite.model.edit.DBECommandContext;
 import com.seizia.chromite.model.exec.*;
 import com.seizia.chromite.model.impl.AbstractExecutionSource;
+import com.seizia.chromite.model.impl.AbstractStatement;
 import com.seizia.chromite.model.impl.DBObjectNameCaseTransformer;
 import com.seizia.chromite.model.impl.data.DBDValueError;
 import com.seizia.chromite.model.impl.sql.BasicSQLDialect;
@@ -97,8 +98,8 @@ import java.util.*;
  *   "Oracle 쿼리 결과의 형식")
  * - 2026-12-29 {@link #getReferencedAttributes}: 외래 키의 열마다 그것이 가리키는 열. getReferenceAttribute가 참조 키의 열을 순서로 짝지어, 키와 다른
  *   순서로 가리키는 외래 키에서 다른 열을 주었다 (작업 1172, docs/chromite/generic-keys.md "외래 키의 참조 열")
- * - 2027-01-02 makeStatement: 읽은 행을 커서로 건너뛸 수 있는지 데이터 원본에 물음 (작업 1466, docs/chromite/model-fixes.md
- *   "columnstore 테이블의 이어 읽기")
+ * - 2027-01-02 makeStatement: 드라이버의 행 수 제한이 문장의 답을 바꾸는 데이터 원본에서는 글에만 제한을 쓰고, 커서 없이 이어 읽음 (작업 1475,
+ *   docs/chromite/model-fixes.md "함수 안을 자르던 행 수 제한")
  */
 public final class DBUtils {
 
@@ -1711,15 +1712,20 @@ public final class DBUtils {
         // or some DML. For DML statements we mustn't set limits
         // because it sets update rows limit [SQL Server]
         boolean selectQuery = sqlQuery.getType() == SQLQueryType.SELECT && sqlQuery.isPlainSelect();
-        final boolean hasLimits = (offset > 0 || selectQuery) && maxRows > 0;
+        DBCQueryTransformProvider transformProvider = DBUtils.getAdapter(DBCQueryTransformProvider.class, session.getDataSource());
+        boolean limitedByTextOnly = transformProvider instanceof DBCQueryTransformProviderExt textLimit && textLimit.isLimitedByTextOnly();
+        final boolean hasLimits = (offset > 0 || selectQuery || limitedByTextOnly) && maxRows > 0;
         boolean isShouldSetLimit = true;
         // This is a flag for any potential SELECT query
         boolean possiblySelect = sqlQuery.getType() == SQLQueryType.SELECT || sqlQuery.getType() == SQLQueryType.UNKNOWN;
         boolean limitAffectsDML = Boolean.TRUE.equals(session.getDataSource().getDataSourceFeature(DBPDataSource.FEATURE_LIMIT_AFFECTS_DML));
 
         DBCQueryTransformer limitTransformer = null, fetchAllTransformer = null;
-        if (selectQuery) {
-            DBCQueryTransformProvider transformProvider = DBUtils.getAdapter(DBCQueryTransformProvider.class, session.getDataSource());
+        if (limitedByTextOnly) {
+            if (hasLimits) {
+                limitTransformer = transformProvider.createQueryTransformer(DBCQueryTransformType.RESULT_SET_LIMIT);
+            }
+        } else if (selectQuery) {
             if (transformProvider != null) {
                 if (transformProvider instanceof DBCQueryTransformProviderExt qtp) {
                     isShouldSetLimit = qtp.isLimitApplicableTo(sqlQuery);
@@ -1743,7 +1749,7 @@ public final class DBUtils {
         }
 
         // Transform query
-        boolean doScrollable = (offset > 0);
+        boolean doScrollable = offset > 0 && !limitedByTextOnly;
         String queryText;
         try {
             if (hasLimits && limitTransformer != null) {
@@ -1760,17 +1766,15 @@ public final class DBUtils {
             queryText = sqlQuery.getText();
         }
 
-        if (doScrollable && session.getDataSource().getInfo().supportsResultSetScroll()
-            && DBUtils.getAdapter(DBCQueryTransformProvider.class, session.getDataSource()) instanceof DBCQueryTransformProviderExt qtp) {
-            doScrollable = qtp.isScrollApplicableTo(session, queryText);
-        }
-
         DBCStatement dbStat = getStatement(executionSource, session, statementType, sqlQuery, queryText, doScrollable);
+        if (limitedByTextOnly && limitTransformer != null && dbStat instanceof AbstractStatement<?> statement) {
+            statement.setRecordedQueryString(SQLUtils.makeUnifiedLineFeeds(session.getDataSource(), sqlQuery.getText()));
+        }
         if (offset > 0 || hasLimits || (possiblySelect && maxRows > 0 && !limitAffectsDML)) {
             if (limitTransformer == null) {
                 if (isShouldSetLimit) {
                     // Set explicit limit - it is safe because we pretty sure that this is a plain SELECT query
-                    dbStat.setLimit(offset, maxRows);
+                    dbStat.setLimit(offset, limitedByTextOnly ? 0 : maxRows);
                 }
             } else {
                 limitTransformer.transformStatement(dbStat, 0);

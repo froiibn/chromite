@@ -1,7 +1,7 @@
 /*
  * DBeaver - Universal Database Manager
  * Copyright (C) 2010-2026 DBeaver Corp and others
- * Modifications Copyright (C) 2026 Chromite contributors
+ * Modifications Copyright (C) 2026-2027 Chromite contributors
  *
  * Licensed under the Apache License, Version 2.0 (the "License");
  * you may not use this file except in compliance with the License.
@@ -49,6 +49,7 @@ import org.jkiss.utils.CommonUtils;
  * - 2026-12-29 닫히지 않은 문장의 경고에서 URL의 비밀번호를 가림 (작업 1200, docs/chromite/connection-lifecycle.md "URL의 비밀번호 가리기")
  * - 2026-12-29 {@link #beginExecution}: 글이나 기본 DB를 읽다 실패해도 문장을 기록함. 기록이 없으면 그 문장이 연 트랜잭션이 보이지 않았다
  *   (작업 1296, docs/chromite/idle-transactions.md "앱의 기록이 없을 때")
+ * - 2027-01-02 앱이 글에 넣은 행 수 제한은 기록하지 않음 (작업 1475, docs/chromite/model-fixes.md "함수 안을 자르던 행 수 제한")
  */
 public class QMMConnectionInfo extends QMMObject implements QMMDataSourceInfo {
 
@@ -325,7 +326,7 @@ public class QMMConnectionInfo extends QMMObject implements QMMDataSourceInfo {
                 log.warn("Can't put the parameter values into the text of a statement", e);
             }
         }
-        return statement.getQueryString();
+        return statement.getRecordedQueryString();
     }
 
     public QMMStatementExecuteInfo endExecution(DBCStatement statement, long rowCount, Throwable error)

@@ -133,8 +133,8 @@ import java.util.regex.Pattern;
  * - 2026-12-29 정렬 규칙마다 담을 수 있는 글자를 기억함({@link #checkCodePage}) (작업 1242, docs/chromite/swing-data-transfer.md "SQL Server
  *   varchar 열의 글자")
  * - 2026-12-29 글자의 확인을 열 객체 없이도 부를 수 있게 함({@link #checkCodePage}) (작업 1059, docs/chromite/ai-agent.md "SQL Server의 varchar 열")
- * - 2027-01-02 클러스터형 columnstore 인덱스가 있는 테이블은 스크롤되는 커서 없이 이어 읽음({@link #isScrollApplicableTo}) (작업 1466,
- *   docs/chromite/model-fixes.md "columnstore 테이블의 이어 읽기")
+ * - 2027-01-02 행 수 제한을 늘 문장의 글에 씀({@link #isLimitedByTextOnly}). 드라이버의 제한은 함수 안의 문장까지 잘랐다 (작업 1475,
+ *   docs/chromite/model-fixes.md "함수 안을 자르던 행 수 제한")
  */
 public class SQLServerDataSource
     extends JDBCDataSource
@@ -886,6 +886,9 @@ public class SQLServerDataSource
     @Override
     public DBCQueryTransformer createQueryTransformer(@NotNull DBCQueryTransformType type) {
         if (type == DBCQueryTransformType.RESULT_SET_LIMIT) {
+            return isLimitedByTextOnly() ? new SQLServerQueryTransformerLimit() : new QueryTransformerTop();
+        }
+        if (type == DBCQueryTransformType.SCRIPT_ROW_LIMIT) {
             return new QueryTransformerTop();
         }
         return super.createQueryTransformer(type);
@@ -987,6 +990,7 @@ public class SQLServerDataSource
     }
 
     /**
+     * Asked only where the driver may limit the rows, so not when {@link #isLimitedByTextOnly}.
      * Returns true if the query targets a table-valued function (TVF), or if the queried table
      * has a clustered COLUMNSTORE index. In both cases, TOP-based row limit injection is forced:
      * TVFs require it because SET ROWCOUNT (the fallback) is a session-level setting that also
@@ -1014,13 +1018,17 @@ public class SQLServerDataSource
         return false;
     }
 
+    /**
+     * The row limit of the driver is SET ROWCOUNT, which also cuts the statements inside the functions that a query calls. And
+     * without a cursor there is none that the server refuses, as on a table with a clustered columnstore index.
+     * Other servers with this dialect, and jTDS, keep what they had: nobody has tried the limit in the text there.
+     */
     @Override
-    public boolean isScrollApplicableTo(@NotNull DBCSession session, @NotNull String queryText) {
-        return !(session instanceof JDBCSession jdbcSession)
-            || !SQLServerUtils.isDriverSqlServer(getContainer().getDriver())
-            || isBabelfish()
-            || !isServerVersionAtLeast(SQLServerConstants.SQL_SERVER_2014_VERSION_MAJOR, 0)
-            || !SQLServerCursorCheck.isRefused(jdbcSession, this, queryText);
+    public boolean isLimitedByTextOnly() {
+        return SQLServerUtils.isDriverMicrosoft(getContainer().getDriver())
+            && !isBabelfish()
+            && !isSynapseDatabase()
+            && isServerVersionAtLeast(SQLServerConstants.SQL_SERVER_2005_VERSION_MAJOR, 0);
     }
 
     @Override

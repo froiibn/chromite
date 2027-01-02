@@ -1,7 +1,7 @@
 /*
  * DBeaver - Universal Database Manager
  * Copyright (C) 2010-2025 DBeaver Corp and others
- * Modifications Copyright (C) 2026 Chromite contributors
+ * Modifications Copyright (C) 2026-2027 Chromite contributors
  *
  * Licensed under the Apache License, Version 2.0 (the "License");
  * you may not use this file except in compliance with the License.
@@ -59,6 +59,8 @@ import java.util.Map;
  *   docs/chromite/missing-times.md)
  * - 2026-12-29 Chromite: 문장을 실행하지 않고 서버에 묻는 호출이 {@link JDBCTransactionStart}를 지움: 서버가 그 글을 해석하며 스냅숏을 잡는다
  *   (작업 1139, docs/chromite/transactions.md "첫 질의 전의 트랜잭션")
+ * - 2027-01-02 Chromite: 앱이 글에 넣은 행 수 제한은 실행 기록에 쓰지 않음 (작업 1475, docs/chromite/model-fixes.md
+ *   "함수 안을 자르던 행 수 제한")
  */
 public class JDBCPreparedStatementImpl<STATEMENT extends PreparedStatement> extends JDBCStatementImpl<STATEMENT> implements JDBCPreparedStatement {
 
@@ -109,9 +111,9 @@ public class JDBCPreparedStatementImpl<STATEMENT extends PreparedStatement> exte
 
     public String getFormattedQuery() {
         if (paramMap == null) {
-            return getQueryString();
+            return getRecordedQueryString();
         } else {
-            String q = getQueryString();
+            String q = getRecordedQueryString();
             if (q == null) {
                 return "";
             }

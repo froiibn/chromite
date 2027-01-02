@@ -1,7 +1,7 @@
 /*
  * DBeaver - Universal Database Manager
  * Copyright (C) 2010-2025 DBeaver Corp and others
- * Modifications Copyright (C) 2026 Chromite contributors
+ * Modifications Copyright (C) 2026-2027 Chromite contributors
  *
  * Licensed under the Apache License, Version 2.0 (the "License");
  * you may not use this file except in compliance with the License.
@@ -28,6 +28,9 @@ import com.seizia.chromite.model.runtime.DBRBlockingObject;
 
 /**
  * DBCStatement
+ *
+ * 변경 이력:
+ * - 2027-01-02 {@link #getRecordedQueryString} (작업 1475, docs/chromite/model-fixes.md "함수 안을 자르던 행 수 제한")
  */
 public interface DBCStatement extends DBPObject, DBRBlockingObject, DBPCloseableObject, DBPAutoCloser {
 
@@ -44,6 +47,14 @@ public interface DBCStatement extends DBPObject, DBRBlockingObject, DBPCloseable
      */
     @Nullable
     String getQueryString();
+
+    /**
+     * The text that the query history has: {@link #getQueryString} without a row limit that only the application needs.
+     */
+    @Nullable
+    default String getRecordedQueryString() {
+        return getQueryString();
+    }
 
     /**
      * Statement source.
