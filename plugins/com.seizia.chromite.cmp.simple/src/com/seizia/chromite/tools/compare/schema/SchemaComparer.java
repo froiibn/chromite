@@ -322,6 +322,8 @@ import java.util.stream.Stream;
  * - 2027-01-02 테이블의 행 보안과 정책을 비교함({@link #compareRowSecurity}) (작업 1399, 같은 문서 "PostgreSQL의 행 보안")
  * - 2027-01-02 SQL Server와 Oracle의 보안 정책을 비교함({@link #compareSecurityPolicies}) (작업 1400, 같은 문서
  *   "SQL Server와 Oracle의 보안 정책")
+ * - 2027-01-02 Oracle 대상에서 기본 키 때문에만 NOT NULL인 열은 NULL 허용의 차이로 보지 않음({@link #isNullabilityOfKey}) (작업 1441, 같은 문서
+ *   "Oracle의 기본 키와 NOT NULL")
  */
 public final class SchemaComparer {
 
@@ -481,6 +483,8 @@ public final class SchemaComparer {
      * null when it can't be read or an ALTER TABLE can't make such a constraint. A driver without it has only the condition.
      */
     private static final String PROP_CHECK_STATE = "checkState"; //$NON-NLS-1$
+    // In the state of a CHECK of Oracle that is not enforced
+    private static final String CHECK_DISABLED = "DISABLE"; //$NON-NLS-1$
     // Whether a CHECK of MariaDB is in the definition of a column
     private static final String PROP_CHECK_IN_COLUMN = "inColumn"; //$NON-NLS-1$
     /**
@@ -1726,7 +1730,7 @@ public final class SchemaComparer {
                 || !sameDialect && isPrimaryKeyColumn(monitor, targetColumn) && !isNullInKey(monitor, targetColumn);
             // MariaDB takes no NOT NULL for a generated column, MySQL does
             boolean comparableNull = !isBetweenMySQLAndMariaDB() || !DBExecUtils.isGeneratedAlways(sourceColumn) || !DBExecUtils.isGeneratedAlways(targetColumn);
-            if (sourceRequired != targetRequired && comparableNull) {
+            if (sourceRequired != targetRequired && comparableNull && !isNullabilityOfKey(sourceColumn, targetColumn)) {
                 child.addDifference(SchemaCompareItem.Property.NULLABLE, nullability(sourceRequired), nullability(targetRequired));
             }
             Generation sourceExpression = sameDialect ? readGeneration(sourceColumn) : null;
@@ -3019,6 +3023,52 @@ public final class SchemaComparer {
      */
     static boolean isPrimaryKeyColumn(@NotNull DBRProgressMonitor monitor, @NotNull DBSEntityAttribute column) throws DBException {
         return getColumnNames(monitor, getPrimaryKey(monitor, column.getParentObject())).contains(column.getName());
+    }
+
+    /**
+     * Whether the nullability of two columns differs only by the primary key of an Oracle table, so that it goes away with the
+     * difference of the key: Oracle refuses to change the column itself to what the change of the key makes it
+     * (ORA-01451). A column that the source has in its key only gets its NOT NULL with that key.
+     */
+    private boolean isNullabilityOfKey(@NotNull DBSEntityAttribute sourceColumn, @NotNull DBSEntityAttribute targetColumn) throws DBException {
+        if (!SchemaScriptGenerator.DIALECT_ORACLE.equals(targetColumn.getDataSource().getSQLDialect().getDialectId())) {
+            return false;
+        }
+        return targetColumn.isRequired() ? isRequiredByKey(monitor, targetColumn)
+            : isRequiredByKey(monitor, sourceColumn) && !isPrimaryKeyColumn(monitor, targetColumn);
+    }
+
+    /**
+     * Whether a column of Oracle is NOT NULL only because it is in the primary key. Oracle lists such a column like one that is
+     * NOT NULL by itself, but only the latter has a CHECK constraint for it, and only that one stays NOT NULL without the key.
+     */
+    static boolean isRequiredByKey(@NotNull DBRProgressMonitor monitor, @NotNull DBSEntityAttribute column) throws DBException {
+        return column.isRequired() && SchemaScriptGenerator.DIALECT_ORACLE.equals(column.getDataSource().getSQLDialect().getDialectId())
+            && isPrimaryKeyColumn(monitor, column) && getNotNullCheck(monitor, column, false) == null;
+    }
+
+    /**
+     * The constraint that makes a column of Oracle NOT NULL. Oracle keeps it as a CHECK, also one that is disabled: the column
+     * takes NULL then, but gets no other NOT NULL (ORA-01442).
+     *
+     * @param disabled the one that is disabled, else the one that is enforced
+     */
+    @Nullable
+    static DBSEntityConstraint getNotNullCheck(
+        @NotNull DBRProgressMonitor monitor,
+        @NotNull DBSEntityAttribute column,
+        boolean disabled
+    ) throws DBException {
+        String condition = "\"" + column.getName() + "\" IS NOT NULL"; //$NON-NLS-1$ //$NON-NLS-2$
+        for (DBSEntityConstraint constraint : readConstraints(monitor, column.getParentObject())) {
+            if (constraint.getConstraintType() == DBSEntityConstraintType.CHECK) {
+                Check check = readCheck(monitor, constraint);
+                if (check.condition().equals(condition) && (check.state() != null && check.state().contains(CHECK_DISABLED)) == disabled) {
+                    return constraint;
+                }
+            }
+        }
+        return null;
     }
 
     /**
