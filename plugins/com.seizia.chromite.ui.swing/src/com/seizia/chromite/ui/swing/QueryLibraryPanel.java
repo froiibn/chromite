@@ -56,6 +56,8 @@ import java.io.File;
 import java.io.IOException;
 import java.nio.file.Files;
 import java.nio.file.Path;
+import java.time.format.DateTimeFormatter;
+import java.time.format.FormatStyle;
 import java.util.ArrayList;
 import java.util.Collection;
 import java.util.Enumeration;
@@ -121,6 +123,8 @@ import java.util.Set;
  *   docs/chromite/swing-query-library.md "충돌 해결")
  * - 2027-01-02 Commit &amp; Push가 저장하지 않은 쿼리 창을 묻고, Pull이 병합하기 전에 묻고, 병합을 취소할 수 있음 (작업 1448,
  *   docs/chromite/swing-query-library.md "Git 루트")
+ * - 2027-01-02 새 커밋의 자동 확인({@link QueryLibraryFetcher})과 그 실패·시각 표시, Pull은 물어본 커밋만 병합함 (작업 1448,
+ *   docs/chromite/swing-query-library.md "새 커밋 확인", "Git 루트")
  */
 final class QueryLibraryPanel extends JPanel {
 
@@ -201,6 +205,7 @@ final class QueryLibraryPanel extends JPanel {
     private final Action cancelMergeAction;
     private final JScrollPane scrollPane;
     private final QueryLibraryWatcher watcher;
+    private final QueryLibraryFetcher fetcher;
     private List<QueryLibrary.Folder> folders = List.of();
     private int loadSerial;
     // A git command of this window is running (one at a time)
@@ -321,6 +326,23 @@ final class QueryLibraryPanel extends JPanel {
         library.addListener(this::reload);
         // Changes by others (shared folder, git pull, file manager): read again without moving the view
         watcher = new QueryLibraryWatcher(() -> SwingUtilities.invokeLater(() -> reload(true)));
+        fetcher = new QueryLibraryFetcher(new QueryLibraryFetcher.Host() {
+            @Override
+            public boolean isReady() {
+                return tree.isShowing() && !gitRunning && !isDialogOpen();
+            }
+
+            @NotNull
+            @Override
+            public List<QueryLibrary.Folder> getRoots() {
+                return folders;
+            }
+
+            @Override
+            public void checked(@NotNull Path workTree, @Nullable QueryLibraryGit.Distance distance) {
+                showDistance(workTree, distance);
+            }
+        });
         // Alerts and schedule state show in the tree
         QueryScheduler.getInstance().addListener(tree::repaint);
         updateActions();
@@ -332,6 +354,7 @@ final class QueryLibraryPanel extends JPanel {
      */
     void dispose() {
         watcher.stop();
+        fetcher.stop();
     }
 
     /**
@@ -437,6 +460,9 @@ final class QueryLibraryPanel extends JPanel {
                 SwingUtilities.invokeLater(() -> {
                     if (serial == loadSerial) {
                         folders = loaded;
+                        for (QueryLibrary.Folder folder : loaded) {
+                            folder.remote = folder.workTree != null ? fetcher.getState(folder.workTree) : null;
+                        }
                         rebuildTree(automatic);
                         QueryLibraryEditor.libraryRead(host, queries);
                     }
@@ -468,6 +494,21 @@ final class QueryLibraryPanel extends JPanel {
             folder.merging = QueryLibraryGit.isMerging(folder.path);
         } catch (IOException e) {
             log.debug("Can't read the Git status of " + folder.path + ": " + e.getMessage());
+        }
+    }
+
+    /**
+     * Shows what a check of the remote found. The files are not read again for it: a shared folder can be slow.
+     */
+    private void showDistance(@NotNull Path workTree, @Nullable QueryLibraryGit.Distance distance) {
+        for (int i = 0; i < rootNode.getChildCount(); i++) {
+            TreeNode node = rootNode.getChildAt(i);
+            if (((DefaultMutableTreeNode) node).getUserObject() instanceof QueryLibrary.Folder folder && workTree.equals(folder.workTree)) {
+                if (distance != null && folder.git != null) {
+                    folder.git = folder.git.withDistance(distance);
+                }
+                treeModel.nodeChanged(node);
+            }
         }
     }
 
@@ -1134,6 +1175,9 @@ final class QueryLibraryPanel extends JPanel {
     /**
      * Pull: gets the new commits and merges them. With commits on both sides it asks first, as that makes a merge commit (or
      * conflicts). Conflicts are not merged here: the conflicted files are marked in the tree and listed.
+     *
+     * <p>The merge takes exactly what was asked about: if another program changed the branch or what was fetched before the answer,
+     * it gets the new commits and asks again.
      */
     private void pull() {
         QueryLibrary.Folder root = getSelectedRoot();
@@ -1141,41 +1185,55 @@ final class QueryLibraryPanel extends JPanel {
             return;
         }
         Path workTree = root.workTree;
-        runGit(ToolsMessages.library_git_pull, monitor -> {
-            QueryLibraryGit.Status before = QueryLibraryGit.status(root.path, workTree);
-            if (!before.conflicts().isEmpty()) {
-                return () -> showConflicts(root, before, ""); //$NON-NLS-1$
+        runGit(ToolsMessages.library_git_pull, monitor -> pull(root, workTree, false));
+    }
+
+    /**
+     * Gets the new commits and merges them, or asks first (job thread).
+     *
+     * @param again whether the repository changed after the question
+     */
+    @NotNull
+    private Runnable pull(@NotNull QueryLibrary.Folder root, @NotNull Path workTree, boolean again) throws IOException {
+        QueryLibraryGit.Status before = QueryLibraryGit.status(root.path, workTree);
+        if (!before.conflicts().isEmpty()) {
+            return () -> showConflicts(root, before, ""); //$NON-NLS-1$
+        }
+        if (QueryLibraryGit.isMerging(root.path)) {
+            return () -> JOptionPane.showMessageDialog(host.getComponent(), NLS.bind(ToolsMessages.library_git_merging, root.getName()),
+                ToolsMessages.library_git_pull, JOptionPane.WARNING_MESSAGE);
+        }
+        QueryLibraryGit.Result result = QueryLibraryGit.fetch(root.path);
+        if (!result.ok()) {
+            return () -> showOutput(ToolsMessages.library_git_pull, ToolsMessages.library_git_pull_failed, result.output(),
+                JOptionPane.ERROR_MESSAGE);
+        }
+        SwingUtilities.invokeLater(() -> fetcher.fetched(workTree));
+        QueryLibraryGit.Incoming incoming = QueryLibraryGit.readIncoming(root.path);
+        if (!incoming.isDiverged()) {
+            return merge(root, workTree, incoming);
+        }
+        return () -> {
+            String question = NLS.bind(ToolsMessages.library_git_merge_question, incoming.distance().behind(), incoming.distance().ahead());
+            String[] options = {ToolsMessages.library_git_merge, ToolsMessages.button_cancel};
+            if (JOptionPane.showOptionDialog(host.getComponent(), again ? ToolsMessages.library_git_merge_changed + "\n" + question : question, //$NON-NLS-1$
+                ToolsMessages.library_git_pull, JOptionPane.DEFAULT_OPTION, JOptionPane.QUESTION_MESSAGE, null, options, options[0]) == 0) {
+                runGit(ToolsMessages.library_git_pull, monitor -> incoming.equals(QueryLibraryGit.readIncoming(root.path))
+                    ? merge(root, workTree, incoming) : pull(root, workTree, true));
             }
-            if (QueryLibraryGit.isMerging(root.path)) {
-                return () -> JOptionPane.showMessageDialog(host.getComponent(), NLS.bind(ToolsMessages.library_git_merging, root.getName()),
-                    ToolsMessages.library_git_pull, JOptionPane.WARNING_MESSAGE);
-            }
-            QueryLibraryGit.Result result = QueryLibraryGit.fetch(root.path);
-            if (!result.ok()) {
-                return () -> showOutput(ToolsMessages.library_git_pull, ToolsMessages.library_git_pull_failed, result.output(),
-                    JOptionPane.ERROR_MESSAGE);
-            }
-            QueryLibraryGit.Status fetched = QueryLibraryGit.status(root.path, workTree);
-            if (fetched.ahead() == 0 || fetched.behind() == 0) {
-                return mergeFetched(root, workTree);
-            }
-            return () -> {
-                String[] options = {ToolsMessages.library_git_merge, ToolsMessages.button_cancel};
-                if (JOptionPane.showOptionDialog(host.getComponent(),
-                    NLS.bind(ToolsMessages.library_git_merge_question, fetched.behind(), fetched.ahead()), ToolsMessages.library_git_pull,
-                    JOptionPane.DEFAULT_OPTION, JOptionPane.QUESTION_MESSAGE, null, options, options[0]) == 0) {
-                    runGit(ToolsMessages.library_git_pull, m -> mergeFetched(root, workTree));
-                }
-            };
-        });
+        };
     }
 
     /**
      * The merge of a Pull (job thread).
      */
     @NotNull
-    private Runnable mergeFetched(@NotNull QueryLibrary.Folder root, @NotNull Path workTree) throws IOException {
-        QueryLibraryGit.Result result = QueryLibraryGit.mergeFetched(root.path);
+    private Runnable merge(
+        @NotNull QueryLibrary.Folder root,
+        @NotNull Path workTree,
+        @NotNull QueryLibraryGit.Incoming incoming
+    ) throws IOException {
+        QueryLibraryGit.Result result = QueryLibraryGit.merge(root.path, incoming);
         QueryLibraryGit.Status status = QueryLibraryGit.status(root.path, workTree);
         return () -> {
             if (!status.conflicts().isEmpty()) {
@@ -1403,6 +1461,18 @@ final class QueryLibraryPanel extends JPanel {
         Runnable run(@NotNull DBRProgressMonitor monitor) throws IOException;
     }
 
+    /**
+     * Whether a question is open, of a Git command or any other.
+     */
+    private static boolean isDialogOpen() {
+        for (Window window : Window.getWindows()) {
+            if (window instanceof Dialog dialog && dialog.isModal() && dialog.isShowing()) {
+                return true;
+            }
+        }
+        return false;
+    }
+
     private void runGit(@NotNull String title, @NotNull GitTask task) {
         gitRunning = true;
         updateActions();
@@ -1411,6 +1481,7 @@ final class QueryLibraryPanel extends JPanel {
             @Override
             protected IStatus run(@NotNull DBRProgressMonitor monitor) {
                 Runnable finish;
+                fetcher.interrupt();
                 try {
                     finish = task.run(monitor);
                 } catch (IOException e) {
@@ -1838,6 +1909,8 @@ final class QueryLibraryPanel extends JPanel {
      * file as tool tip). A query with an unseen alert has a red dot, and so has a collapsed folder that contains one.
      */
     private static final class LibraryCellRenderer extends DefaultTreeCellRenderer {
+        private static final DateTimeFormatter CHECK_TIME = DateTimeFormatter.ofLocalizedDateTime(FormatStyle.SHORT);
+
         @Nullable
         private String secondaryText;
 
@@ -1853,7 +1926,8 @@ final class QueryLibraryPanel extends JPanel {
                 Icon icon = UiIcons.get(root ? "library" : expanded ? "folder-open" : "folder"); //$NON-NLS-1$ //$NON-NLS-2$ //$NON-NLS-3$
                 // An alert inside a collapsed folder still shows
                 setIcon(!expanded && hasAlert((DefaultMutableTreeNode) value) ? UiIcons.withStatusDot(icon, UiIcons.Status.ERROR) : icon);
-                setToolTipText(folder.path.toString());
+                setToolTipText(root && folder.git != null && folder.git.upstream() && folder.remote != null
+                    ? describeRemote(folder.path, folder.remote) : folder.path.toString());
                 if (root && folder.missing) {
                     secondaryText = ToolsMessages.library_tree_folder_missing;
                 } else if (root) {
@@ -1865,6 +1939,9 @@ final class QueryLibraryPanel extends JPanel {
                         parts.add(describeGit(folder.git));
                         if (folder.merging && folder.git.conflicts().isEmpty()) {
                             parts.add(ToolsMessages.library_tree_git_merging);
+                        }
+                        if (folder.git.upstream() && folder.remote != null && folder.remote.getProblem() != null) {
+                            parts.add(ToolsMessages.library_tree_git_fetch_failed);
                         }
                     }
                     secondaryText = parts.isEmpty() ? null : String.join(" · ", parts); //$NON-NLS-1$
@@ -1915,6 +1992,20 @@ final class QueryLibraryPanel extends JPanel {
                 text.append(" · ").append(NLS.bind(ToolsMessages.library_tree_git_conflicts, git.conflicts().size())); //$NON-NLS-1$
             }
             return text.toString();
+        }
+
+        /**
+         * The tool tip of a root: when the number of commits to pull was right, and why it may not be now.
+         */
+        @NotNull
+        private static String describeRemote(@NotNull Path path, @NotNull QueryLibraryFetcher.State remote) {
+            StringBuilder text = new StringBuilder("<html>").append(CommonUtils.escapeHtml(path.toString())).append("<br>"); //$NON-NLS-1$ //$NON-NLS-2$
+            text.append(CommonUtils.escapeHtml(remote.getSucceeded() == null ? ToolsMessages.library_git_not_checked
+                : NLS.bind(ToolsMessages.library_git_checked, CHECK_TIME.format(remote.getSucceeded()))));
+            if (remote.getProblem() != null) {
+                text.append("<br>").append(CommonUtils.escapeHtml(NLS.bind(ToolsMessages.library_git_check_failed, remote.getProblem()))); //$NON-NLS-1$
+            }
+            return UiHtml.own(text.append("</html>").toString()); //$NON-NLS-1$
         }
 
         /**

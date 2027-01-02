@@ -1,0 +1,292 @@
+/*
+ * Chromite - Database Workbench
+ * Copyright (C) 2026-2027 Chromite contributors
+ *
+ * Licensed under the Apache License, Version 2.0 (the "License");
+ * you may not use this file except in compliance with the License.
+ * You may obtain a copy of the License at
+ *
+ *     http://www.apache.org/licenses/LICENSE-2.0
+ *
+ * Unless required by applicable law or agreed to in writing, software
+ * distributed under the License is distributed on an "AS IS" BASIS,
+ * WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
+ * See the License for the specific language governing permissions and
+ * limitations under the License.
+ */
+package com.seizia.chromite.ui.swing;
+
+import com.seizia.chromite.Log;
+import com.seizia.chromite.model.preferences.DBPPreferenceStore;
+import com.seizia.chromite.ui.swing.internal.ToolsMessages;
+import com.seizia.chromite.utils.PrefUtils;
+import org.jkiss.code.NotNull;
+import org.jkiss.code.Nullable;
+
+import java.io.IOException;
+import java.nio.file.Path;
+import java.time.LocalDateTime;
+import java.util.HashMap;
+import java.util.LinkedHashMap;
+import java.util.List;
+import java.util.Map;
+import java.util.concurrent.CountDownLatch;
+import java.util.concurrent.ExecutorService;
+import java.util.concurrent.Executors;
+import java.util.concurrent.Future;
+import java.util.concurrent.TimeUnit;
+import javax.swing.SwingUtilities;
+import javax.swing.Timer;
+
+/**
+ * Query Library의 Git 루트에 다른 사람이 올린 새 커밋이 있는지 원격에서 주기적으로 확인한다({@code git fetch}). 트리의 "받지 않은 커밋" 수가
+ * Pull을 누르기 전에도 맞게 하려는 것이다.
+ *
+ * 설계:
+ * <ul>
+ *     <li>기본 {@value #DEFAULT_INTERVAL_MINUTES}분(설정 {@link #PREF_INTERVAL}, 0 = 확인 안 함). 많은 사용자의 Git 서버는 같은 내부망에 있어 닿지만, 닿지 않는 서버가
+ *     앱에 부담을 주면 안 된다. 그래서 아래를 지킨다.</li>
+ *     <li>Query Library 창이 보일 때만, 창이 뜨고 {@value #FIRST_CHECK_SECONDS}초 뒤부터 확인한다. 아무도 보지 않는 수를 위해 원격에 연결하지 않고, 앱의 시작을
+ *     늦추지 않기 위해서다. 올라갈 브랜치가 있는 Git 루트가 없으면 git을 실행하지 않는다.</li>
+ *     <li>스레드 하나가 작업 사본을 하나씩 확인하므로 느린 원격이 있어도 확인이 쌓이지 않는다. 실패하면 다음 확인까지의 시간을 두 배씩 늘린다
+ *     (최대 {@value #MAX_PAUSE_MINUTES}분).</li>
+ *     <li>사용자의 Pull과 Commit &amp; Push가 먼저다({@link #interrupt}): 하는 중이면 잠깐 기다렸다가 끝낸다. 그 명령이 도는 동안에는 새로 시작하지 않는다.</li>
+ *     <li>묻지 않는다: 로그인이 필요하거나 호스트 키를 모르면 실패하고, 사용자가 누른 Pull에서 묻는다({@link QueryLibraryGit#fetchInBackground}).</li>
+ *     <li>실패는 대화상자로 알리지 않고 트리에 "가져오기 실패"로, 이유와 마지막으로 확인한 시각은 도구 설명으로 보인다. 지난번 수가 새로 확인한 수로 보이면 안 된다.</li>
+ * </ul>
+ * 상태({@link State})와 타이머는 EDT에서만 쓴다.
+ *
+ * 변경 이력:
+ * - 2027-01-02 처음 만듦 (작업 1448, docs/chromite/swing-query-library.md "새 커밋 확인")
+ */
+final class QueryLibraryFetcher {
+
+    private static final Log log = Log.getLog(QueryLibraryFetcher.class);
+
+    static final String PREF_INTERVAL = "queryLibrary.fetchMinutes"; //$NON-NLS-1$
+    static final int DEFAULT_INTERVAL_MINUTES = 10;
+    static final int MAX_INTERVAL_MINUTES = 1440;
+    private static final int MAX_PAUSE_MINUTES = 120;
+    private static final int FIRST_CHECK_SECONDS = 60;
+    private static final int CHECK_SECONDS = 30;
+    // A fetch from a server that answers ends in this time; one that waits for a server has changed nothing yet
+    private static final long GRACE_MILLIS = 2000;
+    private static final long STOP_MILLIS = 5000;
+    private static final long EXIT_MILLIS = 500;
+
+    static {
+        ChromiteSwingActivator.getInstance().getPreferences().setDefault(PREF_INTERVAL, DEFAULT_INTERVAL_MINUTES);
+    }
+
+    /**
+     * What is known about the remote of a working copy.
+     */
+    static final class State {
+        // System.nanoTime of the last check, if there was one
+        @Nullable
+        private Long lastCheck;
+        private int failures;
+        @Nullable
+        private LocalDateTime succeeded;
+        @Nullable
+        private String problem;
+
+        /**
+         * When the number of commits to pull was last known to be right, or null if it was not checked since the start.
+         */
+        @Nullable
+        LocalDateTime getSucceeded() {
+            return succeeded;
+        }
+
+        /**
+         * Why the last check failed, or null if it did not.
+         */
+        @Nullable
+        String getProblem() {
+            return problem;
+        }
+    }
+
+    interface Host {
+        /**
+         * Whether the library is in view and no git command of the user runs.
+         */
+        boolean isReady();
+
+        @NotNull
+        List<QueryLibrary.Folder> getRoots();
+
+        /**
+         * A check ended.
+         *
+         * @param distance the commits to push and to pull, or null if it failed
+         */
+        void checked(@NotNull Path workTree, @Nullable QueryLibraryGit.Distance distance);
+    }
+
+    private record Run(@NotNull Future<?> task, @NotNull CountDownLatch done) {
+    }
+
+    private final Host host;
+    private final Timer timer;
+    private final ExecutorService worker = Executors.newSingleThreadExecutor(r -> {
+        Thread thread = new Thread(r, "Query Library fetch"); //$NON-NLS-1$
+        thread.setDaemon(true);
+        return thread;
+    });
+    private final Map<Path, State> states = new HashMap<>();
+    // Set on the EDT, read by the jobs of the user's git commands too
+    @Nullable
+    private volatile Run running;
+    private volatile boolean interrupted;
+
+    QueryLibraryFetcher(@NotNull Host host) {
+        this.host = host;
+        timer = new Timer(CHECK_SECONDS * 1000, e -> check());
+        timer.setInitialDelay(FIRST_CHECK_SECONDS * 1000);
+        timer.start();
+    }
+
+    /**
+     * Minutes between two checks of a remote; 0 never checks.
+     */
+    static int getInterval() {
+        int value = ChromiteSwingActivator.getInstance().getPreferences().getInt(PREF_INTERVAL);
+        return Math.max(0, Math.min(MAX_INTERVAL_MINUTES, value));
+    }
+
+    static void setInterval(int minutes) {
+        DBPPreferenceStore preferences = ChromiteSwingActivator.getInstance().getPreferences();
+        preferences.setValue(PREF_INTERVAL, Math.max(0, Math.min(MAX_INTERVAL_MINUTES, minutes)));
+        PrefUtils.savePreferenceStore(preferences);
+    }
+
+    @NotNull
+    State getState(@NotNull Path workTree) {
+        return states.computeIfAbsent(workTree, path -> new State());
+    }
+
+    /**
+     * The user's Pull got the commits of a working copy.
+     */
+    void fetched(@NotNull Path workTree) {
+        State state = getState(workTree);
+        state.lastCheck = System.nanoTime();
+        state.failures = 0;
+        state.succeeded = LocalDateTime.now();
+        state.problem = null;
+    }
+
+    /**
+     * Ends a check that runs, so that a git command of the user can start (job thread). Nothing is started before that command
+     * ends, as {@link Host#isReady} says no.
+     */
+    void interrupt() {
+        Run run = running;
+        if (run == null) {
+            return;
+        }
+        interrupted = true;
+        try {
+            if (!run.done.await(GRACE_MILLIS, TimeUnit.MILLISECONDS)) {
+                run.task.cancel(true);
+                run.done.await(STOP_MILLIS, TimeUnit.MILLISECONDS);
+            }
+        } catch (InterruptedException e) {
+            Thread.currentThread().interrupt();
+        }
+    }
+
+    /**
+     * The main window closes. A git process would go on without the app, so a check that runs is ended.
+     */
+    void stop() {
+        timer.stop();
+        interrupted = true;
+        worker.shutdownNow();
+        try {
+            if (running != null && !worker.awaitTermination(EXIT_MILLIS, TimeUnit.MILLISECONDS)) {
+                log.debug("A git fetch is still running");
+            }
+        } catch (InterruptedException e) {
+            Thread.currentThread().interrupt();
+        }
+    }
+
+    private void check() {
+        int interval = getInterval();
+        if (interval == 0 || running != null || !host.isReady()) {
+            return;
+        }
+        // Two roots can be in one working copy
+        Map<Path, QueryLibrary.Folder> due = new LinkedHashMap<>();
+        for (QueryLibrary.Folder root : host.getRoots()) {
+            if (root.workTree != null && root.git != null && root.git.upstream() && isDue(getState(root.workTree), interval)) {
+                due.putIfAbsent(root.workTree, root);
+            }
+        }
+        if (due.isEmpty()) {
+            return;
+        }
+        interrupted = false;
+        CountDownLatch done = new CountDownLatch(1);
+        running = new Run(worker.submit(() -> {
+            try {
+                for (Map.Entry<Path, QueryLibrary.Folder> entry : due.entrySet()) {
+                    if (interrupted) {
+                        break;
+                    }
+                    fetch(entry.getKey(), entry.getValue());
+                }
+            } finally {
+                done.countDown();
+                SwingUtilities.invokeLater(() -> running = null);
+            }
+        }), done);
+    }
+
+    private static boolean isDue(@NotNull State state, int interval) {
+        if (state.lastCheck == null) {
+            return true;
+        }
+        long pause = Math.min((long) interval << Math.min(state.failures, 10), Math.max(interval, MAX_PAUSE_MINUTES));
+        return System.nanoTime() - state.lastCheck >= TimeUnit.MINUTES.toNanos(pause);
+    }
+
+    private void fetch(@NotNull Path workTree, @NotNull QueryLibrary.Folder root) {
+        QueryLibraryGit.Distance distance = null;
+        String problem = null;
+        try {
+            QueryLibraryGit.Result result = QueryLibraryGit.fetchInBackground(root.path, root.git.branch());
+            if (result.ok()) {
+                distance = QueryLibraryGit.readDistance(root.path, root.git.branch());
+            } else {
+                problem = result.exitCode() == QueryLibraryGit.TIMED_OUT ? ToolsMessages.library_git_fetch_timeout
+                    : result.output().lines().filter(line -> !line.isBlank()).findFirst().orElse(ToolsMessages.library_git_failed);
+            }
+        } catch (IOException e) {
+            problem = e.getMessage();
+        }
+        if (problem != null) {
+            log.debug("Can't fetch " + workTree + ": " + problem);
+        }
+        boolean stopped = interrupted;
+        QueryLibraryGit.Distance found = distance;
+        String reason = problem;
+        SwingUtilities.invokeLater(() -> {
+            if (found != null) {
+                fetched(workTree);
+            } else if (stopped) {
+                // Ended for the user's own command: checked again after it
+                return;
+            } else {
+                State state = getState(workTree);
+                state.lastCheck = System.nanoTime();
+                state.failures++;
+                state.problem = reason;
+            }
+            host.checked(workTree, found);
+        });
+    }
+}
