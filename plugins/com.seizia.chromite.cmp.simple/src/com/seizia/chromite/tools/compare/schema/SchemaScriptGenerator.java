@@ -370,6 +370,8 @@ import java.util.regex.Pattern;
  *   같은 문서 "PostgreSQL의 행 보안")
  * - 2027-01-02 SQL Server와 Oracle의 보안 정책은 쓰지 않고 주석으로 알림({@link #changeSecurityPolicies}) (작업 1400, docs/chromite/schema-compare.md
  *   "SQL Server와 Oracle의 보안 정책")
+ * - 2027-01-02 대상이 모르는 Oracle의 DEFAULT ON NULL은 쓰지 않고 주석으로 알림({@link #resolveDefaultOnNull}) (작업 1398, 같은 문서
+ *   "Oracle의 DEFAULT ON NULL")
  */
 public final class SchemaScriptGenerator {
 
@@ -2460,11 +2462,8 @@ public final class SchemaScriptGenerator {
         }
         defineCollation(column, table, sourceColumn, notes);
         String defaultValue = getTargetDefault(table, sourceColumn, notes);
+        resolveDefaultOnNull(table, sourceColumn, column, notes);
         if (defaultValue != null) {
-            if (result.isSameDialect()) {
-                setHiddenProperty(new PropertySourceEditable(context, column, column), column, SchemaComparer.PROP_DEFAULT_ON_NULL,
-                    SchemaComparer.readDefaultOnNull(monitor, sourceColumn));
-            }
             setProperty(new PropertySourceEditable(context, column, column), column, PROP_DEFAULT_VALUE, defaultValue);
         }
         if (column instanceof DBSAttributeGenerated generated && isGeneratedCopy(sourceColumn)) {
@@ -3072,9 +3071,13 @@ public final class SchemaScriptGenerator {
                     String defaultValue = getTargetDefault(targetColumn.getParentObject(), sourceColumn, notes);
                     // An expression that can't be copied (a note says so) leaves the target's default alone
                     if (defaultValue != null || SchemaComparer.normalizeDefault(sourceColumn.getDefaultValue()).isEmpty()) {
+                        String defaultOnNull = resolveDefaultOnNull(targetColumn.getParentObject(), sourceColumn, targetColumn, notes);
                         if (result.isSameDialect()) {
-                            setHiddenProperty(properties, targetColumn, SchemaComparer.PROP_DEFAULT_ON_NULL,
-                                SchemaComparer.readDefaultOnNull(monitor, sourceColumn));
+                            setHiddenProperty(properties, targetColumn, SchemaComparer.PROP_DEFAULT_ON_NULL, defaultOnNull);
+                            if (SchemaComparer.normalizeDefault(defaultValue).equals(SchemaComparer.normalizeDefault(targetColumn.getDefaultValue()))) {
+                                // Only ON NULL differs: if the target can't take it, there is nothing to change
+                                defaultValue = targetColumn.getDefaultValue();
+                            }
                         }
                         setProperty(properties, targetColumn, PROP_DEFAULT_VALUE, defaultValue);
                         changedClauses.add(CLAUSE_DEFAULT);
@@ -4199,6 +4202,40 @@ public final class SchemaScriptGenerator {
         notes.add(comment(NLS.bind(SchemaCompareMessages.script_default_not_copied,
             table.getName() + "." + sourceColumn.getName(), value))); //$NON-NLS-1$
         return null;
+    }
+
+    /**
+     * {@code ON NULL} of an Oracle default as the target takes it, or null. Another database type has nothing like it, and an
+     * older Oracle knows only a part of it or none: a new column of the target tells, so that only the driver knows the
+     * versions. A comment names what is left out.
+     *
+     * @param table  the table that the comment names
+     * @param column the target's column. A new one tells itself and has the value then
+     */
+    @Nullable
+    private String resolveDefaultOnNull(
+        @NotNull DBSEntity table,
+        @NotNull DBSEntityAttribute sourceColumn,
+        @NotNull DBSEntityAttribute column,
+        @NotNull List<DBEPersistAction> notes
+    ) throws DBException {
+        String onNull = SchemaComparer.readDefaultOnNull(monitor, sourceColumn);
+        if (onNull == null) {
+            return null;
+        }
+        String taken = null;
+        DBSEntityAttribute lookup = !result.isSameDialect() ? null : column.isPersisted() ? createColumn(column.getParentObject()) : column;
+        if (lookup instanceof DBSTypedObjectExt2 typed2) {
+            // A column that takes NULL has none
+            typed2.setRequired(true);
+            setHiddenProperty(new PropertySourceEditable(newContext(), lookup, lookup), lookup, SchemaComparer.PROP_DEFAULT_ON_NULL, onNull);
+            taken = SchemaComparer.readDefaultOnNull(monitor, lookup);
+        }
+        if (!onNull.equals(taken)) {
+            notes.add(comment(NLS.bind(SchemaCompareMessages.script_on_update_not_copied, table.getName() + "." + sourceColumn.getName(), //$NON-NLS-1$
+                taken == null ? CLAUSE_DEFAULT + " " + onNull : onNull.substring(taken.length()).strip()))); //$NON-NLS-1$
+        }
+        return taken;
     }
 
     /**

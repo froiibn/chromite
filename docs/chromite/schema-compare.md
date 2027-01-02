@@ -2135,7 +2135,15 @@ SQL Server의 보안 정책(`CREATE SECURITY POLICY`)과 Oracle의 VPD 정책(`D
   - 23ai에서 고칠 때의 기본값을 없애려면 `ON NULL FOR INSERT ONLY`로 적어야 한다. `ON NULL`만 적으면 전의 것이 남는다.
   - 지운 기본값은 `DEFAULT NULL`로 적는다. Oracle에는 기본값만 없애는 문장이 없다.
 - 디자이너에서 이런 열의 NOT NULL을 끄면 `ON NULL`도 없어진다. Oracle은 둘을 따로 두지 못한다(ORA-30665).
-- 한계: `FOR INSERT AND UPDATE`를 모르는 23ai 이전의 대상은 이 문장을 거절한다. 다른 종류의 DB에는 기본값만 옮긴다.
+- 대상이 받지 못하는 것은 쓰지 않고 열마다 주석으로 알린다(2027-01-02, 작업 1398, `SchemaScriptGenerator.resolveDefaultOnNull`). 26.6.0까지는 말없이 빠졌고, 작업 1385 뒤에는
+  23ai 이전의 Oracle이 거절하는 문장이 나왔다.
+  - 다른 종류의 DB에는 기본값만 옮긴다. `T.C: DEFAULT ON NULL은(는) 복사하지 않았습니다…`. 새 테이블, 새 열, 기본값을 바꾸는 열이 그렇다. 기본값이 두 쪽에서 같은 열은 `ON UPDATE`처럼 비교하지도
+    알리지도 않는다. 대상에서는 `NULL`을 넣으면 거절된다. `BEFORE INSERT` 트리거로 같은 일을 할 수 있다(PostgreSQL, MySQL, MariaDB에서 확인).
+  - 23ai 이전의 Oracle에는 `ON NULL`을 쓰고 `T.C: FOR INSERT AND UPDATE은(는) 복사하지 않았습니다…`로 알린다. 12.1 이전에는 기본값만 쓴다.
+  - 그것만 다른 열에는 문장을 쓰지 않는다. 비교에서는 차이로 남는다.
+  - 버전은 `OracleTableColumn`만 안다. `setDefaultOnNull`이 서버가 모르는 부분을 두지 않고, 비교는 대상의 새 열에 넣어 본 뒤 다시 읽는다.
+  - 23ai 이전의 Oracle 대상은 23ai 서버의 연결 하나를 앱이 19와 11로 알게 해서 확인했다. 진짜 19c와 11g에서는 확인하지 못했다.
+- 남은 것: 12.1 이전의 대상에도 `GENERATED … AS IDENTITY`를 적는다. 그 서버에는 IDENTITY가 없다.
 
 ### 서버가 바꿔 저장하는 형식 이름 (2026-12-29, 작업 1134)
 
@@ -2642,3 +2650,5 @@ SQL Server 2022(`chr_schema_compare` DB의 `cmp_ms` 스키마). 화면 문구는
   영향받을 수 있는 기능: PostgreSQL의 스키마 비교, 테이블의 정책 목록
 - 2027-01-02 작업 1400(`chromite/task-1400-compare-security-policies`): SQL Server와 Oracle의 보안 정책을 비교하고 주석으로 알린다("SQL Server와 Oracle의 보안 정책"). 회귀 테스트는 실행하지 않았다.
   영향받을 수 있는 기능: SQL Server와 Oracle의 스키마 비교, 이 두 제품이 원본인 다른 제품과의 비교
+- 2027-01-02 작업 1398(`chromite/task-1398-default-on-null`): 대상이 받지 못하는 `DEFAULT ON NULL`을 주석으로 알리고, 23ai 이전의 Oracle에 `FOR INSERT AND UPDATE`를 쓰지 않는다("Oracle의 DEFAULT ON NULL"). 회귀 테스트는 실행하지 않았다.
+  영향받을 수 있는 기능: Oracle이 원본인 스키마 비교, 23ai 이전 Oracle의 테이블 디자이너
