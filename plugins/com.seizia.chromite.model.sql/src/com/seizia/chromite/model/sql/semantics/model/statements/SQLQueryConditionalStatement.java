@@ -17,13 +17,21 @@
  */
 package com.seizia.chromite.model.sql.semantics.model.statements;
 
+import org.antlr.v4.runtime.Token;
 import org.jkiss.code.NotNull;
+import org.jkiss.code.Nullable;
+import com.seizia.chromite.model.lsm.sql.impl.syntax.SQLStandardLexer;
 import com.seizia.chromite.model.lsm.sql.impl.syntax.SQLStandardParser;
+import com.seizia.chromite.model.sql.SQLDialectFeatures;
 import com.seizia.chromite.model.sql.semantics.SQLQueryModelRecognizer;
 import com.seizia.chromite.model.sql.semantics.SQLQueryRecognitionContext;
+import com.seizia.chromite.model.sql.semantics.context.SQLQueryExprType;
+import com.seizia.chromite.model.sql.semantics.context.SQLQueryLocalVariableInfo;
+import com.seizia.chromite.model.sql.semantics.context.SQLQueryLocalVariablesContext;
 import com.seizia.chromite.model.sql.semantics.context.SQLQueryRowsDataContext;
 import com.seizia.chromite.model.sql.semantics.context.SQLQueryRowsSourceContext;
 import com.seizia.chromite.model.sql.semantics.model.SQLQueryNodeModelVisitor;
+import com.seizia.chromite.model.sql.semantics.model.select.SQLQueryRowsSourceModel;
 import com.seizia.chromite.model.stm.STMTreeNode;
 
 import java.util.ArrayList;
@@ -33,6 +41,8 @@ import java.util.List;
  * Control-flow bodies are resolved in source order without leaking lexical branch declarations.
  * <p>
  * 변경 이력:
+ * - 2027-01-02 Chromite: {@code FOR r IN c}와 {@code FOR r IN (SELECT …)}의 {@code r}을 본문에서 행으로 둠 (작업 1387,
+ *   docs/chromite/swing-sql-completion.md "선언한 레코드와 반복문의 행")
  * - 2027-01-02 Chromite: 조건에서 행 이름의 점 뒤에 열을 제안함 (작업 1381, docs/chromite/swing-sql-completion.md "SQL 문장 밖의 행 이름")
  */
 public final class SQLQueryConditionalStatement extends SQLQueryStatementModel {
@@ -93,17 +103,60 @@ public final class SQLQueryConditionalStatement extends SQLQueryStatementModel {
                 }
             }
         }
+        SQLQueryLocalVariableInfo loopRow = this.resolveLoopRow(context, statistics);
         SQLQueryRowsSourceContext result = context;
         for (SQLQueryStatementModel branch : this.branches) {
             if (statistics.getMonitor().isCanceled()) {
                 break;
             }
+            SQLQueryLocalVariablesContext variables = result.getLocalVariables().withNestedBlock();
             SQLQueryRowsSourceContext resolved = branch.resolveStatement(
-                result.withLocalVariables(result.getLocalVariables().withNestedBlock()), statistics);
+                result.withLocalVariables(loopRow == null ? variables : variables.withLocalVariable(loopRow)), statistics);
             result = result.withProgramVariablesFrom(resolved);
         }
         // No arm is guaranteed to execute; neither declarations nor temporary table changes escape.
         return result;
+    }
+
+    /**
+     * The name between FOR and IN, when a cursor or a query follows, which the grammar takes as loose words. Only its columns are
+     * bound: the name itself is not proposed as a value.
+     */
+    @Nullable
+    private SQLQueryLocalVariableInfo resolveLoopRow(
+        @NotNull SQLQueryRowsSourceContext context, @NotNull SQLQueryRecognitionContext statistics
+    ) {
+        STMTreeNode loop = this.getSyntaxNode();
+        STMTreeNode condition = this.kind != Kind.LOOP || loop.getChildCount() < 2 || !isToken(loop.getChildNode(0), SQLStandardLexer.FOR)
+            ? null : loop.getChildNode(1);
+        if (condition == null || condition.getNodeKindId() != SQLStandardParser.RULE_proceduralCondition
+            || condition.getChildCount() < 3 || !isToken(condition.getChildNode(1), SQLStandardLexer.IN)) {
+            return null;
+        }
+        int last = condition.getChildCount() - 1;
+        int first = 2;
+        if (isToken(condition.getChildNode(first), SQLStandardLexer.LeftParen)
+            && isToken(condition.getChildNode(last), SQLStandardLexer.RightParen)) {
+            first++;
+            last--;
+        }
+        STMTreeNode source = condition.getChildNode(first);
+        SQLQueryRowsSourceModel row;
+        if (isToken(source, SQLStandardLexer.SELECT) || isToken(source, SQLStandardLexer.WITH)) {
+            int from = source.getRealInterval().a;
+            int conditionStart = condition.getRealInterval().a;
+            String query = condition.getTextContent().substring(
+                from - conditionStart, condition.getChildNode(last).getRealInterval().b + 1 - conditionStart);
+            row = resolveQueryRow(query, from, context, statistics);
+        } else {
+            row = first == 2 ? findCursorRow(source, context) : null;
+        }
+        return row == null ? null : new SQLQueryLocalVariableInfo(makeUnregisteredName(condition.getChildNode(0), context.getDialect()),
+            SQLDialectFeatures.LocalVariableKind.ROW_REFERENCE, SQLQueryExprType.UNKNOWN, row, false);
+    }
+
+    private static boolean isToken(@NotNull STMTreeNode node, int type) {
+        return node.getPayload() instanceof Token token && token.getType() == type;
     }
 
     @Override

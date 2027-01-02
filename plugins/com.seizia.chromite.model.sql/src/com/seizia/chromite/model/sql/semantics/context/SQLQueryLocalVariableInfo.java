@@ -1,7 +1,7 @@
 /*
  * DBeaver - Universal Database Manager
  * Copyright (C) 2010-2026 DBeaver Corp and others
- * Modifications Copyright (C) 2026 Chromite contributors
+ * Modifications Copyright (C) 2026-2027 Chromite contributors
  *
  * Licensed under the Apache License, Version 2.0 (the "License");
  * you may not use this file except in compliance with the License.
@@ -29,6 +29,12 @@ import com.seizia.chromite.model.sql.semantics.model.select.SQLQueryRowsSourceMo
  * Describes a locally declared variable or any variable-like entity represented by
  * {@link SQLDialectFeatures.LocalVariableKind}, including row values, row sources, and cursors.
  * Constructed by its semantic model and indexed in local scopes.
+ * <p>
+ * 변경 이력:
+ * - 2027-01-02 Chromite: 커서도 그 질의의 행을 가질 수 있음. {@code FOR r IN c}와 {@code r c%ROWTYPE}의 열이 거기서 온다 (작업 1387,
+ *   docs/chromite/swing-sql-completion.md "선언한 레코드와 반복문의 행")
+ *
+ * @param rows the columns of a row or a row source, which always has them; for a cursor those of its query, if it is known
  */
 public record SQLQueryLocalVariableInfo(
     @NotNull SQLQuerySymbolEntry declaration,
@@ -42,8 +48,8 @@ public record SQLQueryLocalVariableInfo(
             if (rows == null) {
                 throw new IllegalArgumentException("A row-valued binding requires a row source");
             }
-        } else if (rows != null) {
-            throw new IllegalArgumentException("Only row-valued bindings may carry a row source");
+        } else if (rows != null && !kind.canBeCursor) {
+            throw new IllegalArgumentException("Only row-valued bindings and cursors may carry a row source");
         }
     }
 

@@ -1,7 +1,7 @@
 /*
  * DBeaver - Universal Database Manager
  * Copyright (C) 2010-2026 DBeaver Corp and others
- * Modifications Copyright (C) 2026 Chromite contributors
+ * Modifications Copyright (C) 2026-2027 Chromite contributors
  *
  * Licensed under the Apache License, Version 2.0 (the "License");
  * you may not use this file except in compliance with the License.
@@ -29,6 +29,7 @@ import com.seizia.chromite.model.sql.semantics.model.SQLQueryModelContent;
 import com.seizia.chromite.model.sql.semantics.model.SQLQueryNodeModelVisitor;
 import com.seizia.chromite.model.sql.semantics.model.ddl.SQLQueryColumnSpec;
 import com.seizia.chromite.model.sql.semantics.model.select.SQLQueryRowsLocalTableModel;
+import com.seizia.chromite.model.sql.semantics.model.select.SQLQueryRowsSourceModel;
 import com.seizia.chromite.model.stm.STMKnownRuleNames;
 import com.seizia.chromite.model.stm.STMTreeNode;
 
@@ -45,6 +46,8 @@ import java.util.List;
  * - 2026-12-15 PL/SQL {@code CURSOR c [(params)] [RETURN type] IS query}도 커서로 읽음(앱 변경 398,
  *   docs/chromite/swing-sql-completion.md "PL/SQL 선언부")
  * - 2026-12-29 {@link #getBinding}: 앞 문장의 테이블 변수를 뒤 문장의 분석에 넘김 (작업 1239, docs/chromite/swing-sql-completion.md "본문 안의 문장")
+ * - 2027-01-02 커서의 이름에 그 질의의 행을 더함 (작업 1387,
+ *   docs/chromite/swing-sql-completion.md "선언한 레코드와 반복문의 행")
  */
 public final class SQLQueryRelationDeclarationStatement extends SQLQueryStatementModel {
     @Nullable
@@ -168,8 +171,9 @@ public final class SQLQueryRelationDeclarationStatement extends SQLQueryStatemen
             if (this.rows != null) {
                 this.rows.resolveRowSources(context, statistics);
             }
+            SQLQueryRowsSourceModel bindingRows = this.sql instanceof SQLQueryRowsSourceModel query ? query : this.rows;
             this.binding = new SQLQueryLocalVariableInfo(
-                this.name, this.kind, SQLQueryExprType.UNKNOWN, this.rows, false);
+                this.name, this.kind, SQLQueryExprType.UNKNOWN, bindingRows, false);
             if (this.temporary) {
                 context = context.withTemporaryRelation(this.binding);
                 this.name.setDefinition(this.binding);
