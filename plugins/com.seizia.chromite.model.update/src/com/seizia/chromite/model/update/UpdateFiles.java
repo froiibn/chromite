@@ -32,6 +32,7 @@ import java.security.MessageDigest;
 import java.security.NoSuchAlgorithmException;
 import java.util.HexFormat;
 import java.util.function.BooleanSupplier;
+import java.util.function.LongConsumer;
 
 /**
  * File helpers of the updates folder.
@@ -54,11 +55,18 @@ final class UpdateFiles {
      * Copies the bytes of {@code source} into the new file {@code target}, and nothing else of it (no mark of its origin, as
      * with a download).
      *
-     * @param stopped polled between reads; true ends the copy
+     * @param received told the bytes read so far
+     * @param stopped  polled between reads; true ends the copy
      * @return the SHA-256 of the bytes written, or null when stopped
      */
     @Nullable
-    static String copy(@NotNull Path source, @NotNull Path target, long maxBytes, @NotNull BooleanSupplier stopped) throws IOException {
+    static String copy(
+        @NotNull Path source,
+        @NotNull Path target,
+        long maxBytes,
+        @NotNull LongConsumer received,
+        @NotNull BooleanSupplier stopped
+    ) throws IOException {
         MessageDigest digest;
         try {
             digest = MessageDigest.getInstance("SHA-256"); //$NON-NLS-1$
@@ -78,6 +86,7 @@ final class UpdateFiles {
                 }
                 out.write(buffer, 0, n);
                 digest.update(buffer, 0, n);
+                received.accept(bytes);
             }
         }
         return HexFormat.of().formatHex(digest.digest());

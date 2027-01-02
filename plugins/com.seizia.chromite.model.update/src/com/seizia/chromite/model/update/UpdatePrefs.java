@@ -39,6 +39,8 @@ import java.nio.file.StandardCopyOption;
  *
  * 변경 이력:
  * - 2026-11-07 최초 작성 (docs/chromite/auto-update.md)
+ * - 2027-01-02 회사 폴더에서 처음 본 버전과 복사할 시각({@link Waiting}): 짧게 여러 번 켜는 사람도 기다림이 이어짐
+ *   (작업 1444, docs/chromite/auto-update.md "회사 폴더")
  */
 final class UpdatePrefs {
 
@@ -50,9 +52,17 @@ final class UpdatePrefs {
     record Failure(@NotNull String version, long at, @Nullable UpdateStep step, boolean dismissed) {
     }
 
+    /**
+     * A version seen in the company's folder, and from when on this PC copies it.
+     */
+    record Waiting(@NotNull String version, long copyAt) {
+    }
+
     boolean enabled = true;
     @Nullable
     Failure failed;
+    @Nullable
+    Waiting waiting;
 
     private final Path file;
 
@@ -67,6 +77,11 @@ final class UpdatePrefs {
             JsonElement root = JsonParser.parseString(Files.readString(prefs.file, StandardCharsets.UTF_8));
             if (root instanceof JsonObject o) {
                 prefs.enabled = !(o.get("enabled") instanceof JsonPrimitive p && p.isBoolean() && !p.getAsBoolean()); //$NON-NLS-1$
+                if (o.get("waiting") instanceof JsonObject w //$NON-NLS-1$
+                    && w.get("version") instanceof JsonPrimitive v && v.isString() && UpdateVersion.isValid(v.getAsString()) //$NON-NLS-1$
+                    && w.get("copy_at") instanceof JsonPrimitive at && at.isNumber()) { //$NON-NLS-1$
+                    prefs.waiting = new Waiting(v.getAsString(), at.getAsLong());
+                }
                 if (o.get("failed") instanceof JsonObject f //$NON-NLS-1$
                     && f.get("version") instanceof JsonPrimitive v && v.isString() && UpdateVersion.isValid(v.getAsString()) //$NON-NLS-1$
                     && f.get("at") instanceof JsonPrimitive at && at.isNumber()) { //$NON-NLS-1$
@@ -102,6 +117,12 @@ final class UpdatePrefs {
                 f.addProperty("dismissed", true); //$NON-NLS-1$
             }
             o.add("failed", f); //$NON-NLS-1$
+        }
+        if (waiting != null) {
+            JsonObject w = new JsonObject();
+            w.addProperty("version", waiting.version()); //$NON-NLS-1$
+            w.addProperty("copy_at", waiting.copyAt()); //$NON-NLS-1$
+            o.add("waiting", w); //$NON-NLS-1$
         }
         try {
             Files.createDirectories(file.getParent());
