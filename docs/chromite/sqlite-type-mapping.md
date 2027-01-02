@@ -87,6 +87,20 @@ SQLite에는 정확한 십진수가 없다. `NUMERIC` 열은 정수가 아닌 �
 - 2^63(9223372036854775808)은 실수로 정확하지만 `NUMERIC` 열에서 거절한다. Agent와 새 테이블의 규칙이 그렇다. 이름에 INT가 든 열은 실수가 같은 수이면 받는다.
 - 다른 DB의 `numeric`은 `BLOB` 열에 숫자 글로 들어간다([sqlite-untyped-columns.md](sqlite-untyped-columns.md) "남은 것").
 
+## SQLite의 정수 열 (2027-01-02, 작업 1402)
+
+다른 쪽 방향이다. SQLite의 열을 다른 DB의 새 열로 만들 때의 규칙이다.
+
+- 증상(26.6.0까지): `BIGINT`, `SMALLINT`, `TINYINT`, `MEDIUMINT`, `UNSIGNED BIG INT`로 선언한 열이 새 PostgreSQL 테이블에서 `double precision`, 새 Oracle 테이블에서 `DOUBLE PRECISION`이 되었다. 데이터
+  옮기기는 9007199254740993을 말없이 바꿔 저장했다(PostgreSQL 9007199254740992, Oracle 9007199000000000). MySQL·MariaDB의 `DECIMAL(65,30)`과 SQL Server의 `decimal(38,18)`에서는 값이 맞았다.
+- 원인: `SQLiteDataSource.getLocalDataType`이 `INT`로 시작하는 이름만 정수로 보고, 이름 가운데에 INT가 든 형식은 `NUMERIC`으로 보았다.
+- 규칙: 이름이 정수 형식이면 64비트 정수다(`SQLiteTableColumn.isIntegerType`). 새 열은 `INT`로 선언한 열과 같다: `bigint`, Oracle `INTEGER`. 값의 검사(작업 952)와 같은 판정이다. SQLite의 규칙으로는 `POINT`도 정수이지만 값이
+  글자이므로 넣지 않는다.
+- 정수 열에 든 소수(SQLite는 `BIGINT` 열에도 1.5를 저장한다)는 `INT` 열처럼 거절하고 알린다. 전에는 실수 열에 들어갔다. 필요하면 매핑에서 형식을 고른다.
+- 이미 있는 대상의 `double precision` 열은 스키마 비교에서 차이로 나온다.
+- SQLite에 쓰는 것은 그대로다. SQLite의 값 처리기는 열의 형식과 상관없이 값을 보낸다.
+- Agent의 `copyTable`은 값으로 형식을 정해서 전부터 `bigint`다.
+
 ## Agent의 copyTable
 
 - SQLite 사이의 새 테이블은 원본에 선언된 형식을 그대로 쓴다. 전에는 형식 없는 열이 첫 행의 값의 형식이 되었다. STRICT 테이블의 `ANY`는 형식 없는 열로 만든다([sqlite-untyped-columns.md](sqlite-untyped-columns.md)).
@@ -110,6 +124,8 @@ SQLite에는 정확한 십진수가 없다. `NUMERIC` 열은 정수가 아닌 �
 
 ## 변경 이력
 
+- 2027-01-02 작업 1402(`chromite/task-1402-sqlite-integers`): `BIGINT` 등의 열이 다른 DB에서 정수 열이 됨(위 "SQLite의 정수 열"). `ext.sqlite`. 회귀 테스트는 실행하지 않았다. 영향받을 수 있는 기능: SQLite·LibSQL·Cloudflare D1을
+  원본으로 하는 데이터 전송과 스키마 비교, 이 DB들의 열 속성
 - 2026-12-30 작업 1360(`chromite/task-1360-sqlite-numbers`): 수 열이 담지 못하는 수를 이미 있는 열에서도 거절(위 "SQLite가 담지 못하는 수"). `ext.sqlite`·`data.transfer`·`model`. 회귀 테스트는 실행하지 않았다. 영향받을 수
   있는 기능: SQLite·LibSQL·Cloudflare D1로 가는 데이터 전송과 가져오기, 이 DB들의 그리드 저장. 지금까지 끝까지 가던 저장된 작업이 이런 값에서 멈출 수 있다
 - 2026-12-30 작업 1354(`chromite/task-1354-sqlite-text`): 값이 없는 기하는 NULL로, `NaN`은 글로 저장하거나 거절(위 "NaN과 값이 없는 기하"). `ext.sqlite`·`data.transfer`·`model`. 회귀 테스트는 실행하지 않았다. 영향받을 수 있는 기능: SQLite·LibSQL·Cloudflare D1로
