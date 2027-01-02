@@ -54,6 +54,7 @@ import com.seizia.chromite.model.exec.DBExecUtils;
 import com.seizia.chromite.model.exec.jdbc.JDBCPreparedStatement;
 import com.seizia.chromite.model.exec.jdbc.JDBCSession;
 import com.seizia.chromite.model.impl.SimpleTypedObject;
+import com.seizia.chromite.model.sql.SQLDataTypeConverter;
 import com.seizia.chromite.model.struct.DBStructUtils;
 import com.seizia.chromite.tools.transfer.stream.ExportFile;
 import org.jkiss.utils.CommonUtils;
@@ -186,6 +187,8 @@ import java.util.StringJoiner;
  *   수는 importCsv도 거절함 (작업 1353, docs/chromite/ai-agent.md "copyTable이 말없이 바꾸던 값")
  * - 2026-12-30 copyTable이 PostgreSQL {@code timestamptz}와 Oracle {@code TIMESTAMP WITH LOCAL TIME ZONE}을 글자 열에 오프셋과 함께 씀 (작업 1327,
  *   docs/chromite/exact-times.md "글자 열로 복사하는 순간")
+ * - 2027-01-02 copyTable이 SQL Server {@code rowversion}의 값을 {@code binary(8)} 열에 옮김: 서버가 같은 형식의 열에는 받지 않는다 (작업 1355,
+ *   docs/chromite/swing-data-transfer.md "rowversion의 복사")
  */
 public class TransferTools extends AgentTool
     implements AIToolAccessClassifier, AIToolOtherConnections, AIToolPreviewProvider, AIToolTransactionGuard,
@@ -1103,7 +1106,8 @@ public class TransferTools extends AgentTool
     }
 
     /**
-     * The source type name with its length for the same product, otherwise a portable type for the JDBC type.
+     * The source type name with its length for the same product, or the type that takes its values if only the server writes the
+     * source type. Otherwise a portable type for the JDBC type.
      */
     @NotNull
     private static String targetType(
@@ -1123,6 +1127,11 @@ public class TransferTools extends AgentTool
         if (sameProduct) {
             // The driver tells a length for others too: uniqueidentifier, rowversion, money
             String upperName = name.toUpperCase(Locale.ENGLISH);
+            String copiedType = targetDs.getSQLDialect() instanceof SQLDataTypeConverter converter
+                ? converter.getCopiedType(new SimpleTypedObject(name)) : null;
+            if (copiedType != null) {
+                return copiedType;
+            }
             boolean string = type != Types.ARRAY && (upperName.contains("CHAR") || upperName.contains("BINARY"));
             boolean bits = type == Types.BIT || source == DbFamily.POSTGRESQL && name.equals(PostgreConstants.TYPE_VARBIT);
             if ((string || bits) && precision > (type == Types.BIT ? 1 : 0) && precision < 100_000) {

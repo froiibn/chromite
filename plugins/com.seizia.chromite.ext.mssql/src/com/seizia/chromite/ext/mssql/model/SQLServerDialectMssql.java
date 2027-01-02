@@ -1,7 +1,7 @@
 /*
  * DBeaver - Universal Database Manager
  * Copyright (C) 2010-2026 DBeaver Corp and others
- * Modifications Copyright (C) 2026 Chromite contributors
+ * Modifications Copyright (C) 2026-2027 Chromite contributors
  *
  * Licensed under the Apache License, Version 2.0 (the "License");
  * you may not use this file except in compliance with the License.
@@ -95,6 +95,8 @@ import java.util.regex.Pattern;
  *   BIGINT UNSIGNED decimal(20,0) (task 903, docs/chromite/swing-data-transfer.md "대상이 거절하던 형식").
  * - 2026-12-29 Chromite: {@link #getUnlimitedDecimalType}: a number without precision (Oracle NUMBER, PostgreSQL numeric) gets a
  *   decimal(38,18) column. float kept about 16 digits without a message (task 914, docs/chromite/swing-data-transfer.md "정밀도 없는 수").
+ * - 2027-01-02 Chromite: {@link #getCopiedType}: the copies of a rowversion column go to a binary(8) column (task 1355,
+ *   docs/chromite/swing-data-transfer.md "rowversion의 복사").
  */
 public class SQLServerDialectMssql extends SQLServerDialectBase implements JDBCTransactionProbe, JDBCServerSessionIdReader {
 
@@ -372,6 +374,13 @@ public class SQLServerDialectMssql extends SQLServerDialectBase implements JDBCT
     public String getUnlimitedDecimalType() {
         // 38 digits is the most the type has: 20 before the decimal point and 18 after it
         return SQLServerConstants.TYPE_DECIMAL + "(38,18)";
+    }
+
+    @Nullable
+    @Override
+    public String getCopiedType(@NotNull DBSTypedObject type) {
+        // rowversion, which the server and its driver call timestamp
+        return SQLServerConstants.TYPE_TIMESTAMP.equalsIgnoreCase(type.getTypeName()) ? SQLServerConstants.TYPE_BINARY + "(8)" : null;
     }
 
     @Nullable
