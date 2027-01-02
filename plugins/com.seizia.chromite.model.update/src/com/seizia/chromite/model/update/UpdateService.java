@@ -62,7 +62,8 @@ import java.util.stream.Stream;
  *     ([다시 시도]는 바로 받는다). 실패 기록은 {@code update.json}에 남아 다시 시작해도 하루가 줄지 않는다.
  *     [닫기]는 그 버전의 실패 알림을 숨긴다(하루 한 번 재시도는 계속, 통과하면 기록이 지워짐, 다른 버전이 실패하면 다시 보임).</li>
  *     <li>받아서 확인한 버전은 더 높은 버전이 확인을 마쳐야 바뀐다(더 높은 버전이 실패해도 받아 둔 것은 계속 보이고 끝날 때 적용됨).</li>
- *     <li>되돌리기용으로 지금 버전의 설치 파일도 한 번 받아 같은 확인을 거친다(Windows, {@code previous/<버전>/}).
+ *     <li>되돌리기용으로 지금 버전의 설치 파일도 같은 확인을 거쳐 둔다(Windows, {@code previous/<버전>/}). 지금 버전을 이 업데이터가 설치했으면
+ *     그때의 파일을 쓰고, 없을 때만 받는다.
  *     업데이트 뒤 새 버전이 시작하지 못하면 업데이트 진행 창의 [이전 버전으로 되돌리기]가 이 파일을 설치한다(기록의 {@code previous}).</li>
  *     <li>파일에서({@link #receiveFile}): 사용자가 고른 파일을 업데이트 폴더로 복사해 그 사본만 확인하고, 통과하면 받은 버전과 같은 길을 간다.
  *     목록이 없으므로 크기와 SHA-256은 사본의 것이고, 버전은 파일이 말하는 것을 서명이 확인한다. 통과하지 못한 것은 실패 기록에 적지 않는다
@@ -93,6 +94,8 @@ import java.util.stream.Stream;
  *   "실행 중"이라고 했다. 받아서 확인한 파일의 마지막 확인만 기다린다 (앱 변경 #96, docs/chromite/exit-process.md)
  * - 2027-01-02 파일에서 업데이트({@link #receiveFile}), 창을 닫을 때 설치하는지를 화면도 같은 판단으로 말함({@link #isAppliedAtClose}), 이미 확인한
  *   버전보다 낮은 버전은 목록에 있어도 받지 않음 (작업 1442, docs/chromite/auto-update.md "파일에서 업데이트")
+ * - 2027-01-02 지금 버전을 설치한 파일을 되돌리기용으로 씀({@link #keepPrevious}): 다시 받지 않고, 파일에서 한 업데이트도 되돌릴 수 있음
+ *   (작업 1442, docs/chromite/auto-update.md "받기")
  */
 public final class UpdateService {
 
@@ -706,8 +709,8 @@ public final class UpdateService {
             prefs.failed = null;
             prefs.write();
         }
+        keepPrevious(UpdateFeed.current(entries, here), here, true);
         removeOtherVersions(entry.version());
-        receivePrevious(entries, here);
         publish(Phase.READY, entry.version(), entry.notesUrl(), null, 100);
     }
 
@@ -864,8 +867,7 @@ public final class UpdateService {
             return new FileResult(FileOutcome.OTHER_FILE, null, null);
         }
         Path file = Files.move(copy, incoming.resolve(name));
-        UpdateEntry entry = new UpdateEntry(name, version, here.arch(), here.kind(), here.platform(), Files.size(file), sha256,
-            URI.create(UpdateFeed.originText(getOrigin()) + UpdateFeed.DOWNLOADS_PATH + name), null, null);
+        UpdateEntry entry = newEntry(file, version, sha256, here);
         UpdateVerifier.Verdict verdict = verifier.verify(file, entry);
         if (ended.getAsBoolean()) {
             return CANCELLED;
@@ -873,6 +875,7 @@ public final class UpdateService {
         if (!verdict.ok()) {
             return new FileResult(FileOutcome.REFUSED, version, verdict.step());
         }
+        keepPrevious(null, here, false);
         Ready waiting = ready;
         if (waiting != null && waiting.entry().version().equals(version)) {
             ready = new Ready(waiting.entry(), waiting.file(), waiting.app(), true);
@@ -922,30 +925,56 @@ public final class UpdateService {
 
     /**
      * The installer of the version installed now, for a rollback: once, with the same checks (Windows; the macOS
-     * helper keeps the replaced bundle instead). A failure only means a rollback has to fetch it from the site.
+     * helper keeps the replaced bundle instead). It is the one this updater installed that version with, otherwise it is
+     * received. A failure only means a rollback has to fetch it from the site.
+     *
+     * @param listed  the version in the list, null when it is not there or the list was not read
+     * @param receive false to contact nothing
      */
-    private void receivePrevious(@NotNull List<UpdateEntry> entries, @NotNull UpdateTarget here) throws InterruptedException {
-        if (previous != null || !UpdateTarget.PLATFORM_WINDOWS.equals(here.platform())) {
+    private void keepPrevious(@Nullable UpdateEntry listed, @NotNull UpdateTarget here, boolean receive) throws InterruptedException {
+        String name = UpdateFeed.expectedFileName(here.version(), here.arch(), here.kind());
+        if (previous != null || name == null || !UpdateTarget.PLATFORM_WINDOWS.equals(here.platform())) {
             return;
         }
-        UpdateEntry current = UpdateFeed.current(entries, here);
-        if (current == null) {
-            return;
-        }
-        Path previousFolder = folder.resolve(PREVIOUS_FOLDER).resolve(current.version());
-        Path file = previousFolder.resolve(current.file());
+        Path previousFolder = folder.resolve(PREVIOUS_FOLDER).resolve(here.version());
+        Path file = previousFolder.resolve(name);
         try {
-            if (!Files.isRegularFile(file) || !verifier.verify(file, current).ok()) {
-                file = http.download(current, previousFolder, bytes -> { }, () -> cancelled || stopped);
-                if (!verifier.verify(file, current).ok()) {
-                    UpdateFiles.deleteTree(previousFolder);
+            Path installed = folder.resolve(here.version()).resolve(name);
+            if (Files.isRegularFile(installed) && !Files.exists(file)) {
+                Files.createDirectories(previousFolder);
+                Files.move(installed, file);
+            }
+            if (Files.isRegularFile(file)) {
+                UpdateEntry entry = listed != null ? listed : newEntry(file, here.version(), UpdateVerifier.sha256Of(file), here);
+                if (verifier.verify(file, entry).ok()) {
+                    previous = entry;
                     return;
                 }
             }
-            previous = current;
+            if (!receive || listed == null) {
+                UpdateFiles.deleteTree(previousFolder);
+                return;
+            }
+            file = http.download(listed, previousFolder, bytes -> { }, () -> cancelled || stopped);
+            if (!verifier.verify(file, listed).ok()) {
+                UpdateFiles.deleteTree(previousFolder);
+                return;
+            }
+            previous = listed;
         } catch (IOException e) {
-            log.debug("Previous installer not received: " + e.getMessage()); //$NON-NLS-1$
+            log.debug("Previous installer not kept: " + e.getMessage()); //$NON-NLS-1$
         }
+    }
+
+    /**
+     * The entry of a file that no list describes.
+     */
+    @NotNull
+    private UpdateEntry newEntry(@NotNull Path file, @NotNull String version, @NotNull String sha256, @NotNull UpdateTarget here)
+        throws IOException {
+        String name = file.getFileName().toString();
+        return new UpdateEntry(name, version, here.arch(), here.kind(), here.platform(), Files.size(file), sha256,
+            URI.create(UpdateFeed.originText(getOrigin()) + UpdateFeed.DOWNLOADS_PATH + name), null, null);
     }
 
     /**
