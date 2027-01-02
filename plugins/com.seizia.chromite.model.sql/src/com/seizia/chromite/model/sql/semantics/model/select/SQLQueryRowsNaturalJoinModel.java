@@ -37,6 +37,8 @@ import java.util.function.Supplier;
  * Describes natural join clause
  * <p>
  * 변경 이력:
+ * - 2027-01-02 Chromite: 서브쿼리 안 조인의 {@code ON}에서 바깥 쿼리의 열도 봄 (작업 1445, docs/chromite/swing-sql-completion.md
+ *   "서브쿼리의 이름")
  * - 2027-01-02 Chromite: 서브쿼리 안의 {@code JOIN LATERAL}이 바깥 쿼리의 열도 봄 (작업 1431, docs/chromite/swing-sql-completion.md
  *   "CROSS APPLY와 OUTER APPLY")
  */
@@ -208,14 +210,15 @@ public class SQLQueryRowsNaturalJoinModel extends SQLQueryRowsSetOperationModel
             this.setTailOrigin(columnNameOrigin);
             this.conditionScope.setSymbolsOrigin(columnNameOrigin);
         } else {
-            var conditionOrigin = new SQLQuerySymbolOrigin.RowsDataRef(combinedContext);
+            SQLQueryRowsDataContext conditionContext = combinedContext.combineJoinWithOuter(context);
+            var conditionOrigin = new SQLQuerySymbolOrigin.RowsDataRef(conditionContext);
             this.conditionScope.setSymbolsOrigin(conditionOrigin);
             if (this.getTailOrigin() == null) {
                 this.setTailOrigin(conditionOrigin);
             }
 
             if (this.condition != null) {
-                this.condition.tryResolveValueRelations(combinedContext, statistics);
+                this.condition.tryResolveValueRelations(conditionContext, statistics);
             }
         }
 

@@ -41,6 +41,7 @@ import java.util.stream.Collectors;
  * 대소문자만 다른 안쪽 열을 이기므로 안쪽과 바깥쪽을 {@link Nesting}에 따로 둔다.
  * <p>
  * 변경 이력:
+ * - 2027-01-02 Chromite: 조인 조건의 문맥도 바깥 쿼리와 이음 (작업 1445, 위와 같은 문서)
  * - 2027-01-02 Chromite: 안쪽 이름이 바깥 이름을 이김 (작업 1437, docs/chromite/swing-sql-completion.md "서브쿼리의 이름")
  */
 public class SQLQueryRowsDataContext {
@@ -204,12 +205,30 @@ public class SQLQueryRowsDataContext {
      */
     @NotNull
     public SQLQueryRowsDataContext combineWithOuter(@NotNull SQLQueryRowsDataContext outer) {
+        // of two sources with the same alias the one combined last is found
+        return this.combineWithOuter(outer, outer.rowsSources.combine(this.rowsSources), null);
+    }
+
+    /**
+     * {@link #combineWithOuter} for the condition of a join. It keeps the two sides, from which a condition is proposed,
+     * and the tables that are joined later, which SQLite takes there.
+     */
+    @NotNull
+    public SQLQueryRowsDataContext combineJoinWithOuter(@NotNull SQLQueryRowsDataContext outer) {
+        return this.combineWithOuter(outer, outer.rowsSources.combineForCondition(this.rowsSources), this.joinInfo);
+    }
+
+    @NotNull
+    private SQLQueryRowsDataContext combineWithOuter(
+        @NotNull SQLQueryRowsDataContext outer,
+        @NotNull SQLQueryRowsSourceContext combinedSources,
+        @Nullable JoinInfo joinInfo
+    ) {
         return new SQLQueryRowsDataContext(
-            // of two sources with the same alias the one combined last is found
-            outer.rowsSources.combine(this.rowsSources),
+            combinedSources,
             STMUtils.combineLists(this.getColumnsList(), outer.getColumnsList()),
             STMUtils.combineLists(this.getPseudoColumnsList(), outer.getPseudoColumnsList()),
-            null,
+            joinInfo,
             new Nesting(this, outer)
         );
     }
