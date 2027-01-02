@@ -16,6 +16,7 @@
  */
 package com.seizia.chromite.tools.compare.schema;
 
+import com.seizia.chromite.model.sql.SQLUtils;
 import com.seizia.chromite.model.struct.DBSTypedObject;
 import org.jkiss.code.NotNull;
 import org.jkiss.utils.CommonUtils;
@@ -33,6 +34,7 @@ import java.util.regex.Pattern;
  * <p>
  * 변경 이력:
  * - 2026-12-29 처음 만듦 (작업 1134, docs/chromite/schema-compare.md "서버가 바꿔 저장하는 형식 이름")
+ * - 2027-01-02 Oracle의 DOUBLE PRECISION과 FLOAT, SQLite에서 길이가 한쪽에만 있는 형식을 같게 봄 (작업 1045, 같은 절)
  */
 final class StoredTypeNames {
 
@@ -45,6 +47,9 @@ final class StoredTypeNames {
         Pattern.compile("(tinyint|smallint|mediumint|int|bigint|year)(?:\\((\\d+)\\))?(unsigned)?"); //$NON-NLS-1$
     private static final Pattern TIME_WITH_DIGITS = Pattern.compile("(datetime2|datetimeoffset|time)(?:\\((\\d)\\))?"); //$NON-NLS-1$
     private static final String ORACLE_INTEGER = "number(38,0)"; //$NON-NLS-1$
+    // Both are FLOAT(126)
+    private static final String ORACLE_DOUBLE = "doubleprecision"; //$NON-NLS-1$
+    private static final String ORACLE_FLOAT = "float"; //$NON-NLS-1$
     private static final String MYSQL_BOOLEAN = "tinyint(1)"; //$NON-NLS-1$
     private static final String MYSQL_YEAR = "year"; //$NON-NLS-1$
     private static final String YEAR_WIDTH = "4"; //$NON-NLS-1$
@@ -73,7 +78,7 @@ final class StoredTypeNames {
             case SchemaScriptGenerator.DIALECT_ORACLE -> getOracleName(source).equals(getOracleName(target));
             case DIALECT_POSTGRESQL -> getPostgreName(source).equals(getPostgreName(target));
             case SchemaScriptGenerator.DIALECT_MYSQL, DIALECT_TIDB -> isSameInMySQL(getMySQLName(source), getMySQLName(target));
-            case SchemaScriptGenerator.DIALECT_SQLITE -> isSameNumberInSQLite(source, target);
+            case SchemaScriptGenerator.DIALECT_SQLITE -> isSameNumberInSQLite(source, target) || isSameTextInSQLite(source, target);
             case SchemaScriptGenerator.DIALECT_SQLSERVER -> isSameTimeInSQLServer(source, target, sourceColumn);
             default -> false;
         };
@@ -83,6 +88,9 @@ final class StoredTypeNames {
     private static String getOracleName(@NotNull String type) {
         if (type.equals("integer") || type.equals("int") || type.equals("smallint") || type.equals("numeric")) { //$NON-NLS-1$ //$NON-NLS-2$ //$NON-NLS-3$ //$NON-NLS-4$
             return ORACLE_INTEGER;
+        }
+        if (type.equals(ORACLE_DOUBLE)) {
+            return ORACLE_FLOAT;
         }
         Matcher number = NUMBER.matcher(type);
         return number.matches() ? "number(" + number.group(1) + "," + CommonUtils.toString(number.group(2), "0") + ")" : type; //$NON-NLS-1$ //$NON-NLS-2$ //$NON-NLS-3$ //$NON-NLS-4$
@@ -128,6 +136,14 @@ final class StoredTypeNames {
     private static boolean isSameNumberInSQLite(@NotNull String source, @NotNull String target) {
         return source.equals(SQLITE_NUMBER) && NUMBER.matcher(target).matches()
             || target.equals(SQLITE_NUMBER) && NUMBER.matcher(source).matches();
+    }
+
+    /**
+     * SQLite limits no length either. A type of another product may have its length in one of the two texts only: {@code TINYTEXT}.
+     */
+    private static boolean isSameTextInSQLite(@NotNull String source, @NotNull String target) {
+        return source.contains("(") != target.contains("(") //$NON-NLS-1$ //$NON-NLS-2$
+            && SQLUtils.stripColumnTypeModifiers(source).equals(SQLUtils.stripColumnTypeModifiers(target));
     }
 
     /**
