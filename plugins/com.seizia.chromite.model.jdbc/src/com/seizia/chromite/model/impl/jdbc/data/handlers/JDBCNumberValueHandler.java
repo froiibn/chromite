@@ -1,7 +1,7 @@
 /*
  * DBeaver - Universal Database Manager
  * Copyright (C) 2010-2026 DBeaver Corp and others
- * Modifications Copyright (C) 2026 Chromite contributors
+ * Modifications Copyright (C) 2026-2027 Chromite contributors
  *
  * Licensed under the Apache License, Version 2.0 (the "License");
  * you may not use this file except in compliance with the License.
@@ -62,6 +62,8 @@ import java.util.Date;
  * - 2026-12-28 숫자로 바꿀 수 없는 것(배열, UUID, 시각, 이진 값)을 거절함. 전에는 로그만 남기고 NULL로 저장했다 (작업 949,
  *   docs/chromite/swing-data-transfer.md "값이 될 수 없는 것")
  * - 2026-12-28 감싼 NULL도 NULL로 둠: 거절했다 (작업 980, 같은 문서 "기하 값")
+ * - 2027-01-02 FLOAT 열에 보내는 정수를 그 열이 담는 수로 바꿈({@link #toFloatColumn}): 늘 Float이어서 다른 DB의 BIGINT 123456789가
+ *   Oracle FLOAT에 123456790, SQL Server float에 123456792로 저장되었다 (작업 1404, 같은 문서 "FLOAT 열로 옮기는 정수")
  */
 public class JDBCNumberValueHandler extends JDBCAbstractValueHandler implements DBDValueHandlerConfigurable, DBDValueDefaultGenerator {
 
@@ -284,7 +286,7 @@ public class JDBCNumberValueHandler extends JDBCAbstractValueHandler implements 
                     }
                     break;
                 case Types.FLOAT:
-                    number = roundToColumn(number, paramType);
+                    number = toFloatColumn(number, paramType);
                     if (number instanceof BigDecimal) {
                         statement.setBigDecimal(paramIndex, (BigDecimal) number);
                     } else if (number instanceof Double) {
@@ -533,6 +535,20 @@ public class JDBCNumberValueHandler extends JDBCAbstractValueHandler implements 
             }
         }
         return number;
+    }
+
+    /**
+     * The name FLOAT doesn't tell what a column holds: 4 or 8 bytes, or decimal digits. A whole number is sent as the kind that a
+     * text typed into the column becomes.
+     */
+    @NotNull
+    private Number toFloatColumn(@NotNull Number number, @NotNull DBSTypedObject type) throws DBCException {
+        if (number instanceof BigDecimal || number instanceof Double || number instanceof Float) {
+            return roundToColumn(number, type);
+        }
+        Class<? extends Number> numberType = getNumberType(type);
+        return numberType == BigDecimal.class ? new BigDecimal(number.toString()) :
+            DBValueFormatting.convertNumberToBinary(number, numberType);
     }
 
     /**

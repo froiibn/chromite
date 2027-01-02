@@ -148,6 +148,8 @@ import java.util.regex.Pattern;
  *   commits too (task 1175, docs/chromite/idle-transactions.md "커밋하는 다른 문장").
  * - 2027-01-02 Chromite: {@link #convertExternalDataType}: the point, linestring, polygon … columns of MySQL and MariaDB become
  *   SDO_GEOMETRY as geometry does. They were VARCHAR2(100) (task 1355, docs/chromite/swing-data-transfer.md "다른 DB의 기하를 옮길 새 열").
+ * - 2027-01-02 Chromite: {@link #getUnlimitedDecimalType}: DECIMAL without precision of SQLite is NUMBER instead of DOUBLE PRECISION
+ *   (task 1404, docs/chromite/swing-data-transfer.md "정밀도 없는 수").
  */
 public class OracleSQLDialect extends JDBCSQLDialect
     implements SQLDataTypeConverter, SQLDialectDDLExtension, SQLDialectSchemaController, JDBCTransactionProbe,
@@ -821,6 +823,11 @@ public class OracleSQLDialect extends JDBCSQLDialect
             return typeName + "(" + length + " " + OracleTableColumn.CHAR_LENGTH_SEMANTICS + ")";
         }
         return column.getTypeWithDigits();
+    }
+
+    @Override
+    public String getUnlimitedDecimalType() {
+        return OracleConstants.TYPE_NUMBER;
     }
 
     @Override

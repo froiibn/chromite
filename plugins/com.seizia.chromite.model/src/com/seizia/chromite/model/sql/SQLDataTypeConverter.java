@@ -40,7 +40,7 @@ public interface SQLDataTypeConverter {
     /**
      * The type for the numbers of a source that fixes no number of decimals (Oracle NUMBER, PostgreSQL numeric), with its digits.
      *
-     * @return null if the database has such a type itself, or nothing better than double precision
+     * @return null if the type is found by the name of the source's type, or there is nothing better than double precision
      */
     @Nullable
     default String getUnlimitedDecimalType() {
