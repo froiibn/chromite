@@ -60,7 +60,7 @@ public interface SQLDataTypeConverter {
 
     /**
      * The type of a new column for copies of the values of this database's own type that only the server writes: a column of the
-     * type itself would refuse them.
+     * type itself would refuse them or write others.
      *
      * @return null if a column of the type takes the values
      */

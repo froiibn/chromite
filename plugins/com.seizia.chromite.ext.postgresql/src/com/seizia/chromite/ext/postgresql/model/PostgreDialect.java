@@ -31,6 +31,7 @@ import com.seizia.chromite.ext.postgresql.model.impls.materialize.PostgreServerM
 import com.seizia.chromite.ext.postgresql.model.impls.redshift.PostgreServerRedshift;
 import com.seizia.chromite.ext.postgresql.sql.PostgreEscapeStringRule;
 import com.seizia.chromite.model.*;
+import com.seizia.chromite.model.data.DBDAttributeBinding;
 import com.seizia.chromite.model.data.DBDBinaryFormatter;
 import com.seizia.chromite.model.exec.DBCExecutionContext;
 import com.seizia.chromite.model.exec.DBCLogicalOperator;
@@ -139,6 +140,8 @@ import java.util.regex.Pattern;
  * - 2027-01-02 Chromite: {@link #getUnlimitedDecimalType}: DECIMAL without precision of SQLite is numeric instead of double precision,
  *   which kept 16 digits (task 1405, docs/chromite/swing-data-transfer.md "정밀도 없는 수").
  * - 2027-01-02 Chromite: {@link #getColumnTypeModifiers} writes a scale below 0 (task 1422, docs/chromite/postgresql-negative-scale.md)
+ * - 2027-01-02 Chromite: {@link #getCopiedType}: serial in a query result is copied to an integer column (task 1424,
+ *   docs/chromite/swing-data-transfer.md "serial 열의 쿼리 결과")
  */
 public class PostgreDialect extends JDBCSQLDialect implements TPRuleProvider, SQLDataTypeConverter,
     SQLDialectDDLExtension, SQLDialectSchemaController, JDBCTransactionProbe, JDBCServerSessionIdReader {
@@ -1655,6 +1658,16 @@ public class PostgreDialect extends JDBCSQLDialect implements TPRuleProvider, SQ
     @Override
     public String getUnlimitedDecimalType() {
         return serverExtension != null && serverExtension.supportsUnlimitedNumeric() ? TYPE_NUMERIC : null;
+    }
+
+    /**
+     * A column of a query result can hold NULL where its table column can't (outer joins). A new serial column would number these
+     * rows by itself. A column of a copied table keeps the type.
+     */
+    @Nullable
+    @Override
+    public String getCopiedType(@NotNull DBSTypedObject type) {
+        return type instanceof DBDAttributeBinding ? PostgreConstants.SERIAL_TYPES.get(type.getTypeName()) : null;
     }
 
     @Override
