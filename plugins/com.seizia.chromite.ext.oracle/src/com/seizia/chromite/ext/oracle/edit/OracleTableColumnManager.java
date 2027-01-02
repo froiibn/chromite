@@ -257,7 +257,7 @@ public class OracleTableColumnManager extends SQLTableColumnManager<OracleTableC
         column.setCharLengthSemantics(source.isCharLengthSemantics());
         column.setPrecision(source.getPrecision());
         column.setScale(source.getScale());
-        column.copyDigitsInName(source);
+        column.copyDigits(source);
         column.setValueType(source.getTypeID());
         column.setRequired(source.isRequired());
         // An identity column has no default: its generation is the identity
