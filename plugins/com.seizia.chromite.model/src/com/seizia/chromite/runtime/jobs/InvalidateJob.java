@@ -1,7 +1,7 @@
 /*
  * DBeaver - Universal Database Manager
  * Copyright (C) 2010-2026 DBeaver Corp and others
- * Modifications Copyright (C) 2026 Chromite contributors
+ * Modifications Copyright (C) 2026-2027 Chromite contributors
  *
  * Licensed under the Apache License, Version 2.0 (the "License");
  * you may not use this file except in compliance with the License.
@@ -47,6 +47,8 @@ import java.util.stream.Collectors;
  *   먼저 묻기 위해 (docs/chromite/connection-lifecycle.md "무효화·다시 연결")
  * - 2026-11-08 결과를 마지막 단계만이 아니라 모든 단계로 셈({@code mergeResults}): 다시 열지 못한 문맥(INVALIDATE 실패)이
  *   AFTER_INVALIDATE 성공 때문에 "다시 연결함"(n/n)으로 알려지고 호출자도 성공으로 보던 것 (docs/chromite/connection-lifecycle.md "무효화·다시 연결")
+ * - 2027-01-02 연결의 잠금을 늘 같은 순서로 잡고, 잡다가 실패해도 놓음: 터널을 같이 쓰는 연결들을 동시에 다시 연결하면 서로 기다려 끝나지 않았다
+ *   (작업 1454, docs/chromite/connection-lifecycle.md "무효화·다시 연결")
  */
 public class InvalidateJob extends DataSourceJob {
     private static final Log log = Log.getLog(InvalidateJob.class);
@@ -158,27 +160,30 @@ public class InvalidateJob extends DataSourceJob {
         final Set<DBPDataSourceContainer> containers = new LinkedHashSet<>();
         collectDependentDataSources(dataSource, containers);
 
+        // Two jobs can reach the same containers from different ends: with one order of the locks for all, neither waits for
+        // the other while it holds what the other needs. The hash tells containers with the same ID (copied projects) apart
+        final List<DBPDataSourceContainer> lockOrder = new ArrayList<>(containers);
+        lockOrder.sort(Comparator.comparing(DBPDataSourceContainer::getId).thenComparingInt(System::identityHashCode));
+
         final Map<DBPDataSourceContainer, Object> locks = new HashMap<>();
-        for (var it = containers.iterator(); it.hasNext(); ) {
-            DBPDataSourceContainer container = it.next();
-            monitor.subTask("Obtain exclusive datasource lock for '" + container.getName() + "'");
-
-            final Object lock = container.getExclusiveLock().acquireTaskLock(TASK_INVALIDATE, true);
-            if (lock == DBPExclusiveResource.TASK_PROCESED) {
-                log.debug("Datasource '" + container.getName() + "' was already invalidated");
-                it.remove();
-            } else {
-                locks.put(container, lock);
-            }
-        }
-
-        if (locks.isEmpty()) {
-            log.debug("Nothing to invalidate");
-            monitor.done();
-            return List.of();
-        }
-
         try {
+            for (DBPDataSourceContainer container : lockOrder) {
+                monitor.subTask("Obtain exclusive datasource lock for '" + container.getName() + "'");
+
+                final Object lock = container.getExclusiveLock().acquireTaskLock(TASK_INVALIDATE, true);
+                if (lock == DBPExclusiveResource.TASK_PROCESED) {
+                    log.debug("Datasource '" + container.getName() + "' was already invalidated");
+                    containers.remove(container);
+                } else {
+                    locks.put(container, lock);
+                }
+            }
+
+            if (locks.isEmpty()) {
+                log.debug("Nothing to invalidate");
+                return List.of();
+            }
+
             if (feedbackHandler == null || feedbackHandler.confirmInvalidate(containers)) {
                 return invalidateDataSources0(monitor, containers, disconnectOnFailure, showErrors, feedbackHandler);
             } else {
