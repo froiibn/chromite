@@ -101,6 +101,41 @@ SQLite에는 정확한 십진수가 없다. `NUMERIC` 열은 정수가 아닌 �
 - SQLite에 쓰는 것은 그대로다. SQLite의 값 처리기는 열의 형식과 상관없이 값을 보낸다.
 - Agent의 `copyTable`은 값으로 형식을 정해서 전부터 `bigint`다.
 
+## 이름에 INT가 든 글자 열 (2027-01-02, 작업 1408)
+
+이것도 SQLite의 열을 다른 DB의 새 열로 만들 때의 규칙이다.
+
+- 증상(26.6.0까지): `POINT`와 `MULTIPOINT`로 선언한 열이 새 MySQL·MariaDB 테이블에서 `decimal(65,30)`, 새 H2 테이블에서 `DECFLOAT`이 되어 모든 행이 거절되었다. 다른 기하 이름(`LINESTRING`, `GEOMETRY` 등)은 글 열이 되어 옮겨졌다.
+- 원인: SQLite는 이름에 INT가 든 형식을 모두 정수로 보고(`POINT`에도 INT가 있다), `SQLiteDataSource.getLocalDataType`이 그 규칙으로 열의 종류를 정했다. SQLite 안에서는 글도 그대로 저장되어 해가 없지만, 다른 DB의 수 열은 글을 받지 않는다.
+- 같은 원인이던 이름. 대상이 어느 DB이든 모든 행이 거절되었다.
+
+| 선언한 형식 | 전에 만든 열 | 지금 |
+|---|---|---|
+| `POINT`, `MULTIPOINT` | MySQL·MariaDB `decimal(65,30)`, H2 `DECFLOAT`. PostgreSQL, SQL Server, Oracle은 기하의 규칙이 먼저라 맞았다 | 글 열. PostgreSQL, SQL Server, Oracle은 그대로 |
+| `POINTZ`, `POINT Z`, `POINTZM`, `MULTIPOINTZ` | 십진수나 실수 열 | 글 열 |
+| `INT[]`, `BIGINT[3]`, `INT ARRAY`, `NUMERIC[]`, `REAL[]`, `BOOLEAN[]` | 정수, 십진수, 실수 열 | 글 열 |
+| `INT4RANGE`, `INT8MULTIRANGE` | `bigint` | 글 열 |
+| `PRINT`, `HINT`, `INTERNAL`처럼 낱말의 일부가 INT인 이름 | 십진수나 `bigint` | 글 열 |
+
+- 규칙: INT가 낱말로 있을 때만 수다. 앞에 글자가 없거나 크기나 부호를 말하는 낱말이 있고, 뒤에 부호 말고는 글자가 없어야 한다. `INT64`, `INT_ID`, `INT UNSIGNED`와 아래 이름은 전과 같은 수 열이다. 이름이 `[]`, `[3]`, `ARRAY`로 끝나거나
+  `ARRAY`로 시작하면 배열이므로 글이다.
+
+| 낱말 | 그런 정수 형식을 가진 DB |
+|---|---|
+| `TINY`, `SMALL`, `MEDIUM`, `BIG`, `SHORT`, `LONG` | 여러 DB |
+| `MIDDLE` | MySQL(`MEDIUMINT`의 다른 이름) |
+| `BYTE` | Teradata, Netezza, Snowflake |
+| `LARGE` | Doris, StarRocks |
+| `HUGE`, `VAR` | DuckDB. `VARINT`는 Cassandra에도 있다 |
+| 앞의 `U` | ClickHouse, DuckDB(`UINT64`, `UBIGINT`, `UHUGEINT`) |
+| 앞이나 뒤에 붙여 쓴 `SIGNED`, `UNSIGNED` | 없음. `BIGINTUNSIGNED`처럼 붙여 쓴 선언 |
+
+- `INTERVAL` 열은 전부터 100자의 글 열이었고 그대로다. 종류가 글로 바뀌어 Oracle의 간격 길이(13자나 29자)를 받게 되므로 `DBStructUtils.getForeignTextLength`가 그 길이는 Oracle의 형식 이름(`INTERVAL … TO …`, `INTERVALDS`, `INTERVALYM`)에만 준다.
+- 모르는 이름을 글로 보는 까닭은 글 열이 어떤 값도 거절하지 않기 때문이다. 수 열은 글이 한 행만 있어도 전송을 멈춘다. `ENUM`처럼 INT가 없는 모르는 이름은 전부터 글이었다.
+- 달라지는 점: 이름이 낱말이 아닌 INT로 된 열(`POINT`, `INTID`)에 수를 담고 있었다면 새 열은 글 열이고 값은 그 수의 글이다. 수 열이 필요하면 매핑에서 고른다.
+- 정수 배열로 선언한 SQLite 열(`INT[]`)에 `{1,2}`를 넣는 것도 거절하지 않는다. 정수 열의 값 검사(작업 952)가 이 열을 정수 열로 보았다.
+- 그대로인 것: `BOOLEAN` 열의 글 `'true'`와 `'yes'`는 전처럼 거절된다. SQLite의 `BOOLEAN`에는 보통 0과 1이 들어 있고, 그 값은 옮겨진다. `REAL`, `FLOA`, `DOUB`로 시작하는 이름은 전처럼 실수다.
+
 ## Agent의 copyTable
 
 - SQLite 사이의 새 테이블은 원본에 선언된 형식을 그대로 쓴다. 전에는 형식 없는 열이 첫 행의 값의 형식이 되었다. STRICT 테이블의 `ANY`는 형식 없는 열로 만든다([sqlite-untyped-columns.md](sqlite-untyped-columns.md)).
@@ -124,6 +159,8 @@ SQLite에는 정확한 십진수가 없다. `NUMERIC` 열은 정수가 아닌 �
 
 ## 변경 이력
 
+- 2027-01-02 작업 1408(`chromite/task-1408-sqlite-declared-types`): `POINT`, `INT4RANGE`, `INT[]`처럼 이름에 INT가 든 글자 열이 다른 DB에서 글 열이 됨(위 "이름에 INT가 든 글자 열"). `ext.sqlite`의 `SQLiteDataSource`, `SQLiteTableColumn`, `model`의 `DBStructUtils`. 새 회귀 테스트는 쓰지 않았고 기존
+  테스트는 전체를 실행했다. 영향받을 수 있는 기능: SQLite·LibSQL·Cloudflare D1을 원본으로 하는 데이터 전송과 스키마 비교, 이 DB들의 그리드에서 그런 열의 정렬과 필터, 정수 배열로 선언한 열에 넣는 값
 - 2027-01-02 작업 1402(`chromite/task-1402-sqlite-integers`): `BIGINT` 등의 열이 다른 DB에서 정수 열이 됨(위 "SQLite의 정수 열"). `ext.sqlite`. 회귀 테스트는 실행하지 않았다. 영향받을 수 있는 기능: SQLite·LibSQL·Cloudflare D1을
   원본으로 하는 데이터 전송과 스키마 비교, 이 DB들의 열 속성
 - 2026-12-30 작업 1360(`chromite/task-1360-sqlite-numbers`): 수 열이 담지 못하는 수를 이미 있는 열에서도 거절(위 "SQLite가 담지 못하는 수"). `ext.sqlite`·`data.transfer`·`model`. 회귀 테스트는 실행하지 않았다. 영향받을 수

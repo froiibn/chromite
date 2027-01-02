@@ -55,6 +55,7 @@ import java.math.BigInteger;
 import java.sql.Types;
 import java.util.*;
 import java.util.function.Function;
+import java.util.regex.Pattern;
 import java.util.stream.Stream;
 
 /**
@@ -159,6 +160,8 @@ public final class DBStructUtils {
     // As the drivers of PostgreSQL and H2 write them
     private static final Set<String> NOT_FINITE_NUMBERS = Set.of("nan", "infinity", "-infinity");
     private static final String MYSQL_DIALECT_ID = "mysql"; //$NON-NLS-1$
+    // INTERVAL DAY(2) TO SECOND(6) of a table's column, INTERVALDS of a query's
+    private static final Pattern ORACLE_INTERVAL_PATTERN = Pattern.compile("INTERVAL(DS|YM|.* TO .*)", Pattern.CASE_INSENSITIVE);
 
     // Value range ranks of integer and floating point types. A larger rank holds every value of a smaller one
     // within the same group (integers below FLOAT_RANK_BASE, floating point types above it).
@@ -1275,11 +1278,11 @@ public final class DBStructUtils {
     public static Integer getForeignTextLength(@NotNull DBSTypedObject source, @Nullable DBPDataTypeProvider targetTypeProvider) {
         String typeName = SQLUtils.stripColumnTypeModifiers(CommonUtils.notEmpty(source.getTypeName())).toLowerCase(Locale.ENGLISH);
         if (typeName.startsWith("interval")) {
-            if (source.getDataKind() == DBPDataKind.STRING) {
-                // Oracle, the most digits: -999999999-11 and -999999999 23:59:59.999999999
+            if (source.getDataKind() == DBPDataKind.STRING && ORACLE_INTERVAL_PATTERN.matcher(source.getTypeName()).matches()) {
+                // The most digits: -999999999-11 and -999999999 23:59:59.999999999
                 return typeName.startsWith("interval year") ? 13 : 29;
             }
-            // PostgreSQL, 92 at most in the longest of its output styles, and H2
+            // PostgreSQL, 92 at most in the longest of its output styles, H2, and SQLite, whose column may hold any text
             return 100;
         }
         switch (typeName) {
