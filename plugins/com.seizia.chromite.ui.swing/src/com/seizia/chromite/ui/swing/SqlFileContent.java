@@ -33,6 +33,9 @@ import java.nio.charset.CodingErrorAction;
 import java.nio.charset.StandardCharsets;
 import java.nio.file.Files;
 import java.nio.file.Path;
+import java.security.MessageDigest;
+import java.security.NoSuchAlgorithmException;
+import java.util.HexFormat;
 
 /**
  * SQL 파일 하나의 내용과 저장 형식(문자 집합, BOM, 줄바꿈).
@@ -53,6 +56,7 @@ import java.nio.file.Path;
  * @param bom           whether the file starts with a byte order mark
  * @param lineSeparator line break of new lines, null when the text has none to follow and was never saved: {@code \n}, and
  *                      the platform's when it is written
+ * @param fileHash      hash of the file's bytes that this content was read from or written as; null for a text that is in no file
  * - 2026-11-06 화면 문구를 CoreMessages로 옮김(OS 언어를 따름)
  * - 2026-11-07 {@link #parse}: 디스크에 없는 파일 바이트(Query Library 묶음 파일의 항목)도 같은 규칙으로 읽음 (docs/chromite/swing-query-library.md "공유")
  * - 2026-12-02 생성자가 글의 줄바꿈을 {@code \n}으로 바꿈({@link #toEditorText}, 앱 변경 #217): Generate SQL ▸ DDL 같은 생성 스크립트의 CR이
@@ -66,12 +70,27 @@ import java.nio.file.Path;
  * - 2026-12-30 글의 줄바꿈을 바꾸지 않음: 섞인 줄바꿈이 저장할 때 첫 줄바꿈 하나로 바뀌었고, 문자열 값 안의 CRLF가 LF로 실행됐다
  *   (작업 1325, docs/chromite/swing-sql-editor-plus.md "줄바꿈")
  * - 2026-12-30 {@link #newFile(String, String)}: Modify 창의 새 줄이 정의의 줄바꿈을 받음 (작업 1325, docs/chromite/swing-sql-editor-plus.md "줄바꿈")
+ * - 2027-01-02 {@link #fileHash}: 저장할 때 다른 프로그램이 바꾼 파일을 알아봄. 바이트로 비교하는 이유: 같은 글을 다른 문자 집합으로 바꿔 쓴 것도 변경이다
+ *   (작업 1488, docs/chromite/swing-sql-editor-plus.md "저장할 때 디스크의 파일과 비교")
  */
-record SqlFileContent(@NotNull String text, @NotNull Charset charset, boolean bom, @Nullable String lineSeparator) {
+record SqlFileContent(
+    @NotNull String text,
+    @NotNull Charset charset,
+    boolean bom,
+    @Nullable String lineSeparator,
+    @Nullable String fileHash
+) {
 
     private static final byte[] UTF8_BOM = {(byte) 0xEF, (byte) 0xBB, (byte) 0xBF};
     private static final byte[] UTF16LE_BOM = {(byte) 0xFF, (byte) 0xFE};
     private static final byte[] UTF16BE_BOM = {(byte) 0xFE, (byte) 0xFF};
+
+    /**
+     * A content that is in no file, or not as it is there.
+     */
+    SqlFileContent(@NotNull String text, @NotNull Charset charset, boolean bom, @Nullable String lineSeparator) {
+        this(text, charset, bom, lineSeparator, null);
+    }
 
     /**
      * The text with the editor's line breaks: {@code \r\n} and {@code \r} become {@code \n}.
@@ -137,7 +156,7 @@ record SqlFileContent(@NotNull String text, @NotNull Charset charset, boolean bo
     @NotNull
     static SqlFileContent parse(@NotNull byte[] bytes) throws IOException {
         SQLFileText decoded = decode(bytes);
-        return new SqlFileContent(decoded.text(), decoded.charset(), decoded.bom(), getLineSeparator(decoded.text()));
+        return new SqlFileContent(decoded.text(), decoded.charset(), decoded.bom(), getLineSeparator(decoded.text()), hash(bytes));
     }
 
     /**
@@ -188,8 +207,34 @@ record SqlFileContent(@NotNull String text, @NotNull Charset charset, boolean bo
 
     /**
      * Writes the text in this format. Nothing is written if a character can't be encoded.
+     *
+     * @return the content as it is in the file now
      */
-    void write(@NotNull Path file) throws IOException {
+    @NotNull
+    SqlFileContent write(@NotNull Path file) throws IOException {
+        byte[] bytes = encode();
+        WholeFileWriter.writeInPlace(file, bytes);
+        SqlFileContent written = written();
+        return new SqlFileContent(written.text, charset, bom, written.lineSeparator, hash(bytes));
+    }
+
+    @NotNull
+    static String hash(@NotNull byte[] bytes) {
+        try {
+            return HexFormat.of().formatHex(MessageDigest.getInstance("SHA-256").digest(bytes)); //$NON-NLS-1$
+        } catch (NoSuchAlgorithmException e) {
+            // Every Java platform has it
+            throw new IllegalStateException(e);
+        }
+    }
+
+    /**
+     * The bytes of the file.
+     *
+     * @throws IOException a character can't be encoded
+     */
+    @NotNull
+    byte[] encode() throws IOException {
         CharsetEncoder encoder = charset.newEncoder()
             .onMalformedInput(CodingErrorAction.REPORT)
             .onUnmappableCharacter(CodingErrorAction.REPORT);
@@ -206,6 +251,6 @@ record SqlFileContent(@NotNull String text, @NotNull Charset charset, boolean bo
         byte[] bytes = new byte[bomBytes.length + encoded.remaining()];
         System.arraycopy(bomBytes, 0, bytes, 0, bomBytes.length);
         encoded.get(bytes, bomBytes.length, encoded.remaining());
-        WholeFileWriter.writeInPlace(file, bytes);
+        return bytes;
     }
 }
