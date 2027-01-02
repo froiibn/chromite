@@ -38,6 +38,7 @@ import com.seizia.chromite.model.runtime.DBRProgressMonitor;
 import com.seizia.chromite.model.struct.DBSObject;
 import com.seizia.chromite.model.struct.cache.DBSObjectCache;
 import com.seizia.chromite.model.struct.rdb.DBSForeignKeyModifyRule;
+import org.jkiss.utils.CommonUtils;
 
 import java.util.List;
 import java.util.Map;
@@ -55,6 +56,8 @@ import java.util.Map;
  *   docs/chromite/model-fixes.md "따옴표로 싸인 것처럼 보이는 이름")
  * - 2027-01-02 Chromite: 설명을 비우면 서버에서도 지움. 값이 null이라 아무 문장도 쓰지 않았다
  *   (작업 1461, docs/chromite/swing-object-properties.md "비운 설명")
+ * - 2027-01-02 Chromite: 규칙을 바꾸느라 다시 만든 외래 키에 설명을 다시 씀 (작업 1484,
+ *   docs/chromite/swing-object-properties.md "다시 만드는 객체의 설명")
  */
 public class PostgreForeignKeyManager extends SQLForeignKeyManager<PostgreTableForeignKey, PostgreTableBase> implements DBEObjectRenamer<PostgreTableForeignKey> {
 
@@ -139,6 +142,10 @@ public class PostgreForeignKeyManager extends SQLForeignKeyManager<PostgreTableF
         if (command.getProperties().size() > 1 || !command.hasProperty(DBConstants.PROP_ID_DESCRIPTION)) {
             addObjectDeleteActions(monitor, executionContext, actionList, new ObjectDeleteCommand(command.getObject(), command.getTitle()), options);
             addObjectCreateActions(monitor, executionContext, actionList, makeCreateCommand(command.getObject(), options), options);
+            // The comment goes with the dropped key
+            if (!command.hasProperty(DBConstants.PROP_ID_DESCRIPTION) && !CommonUtils.isEmpty(command.getObject().getDescription())) {
+                PostgreConstraintManager.addConstraintCommentAction(actionList, command.getObject());
+            }
         }
     }
 
