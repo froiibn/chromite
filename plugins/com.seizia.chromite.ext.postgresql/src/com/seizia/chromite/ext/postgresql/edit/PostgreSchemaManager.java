@@ -1,7 +1,7 @@
 /*
  * DBeaver - Universal Database Manager
  * Copyright (C) 2010-2026 DBeaver Corp and others
- * Modifications Copyright (C) 2026 Chromite contributors
+ * Modifications Copyright (C) 2026-2027 Chromite contributors
  *
  * Licensed under the Apache License, Version 2.0 (the "License");
  * you may not use this file except in compliance with the License.
@@ -23,6 +23,7 @@ import org.jkiss.dbeaver.DBException;
 import com.seizia.chromite.ext.postgresql.model.PostgreDatabase;
 import com.seizia.chromite.ext.postgresql.model.PostgreRole;
 import com.seizia.chromite.ext.postgresql.model.PostgreSchema;
+import com.seizia.chromite.model.DBConstants;
 import com.seizia.chromite.model.DBPDataSource;
 import com.seizia.chromite.model.DBUtils;
 import com.seizia.chromite.model.edit.DBECommandContext;
@@ -37,6 +38,7 @@ import com.seizia.chromite.model.impl.sql.edit.SQLObjectEditor;
 import com.seizia.chromite.model.runtime.DBRProgressMonitor;
 import com.seizia.chromite.model.sql.SQLUtils;
 import com.seizia.chromite.model.struct.cache.DBSObjectCache;
+import org.jkiss.utils.CommonUtils;
 
 import java.util.List;
 import java.util.Map;
@@ -49,6 +51,8 @@ import java.util.Map;
  *   CREATE SCHEMA가 "role "public" does not exist"로 실패했다. ID 0이면 AUTHORIZATION을 쓰지 않는다 (docs/chromite/swing-create-objects.md)
  * - 2026-12-29 Chromite: 이름을 바꿀 때 옛 이름을 서버의 이름으로 쌈. 따옴표로 싸인 것처럼 보이는 이름은 다른 객체를 가리켰다 (작업 869 PR 2,
  *   docs/chromite/model-fixes.md "따옴표로 싸인 것처럼 보이는 이름")
+ * - 2027-01-02 Chromite: 설명을 비우면 서버에서도 지움. 값이 null이라 아무 문장도 쓰지 않았다
+ *   (작업 1461, docs/chromite/swing-object-properties.md "비운 설명")
  */
 public class PostgreSchemaManager extends SQLObjectEditor<PostgreSchema, PostgreDatabase> implements DBEObjectRenamer<PostgreSchema> {
 
@@ -138,9 +142,10 @@ public class PostgreSchemaManager extends SQLObjectEditor<PostgreSchema, Postgre
     protected void addObjectExtraActions(@NotNull DBRProgressMonitor monitor, @NotNull DBCExecutionContext executionContext, @NotNull List<DBEPersistAction> actions, @NotNull NestedObjectCommand<PostgreSchema, PropertyHandler> command, @NotNull Map<String, Object> options)
     {
         PostgreSchema schema = command.getObject();
-        String comment = schema.getDescription();
+        String comment = CommonUtils.notEmpty(schema.getDescription());
 
-        if (comment != null) {
+        // A new schema may have its comment from its creation
+        if (!comment.isEmpty() || command.hasProperty(DBConstants.PROP_ID_DESCRIPTION)) {
             actions.add(new SQLDatabasePersistAction(
                 "Comment schema",
                 "COMMENT ON SCHEMA " + DBUtils.getQuotedIdentifier(schema) +
