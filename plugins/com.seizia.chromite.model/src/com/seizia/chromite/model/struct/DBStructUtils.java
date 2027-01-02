@@ -151,6 +151,8 @@ import java.util.stream.Stream;
  *   of SQLite, whose driver tells a scale of 10 for it (task 1045, docs/chromite/schema-compare.md "서버가 바꿔 저장하는 형식 이름")
  * - 2027-01-02 Chromite: {@link #mapTargetDataType} writes numeric(10,-1) and numeric(3,5) as numeric(11,0) and numeric(5,5) for other
  *   databases (task 1422, docs/chromite/postgresql-negative-scale.md)
+ * - 2027-01-02 Chromite: {@link #mapWideDecimal}: a decimal with more digits than the target keeps. The servers refused the new
+ *   table, or its column had no digits before the decimal point (task 1407, docs/chromite/swing-data-transfer.md "대상보다 긴 십진수")
  */
 public final class DBStructUtils {
 
@@ -749,6 +751,10 @@ public final class DBStructUtils {
                 srcTypedObject = baseColumn;
             }
             impliedPrecision = baseColumn == null ? null : baseColumn.getImpliedPrecision();
+            String decimalType = mapWideDecimal(objectContainer.getDataSource().getSQLDialect(), srcTypedObject);
+            if (decimalType != null) {
+                return decimalType;
+            }
         }
 
         {
@@ -1219,13 +1225,55 @@ public final class DBStructUtils {
      * left out: the driver of SQLite tells 10 for NUMERIC, which limits nothing. Oracle does hold NUMBER(*,2) to its scale, but
      * such a column comes with the digits in the name of the target type ({@link DBSEntityAttribute#getImpliedPrecision}).
      *
+     * Digits that the target can't have are left out as well: a target type without digits was chosen for them.
+     *
      * @param maxLength the length of the source as the mapping has it
      */
     public static void copyDigits(@NotNull DBSTypedObject source, long maxLength, @NotNull DBSTypedObjectExt2 newColumn) {
-        boolean noDigits = isDecimalWithoutPrecision(source);
+        boolean noDigits = isDecimalWithoutPrecision(source) ||
+            newColumn instanceof DBSObject column && column.getDataSource() != null && isDecimalTooWide(source, column.getDataSource());
         newColumn.setMaxLength(noDigits ? 0 : maxLength);
         newColumn.setPrecision(noDigits ? null : source.getPrecision());
         newColumn.setScale(noDigits ? null : source.getScale());
+    }
+
+    /**
+     * Whether a decimal type has more digits than any decimal type of the target, so that a new column gets others.
+     */
+    public static boolean isDecimalTooWide(@NotNull DBSTypedObject source, @NotNull DBPDataSource target) {
+        return mapWideDecimal(target.getSQLDialect(), source) != null;
+    }
+
+    /**
+     * The decimal type for a source with more digits than the target keeps.
+     *
+     * @return null if the target can have the digits, or its dialect doesn't tell how many it keeps
+     */
+    @Nullable
+    private static String mapWideDecimal(@NotNull SQLDialect targetDialect, @NotNull DBSTypedObject source) {
+        SQLDataTypeConverter converter = DBUtils.getAdapter(SQLDataTypeConverter.class, targetDialect);
+        String unlimitedType = converter == null ? null : converter.getUnlimitedDecimalType();
+        SQLDataTypeConverter.DecimalLimits limits = converter == null ? null : converter.getDecimalLimits();
+        if (unlimitedType == null || limits == null || !isDecimalWithPrecision(source)) {
+            return null;
+        }
+        DBSTypedObject digits = converter.takesAnyScale() ? source : getCommonDigits(source);
+        int precision = CommonUtils.toInt(digits.getPrecision());
+        int scale = CommonUtils.toInt(digits.getScale());
+        if (precision <= limits.precision() && scale <= limits.scale()) {
+            return null;
+        }
+        String typeName = SQLUtils.stripColumnTypeModifiers(unlimitedType);
+        if (scale <= 0) {
+            return typeName + "(" + limits.precision() + "," + scale + ")";
+        }
+        if (unlimitedType.equals(typeName)) {
+            return typeName;
+        }
+        // The digits before the decimal point are kept first: without them no number of that size fits
+        int wholeDigits = Math.max(precision - scale, 0);
+        int keptScale = Math.min(scale, Math.max(limits.commonScale(), Math.min(limits.scale(), limits.precision() - wholeDigits)));
+        return typeName + "(" + Math.min(wholeDigits + keptScale, limits.precision()) + "," + keptScale + ")";
     }
 
     private static boolean isSameRankGroup(int rank1, int rank2) {

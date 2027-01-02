@@ -1,7 +1,7 @@
 /*
  * DBeaver - Universal Database Manager
  * Copyright (C) 2010-2026 DBeaver Corp and others
- * Modifications Copyright (C) 2026 Chromite contributors
+ * Modifications Copyright (C) 2026-2027 Chromite contributors
  *
  * Licensed under the Apache License, Version 2.0 (the "License");
  * you may not use this file except in compliance with the License.
@@ -146,6 +146,8 @@ import java.util.regex.Pattern;
  *   답한다(docs/chromite/query-designer.md).
  * - 2026-12-29 Chromite: {@link #getUnlimitedDecimalType}: 정밀도 없는 수(Oracle NUMBER, PostgreSQL numeric)의 새 열은 DECIMAL(65,30)이다. DOUBLE은 약
  *   16자리만 말없이 남겼다(작업 914, docs/chromite/swing-data-transfer.md "정밀도 없는 수").
+ * - 2027-01-02 Chromite: {@link #getDecimalLimits}: how many digits a new column can have (task 1407,
+ *   docs/chromite/swing-data-transfer.md "대상보다 긴 십진수")
  */
 public class MySQLDialect extends JDBCSQLDialect implements SQLDialectSchemaController, SQLDialectDDLExtension, JDBCTransactionProbe,
     JDBCServerSessionIdReader {
@@ -621,6 +623,7 @@ public class MySQLDialect extends JDBCSQLDialect implements SQLDialectSchemaCont
 
     private static final String[] EXEC_KEYWORDS =  { "CALL" };
     private int lowerCaseTableNames;
+    private int maxDecimalScale = 30;
 
     public MySQLDialect() {
         super("MySQL", "mysql");
@@ -660,6 +663,9 @@ public class MySQLDialect extends JDBCSQLDialect implements SQLDialectSchemaCont
     public void afterDataSourceInitialization(@NotNull DBPDataSource dataSource) {
         this.lowerCaseTableNames = ((MySQLDataSource) dataSource).getLowerCaseTableNames();
         this.setSupportsUnquotedMixedCase(lowerCaseTableNames != 2);
+        // MariaDB takes 38 digits after the decimal point since 10.2, MySQL 30
+        boolean longScale = dataSource instanceof MySQLDataSource mySQL && mySQL.isMariaDBServer() && mySQL.isServerVersionAtLeast(10, 2);
+        this.maxDecimalScale = longScale ? 38 : 30;
         setObjectNamePlain(dataSource.getClass() == MySQLDataSource.class);
     }
 
@@ -1077,6 +1083,12 @@ public class MySQLDialect extends JDBCSQLDialect implements SQLDialectSchemaCont
     public String getUnlimitedDecimalType() {
         // The most digits the type has: 35 before the decimal point and 30 after it
         return TYPE_NAME_DECIMAL + "(65,30)";
+    }
+
+    @NotNull
+    @Override
+    public DecimalLimits getDecimalLimits() {
+        return new DecimalLimits(65, maxDecimalScale, 30);
     }
 
     @Nullable

@@ -3381,6 +3381,23 @@ SQL Server의 `rowversion`(서버와 드라이버가 부르는 이름은 `timest
 - 고침: 빈 LOB을 묶는다(`OracleBLOBValueHandler.bindParameter`). 드라이버의 `oracle.sql.BLOB.getEmptyBLOB()`이다. 문장에 글로 쓸 때는 `EMPTY_BLOB()`이다.
 - `RAW`와 글자 열은 그대로다. `RAW`는 빈 값을 담지 못한다. 빈 글은 Oracle에서 NULL이고 `CLOB`도 전처럼 NULL이다.
 
+### 대상보다 긴 십진수
+
+- 증상(2027-01-02, 작업 1407): 26.6.0까지의 앱은 대상이 가질 수 없는 긴 십진수를 그대로 새 테이블에 썼다. 데이터 옮기기, 스키마 비교, 쿼리 결과의 저장이 같다.
+  - H2 `DECIMAL(100000,0)`, `DECIMAL(70,0)`, `DECIMAL(100,50)`은 MySQL과 MariaDB가 테이블을 거절했다.
+  - SQL Server와 Oracle의 새 열은 정밀도만 38로 줄고 소수 자릿수는 그대로였다. SQL Server에서는 `DECIMAL(100,50)`이 정수 부분이 없는 `decimal(38,38)`이 되었다.
+- 고침: 방언이 가질 수 있는 자릿수를 말하고(`SQLDataTypeConverter.getDecimalLimits`), `DBStructUtils.mapWideDecimal`이 그보다 긴 열을 아래처럼 만든다. 드라이버의 한도는 쓰지 않는다: MySQL의 소수 자릿수를 308이라고 말한다.
+
+| 원본 | 새 열 |
+|---|---|
+| 정수: `DECIMAL(100000,0)` | 대상의 가장 긴 정수: MySQL, MariaDB `(65,0)`, SQL Server, Oracle `(38,0)` |
+| 소수가 있음: `DECIMAL(100,50)` | Oracle은 `NUMBER`. MySQL과 MariaDB는 소수를 30자리, SQL Server는 18자리까지 지키고 나머지를 정수 부분에 준다: `(65,30)`, `(38,18)`. 정수 부분이 짧으면 소수를 더 지킨다: SQL Server에서 `(40,38)`은 `(38,36)` |
+
+- 한도: SQL Server 38자리, Oracle 38자리에 소수 127자리, MySQL 65자리에 소수 30자리(MariaDB 10.2부터 38자리).
+- 음수이거나 정밀도보다 큰 소수 자릿수는 먼저 같은 수를 담는 자릿수로 바꾼 다음에 잰다([postgresql-negative-scale.md](postgresql-negative-scale.md)). Oracle `NUMBER(38,-5)`는 정수 43자리이고 SQL Server에서는 `decimal(38,0)`이 된다.
+- 이렇게 고른 열이 담지 못하는 수는 "정밀도 없는 수"와 같은 규칙으로 거절한다.
+- 한도 안의 자릿수와 같은 제품 사이의 복사는 전과 같다. PostgreSQL(1000자리), H2, SQLite를 비롯한 다른 대상도 전과 같다.
+
 ### 정밀도 없는 수
 
 - 증상(2026-12-29, 작업 914): 26.5.1까지의 앱에서 새 테이블로 복사하면 값이 오류 없이 바뀌었다.
@@ -3722,6 +3739,8 @@ MariaDB `items`·`tags`, SQL Server `dbo.customers`에 지울 행 2개). 한국�
 
 ## 변경 이력
 
+- 2027-01-02 작업 1407(`chromite/task-1407-wide-decimals`): 대상의 한도보다 긴 십진수 열("대상보다 긴 십진수"). `model`, `data.transfer`, `ext.mssql`, `ext.mysql`, `ext.oracle`. 회귀 테스트는 실행하지 않았다.
+  영향받을 수 있는 기능: 다른 제품으로 옮기는 새 테이블의 십진수 열(데이터 옮기기, 스키마 비교, 쿼리 결과의 저장)
 - 2027-01-02 작업 1419(`chromite/task-1419-money-doubles`): SQL Server `money`, `smallmoney` 열에 1천만 이상의 실수를 넣을 수 있음("십진수 열로 옮기는 실수"). `ext.mssql`. 회귀 테스트는 실행하지 않았다.
   영향받을 수 있는 기능: `money` 열의 편집과 가져오기, 실수를 `money` 열로 옮기는 데이터 옮기기
 - 2027-01-02 작업 1405(`chromite/task-1405-pg-numeric`): SQLite의 정밀도 없는 수의 열이 새 PostgreSQL 테이블에서 `numeric`이 됨("정밀도 없는 수"). `ext.postgresql`, `ext.greenplum`. 회귀 테스트는 실행하지 않았다.
