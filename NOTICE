@@ -47,7 +47,7 @@ complete file list.
     xdb6 18.3.0.0 - Oracle Free Use Terms and Conditions
   PostgreSQL JDBC Driver 42.7.14 (pgjdbc) - BSD 2-Clause License
   PostGIS JDBC 2.5.0 - GNU Lesser General Public License 2.1
-  MariaDB Connector/J 3.5.10 - GNU Lesser General Public License 2.1
+  MariaDB Connector/J 3.5.11 - GNU Lesser General Public License 2.1
     or later
   SQLite JDBC Driver 3.54.1.0 (Xerial sqlite-jdbc) - Apache License 2.0;
     parts derived from the Zentus SQLite JDBC driver, Copyright (c) 2006

@@ -51,7 +51,7 @@
 | SQL Server Windows 통합 인증 DLL | `mssql-jdbc_auth` 13.4.0.x64 | Microsoft Software License Terms | [raw.githubusercontent.com](https://raw.githubusercontent.com/microsoft/mssql-jdbc/v13.4.0/mssql-jdbc_auth_LICENSE) | 0.1 | B | 재배포는 허용되나 최종 사용자에게 Microsoft를 같은 수준으로 보호하는 약관 동의, 면책(indemnify) 의무. 내장하지 않음 |
 | Oracle (`oracle_thin`) | `ojdbc11` 23.2.0.0<br>`orai18n` 23.2.0.0<br>`xdb6` 18.3.0.0<br>`xmlparserv2` 23.2.0.0 | Oracle Free Use Terms and Conditions (FUTC) | [www.oracle.com](https://www.oracle.com/downloads/licenses/oracle-free-license.html) | 12.7 | A* | 최신 23.26.4.0.0. `xdb6` 18.3.0.0이 `xmlparserv2` 18.3.0.0(1.9MB)을 끌어와 23.2.0.0과 중복된다(크기에 포함) |
 | PostgreSQL (`postgres-jdbc`) | `postgresql` 42.7.14<br>`postgis-jdbc` 2.5.0<br>`postgis-geometry` 2.5.0<br>`waffle-jna` 3.5.1 | BSD-2-Clause (pgjdbc), LGPL-2.1 (postgis, 선택), MIT (waffle, 선택) | [repo1.maven.org](https://repo1.maven.org/maven2/org/postgresql/postgresql/42.7.14/postgresql-42.7.14.pom) | 6.2 | A | pgjdbc 본체+checker-qual(MIT)은 1.5MB. waffle-jna는 SSPI(`gsslib=sspi`)일 때만 쓰며 JNA(LGPL-2.1+ 또는 Apache-2.0 선택)를 포함 |
-| MariaDB (`mariaDB`) | `mariadb-java-client` 3.5.10 | LGPL-2.1-or-later | [repo1.maven.org](https://repo1.maven.org/maven2/org/mariadb/jdbc/mariadb-java-client/3.5.10/mariadb-java-client-3.5.10.pom) | 0.8 | A | 최신 4.0.0. 의존성 없음 |
+| MariaDB (`mariaDB`) | `mariadb-java-client` 3.5.11 | LGPL-2.1-or-later | [repo1.maven.org](https://repo1.maven.org/maven2/org/mariadb/jdbc/mariadb-java-client/3.5.11/mariadb-java-client-3.5.11.pom) | 0.8 | A | 최신 4.0.0. 의존성 없음 |
 
 드라이버별 조건:
 
@@ -351,3 +351,4 @@ Oracle은 위 주요 DB 표에 있다.
 - 2026-11-14 "ShardSphere" 절 추가(앱 변경 #113): 라이선스 원문 없는 jar를 프로젝트 소유자의 권한 확인을 근거로 내장, 분류 밖으로 기록. ShardSphere 아이콘(CISPHERE Inc. 상표) 기록.
 - 2026-11-15 "ShardSphere 아이콘": 어두운 테마의 밝은 판(Chromite가 그림, 이미지 파일은 고치지 않음)과 지울 때의 `lightPlate` 두 줄(앱 변경 #114).
 - 2026-12-25 DBeaver 서버에서 받던 파일(jConnect, Caché, `dans-dbf-lib`, `ntlmauth.dll`, Teradata 라이선스)을 더 받지 않는 것을 반영(작업 714).
+- 2027-01-02 MariaDB Connector/J를 3.5.11로(작업 1451). 라이선스는 그대로 LGPL-2.1-or-later다.

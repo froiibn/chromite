@@ -150,7 +150,7 @@ Chromite는 **배포판이 하나다.** 내부판(전체 드라이버 내장)은
 | `drivers/oracle/` | `ojdbc11-23.2.0.0.jar`, `orai18n-23.2.0.0.jar`, `xdb6-18.3.0.0.jar`, `xmlparserv2-23.2.0.0.jar`, `LICENSE.txt`(FUTC 원문) | Oracle |
 | `drivers/postgresql/` | `postgresql-42.7.14.jar`, `LICENSE.txt`(pgjdbc jar의 `META-INF/LICENSE`, BSD-2-Clause) | PostgreSQL 계열 전부(TimescaleDB, Greenplum, YugabyteDB 등 `drivers.postgresql`을 쓰는 드라이버) |
 | `drivers/postgis/` | `postgis-jdbc-2.5.0.jar`, `postgis-geometry-2.5.0.jar`, `postgis-jdbc-jtsparser-2.5.0.jar`, `LICENSE.txt`(LGPL-2.1), `SOURCE.txt` | PostgreSQL 계열의 선택 파일 |
-| `drivers/mariadb/` | `mariadb-java-client-3.5.10.jar`, `LICENSE.txt`(LGPL-2.1), `SOURCE.txt` | MariaDB. MySQL 서버에도 쓸 수 있다 |
+| `drivers/mariadb/` | `mariadb-java-client-3.5.11.jar`, `LICENSE.txt`(LGPL-2.1), `SOURCE.txt` | MariaDB. MySQL 서버에도 쓸 수 있다 |
 | `drivers/sqlite/` | `xerial/sqlite-jdbc-3.54.1.0.jar`, `LICENSE.txt`(jar 안 `META-INF/maven/org.xerial/sqlite-jdbc/LICENSE`, Apache-2.0), `LICENSE-zentus.txt`(jar 안 `LICENSE.zentus`, 원본 Zentus 드라이버의 BSD 형식 라이선스) | SQLite(`sqlite_jdbc`, `drivers.sqlite.xerial`을 쓰는 유일한 드라이버) |
 | `drivers/shardsphere/` | `shardsphere.jar`(저장소에 커밋, 빌드 때 받지 않음), `README.txt`(무엇인지, SHA-256, 라이선스 상황) | ShardSphere(`altibase:shardsphere`, `drivers.shardsphere`를 쓰는 유일한 드라이버) |
 
@@ -529,6 +529,28 @@ ShardSphere 드라이버는 Altibase 공급자(`altibase`)에 있으므로 공�
   실제 계획. 남은 "Altibase"는 드라이버 편집의 공급자 ID "altibase" 하나다(위 표). Altibase 7.3 연결은 설정 탭·드라이버 편집·연결 도구 설명이 그대로 "Altibase"이고 실제 계획도 같다.
   회귀 테스트는 작성·실행하지 않았다.
 
+### MariaDB Connector/J 3.5.11 (2027-01-02, 작업 1451)
+
+내장 드라이버를 3.5.10에서 3.5.11(2026-10-21)로 올렸다. 3.5의 가장 새 판이다. 4.0은 주 버전이 바뀌어 따로 다룬다. Java 쪽 코드는 바꾸지 않았다.
+
+**까닭.** MariaDB가 2026-10-26에 알린 보안 문제가 3.5.11에서 고쳐졌다. 모두 믿을 수 없는 서버나 연결 중간의 공격자가 클라이언트에 하는 일이다: CVE-2026-119210(`LOAD DATA LOCAL`의 파일 확인),
+CVE-2026-119276·119277·119279(서버가 알린 길이를 그대로 믿음), CVE-2026-119280(XA), CVE-2026-119281(결과의 문자 집합). 공개된 심각도는 119280만 낮음이고 나머지는 보통이다.
+
+**달라진 것.** 두 판에 같은 호출(로그인, TLS, 취소, 시간 제한, 저장점, 묶음, 형식별 읽기, 메타데이터, 프로시저, `LOAD DATA LOCAL`, 오류)을 MariaDB 11.8과 MySQL 8.4에서 해 비교했다.
+
+| 일 | 3.5.10 | 3.5.11 |
+|---|---|---|
+| `DatabaseMetaData.getURL()` | URL에 쓴 암호가 그대로 보임 | 보이지 않음 |
+| INSERT 트리거가 다른 테이블에 쓰는 MariaDB 테이블에 묶음 INSERT | 행을 넣은 뒤 `ArrayIndexOutOfBoundsException` | 넣은 행 수를 모름(-2)으로 답함. 데이터 옮기기와 Agent는 이것을 한 행으로 센다 |
+| `2024-00-15`처럼 월이나 일이 0인 날짜를 읽음 | 검사하지 않는 예외 | `SQLDataException` |
+| `SET character_set_results = latin1`(utf8 계열도 NULL도 아닌 값) | 그대로 됨 | 드라이버가 연결을 닫음. `SET NAMES latin1`은 전부터 그랬다 |
+
+취소, 시간 제한, 저장점, 읽기 전용 세션의 `USE`, 이름 패턴, 프로시저 매개 변수의 순서, 오류 번호와 SQLState는 같다. TLS도 같다(틀린 CA와 인증서에 없는
+호스트 이름은 거절, 인증서를 확인하지 않는 연결은 암호화됨). 그래서 이 드라이버에 맞춘 우리 코드(`MySQLDialect.readServerStatus`,
+`MySQLJSONValueHandler`, `JDBCCallableStatementImpl`, `JDBCUtils.escapeWildCards`)와 3.5.10으로 잰 다른 문서의 내용은 그대로 맞다. 앱은 `character_set_results`를 읽기만 하고 바꾸지 않는다.
+
+드라이버가 새로 받는 `sslMode=allow`(서버가 TLS를 알릴 때만 암호화)는 연결 중간의 공격자가 암호화를 끌 수 있어, 앱의 화면에 넣지 않았다.
+
 ### 폐쇄망 오프라인 설치 경로
 
 - 2026-11-07 결정으로 전체 드라이버를 내장하는 내부판은 만들지 않는다(위 "배포판 구성").
@@ -619,3 +641,5 @@ ShardSphere 드라이버는 Altibase 공급자(`altibase`)에 있으므로 공�
   DBeaver 서버에서 받던 네이티브 클라이언트의 정의와 코드도 지움. 회귀 테스트는 실행하지 않았다.
 - 2026-12-25 파일 원본 설정(`ui.drivers.sources`)을 지움(작업 716, `chromite/task-716-remove-file-sources`, 사용자 결정): 저장된 `repo:/` 경로는 로컬 경로로 읽음.
   회귀 테스트는 실행하지 않았다.
+- 2027-01-02 "MariaDB Connector/J 3.5.11"(작업 1451, `chromite/task-1451-mariadb-driver`): 내장 드라이버를 3.5.11로 올림(보안 수정). 회귀 테스트는 실행하지 않았다.
+  영향받을 수 있는 기능: MariaDB 드라이버로 여는 MariaDB와 MySQL 연결 모두
