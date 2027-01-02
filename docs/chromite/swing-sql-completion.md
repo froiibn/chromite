@@ -758,7 +758,8 @@ SQL Server와 Oracle의 `FROM t x OUTER APPLY (SELECT | FROM u) y`(작업 1426).
 - **보이는 이름.** 오른쪽에서는 `LATERAL`처럼 왼쪽 테이블의 열도 보인다. 조인한 보통 하위 쿼리에서는 보이지 않는다.
 - **`a CROSS JOIN b CROSS APPLY c`.** 나무에서는 `b CROSS APPLY c`가 `CROSS JOIN`의 오른쪽에 들어가지만 `c`는 `a`의 열도 본다(`SQLQueryRowsCrossJoinModel.addTablesBefore`). `CROSS JOIN LATERAL`도 같다.
 - **토큰.** `APPLY`, `CROSS`, `OUTER`를 이름으로 쓸 수 있는 DB가 있다. `KeywordNameTokenSource`가 테이블 뒤에 있고 `APPLY`가 이어지는 `CROSS`와 `OUTER`에만 따로 둔 토큰(`APPLY_JOIN`)을 준다. 이름으로 쓴 글은 전과 같이 읽힌다. 낱말은 DB마다 다르므로 제안하지 않는다.
-- 남은 것: 바깥 쿼리의 열은 그 안의 `APPLY`와 `LATERAL`의 오른쪽에서 보이지 않는다(`WHERE EXISTS (SELECT 1 FROM u CROSS APPLY (SELECT x.|) q)`). `FROM a, b CROSS APPLY c`의 `c`에는 `b`의 열만 나온다. SQL Server는 그것만 받지만 Oracle은 `a`의 열도 받는다.
+- **서브쿼리 안의 `APPLY`.** `WHERE EXISTS (SELECT 1 FROM u CROSS APPLY (SELECT x.|) q)`의 오른쪽에서는 바깥 쿼리의 열도 보인다. 겹친 `APPLY`도 바깥 `APPLY`가 보는 것을 모두 본다(`SQLQueryNodeModel.NodeExtraContext`). 이름이 겹치면 안쪽부터 찾는다(아래 "서브쿼리의 이름"과 같음). `WITH`의 본문은 그 이름을 쓰는 쿼리를 보지 않는다.
+- 남은 것: `FROM a, b CROSS APPLY c`의 `c`에는 `b`의 열만 나온다. SQL Server는 그것만 받지만 Oracle은 `a`의 열도 받는다.
 
 ### 서브쿼리의 이름
 
@@ -767,6 +768,7 @@ SQL Server와 Oracle의 `FROM t x OUTER APPLY (SELECT | FROM u) y`(작업 1426).
 - **찾는 순서.** 안쪽 쿼리에서 먼저 찾고, 없을 때만 바깥 쿼리에서 찾는다(`SQLQueryRowsDataContext.combineWithOuter`). 안쪽과 바깥쪽을 따로 찾으므로 대소문자만 다른 안쪽 열도 바깥 열을 이긴다. `ORDER BY`와 `HAVING`에서는 안쪽 쿼리의 별칭도 바깥 열을 이긴다.
 - **`*`.** 자기 쿼리의 `FROM`만 펼친다. `APPLY`와 `LATERAL`의 왼쪽 테이블도 들어가지 않는다.
 - **목록.** 서브쿼리 안의 열은 안쪽 쿼리의 것이 먼저 나온다.
+- 남은 것: 서브쿼리 안 조인의 `ON`에서는 바깥 쿼리의 열이 나오지 않는다(`EXISTS (SELECT 1 FROM u JOIN v ON x.|)`). 문법이 `ORDER BY`와 `GROUP BY`의 서브쿼리, 서브쿼리 안의 `WITH`를 읽지 않는다.
 
 ### RETURNING과 괄호로 묶은 INSERT의 쿼리
 
@@ -887,6 +889,7 @@ PL/SQL과 PL/pgSQL(`$$` 본문)에서 선언한 `r t%ROWTYPE`, `r c%ROWTYPE`와 
 | `ON CONFLICT`, `ON DUPLICATE KEY UPDATE`, `DROP COLUMN`, 괄호로 묶은 `SET`의 값 | 새로 고른 자리 209곳과 거기에 글자를 친 836곳(로컬 SQLite 파일). 빈 자리 166곳과 글자를 친 574곳의 목록이 바뀜. 이미 있는 행의 열이 나오고, 그 자리에 올 수 없는 테이블, `SELECT`의 이름, 낱말이 빠짐. 앞의 자리 약 6,600곳은 같은 모양의 글 9곳 말고는 같음 | DB마다 6개, 모두 이 모양의 글이고 오류는 늘지 않음. 나머지 약 3,000개는 같음 | 읽기 전용·`DROP` 판단과 문장 나누기는 글 1,444개와 저장소·시험의 글 2,902개에서 같음. `ALTER TABLE … DROP COLUMN`을 DDL 작업으로 알아봄. Outline에 충돌 절이 나옴. 2,000줄 본문을 읽는 시간은 같음 |
 | 블록 안의 `JOIN` | 블록 안에 `JOIN`을 쓴 자리 161곳 중 문장만 쓴 것과 이름이 다른 곳이 70곳에서 16곳으로 줄어듦 | DB마다 1개. 괄호 뒤에 조인이 이어진 글이고 오류는 그대로 | 읽는 이름, 별칭 목록, Outline에 조인한 테이블이 더 나옴. 문장 나누기, 읽기 전용·`DROP` 판단, DDL 작업은 글 730개와 저장소·시험의 글 2,902개에서 같음 |
 | `CROSS APPLY`와 `OUTER APPLY` | 새로 고른 자리 90곳(DB마다). 테이블이 나오거나 비어 있던 자리에 열이 나옴. `APPLY`가 없는 자리는 `CROSS JOIN` 두 번 뒤의 `LATERAL` 하나 말고는 같음. Ctrl+클릭 13곳 모두 찾음(전에는 3곳) | 글 약 5,000개 중 `APPLY`가 있는 9개, 오류가 줄어듦 | DDL 작업 없음 |
+| 서브쿼리 안의 `APPLY` | 새로 고른 자리 99곳(DB마다). 비어 있거나 왼쪽 테이블의 열만 나오던 43곳에 바깥 쿼리의 열이 더 나오고 빠진 이름은 없음. 앞의 자리 약 9,000곳(로컬 SQLite 파일)과 SQL Server 약 3,600곳은 같음 | 없음(문법을 바꾸지 않음) | Ctrl+클릭은 못 찾던 바깥 열을 찾고, 이름이 겹치면 전처럼 안쪽 열. Outline은 같음 |
 | 서브쿼리의 이름 | 새로 고른 자리 74곳(DB마다). `*`을 읽은 뒤의 목록 10곳에서 바깥이나 왼쪽 테이블의 열이 빠지고, 서브쿼리 안 5곳은 순서만 다름. 앞의 자리 약 9,000곳(로컬 SQLite 파일)과 SQL Server 약 3,600곳에서 틀린 이름만 빠지고, 열의 순서는 서브쿼리 안에서만 달라짐 | 없음(문법을 바꾸지 않음) | 이름이 겹친 24개 문장에서 안쪽 이름의 정의와 Outline이 안쪽 테이블을 가리킴. 읽기 전용·`DROP` 판단, 결과 편집 가능 여부, 실행 취소는 의미 모델을 읽지 않음 |
 | `RETURNING`, 괄호로 묶은 `INSERT`의 쿼리 | 비어 있거나 틀린 목록이던 자리에 열이 나옴. 이전에 잰 자리 약 8,700곳은 `INSERT … RETURNING \|` 하나 말고는 같음 | 위의 것 말고는 없음 | `UPDATE … RETURNING`의 Outline이 바꾸는 열만 보임. 나머지 답은 위와 같은 글에서 같음. 2,000줄 본문을 읽는 시간은 같음 |
 | 트리거의 `NEW`와 `OLD` | 트리거의 빈 자리 32곳과 글자를 친 45곳(로컬 SQLite 파일), PostgreSQL 3곳, Oracle 13곳. `NEW.`과 `OLD.` 뒤의 자리에 트리거를 건 테이블의 열이 나옴. Oracle은 위의 남은 것 말고 모두 나옴. 트리거가 아닌 자리는 같음 | 트리거의 머리에 `WHEN`이 있는 글, `FROM` 없는 `SELECT`에 `WHERE`가 있는 글. 오류는 늘지 않음 | 읽기 전용·`DROP` 판단, 문장 나누기, DDL 작업은 글 731개(SQLite·SQL Server·PostgreSQL·Oracle 방언)와 저장소·시험의 글 2,903개에서 같음. 읽는 이름과 Outline은 트리거의 조건과 두 행에서 늘어남 |
@@ -964,3 +967,4 @@ PL/SQL과 PL/pgSQL(`$$` 본문)에서 선언한 `r t%ROWTYPE`, `r c%ROWTYPE`와 
 - 2027-01-02 `CROSS APPLY`와 `OUTER APPLY`를 읽음(작업 1426, `chromite/task-1426-apply`, 위 "CROSS APPLY와 OUTER APPLY"). 영향받을 수 있는 기능: 위 "이 문법을 읽는 곳"의 자동 완성, 이름 이동. 회귀 테스트는 실행하지 않았다
 - 2027-01-02 `AND`, `OR`, `NOT`으로 끝난 조건과 `THEN` 없는 `WHEN`을 읽음(작업 1427, `chromite/task-1427-unfinished-conditions`, 위 "끝나지 않은 조건"). 영향받을 수 있는 기능: 위 "이 문법을 읽는 곳"의 자동 완성, 이름 이동. 회귀 테스트는 실행하지 않았다
 - 2027-01-02 서브쿼리에서 안쪽 이름이 바깥 이름을 이기고, `*`이 자기 `FROM`의 열만 나타냄(작업 1437, `chromite/task-1437-inner-names`, 위 "서브쿼리의 이름"). 영향받을 수 있는 기능: 자동 완성, 이름 이동, 마우스 올림, Outline, LSP. 회귀 테스트는 실행하지 않았다
+- 2027-01-02 서브쿼리 안의 `APPLY`와 `LATERAL`, 겹친 `APPLY`의 오른쪽에서 바깥 쿼리의 열이 나옴(작업 1431, `chromite/task-1431-apply-outer`, 위 "CROSS APPLY와 OUTER APPLY"). 영향받을 수 있는 기능: 자동 완성, 이름 이동, 마우스 올림, Outline, LSP. 회귀 테스트는 실행하지 않았다

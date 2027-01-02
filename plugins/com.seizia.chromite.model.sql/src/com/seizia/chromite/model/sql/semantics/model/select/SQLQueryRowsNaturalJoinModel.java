@@ -1,7 +1,7 @@
 /*
  * DBeaver - Universal Database Manager
  * Copyright (C) 2010-2026 DBeaver Corp and others
- * Modifications Copyright (C) 2026 Chromite contributors
+ * Modifications Copyright (C) 2026-2027 Chromite contributors
  *
  * Licensed under the Apache License, Version 2.0 (the "License");
  * you may not use this file except in compliance with the License.
@@ -35,6 +35,10 @@ import java.util.function.Supplier;
 
 /**
  * Describes natural join clause
+ * <p>
+ * 변경 이력:
+ * - 2027-01-02 Chromite: 서브쿼리 안의 {@code JOIN LATERAL}이 바깥 쿼리의 열도 봄 (작업 1431, docs/chromite/swing-sql-completion.md
+ *   "CROSS APPLY와 OUTER APPLY")
  */
 public class SQLQueryRowsNaturalJoinModel extends SQLQueryRowsSetOperationModel
     implements SQLQueryNodeModel.NodeSubtreeTraverseControl<SQLQueryRowsSourceModel, SQLQueryRowsDataContext> {
@@ -149,7 +153,11 @@ public class SQLQueryRowsNaturalJoinModel extends SQLQueryRowsSetOperationModel
         @NotNull SQLQueryRowsSourceModel child,
         @Nullable SQLQueryRowsDataContext defaultContext
     ) {
-        return this.isLateral && child == this.right ? this.left.getRowsDataContext() : defaultContext;
+        if (!this.isLateral || child != this.right) {
+            return defaultContext;
+        }
+        SQLQueryRowsDataContext visible = this.left.getRowsDataContext();
+        return defaultContext == null ? visible : visible.combineWithOuter(defaultContext);
     }
 
     @NotNull
