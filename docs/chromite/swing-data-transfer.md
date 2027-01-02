@@ -1739,6 +1739,8 @@ XLSX로 내보낸 파일을 열어 바로 읽고, 거르고, 인쇄할 수 있�
   - SQL Server의 드라이버는 소수 38자리까지만 받으므로 열의 소수 자리에서 반올림해 보낸다(`SQLServerDecimalValueHandler`).
   - 실수 열에 넣는 단정밀도는 그대로다. 더 정밀한 실수 열에서 `real` 1.1은 1.100000023841858이다. 그 열의 값은 이진수이고 `real`이 담은 수가 바로 그 값이다.
   - NaN과 무한대는 전처럼 실수로 보낸다. PostgreSQL의 자릿수 없는 `numeric`은 받고 다른 DB는 거절한다.
+- SQL Server의 `money`와 `smallmoney`에도 그 십진수를 소수 4자리로 반올림해 글로 보낸다(`SQLServerMoneyValueHandler`, 2027-01-02, 작업 1419). 26.6.0까지는 1천만 이상이거나
+  0.001보다 작은 실수를 `1.2345678E7` 같은 글로 보내 서버가 거절했다. NaN과 무한대, 범위를 넘는 값은 전처럼 거절한다.
 - 열의 소수 자리보다 긴 값은 전처럼 반올림된다. MySQL과 MariaDB는 전에도 가장 짧은 십진수를 저장했다.
 - 데이터 비교는 이 열들을 견주지 않는다: 실수와 십진수는 형식이 다르다고 건너뛴다.
 - 확인하지 못한 것: DB2(자기 처리기가 실수를 그대로 보낸다)와, 서버가 없는 다른 DB.
@@ -3416,7 +3418,7 @@ SQL Server의 `rowversion`(서버와 드라이버가 부르는 이름은 `timest
     그대로 쓰는 같은 제품 사이의 복사도 전과 같다. 1E100이 필요하면
     매핑에서 `DOUBLE`(SQL Server는 `float`)을 고른다.
   - 원본을 미리 훑지 않는다. 거절은 그 행에 이르러 나온다.
-- SQLite의 실수는 십진수로 바꿔 보낸다. SQL Server는 실수 0.1을 `decimal(38,18)`에 0.100000000000000006으로 저장한다.
+- 원본의 실수는 십진수로 바꿔 보낸다("십진수 열로 옮기는 실수").
 - 원본 열의 NOT NULL은 다른 형식과 같은 규칙으로 옮긴다("새 테이블의 NOT NULL").
 - 스키마 비교는 전에 앱이 만든 열을 다르다고 보여 준다: H2의 `DOUBLE` 열은 `DECFLOAT | DOUBLE PRECISION`, MySQL과 MariaDB의 `DOUBLE`, SQL Server의 `float` 열도 새 형식과 나란히 나온다. 이미 만든 복사본의 값은 돌아오지 않는다.
 - 그대로 둔 것: Agent의 `copyTable`은 소수만 이 대응을 쓴다([ai-agent.md](ai-agent.md) "copyTable이 만드는 수와 시각의 열"). DB2와 Firebird는 서버가 없어 확인하지 못했다.
@@ -3720,6 +3722,8 @@ MariaDB `items`·`tags`, SQL Server `dbo.customers`에 지울 행 2개). 한국�
 
 ## 변경 이력
 
+- 2027-01-02 작업 1419(`chromite/task-1419-money-doubles`): SQL Server `money`, `smallmoney` 열에 1천만 이상의 실수를 넣을 수 있음("십진수 열로 옮기는 실수"). `ext.mssql`. 회귀 테스트는 실행하지 않았다.
+  영향받을 수 있는 기능: `money` 열의 편집과 가져오기, 실수를 `money` 열로 옮기는 데이터 옮기기
 - 2027-01-02 작업 1405(`chromite/task-1405-pg-numeric`): SQLite의 정밀도 없는 수의 열이 새 PostgreSQL 테이블에서 `numeric`이 됨("정밀도 없는 수"). `ext.postgresql`, `ext.greenplum`. 회귀 테스트는 실행하지 않았다.
   영향받을 수 있는 기능: 정밀도 없는 소수 열을 PostgreSQL과 그 계열로 옮기는 데이터 옮기기와 스키마 비교, Agent의 `copyTable`이 만드는 소수 열
 - 2027-01-02 작업 1413(`chromite/task-1413-decimal-doubles`): 실수를 십진수 열에 그 실수의 가장 짧은 십진수로 저장함("십진수 열로 옮기는 실수"). `model.jdbc`, `ext.mssql`. 회귀 테스트는 실행하지 않았다.
