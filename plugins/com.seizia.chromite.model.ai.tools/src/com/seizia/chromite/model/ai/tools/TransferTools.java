@@ -1,6 +1,6 @@
 /*
  * Chromite - Database Workbench
- * Copyright (C) 2026 Chromite contributors
+ * Copyright (C) 2026-2027 Chromite contributors
  *
  * Licensed under the Apache License, Version 2.0 (the "License");
  * you may not use this file except in compliance with the License.
@@ -84,6 +84,7 @@ import java.sql.Types;
 import java.time.temporal.TemporalAccessor;
 import java.util.ArrayList;
 import java.util.Date;
+import java.util.HashMap;
 import java.util.HashSet;
 import java.util.LinkedHashMap;
 import java.util.List;
@@ -195,6 +196,7 @@ import java.util.StringJoiner;
  * - 2027-01-02 copyTable이 다른 DB의 기하를 옮길 새 열을 데이터 전송과 같은 형식으로 만들고 답에 적음({@link CopyTypes#getGeometryType}) (작업 1355,
  *   docs/chromite/ai-agent.md "copyTable이 만드는 기하 열")
  * - 2027-01-02 {@code copyTable}이 대상을 {@link CopiedObjects}에 알림: 배열을 읽는 방법이 대상에 따라 다름 (작업 1410)
+ * - 2027-01-02 {@code copyTable}이 새 열의 형식을 행을 읽은 뒤에 정함({@link SourceColumn}): SQLite는 행마다 값의 형식이 다르다 (작업 1406)
  * - 2027-01-02 {@code exportData}가 H2의 {@code JSON}과 {@code ROW}를 글로 씀({@link AgentJson#readShownObject}) (작업 1414, docs/chromite/ai-agent.md
  *   "H2의 JSON과 ROW")
  */
@@ -904,6 +906,7 @@ public class TransferTools extends AgentTool
         boolean createTarget = AgentArgs.getBoolean(args, "createTarget", false);
         int maxRows = maxRows(args);
         List<String> columnNames = new ArrayList<>();
+        List<SourceColumn> sourceColumns = new ArrayList<>();
         List<String> createColumns = new ArrayList<>();
         // The types of the new columns that another product has to hold: of decimals, of times and of geometries
         Map<Integer, String> decimalTypes = new LinkedHashMap<>();
@@ -918,11 +921,13 @@ public class TransferTools extends AgentTool
         Set<Integer> bitColumns = new HashSet<>();
         boolean[] truncated = new boolean[1];
         SQLRowSecurity[] rowSecurity = new SQLRowSecurity[1];
+        Map<String, String> declaredTypes = new HashMap<>();
         AgentSql.run(context.getMonitor(), source, AgentArgs.getString(args, "sourceDatabase"), AgentSql.Mode.READ_ONLY, (connection, runner) -> {
             AgentNames.QName sourceQName = AgentNames.resolve(connection, sourceFamily, sourceTable);
             // Between SQLite databases the declared types: the driver's name of a type depends on the first row
-            Map<String, String> declaredTypes = sourceDs instanceof SQLiteDataSource && targetDs instanceof SQLiteDataSource
-                ? AgentValues.readSQLiteTypes(connection, sourceQName) : Map.of();
+            if (sourceDs instanceof SQLiteDataSource && targetDs instanceof SQLiteDataSource) {
+                declaredTypes.putAll(AgentValues.readSQLiteTypes(connection, sourceQName));
+            }
             rowSecurity[0] = SQLRowSecurity.read(
                 connection, sourceDs.getSQLDialect().getDialectId(), sourceQName.catalog(), sourceQName.schema(), sourceQName.name());
             String sql = "SELECT * FROM " + sourceQName.quoted(sourceDs);
@@ -933,8 +938,8 @@ public class TransferTools extends AgentTool
                 try (ResultSet rs = statement.executeQuery(sql)) {
                     ResultSetMetaData meta = rs.getMetaData();
                     for (int i = 1; i <= meta.getColumnCount(); i++) {
-                        String declaredType = declaredTypes.get(meta.getColumnName(i));
                         columnNames.add(meta.getColumnName(i));
+                        sourceColumns.add(SourceColumn.of(meta, i));
                         int type = meta.getColumnType(i);
                         if ((type == Types.CHAR || type == Types.NCHAR) && !(sourceDs instanceof SQLiteDataSource)) {
                             paddedColumns.add(i - 1);
@@ -945,17 +950,9 @@ public class TransferTools extends AgentTool
                         }
                         String geometryType = sameProduct ? null
                             : CopyTypes.getGeometryType(sourceDs, targetDs, new JDBCColumnMetaData(sourceDs, meta, i - 1));
-                        String createType = geometryType != null ? geometryType : declaredType != null ? declaredType
-                            : targetType(meta, i, sourceDs, sourceFamily, targetDs, targetFamily, sameProduct);
                         if (geometryType != null) {
                             geometryTypes.put(i - 1, geometryType);
-                        } else if (!sameProduct && (type == Types.DECIMAL || type == Types.NUMERIC)) {
-                            decimalTypes.put(i - 1, createType);
-                        } else if (!sameProduct && !(targetDs instanceof SQLiteDataSource)) {
-                            timeTypes.put(i - 1, createType);
                         }
-                        createColumns.add(targetDs.getSQLDialect().getQuotedObjectName(meta.getColumnName(i)) + " " + createType +
-                            (meta.isNullable(i) == ResultSetMetaData.columnNoNulls ? " NOT NULL" : ""));
                     }
                     objects.readSourceZone(runner.getSession());
                     while (rs.next()) {
@@ -988,6 +985,25 @@ public class TransferTools extends AgentTool
         });
         List<String> changes = new ArrayList<>();
         if (createTarget) {
+            for (int i = 0; i < sourceColumns.size(); i++) {
+                SourceColumn column = sourceColumns.get(i);
+                if (!sameProduct && sourceDs instanceof SQLiteDataSource sqlite) {
+                    column = column.withType(CopyTypes.getSQLiteNumberType(sqlite, rows, i, column.name(), column.type(), column.typeName()));
+                }
+                String geometryType = geometryTypes.get(i);
+                String declaredType = declaredTypes.get(column.name());
+                String createType = geometryType != null ? geometryType : declaredType != null ? declaredType
+                    : targetType(column, sourceDs, sourceFamily, targetDs, targetFamily, sameProduct);
+                if (geometryType == null && !sameProduct) {
+                    if (column.type() == Types.DECIMAL || column.type() == Types.NUMERIC) {
+                        decimalTypes.put(i, createType);
+                    } else if (!(targetDs instanceof SQLiteDataSource)) {
+                        timeTypes.put(i, createType);
+                    }
+                }
+                createColumns.add(targetDs.getSQLDialect().getQuotedObjectName(column.name()) + " " + createType +
+                    (column.required() ? " NOT NULL" : ""));
+            }
             for (Map.Entry<Integer, String> e : geometryTypes.entrySet()) {
                 objects.checkGeometries(context.getMonitor(), targetDs, e.getKey(), columnNames.get(e.getKey()), e.getValue(), rows);
             }
@@ -1156,18 +1172,17 @@ public class TransferTools extends AgentTool
      */
     @NotNull
     private static String targetType(
-        @NotNull ResultSetMetaData meta,
-        int column,
+        @NotNull SourceColumn column,
         @NotNull DBPDataSource sourceDs,
         @NotNull DbFamily source,
         @NotNull DBPDataSource targetDs,
         @NotNull DbFamily target,
         boolean sameProduct
-    ) throws SQLException {
-        int type = meta.getColumnType(column);
-        int precision = meta.getPrecision(column);
-        int scale = meta.getScale(column);
-        String name = meta.getColumnTypeName(column);
+    ) {
+        int type = column.type();
+        int precision = column.precision();
+        int scale = column.scale();
+        String name = column.typeName();
         boolean mysql = target == DbFamily.MYSQL || target == DbFamily.MARIADB;
         if (sameProduct) {
             // The driver tells a length for others too: uniqueidentifier, rowversion, money
@@ -1186,7 +1201,7 @@ public class TransferTools extends AgentTool
                 return name + "(MAX)";
             }
             if (upperName.equals("RAW")) {
-                return name + "(" + meta.getColumnDisplaySize(column) + ")";
+                return name + "(" + column.displaySize() + ")";
             }
             if (mysql && (type == Types.TIME || type == Types.TIMESTAMP) && scale > 0) {
                 return name + "(" + scale + ")";
@@ -1252,6 +1267,36 @@ public class TransferTools extends AgentTool
                 : anyText;
             default -> anyText;
         };
+    }
+
+    /**
+     * What the driver tells of a column of copyTable's source. The types of the new table are chosen when its result is closed.
+     */
+    private record SourceColumn(
+        @NotNull String name,
+        @NotNull String typeName,
+        int type,
+        int precision,
+        int scale,
+        int displaySize,
+        boolean required
+    ) {
+        @NotNull
+        static SourceColumn of(@NotNull ResultSetMetaData meta, int column) throws SQLException {
+            return new SourceColumn(
+                meta.getColumnName(column),
+                CommonUtils.notEmpty(meta.getColumnTypeName(column)),
+                meta.getColumnType(column),
+                meta.getPrecision(column),
+                meta.getScale(column),
+                meta.getColumnDisplaySize(column),
+                meta.isNullable(column) == ResultSetMetaData.columnNoNulls);
+        }
+
+        @NotNull
+        SourceColumn withType(int type) {
+            return new SourceColumn(name, typeName, type, precision, scale, displaySize, required);
+        }
     }
 
     // ------------------------------------------------------------------ helpers
