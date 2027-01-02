@@ -107,6 +107,7 @@ public class CoreMessages extends NLS {
     public static String main_cant_open;
     public static String main_save_as_title;
     public static String main_file_exists;
+    public static String main_file_changed;
     public static String main_cant_save;
     public static String main_sql_files;
     public static String main_database_files;
@@ -462,6 +463,9 @@ public class CoreMessages extends NLS {
     public static String scripts_no_privilege;
     public static String sql_file_invalid_text;
     public static String sql_file_neither;
+    public static String sql_file_reloaded;
+    public static String sql_file_changed;
+    public static String sql_file_gone;
     public static String sql_file_unmappable;
 
     static {

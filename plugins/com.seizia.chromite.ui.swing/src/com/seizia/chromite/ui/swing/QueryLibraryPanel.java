@@ -59,6 +59,7 @@ import java.nio.file.Path;
 import java.time.format.DateTimeFormatter;
 import java.time.format.FormatStyle;
 import java.util.ArrayList;
+import java.util.Arrays;
 import java.util.Collection;
 import java.util.Enumeration;
 import java.util.HashMap;
@@ -130,6 +131,8 @@ import java.util.function.Consumer;
  *   docs/chromite/swing-query-library.md "복제와 저장소 만들기")
  * - 2027-01-02 Pull과 Commit &amp; Push가 성공하면 로그인을 거절한 서버의 확인을 다시 시작함 (작업 1448,
  *   docs/chromite/swing-query-library.md "새 커밋 확인")
+ * - 2027-01-02 Git 명령이 바꾼 SQL 파일의 창을 새로 읽거나 알림: 그 창의 Save가 받아 온 변경을 되돌렸다 (작업 1448,
+ *   docs/chromite/swing-query-library.md "바뀐 SQL 파일의 창")
  */
 final class QueryLibraryPanel extends JPanel {
 
@@ -1570,24 +1573,78 @@ final class QueryLibraryPanel extends JPanel {
         return false;
     }
 
+    /**
+     * The windows of SQL files below a working copy that were opened from the disk. Those of queries notice a change when the
+     * library is read ({@link QueryLibraryEditor#libraryRead}).
+     */
+    @NotNull
+    private Map<SqlEditorPanel, Path> getFileWindows() {
+        List<Path> workTrees = folders.stream().filter(folder -> folder.workTree != null)
+            .map(folder -> folder.workTree.toAbsolutePath().normalize()).toList();
+        Map<SqlEditorPanel, Path> windows = new LinkedHashMap<>();
+        for (SqlEditorPanel window : host.getQueryWindows()) {
+            Path file = window.getFile();
+            if (window.getExtension() == null && file != null && workTrees.stream().anyMatch(file.toAbsolutePath().normalize()::startsWith)) {
+                windows.put(window, file);
+            }
+        }
+        return windows;
+    }
+
+    /**
+     * The files of windows; one that is missing or can't be read has no entry.
+     */
+    @NotNull
+    private static Map<SqlEditorPanel, byte[]> readFiles(@NotNull Map<SqlEditorPanel, Path> windows) {
+        Map<SqlEditorPanel, byte[]> files = new HashMap<>();
+        windows.forEach((window, file) -> {
+            try {
+                files.put(window, Files.readAllBytes(file));
+            } catch (IOException e) {
+                log.debug("Can't read " + file, e);
+            }
+        });
+        return files;
+    }
+
+    private static void fileChanged(@NotNull SqlEditorPanel window, @Nullable byte[] bytes) {
+        if (bytes == null && Files.exists(window.getFile())) {
+            // Can't be read just now
+            return;
+        }
+        try {
+            window.fileChanged(bytes != null ? SqlFileContent.parse(bytes) : null);
+        } catch (IOException e) {
+            log.debug("Can't show " + window.getFile() + " again", e);
+        }
+    }
+
     private void runGit(@NotNull String title, @NotNull GitTask task) {
         gitRunning = true;
         updateActions();
+        Map<SqlEditorPanel, Path> windows = getFileWindows();
         new AbstractJob("Query Library: " + title) { //$NON-NLS-1$
             @NotNull
             @Override
             protected IStatus run(@NotNull DBRProgressMonitor monitor) {
                 Runnable finish;
                 fetcher.interrupt();
+                Map<SqlEditorPanel, byte[]> before = readFiles(windows);
                 try {
                     finish = task.run(monitor);
                 } catch (IOException e) {
                     finish = () -> DBWorkbench.getPlatformUI().showError(title, ToolsMessages.library_git_failed, e);
                 }
                 Runnable done = finish;
+                Map<SqlEditorPanel, byte[]> after = readFiles(windows);
                 SwingUtilities.invokeLater(() -> {
                     gitRunning = false;
                     reload();
+                    windows.forEach((window, file) -> {
+                        if (!Arrays.equals(before.get(window), after.get(window)) && file.equals(window.getFile())) {
+                            fileChanged(window, after.get(window));
+                        }
+                    });
                     done.run();
                 });
                 return Status.OK_STATUS;

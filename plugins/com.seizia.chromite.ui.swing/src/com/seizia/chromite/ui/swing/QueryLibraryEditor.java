@@ -110,6 +110,7 @@ import java.util.Objects;
  * - 2026-12-29 앱의 HTML 글을 {@link UiHtml#own}으로 표시: 표시하지 않은 글은 {@code <html>}로 시작해도 글자 그대로 보임. 저장 충돌 안내에 넣는 이름을 이스케이프 (작업 1157,
  *   docs/chromite/outside-text.md)
  * - 2026-12-30 쿼리를 라이브러리 파일의 형식과 줄바꿈으로 엶 (작업 1325, docs/chromite/swing-query-library.md "저장 형식")
+ * - 2027-01-02 디스크 알림을 {@link DiskNotice}로 나눔 (작업 1448, docs/chromite/swing-query-library.md "바뀐 SQL 파일의 창")
  */
 final class QueryLibraryEditor implements SqlEditorExtension {
 
@@ -133,10 +134,7 @@ final class QueryLibraryEditor implements SqlEditorExtension {
     private List<QueryLibraryParameter> parameters = new ArrayList<>();
     private boolean updating;
     // Changed on disk by someone else
-    private final JLabel diskNoticeLabel = new JLabel();
-    private final JButton diskNoticeReload = new JButton();
-    private final JPanel diskNotice;
-    private boolean diskNoticeWarning;
+    private final DiskNotice diskNotice;
     // The disk version the notice is about, and whether the user closed the notice for it (not shown again for it)
     @Nullable
     private String noticedContent;
@@ -146,7 +144,7 @@ final class QueryLibraryEditor implements SqlEditorExtension {
         this.host = host;
         this.item = item.copy();
         this.parameters = new ArrayList<>(this.item.getParameters());
-        diskNotice = createDiskNotice();
+        diskNotice = new DiskNotice(this::reloadFromDisk, () -> dismissed = true);
         header = new JPanel(new BorderLayout());
         header.add(diskNotice, BorderLayout.NORTH);
         header.add(createHeader(), BorderLayout.CENTER);
@@ -567,9 +565,8 @@ final class QueryLibraryEditor implements SqlEditorExtension {
         String diskContent = onDisk != null ? getEditedContent(onDisk) : null;
         if (diskContent != null && diskContent.equals(getEditedContent(item))) {
             // The same as here (also after someone undid their change): a warning is out of date, a "reloaded" note stays
-            if (diskNoticeWarning) {
+            if (diskNotice.isWarning()) {
                 diskNotice.setVisible(false);
-                diskNoticeWarning = false;
             }
             noticedContent = null;
             return;
@@ -581,22 +578,13 @@ final class QueryLibraryEditor implements SqlEditorExtension {
         dismissed = false;
         String time = LocalTime.now().withNano(0).toString();
         if (onDisk == null) {
-            showDiskNotice(true, NLS.bind(ToolsMessages.library_disk_missing, time), false);
+            diskNotice.show(true, NLS.bind(ToolsMessages.library_disk_missing, time), false);
         } else if (!window.isDirty()) {
             reload(onDisk);
-            showDiskNotice(false, NLS.bind(ToolsMessages.library_disk_reloaded, time), false);
+            diskNotice.show(false, NLS.bind(ToolsMessages.library_disk_reloaded, time), false);
         } else {
-            showDiskNotice(true, NLS.bind(ToolsMessages.library_disk_changed, time), true);
+            diskNotice.show(true, NLS.bind(ToolsMessages.library_disk_changed, time), true);
         }
-    }
-
-    private void showDiskNotice(boolean warning, @NotNull String text, boolean offerReload) {
-        diskNoticeWarning = warning;
-        diskNoticeLabel.setIcon(UiIcons.get(warning ? "warning" : "info")); //$NON-NLS-1$ //$NON-NLS-2$
-        diskNoticeLabel.setText(text);
-        diskNoticeReload.setVisible(offerReload);
-        diskNotice.setVisible(true);
-        diskNotice.revalidate();
     }
 
     /**
@@ -612,32 +600,6 @@ final class QueryLibraryEditor implements SqlEditorExtension {
         } catch (IOException e) {
             DBWorkbench.getPlatformUI().showError(ToolsMessages.library_disk_reload, NLS.bind(ToolsMessages.library_error_read, file), e);
         }
-    }
-
-    /**
-     * The notice above the header fields: the query changed on disk (reloaded, or Reload offered) or disappeared.
-     */
-    @NotNull
-    private JPanel createDiskNotice() {
-        JPanel panel = new JPanel(new BorderLayout(UIScale.scale(8), 0));
-        panel.setBorder(BorderFactory.createEmptyBorder(UIScale.scale(4), UIScale.scale(10), UIScale.scale(2), UIScale.scale(10)));
-        diskNoticeLabel.setIconTextGap(UIScale.scale(6));
-        panel.add(diskNoticeLabel, BorderLayout.CENTER);
-        diskNoticeReload.setText(ToolsMessages.library_disk_reload);
-        diskNoticeReload.setToolTipText(ToolsMessages.library_disk_reload_tip);
-        diskNoticeReload.addActionListener(e -> reloadFromDisk());
-        JButton dismiss = new JButton(ToolsMessages.library_disk_dismiss);
-        dismiss.addActionListener(e -> {
-            dismissed = true;
-            panel.setVisible(false);
-        });
-        JPanel buttons = new JPanel(new FlowLayout(FlowLayout.RIGHT, UIScale.scale(4), 0));
-        buttons.setOpaque(false);
-        buttons.add(diskNoticeReload);
-        buttons.add(dismiss);
-        panel.add(buttons, BorderLayout.EAST);
-        panel.setVisible(false);
-        return panel;
     }
 
     @Nullable
