@@ -18,6 +18,7 @@ package com.seizia.chromite.model.sql.parser;
 
 import net.sf.jsqlparser.expression.Alias;
 import net.sf.jsqlparser.expression.Expression;
+import net.sf.jsqlparser.expression.Function;
 import net.sf.jsqlparser.schema.Column;
 import net.sf.jsqlparser.schema.Table;
 import net.sf.jsqlparser.statement.select.*;
@@ -47,6 +48,8 @@ import java.util.Set;
  *     <li>{@code SELECT * FROM (쿼리) x}만은 안쪽 쿼리로 본다: 결과 열이 안쪽 쿼리의 열 그대로다. 필터와 정렬이 이 모양으로 감싼다.</li>
  *     <li>조인에서 테이블 이름 없이 쓴 열은 그 이름을 가진 것이 FROM에 하나뿐이어야 한다. 그래서 하위 쿼리와 CTE가 주는 열의 이름도
  *     읽는다({@link Source#columnNames}). 같은 이름이 둘이면 잰 서버 여섯은 모두 거절하지만, 재지 않은 서버가 말없이 한쪽을 고를 수 있어 거절에 기대지 않는다.</li>
+ *     <li>{@code ROLLUP}, {@code CUBE}, {@code GROUPING SETS}로 묶은 쿼리의 열은 하나도 증명하지 않는다. 묶음에서 빠진 열은 실제 값 대신
+ *     빈 값으로 보인다. 그런 칸을 고치면 보이지 않는 값을 덮어쓴다.</li>
  *     <li>{@code *}가 몇 열이 되는지는 글로 알 수 없으므로 그 뒤의 항목은 끝에서부터 센다. 센 자리가 맞는지는 결과 열의 이름으로 다시 확인한다.</li>
  * </ul>
  * 이름은 쓴 그대로 두고, 서버처럼 읽은 이름({@link #getServerName})으로 견준다.
@@ -57,6 +60,7 @@ import java.util.Set;
  *   {@code SELECT "code" AS code}의 글을 키로 써서 다른 행을 고쳤다 (작업 1047, 같은 문서)
  * - 2027-01-02 {@link #isReadOnce}: 열을 알려 주는 서버(PostgreSQL)에서 행을 증명하는 데 씀. 데이터를 바꾸는 CTE를 읽다가 생기던 내부 오류를 고침
  *   (작업 1027, 같은 문서 "PostgreSQL이 알려 주는 열")
+ * - 2027-01-02 {@code ROLLUP}, {@code CUBE}, {@code GROUPING SETS}로 묶은 쿼리의 열은 증명하지 않음 (작업 1425, 같은 문서 "여러 묶음의 쿼리")
  */
 public final class SQLResultColumnOrigins {
 
@@ -65,6 +69,9 @@ public final class SQLResultColumnOrigins {
 
     /** Catalog, schema and table */
     private static final int MAX_TABLE_NAME_PARTS = 3;
+
+    /** Words that the parser reads as functions in a GROUP BY. Their groups leave columns out */
+    private static final Set<String> GROUPING_FUNCTIONS = Set.of("ROLLUP", "CUBE");
 
     /** Queries of the WITH that use each other twice double the sources with each of them */
     private static final int MAX_ROW_SOURCES = 1000;
@@ -171,9 +178,7 @@ public final class SQLResultColumnOrigins {
                 select = parentheses.getSelect();
                 continue;
             }
-            if (!(select instanceof PlainSelect plain) || plain.getFromItem() == null || !CommonUtils.isEmpty(plain.getLateralViews())
-                || !CommonUtils.isEmpty(plain.getIntoTables())) {
-                // SELECT INTO gives no rows: they are from a later statement of the batch
+            if (!(select instanceof PlainSelect plain) || plain.getFromItem() == null || !isTableRowQuery(plain)) {
                 return null;
             }
             grouped |= plain.getGroupBy() != null;
@@ -192,6 +197,29 @@ public final class SQLResultColumnOrigins {
                 dataSource, statement, sources, readItems(plain), readAliases(plain), grouped, hasCommonColumns);
         }
         return null;
+    }
+
+    /**
+     * Whether the table columns in a row of the query have the values of their rows in the FROM.
+     */
+    private static boolean isTableRowQuery(@NotNull PlainSelect select) {
+        // SELECT INTO gives no rows: they are from a later statement of the batch
+        return CommonUtils.isEmpty(select.getLateralViews()) && CommonUtils.isEmpty(select.getIntoTables())
+            && (select.getGroupBy() == null || !isGroupingSeveralWays(select.getGroupBy()));
+    }
+
+    /**
+     * Whether some of the groups leave out columns that others have: these columns are empty in the rows of such a group.
+     */
+    private static boolean isGroupingSeveralWays(@NotNull GroupByElement groupBy) {
+        return groupBy.isMysqlWithRollup() || !CommonUtils.isEmpty(groupBy.getGroupingSets())
+            || hasGroupingFunction(groupBy.getGroupByExpressionList());
+    }
+
+    private static boolean hasGroupingFunction(@Nullable List<?> expressions) {
+        return CommonUtils.safeList(expressions).stream().anyMatch(
+            expression -> expression instanceof Function function && GROUPING_FUNCTIONS.contains(function.getName().toUpperCase(Locale.ENGLISH))
+                || expression instanceof List<?> list && hasGroupingFunction(list));
     }
 
     /**
@@ -354,7 +382,7 @@ public final class SQLResultColumnOrigins {
         if (select instanceof ParenthesedSelect parentheses) {
             return readRowTables(parentheses.getSelect(), withItems);
         }
-        return select instanceof PlainSelect plain && CommonUtils.isEmpty(plain.getLateralViews()) && CommonUtils.isEmpty(plain.getIntoTables())
+        return select instanceof PlainSelect plain && isTableRowQuery(plain)
             && (plain.getFromItem() == null || readRowTables(plain.getFromItem(), plain.getJoins(), withItems));
     }
 
