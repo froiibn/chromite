@@ -21,6 +21,7 @@ import com.google.gson.stream.JsonReader;
 import com.google.gson.stream.JsonToken;
 import com.seizia.chromite.model.DBPDataSourcePermission;
 import com.seizia.chromite.model.messages.ModelMessages;
+import com.seizia.chromite.utils.RuntimeUtils;
 import org.eclipse.core.runtime.IConfigurationElement;
 import org.eclipse.core.runtime.Platform;
 import org.eclipse.osgi.util.NLS;
@@ -35,6 +36,7 @@ import java.nio.charset.CharacterCodingException;
 import java.nio.charset.StandardCharsets;
 import java.nio.file.AccessDeniedException;
 import java.nio.file.Files;
+import java.nio.file.InvalidPathException;
 import java.nio.file.NoSuchFileException;
 import java.nio.file.Path;
 import java.util.ArrayList;
@@ -63,6 +65,7 @@ import java.util.stream.Collectors;
  * - 2026-12-26 Chromite Agent와 MCP 서버의 제한. 없는 도구와 제공자의 ID도 오류다 (작업 739, docs/chromite/company-policy.md)
  * - 2026-12-26 회사가 주는 연결. 비밀번호가 될 수 있는 키와 주소는 오류이고, 오류의 글에 그 값을 넣지 않는다: 정책 파일은 누구나 읽는다
  *   (작업 740, docs/chromite/company-policy.md "회사가 주는 연결")
+ * - 2027-01-02 업데이트가 오는 폴더({@link #readUpdates}): 나머지와 따로 읽음 (작업 1444, docs/chromite/company-policy.md "updates")
  */
 final class DBPCompanyPolicyReader {
 
@@ -101,6 +104,7 @@ final class DBPCompanyPolicyReader {
     private static final String KEY_HOSTS = "hosts"; //$NON-NLS-1$
     private static final String KEY_TOOLS = "tools"; //$NON-NLS-1$
     private static final String KEY_AGENT_TOOLS = "agentTools"; //$NON-NLS-1$
+    private static final String KEY_UPDATES = "updates"; //$NON-NLS-1$
 
     // The classes of the agent's tools (AIToolAccess); the tools and the providers are extensions of the bundles above this one
     private static final Set<String> TOOL_CLASSES = Set.of("@READ", "@WRITE", "@DANGEROUS"); //$NON-NLS-1$ //$NON-NLS-2$ //$NON-NLS-3$
@@ -130,6 +134,11 @@ final class DBPCompanyPolicyReader {
     private static final Pattern IPV6 = Pattern.compile("\\[[^\\]]*]"); //$NON-NLS-1$
     // jdbc:oracle:thin:user/password@host; /@alias has none
     private static final Pattern ORACLE_LOGIN = Pattern.compile("(?i)jdbc:oracle:\\w+:[^/@]*/[^@/]+@.*"); //$NON-NLS-1$
+
+    // A share or a drive, no variable and no device path. The server takes no ':' and '@': nobody writes a login there
+    private static final Pattern WINDOWS_FOLDER = Pattern.compile("([A-Za-z]:\\\\|\\\\\\\\(?![.?]+\\\\)[^\\\\:@%]+\\\\[^\\\\%])[^%]*"); //$NON-NLS-1$
+    private static final Pattern MAC_FOLDER = Pattern.compile("/(?!/).*"); //$NON-NLS-1$
+    private static final Pattern PATH_LOGIN = Pattern.compile(":[^/\\\\]*@"); //$NON-NLS-1$
 
     private static final Pattern HOURS = Pattern.compile("([01]\\d|2[0-3]):[0-5]\\d-([01]\\d|2[0-3]):[0-5]\\d"); //$NON-NLS-1$
     private static final String COLOR_PART = "(\\d{1,2}|1\\d\\d|2[0-4]\\d|25[0-5])"; //$NON-NLS-1$
@@ -165,6 +174,8 @@ final class DBPCompanyPolicyReader {
     @Nullable
     static DBPCompanyPolicy read(@NotNull Path file) {
         String error;
+        // Not known until the file tells it
+        DBPCompanyPolicy.UpdateOptions updates = null;
         try {
             byte[] bytes = Files.readAllBytes(file);
             String text = StandardCharsets.UTF_8.newDecoder().decode(ByteBuffer.wrap(bytes)).toString();
@@ -172,10 +183,17 @@ final class DBPCompanyPolicyReader {
                 text = text.substring(1);
             }
             int version = new DBPCompanyPolicyReader(text).readVersion();
+            try {
+                updates = new DBPCompanyPolicyReader(text).readUpdates();
+            } catch (PolicyException e) {
+                if (version == VERSION) {
+                    throw e;
+                }
+            }
             if (version != VERSION) {
                 throw new PolicyException(NLS.bind(ModelMessages.company_policy_error_version, version, VERSION));
             }
-            return new DBPCompanyPolicyReader(text).readPolicy(file);
+            return new DBPCompanyPolicyReader(text).readPolicy(file, updates);
         } catch (PolicyException e) {
             error = e.getMessage();
         } catch (NoSuchFileException e) {
@@ -186,7 +204,7 @@ final class DBPCompanyPolicyReader {
             error = Files.isDirectory(file) ? ModelMessages.company_policy_error_folder
                 : e instanceof AccessDeniedException ? ModelMessages.company_policy_error_access : e.toString();
         }
-        return new DBPCompanyPolicy(file, null, error, List.of(), List.of(), List.of(), DBPCompanyPolicy.AgentOptions.NONE);
+        return new DBPCompanyPolicy(file, null, error, List.of(), List.of(), List.of(), DBPCompanyPolicy.AgentOptions.NONE, updates);
     }
 
     /**
@@ -208,8 +226,53 @@ final class DBPCompanyPolicyReader {
         return version[0];
     }
 
+    /**
+     * Where new versions come from. Read apart from the rest: a mistake elsewhere in the file must not send the PC to the update site.
+     */
     @NotNull
-    private DBPCompanyPolicy readPolicy(@NotNull Path file) throws PolicyException {
+    private DBPCompanyPolicy.UpdateOptions readUpdates() throws PolicyException {
+        Path[] folder = {null};
+        parse(() -> readObject(KEY_VERSION, key -> {
+            if (!KEY_UPDATES.equals(key)) {
+                json.skipValue();
+                return true;
+            }
+            readObject(key, option -> {
+                if (!KEY_FOLDER.equals(option)) {
+                    return false;
+                }
+                folder[0] = readFolder(option);
+                return true;
+            });
+            if (folder[0] == null) {
+                throw fail(ModelMessages.company_policy_error_missing, KEY_FOLDER);
+            }
+            return true;
+        }));
+        return new DBPCompanyPolicy.UpdateOptions(folder[0]);
+    }
+
+    /**
+     * The full path of a folder on this system. Whether it is there is not looked at: a share can take long to answer. The
+     * error does not repeat the text, which can hold a password.
+     */
+    @NotNull
+    private Path readFolder(@NotNull String key) throws IOException, PolicyException {
+        String text = readText(key);
+        boolean windows = RuntimeUtils.isWindows();
+        String path = windows ? text.replace('/', '\\') : text;
+        try {
+            if ((windows ? WINDOWS_FOLDER : MAC_FOLDER).matcher(path).matches() && !PATH_LOGIN.matcher(path).find()) {
+                return Path.of(path).normalize();
+            }
+        } catch (InvalidPathException e) {
+            // (refused below)
+        }
+        throw fail(ModelMessages.company_policy_error_update_folder, key);
+    }
+
+    @NotNull
+    private DBPCompanyPolicy readPolicy(@NotNull Path file, @NotNull DBPCompanyPolicy.UpdateOptions updates) throws PolicyException {
         String[] name = {null};
         List<DBPCompanyPolicy.TypeOptions> types = new ArrayList<>();
         List<DBPCompanyPolicyRule> rules = new ArrayList<>();
@@ -219,7 +282,7 @@ final class DBPCompanyPolicyReader {
         DBPCompanyPolicy.AgentOptions[] agent = {DBPCompanyPolicy.AgentOptions.NONE};
         parse(() -> readObject(KEY_VERSION, key -> {
             switch (key) {
-                case KEY_VERSION -> json.skipValue();
+                case KEY_VERSION, KEY_UPDATES -> json.skipValue();
                 case KEY_NAME -> name[0] = readText(key);
                 case KEY_TYPES -> readArray(key, () -> {
                     DBPCompanyPolicy.TypeOptions type = readType();
@@ -252,7 +315,7 @@ final class DBPCompanyPolicyReader {
                 throw new PolicyException(usedType[1]);
             }
         }
-        return new DBPCompanyPolicy(file, name[0], null, types, rules, connections, agent[0]);
+        return new DBPCompanyPolicy(file, name[0], null, types, rules, connections, agent[0], updates);
     }
 
     @NotNull

@@ -50,9 +50,12 @@ public class UpdateMessages extends NLS {
     public static String update_whats_new;
     public static String update_button_available;
     public static String update_button_available_tip;
+    public static String update_available_folder;
     public static String update_open_download_page;
+    public static String update_open_folder;
     public static String update_button_failed;
     public static String update_failed_message;
+    public static String update_failed_folder_message;
     public static String update_try_again;
     public static String update_dismiss;
     public static String update_downloading;
@@ -119,6 +122,7 @@ public class UpdateMessages extends NLS {
     public static String update_options_checking;
     public static String update_options_up_to_date;
     public static String update_options_unreachable;
+    public static String update_options_unreachable_folder;
     public static String update_options_downloading;
     public static String update_options_ready;
     public static String update_options_ready_restart;
@@ -127,7 +131,9 @@ public class UpdateMessages extends NLS {
     public static String update_options_failed;
     public static String update_options_off;
     public static String update_options_notify;
+    public static String update_options_unknown;
     public static String update_options_privacy;
+    public static String update_options_folder;
 
     public static String update_file_title;
     public static String update_file_open_title;
@@ -143,6 +149,7 @@ public class UpdateMessages extends NLS {
     public static String update_file_refused;
     public static String update_file_untrusted;
     public static String update_file_not_read;
+    public static String update_file_no_answer;
 
     public static String exit_txn_title;
     public static String exit_txn_message;

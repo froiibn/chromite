@@ -17,6 +17,7 @@
 package com.seizia.chromite.model.update;
 
 import com.seizia.chromite.Log;
+import com.seizia.chromite.model.connection.DBPCompanyPolicy;
 import com.seizia.chromite.utils.GeneralUtils;
 import org.jkiss.code.NotNull;
 import org.jkiss.code.Nullable;
@@ -373,13 +374,17 @@ public final class UpdateService {
     }
 
     /**
-     * The updater of this application: the running product version, the system's place, the default folder.
+     * The updater of this application: the company policy's source, the running product version, the system's place, the default
+     * folder. Call after the policy was read.
      */
     @NotNull
     public static synchronized UpdateService getInstance() {
         if (instance == null) {
             String version = GeneralUtils.getPlainVersion();
-            instance = new UpdateService(UpdateSource.SITE, () -> UpdatePlace.detect(version), defaultFolder(), new UpdateHttp(),
+            DBPCompanyPolicy policy = DBPCompanyPolicy.getCurrent();
+            UpdateSource source = !policy.isUpdateSourceKnown() ? UpdateSource.UNKNOWN
+                : policy.getUpdateFolder() != null ? UpdateSource.folder(policy.getUpdateFolder()) : UpdateSource.SITE;
+            instance = new UpdateService(source, () -> UpdatePlace.detect(version), defaultFolder(), new UpdateHttp(),
                 UpdateService::defaultVerifier, System::currentTimeMillis);
         }
         return instance;

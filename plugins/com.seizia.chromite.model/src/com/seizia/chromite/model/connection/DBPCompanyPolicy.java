@@ -50,12 +50,14 @@ import java.util.regex.Pattern;
  * - 2026-12-26 최초 작성 (작업 738, docs/chromite/company-policy.md)
  * - 2026-12-26 Chromite Agent와 MCP 서버의 제한, 도구 권한의 상한 (작업 739, docs/chromite/company-policy.md "Chromite Agent와 MCP 서버")
  * - 2026-12-26 회사가 주는 연결. 연결 규칙은 그 연결을 더 엄하게만 바꾼다 (작업 740, docs/chromite/company-policy.md "회사가 주는 연결")
+ * - 2027-01-02 업데이트가 오는 폴더({@link #getUpdateFolder}) (작업 1444, docs/chromite/company-policy.md "updates")
  */
 public final class DBPCompanyPolicy {
 
     private static final Log log = Log.getLog(DBPCompanyPolicy.class);
 
-    private static final DBPCompanyPolicy NONE = new DBPCompanyPolicy(null, null, null, List.of(), List.of(), List.of(), AgentOptions.NONE);
+    private static final DBPCompanyPolicy NONE = new DBPCompanyPolicy(null, null, null, List.of(), List.of(), List.of(), AgentOptions.NONE,
+        UpdateOptions.NONE);
 
     private static volatile DBPCompanyPolicy current = NONE;
 
@@ -85,6 +87,15 @@ public final class DBPCompanyPolicy {
         @NotNull Map<String, ToolLimit> tools
     ) {
         static final AgentOptions NONE = new AgentOptions(false, false, null, null, Map.of());
+    }
+
+    /**
+     * What the policy sets for updates of Chromite.
+     *
+     * @param folder the folder new versions come from instead of the update site, null for the site
+     */
+    record UpdateOptions(@Nullable Path folder) {
+        static final UpdateOptions NONE = new UpdateOptions(null);
     }
 
     /**
@@ -180,6 +191,8 @@ public final class DBPCompanyPolicy {
     private final List<DBPCompanyPolicyRule> rules;
     private final Map<String, ConnectionOptions> connections;
     private final AgentOptions agent;
+    @Nullable
+    private final UpdateOptions updates;
 
     DBPCompanyPolicy(
         @Nullable Path file,
@@ -188,7 +201,8 @@ public final class DBPCompanyPolicy {
         @NotNull List<TypeOptions> types,
         @NotNull List<DBPCompanyPolicyRule> rules,
         @NotNull List<ConnectionOptions> connections,
-        @NotNull AgentOptions agent
+        @NotNull AgentOptions agent,
+        @Nullable UpdateOptions updates
     ) {
         this.file = file;
         this.name = name;
@@ -203,6 +217,7 @@ public final class DBPCompanyPolicy {
             this.connections.put(connection.id(), connection);
         }
         this.agent = agent;
+        this.updates = updates;
     }
 
     /**
@@ -258,6 +273,22 @@ public final class DBPCompanyPolicy {
     @Nullable
     public String getUnusableText() {
         return error == null ? null : NLS.bind(ModelMessages.company_policy_unusable_refused, file);
+    }
+
+    /**
+     * Whether it is known where new versions of Chromite come from: not when the file can't tell it. A file with an error
+     * elsewhere still tells it.
+     */
+    public boolean isUpdateSourceKnown() {
+        return updates != null;
+    }
+
+    /**
+     * The folder new versions of Chromite come from instead of the update site, or null.
+     */
+    @Nullable
+    public Path getUpdateFolder() {
+        return updates == null ? null : updates.folder();
     }
 
     /**

@@ -22,6 +22,7 @@ import com.seizia.chromite.model.update.UpdateService;
 import com.seizia.chromite.model.update.UpdateStep;
 import com.seizia.chromite.runtime.DBWorkbench;
 import com.seizia.chromite.ui.swing.internal.UpdateMessages;
+import com.seizia.chromite.utils.GeneralUtils;
 import org.eclipse.osgi.util.NLS;
 import org.jkiss.code.NotNull;
 import org.jkiss.code.Nullable;
@@ -30,6 +31,8 @@ import javax.swing.*;
 import java.awt.*;
 import java.awt.event.WindowAdapter;
 import java.awt.event.WindowEvent;
+import java.nio.file.Files;
+import java.nio.file.Path;
 
 /**
  * The updater's place in the main window: one button at the right of the title bar (the menu bar, which FlatLaf
@@ -66,6 +69,7 @@ import java.awt.event.WindowEvent;
  *   docs/chromite/swing-options.md "HTML 라벨 안내")
  * - 2027-01-02 "받아서 확인함" 툴팁이 언제 설치되는지를 모델의 판단으로 고름({@link #describeReady}), 옵션에서도 다시 시작({@link #restart})
  *   (작업 1442, docs/chromite/auto-update.md "파일에서 업데이트")
+ * - 2027-01-02 회사 폴더에서 업데이트하는 PC: [받는 곳 열기] 대신 [폴더 열기], 실패 문구가 폴더를 말함 (작업 1444, docs/chromite/auto-update.md "회사 폴더")
  */
 final class UpdateUi {
 
@@ -212,7 +216,8 @@ final class UpdateUi {
                 NLS.bind(describeReady(UpdateMessages.update_button_ready_tip, UpdateMessages.update_button_ready_tip_restart,
                     UpdateMessages.update_button_ready_tip_all_users), version), "foreground: $Component.linkColor"); //$NON-NLS-1$
             case AVAILABLE -> showButton(NLS.bind(UpdateMessages.update_button_available, version),
-                NLS.bind(UpdateMessages.update_button_available_tip, version), "foreground: $Component.linkColor"); //$NON-NLS-1$
+                NLS.bind(service.getSource().folder() == null ? UpdateMessages.update_button_available_tip
+                    : UpdateMessages.update_available_folder, version), "foreground: $Component.linkColor"); //$NON-NLS-1$
             case FAILED -> {
                 if (state.dismissed()) {
                     titleButton.setVisible(false);
@@ -240,8 +245,9 @@ final class UpdateUi {
     }
 
     @NotNull
-    private static String failureMessage(@NotNull UpdateService.State state) {
-        return NLS.bind(UpdateMessages.update_failed_message, state.version(), describeStep(state.step()));
+    private String failureMessage(@NotNull UpdateService.State state) {
+        return NLS.bind(service.getSource().folder() == null ? UpdateMessages.update_failed_message
+            : UpdateMessages.update_failed_folder_message, state.version(), describeStep(state.step()));
     }
 
     private void showMenu() {
@@ -258,8 +264,9 @@ final class UpdateUi {
                 addNotes(menu, state);
             }
             case AVAILABLE -> {
-                menu.add(item(UpdateMessages.update_open_download_page,
-                    () -> openUrl(service.getOrigin().toString() + "/"))); //$NON-NLS-1$
+                Path company = service.getSource().folder();
+                menu.add(company != null ? item(UpdateMessages.update_open_folder, () -> openFolder(company))
+                    : item(UpdateMessages.update_open_download_page, () -> openUrl(service.getOrigin().toString() + "/"))); //$NON-NLS-1$
                 addNotes(menu, state);
             }
             case FAILED -> {
@@ -303,6 +310,23 @@ final class UpdateUi {
             // The user cancelled the close
             restartRequested = false;
         }
+    }
+
+    /**
+     * Opens the company's folder, and nothing but a folder. Not on the EDT: a share can take long to answer.
+     */
+    private void openFolder(@NotNull Path folder) {
+        Thread t = new Thread(() -> {
+            if (Files.isDirectory(folder)) {
+                DBWorkbench.getPlatformUI().executeShellProgram(folder.toString());
+            } else {
+                SwingUtilities.invokeLater(() -> JOptionPane.showMessageDialog(frame,
+                    new WrappingNote(UpdateMessages.update_options_unreachable_folder + "\n" + folder, UIScale.scale(480)), //$NON-NLS-1$
+                    GeneralUtils.getProductName(), JOptionPane.WARNING_MESSAGE));
+            }
+        }, "Chromite update folder"); //$NON-NLS-1$
+        t.setDaemon(true);
+        t.start();
     }
 
     private static void openUrl(@NotNull String url) {

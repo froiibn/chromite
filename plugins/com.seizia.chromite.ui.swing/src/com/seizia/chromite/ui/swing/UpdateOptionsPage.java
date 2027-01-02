@@ -17,8 +17,10 @@
 package com.seizia.chromite.ui.swing;
 
 import com.formdev.flatlaf.FlatClientProperties;
+import com.formdev.flatlaf.util.UIScale;
 import com.seizia.chromite.model.update.UpdatePlace;
 import com.seizia.chromite.model.update.UpdateService;
+import com.seizia.chromite.model.update.UpdateSource;
 import com.seizia.chromite.model.update.UpdateStep;
 import com.seizia.chromite.runtime.DBInterruptedException;
 import com.seizia.chromite.ui.swing.internal.UpdateMessages;
@@ -49,6 +51,7 @@ import java.nio.file.Path;
  * - 2026-11-09 모든 사용자 설치의 "준비됨" 문구: [지금 다시 시작]과 관리자 확인으로 설치 (docs/chromite/auto-update.md "관리자 권한으로 설치")
  * - 2026-11-12 자동 확인을 누를 때 바로 저장(OK 없앰, 앱 변경 #59, docs/chromite/swing-options.md "옵션 화면 모양과 저장 (#59)")
  * - 2027-01-02 [파일에서 업데이트]. "준비됨" 줄이 언제 설치되는지를 모델의 판단으로 고름 (작업 1442, docs/chromite/auto-update.md "파일에서 업데이트")
+ * - 2027-01-02 업데이트가 오는 곳을 말함: 회사 폴더, 또는 정책을 읽을 수 없어 확인하지 않음 (작업 1444, docs/chromite/auto-update.md "회사 폴더")
  */
 final class UpdateOptionsPage extends JPanel {
 
@@ -75,7 +78,13 @@ final class UpdateOptionsPage extends JPanel {
         fileButton.setToolTipText(UpdateMessages.update_options_file_tip);
         fileButton.addActionListener(e -> updateFromFile());
 
-        JLabel privacyLabel = new JLabel(NLS.bind(UpdateMessages.update_options_privacy, service.getOrigin().getHost()));
+        UpdateSource source = service.getSource();
+        // Wraps: a folder can be longer than the page is wide, and a label that does not fit takes the space of all other rows
+        JTextArea privacyLabel = new WrappingNote(switch (source.kind()) {
+            case SITE -> NLS.bind(UpdateMessages.update_options_privacy, service.getOrigin().getHost());
+            case FOLDER -> NLS.bind(UpdateMessages.update_options_folder, source.folder());
+            case UNKNOWN -> " "; //$NON-NLS-1$
+        }, UIScale.scale(560));
         privacyLabel.putClientProperty(FlatClientProperties.STYLE_CLASS, "small"); //$NON-NLS-1$
         privacyLabel.putClientProperty(FlatClientProperties.STYLE, "foreground: $Chromite.secondaryForeground"); //$NON-NLS-1$
         placeLabel.putClientProperty(FlatClientProperties.STYLE, "foreground: $Chromite.secondaryForeground"); //$NON-NLS-1$
@@ -136,10 +145,12 @@ final class UpdateOptionsPage extends JPanel {
 
     private void show(@NotNull UpdateService.State state) {
         boolean off = state.mode() == UpdatePlace.Mode.OFF;
-        checkButton.setEnabled(!off && !state.checking());
-        autoBox.setEnabled(!off);
+        boolean unknown = service.getSource().kind() == UpdateSource.Kind.UNKNOWN;
+        checkButton.setEnabled(!off && !unknown && !state.checking());
+        autoBox.setEnabled(!off && !unknown);
         fileButton.setEnabled(state.mode() == UpdatePlace.Mode.APPLY);
         placeLabel.setText(off ? UpdateMessages.update_options_off
+            : unknown ? UpdateMessages.update_options_unknown
             : state.mode() == UpdatePlace.Mode.NOTIFY ? UpdateMessages.update_options_notify : " "); //$NON-NLS-1$
         String text = describe(state);
         if (text != null) {
@@ -165,6 +176,8 @@ final class UpdateOptionsPage extends JPanel {
             result = ProgressDialog.runTask(UpdateMessages.update_file_checking, monitor -> {
                 try {
                     return service.receiveFile(file, monitor::isCanceled);
+                } catch (UpdateService.NoAnswerException e) {
+                    throw new DBException(NLS.bind(UpdateMessages.update_file_not_read, UpdateMessages.update_file_no_answer), e);
                 } catch (IOException e) {
                     throw new DBException(NLS.bind(UpdateMessages.update_file_not_read, ErrorText.describeLine(e)), e);
                 }
@@ -227,7 +240,8 @@ final class UpdateOptionsPage extends JPanel {
                 return NLS.bind(UpdateUi.describeReady(UpdateMessages.update_options_ready, UpdateMessages.update_options_ready_restart,
                     UpdateMessages.update_options_ready_all_users), version);
             case AVAILABLE:
-                return NLS.bind(UpdateMessages.update_options_available, version);
+                return NLS.bind(service.getSource().folder() == null ? UpdateMessages.update_options_available
+                    : UpdateMessages.update_available_folder, version);
             case FAILED:
                 return NLS.bind(UpdateMessages.update_options_failed, version, UpdateUi.describeStep(state.step()));
             default:
@@ -241,7 +255,8 @@ final class UpdateOptionsPage extends JPanel {
         }
         return switch (state.lastCheck()) {
             case UP_TO_DATE -> UpdateMessages.update_options_up_to_date;
-            case UNREACHABLE -> UpdateMessages.update_options_unreachable;
+            case UNREACHABLE -> service.getSource().folder() == null ? UpdateMessages.update_options_unreachable
+                : UpdateMessages.update_options_unreachable_folder;
             default -> null;
         };
     }
