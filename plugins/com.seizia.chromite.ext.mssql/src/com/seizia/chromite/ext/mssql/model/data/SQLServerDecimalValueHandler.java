@@ -91,7 +91,7 @@ public class SQLServerDecimalValueHandler extends JDBCNumberValueHandler {
      * @return null for what is no number, NaN and Infinity
      */
     @Nullable
-    private static BigDecimal toColumnDecimal(@Nullable Object value, @Nullable Integer scale) {
+    static BigDecimal toColumnDecimal(@Nullable Object value, @Nullable Integer scale) {
         BigDecimal exact = toExactDecimal(value);
         if (exact != null) {
             return raiseScale(exact, scale);

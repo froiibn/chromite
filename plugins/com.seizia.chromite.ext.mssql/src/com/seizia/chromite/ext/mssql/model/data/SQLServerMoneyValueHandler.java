@@ -1,7 +1,7 @@
 /*
  * DBeaver - Universal Database Manager
  * Copyright (C) 2010-2026 DBeaver Corp and others
- * Modifications Copyright (C) 2026 Chromite contributors
+ * Modifications Copyright (C) 2026-2027 Chromite contributors
  *
  * Licensed under the Apache License, Version 2.0 (the "License");
  * you may not use this file except in compliance with the License.
@@ -45,10 +45,14 @@ import java.sql.SQLException;
  * 변경 이력:
  * - 2026-12-29 친 글을 사용자의 수 형식으로 읽음(작업 918, docs/chromite/swing-grid-editing.md
  *   "글자를 그대로 보내는 열의 수 형식")
+ * - 2027-01-02 수를 지수 없는 글로 보냄: 1천만 이상의 실수를 서버가 거절했다 (작업 1419, docs/chromite/swing-data-transfer.md
+ *   "십진수 열로 옮기는 실수")
  */
 public class SQLServerMoneyValueHandler extends JDBCStringValueHandler implements DBDValueHandlerConfigurable {
 
     private static final Log log = Log.getLog(SQLServerMoneyValueHandler.class);
+
+    private static final int MONEY_SCALE = 4;
 
     private final DBDFormatSettings formatSettings;
     private DBDDataFormatter formatter;
@@ -63,7 +67,8 @@ public class SQLServerMoneyValueHandler extends JDBCStringValueHandler implement
     }
 
     /**
-     * A text is read as the text for a decimal column: the way numbers are written in SQL first, then the user's format.
+     * A text is read as the text for a decimal column: the way numbers are written in SQL first, then the user's format. A number
+     * becomes a text here already, before {@link #bindParameter} could see that it is one.
      */
     @Override
     public Object getValueFromObject(
@@ -77,6 +82,14 @@ public class SQLServerMoneyValueHandler extends JDBCStringValueHandler implement
             && DBValueFormatting.convertStringToNumber(text, BigDecimal.class, getFormatter(type), type, false) instanceof BigDecimal number
         ) {
             return number.toPlainString();
+        }
+        BigDecimal decimal = SQLServerDecimalValueHandler.toColumnDecimal(object, MONEY_SCALE);
+        if (decimal != null) {
+            return decimal.toPlainString();
+        }
+        if (object instanceof Double || object instanceof Float) {
+            // The server's message for NaN and infinity doesn't tell the value
+            throw new DBCException("Value [" + object + "] is no number that " + type.getTypeName() + " can hold");
         }
         return super.getValueFromObject(session, type, object, copy, validateValue);
     }
@@ -110,7 +123,9 @@ public class SQLServerMoneyValueHandler extends JDBCStringValueHandler implement
         if (value == null) {
             statement.setNull(paramIndex, paramType.getTypeID());
         } else {
-            statement.setObject(paramIndex, value.toString());
+            // The server reads no exponent in a text for money, and the text of a double from 10000000 on has one
+            BigDecimal decimal = SQLServerDecimalValueHandler.toColumnDecimal(value, MONEY_SCALE);
+            statement.setObject(paramIndex, decimal == null ? value.toString() : decimal.toPlainString());
         }
     }
 
