@@ -45,9 +45,9 @@ public class PostgreResultSetMetaDataImpl extends JDBCResultSetMetaDataImpl
 
     @Override
     protected JDBCColumnMetaData createColumnMetaDataImpl(int index) throws SQLException {
-        return resultSet.getSession().getDataSource() instanceof PostgreDataSource dataSource
-            && dataSource.getServerType().supportsBaseColumnsInResults()
-            ? new PostgreColumnMetaData(this, index) : super.createColumnMetaDataImpl(index);
+        boolean baseColumns = resultSet.getSession().getDataSource() instanceof PostgreDataSource dataSource
+            && dataSource.getServerType().supportsBaseColumnsInResults();
+        return new PostgreColumnMetaData(this, index, baseColumns);
     }
 
     /**

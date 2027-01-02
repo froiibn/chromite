@@ -3739,6 +3739,8 @@ MariaDB `items`·`tags`, SQL Server `dbo.customers`에 지울 행 2개). 한국�
 
 ## 변경 이력
 
+- 2027-01-02 작업 1424(`chromite/task-1424-serial-results`): PostgreSQL `serial` 열의 쿼리 결과를 새 테이블의 정수 열로 옮김("serial 열의 쿼리 결과"). `ext.postgresql`의 `PostgreColumnMetaData`·`PostgreDialect`, `model`은 주석만.
+  회귀 테스트는 실행하지 않았다. 영향받을 수 있는 기능: PostgreSQL과 그 계열의 쿼리 결과의 데이터 전송과 형식 표시
 - 2027-01-02 작업 1407(`chromite/task-1407-wide-decimals`): 대상의 한도보다 긴 십진수 열("대상보다 긴 십진수"). `model`, `data.transfer`, `ext.mssql`, `ext.mysql`, `ext.oracle`. 회귀 테스트는 실행하지 않았다.
   영향받을 수 있는 기능: 다른 제품으로 옮기는 새 테이블의 십진수 열(데이터 옮기기, 스키마 비교, 쿼리 결과의 저장)
 - 2027-01-02 작업 1419(`chromite/task-1419-money-doubles`): SQL Server `money`, `smallmoney` 열에 1천만 이상의 실수를 넣을 수 있음("십진수 열로 옮기는 실수"). `ext.mssql`. 회귀 테스트는 실행하지 않았다.
@@ -4087,8 +4089,8 @@ MariaDB `items`·`tags`, SQL Server `dbo.customers`에 지울 행 2개). 한국�
 | 기본 키의 열 | 언제나 NOT NULL |
 
 - 이미 있는 테이블에 더하는 새 열은 NULL을 받는다. 있던 행에는 값이 없어 서버가 NOT NULL을 거절한다.
-- PostgreSQL의 `serial` 열에는 NULL을 쓰지 않는다(`PostgreTableColumnManager`). 형식이 스스로 NOT NULL이고, 함께 쓰면 서버가 거절한다. `serial` 열이 있는 테이블의 쿼리로 새 테이블을
-  만들 때와, 테이블 디자이너에서 NOT NULL을 끈 `serial` 열을 더할 때다.
+- PostgreSQL의 `serial` 열에는 NULL을 쓰지 않는다(`PostgreTableColumnManager`). 형식이 스스로 NOT NULL이고, 함께 쓰면 서버가 거절한다. 테이블 디자이너에서 NOT NULL을 끈 `serial` 열을
+  더할 때다. 쿼리의 `serial` 열은 정수 열이 된다(아래 "serial 열의 쿼리 결과").
 - 쿼리로 만드는 새 테이블에는 주석을 달지 않는다(테이블과 뷰의 주석은 아래 "새 테이블의 주석"). 26.5.1까지는 앱 안의 글 "SQL Query"가 주석이 되었다(작업 1234, `getSourceDescription`).
 - MySQL의 날짜 `0000-00-00`은 NOT NULL과 관계없이 옮겨지지 않는다. 글자 그대로 보내고 대상 서버가 거절한다(PostgreSQL 22008, strict 모드의 MySQL 1292).
 - 확인(시험 서버와 SQLite 파일): PostgreSQL, SQL Server, MySQL, MariaDB의 테이블(정수, `numeric(9,2)`, `varchar(20)`, 긴 글자, 이진, 소수 자리가 있는 시각, NULL을 받는 열)을 같은 제품과
@@ -4098,6 +4100,26 @@ MariaDB `items`·`tags`, SQL Server `dbo.customers`에 지울 행 2개). 한국�
 - 확인하지 않은 것: Oracle 원본, H2와 그 밖의 대상, 디자이너의 `serial` 열, 외부 테이블의 행(대상의 정의만 확인).
 - 2026-12-29 작업 1230(`chromite/task-1230-transfer-not-null`). 회귀 테스트는 실행하지 않았다. 영향받을 수 있는 기능: 새 테이블을 만드는 모든 복사와 파일 가져오기,
   PostgreSQL 테이블 디자이너와 스키마 비교의 `serial` 열
+
+## serial 열의 쿼리 결과 (2027-01-02, 작업 1424)
+
+PostgreSQL의 `serial`은 형식이 아니라 "정수, NOT NULL, 스스로 번호를 매김"을 함께 쓰는 열의 선언이다. 쿼리의 결과 열에는 정수만 있고, 바깥 조인이나 `ROLLUP`의 결과에는 NULL도 있다.
+26.6.0까지 그런 열로 만든 새 테이블의 열도 `serial`이었다. NULL은 1부터 세는 번호가 되어 들어갔고 오류는 없었다.
+
+| 원본 열 | 새 PostgreSQL 테이블의 열, 26.6.0까지 | 지금 |
+|---|---|---|
+| 쿼리의 `serial`, `identity` 열 | `serial`, `serial4`나 `int4 NULL` | `int4 NULL` |
+| 쿼리의 `smallserial`, `bigserial` 열 | `smallserial`, `bigserial` | `int2 NULL`, `int8 NULL` |
+| 테이블의 `serial4` 열 | `serial4 NOT NULL` | 같음 |
+
+- **드라이버의 형식.** pgjdbc는 시퀀스에서 값을 얻는 열(`identity`도)의 형식 이름을 `serial`, `smallserial`, `bigserial`로 준다. `PostgreColumnMetaData.getTypeName`이 정수 형식으로 읽는다.
+  테이블의 열로 이어지지 않은 결과 열은 그리드에도 정수 형식으로 보인다.
+- **이어진 열.** 테이블의 `serial` 열로 이어진 결과 열은 그 열의 형식을 쓴다. 새 열의 형식만 `PostgreDialect.getCopiedType`이 정수로 정한다. 테이블을 옮길 때와 테이블의 DDL, 스키마 비교는 전과 같다.
+- **Agent의 `copyTable`.** 원본이 테이블이므로 `createTarget`은 전과 같이 드라이버가 준 `serial`로 열을 만들고, 그 열은 번호를 매긴다(`identity` 열도 `serial`이 된다). 이 도구는 결과 열이 아니라 드라이버의
+  메타데이터를 읽고, 거기에는 이름을 바꾸지 않았다.
+- "자동 생성 열(ID, serial)의 값 복사"를 끈 쿼리에서는 테이블의 `serial` 열로 이어진 열만 전처럼 `serial4`가 되어 번호를 매긴다. 이어지지 않은 열은 쿼리의 `identity` 열처럼 빈 정수 열이 된다.
+- 확인(PostgreSQL 17): `serial`, `smallserial`, `bigserial`, `identity` 열이 있는 테이블의 `LEFT JOIN`(하위 쿼리로 감싼 것도), `ROLLUP`, `UNION ALL`, 테이블 복사, `copyTable`, 스키마 비교, 그리드의 편집과
+  SQL 생성. 다른 대상은 MySQL, MariaDB, SQL Server, H2, SQLite. Greenplum, Redshift 같은 계열 서버는 확인하지 않았다.
 
 ## 새 테이블의 주석 (2026-12-29, 작업 1258)
 
