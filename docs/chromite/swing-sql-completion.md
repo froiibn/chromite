@@ -789,6 +789,15 @@ SQL Server와 Oracle의 `FROM t x OUTER APPLY (SELECT | FROM u) y`(작업 1426).
 - **토큰.** 머리의 `FOR`, 쉼표, `WITH`, `NOT`은 `KeywordNameTokenSource`가 T-SQL에서만 다른 토큰으로 바꾼다. 파서는 앞을 내다볼 때 술어를 보지 않아, 문법에 술어만 두면 다른 DB의 트리거도 달리 읽는다.
 - 남은 것: `ON ALL SERVER`.
 
+### 끝나지 않은 조건
+
+`WHERE id = 1 AND |`, `OR |`, `NOT |`처럼 조건이 아직 끝나지 않은 자리(작업 1427). 26.6.0까지 문법은 `AND`, `OR`, `NOT` 뒤에 조건이 있어야 읽어, 그 낱말을 끝난 조건 뒤의 모르는 글로 보았다. 그래서 열은 나왔지만 `CASE`, `CAST`, `EXISTS`, `NOT`은 없고, 거기에 올 수 없는 `GROUP`, `ORDER`가 나왔다.
+
+- **빈 규칙.** 뒤에 아무것도 없으면 `unfinishedPart`가 받는다. 규칙을 따로 두고 제안에서 빼서, 조건 뒤에 오는 낱말이 그 자리에 나오지 않는다. 값을 선택으로만 바꾸면 `GROUP`과 `ORDER`가 함께 나온다.
+- **쓰이는 곳.** 조건을 읽는 모든 곳: `WHERE`, `ON`, `HAVING`, `CASE WHEN`, `CHECK`, `MERGE`의 `WHEN MATCHED AND`, 트리거의 `WHEN`, `CREATE INDEX … WHERE`.
+- **`THEN`이 없는 `WHEN`.** `CASE WHEN id = 1 AND | END`도 읽는다. 전에는 `CASE` 전체가 모르는 글이라 목록에 `THEN`과 `END`만 있었다.
+- 남은 것: `END`가 없는 `CASE WHEN … AND |`에는 열만 나오고, `count(*) FILTER (WHERE … AND |)`와 괄호 없이 시작하는 `IF EXISTS (… AND |)`는 읽지 않는다. `CHECK (… AND |)`에는 낱말만 나온다.
+
 ### 비어 있는 값과 열 목록
 
 쉼표 앞이나 괄호 안이 아직 비어 있는 자리. 26.6.0까지 문법은 값이 하나는 있어야 읽어, 목록이 비어 있거나 테이블이 나왔다.
@@ -872,6 +881,7 @@ PL/SQL과 PL/pgSQL(`$$` 본문)에서 선언한 `r t%ROWTYPE`, `r c%ROWTYPE`와 
 | `CROSS APPLY`와 `OUTER APPLY` | 새로 고른 자리 90곳(DB마다). 테이블이 나오거나 비어 있던 자리에 열이 나옴. `APPLY`가 없는 자리는 `CROSS JOIN` 두 번 뒤의 `LATERAL` 하나 말고는 같음. Ctrl+클릭 13곳 모두 찾음(전에는 3곳) | 글 약 5,000개 중 `APPLY`가 있는 9개, 오류가 줄어듦 | DDL 작업 없음 |
 | `RETURNING`, 괄호로 묶은 `INSERT`의 쿼리 | 비어 있거나 틀린 목록이던 자리에 열이 나옴. 이전에 잰 자리 약 8,700곳은 `INSERT … RETURNING \|` 하나 말고는 같음 | 위의 것 말고는 없음 | `UPDATE … RETURNING`의 Outline이 바꾸는 열만 보임. 나머지 답은 위와 같은 글에서 같음. 2,000줄 본문을 읽는 시간은 같음 |
 | 트리거의 `NEW`와 `OLD` | 트리거의 빈 자리 32곳과 글자를 친 45곳(로컬 SQLite 파일), PostgreSQL 3곳, Oracle 13곳. `NEW.`과 `OLD.` 뒤의 자리에 트리거를 건 테이블의 열이 나옴. Oracle은 위의 남은 것 말고 모두 나옴. 트리거가 아닌 자리는 같음 | 트리거의 머리에 `WHEN`이 있는 글, `FROM` 없는 `SELECT`에 `WHERE`가 있는 글. 오류는 늘지 않음 | 읽기 전용·`DROP` 판단, 문장 나누기, DDL 작업은 글 731개(SQLite·SQL Server·PostgreSQL·Oracle 방언)와 저장소·시험의 글 2,903개에서 같음. 읽는 이름과 Outline은 트리거의 조건과 두 행에서 늘어남 |
+| 끝나지 않은 조건 | 새로 고른 자리 102곳(DB마다). `AND`, `OR`, `NOT` 뒤에 열은 그대로 나오고 값의 낱말이 더 나오며 `GROUP`, `ORDER`는 빠짐. 앞의 자리 약 9,000곳(로컬 SQLite 파일)과 SQL Server 약 3,000곳은 그런 자리 말고는 같음 | 글 약 5,000개 중 조건이 끝나지 않은 15개, 오류는 그대로 | Ctrl+클릭은 같음 |
 | 비어 있는 값과 열 목록 | 함수의 인자, `VALUES`, 제약 조건, `CREATE INDEX`의 빈 자리 72곳과 글자를 친 117곳(로컬 SQLite 파일), PostgreSQL 6곳. 비어 있거나 테이블이 나오던 자리에 열이나 값의 낱말이 나옴. 앞의 자리 약 8,700곳은 같은 모양의 글(`VALUES`의 빈 값, 함수의 빈 인자, `CREATE INDEX`의 괄호) 말고는 같음 | DB마다 4개. `CREATE INDEX`가 있는 글과 여러 문장을 이어 쓴 글 하나이고 오류는 늘지 않음 | 읽기 전용·`DROP` 판단, 문장 나누기, DDL 작업은 위와 같은 글에서 같음. 읽는 이름에 `CREATE INDEX`의 열이 더 있음. 2,000줄 본문과 행 300개의 `INSERT`를 읽는 시간은 같음 |
 | `INSERT`의 별칭 | 별칭을 쓴 자리 9곳과 글자를 친 27곳(로컬 SQLite 파일), PostgreSQL 2곳. 테이블이 나오던 자리에 열과 쿼리의 이름이 나옴. 별칭이 없는 자리는 같음 | 없음 | 읽기 전용·`DROP` 판단, 문장 나누기, DDL 작업은 위와 같은 글에서 같음 |
 | SQL 문장 밖의 행 이름 | 비어 있거나 테이블이 나오던 트리거 본문의 식 22곳(로컬 SQLite 파일과 Oracle 각각)에 트리거를 건 테이블의 열만 나옴. `\|\|` 뒤와 글자를 친 자리를 더한 SQLite 64곳, Oracle 60곳도 고친 뒤 열만 나옴. 다른 완성 자리 약 9,000곳은 같음 | 없음(문법을 바꾸지 않음) | 읽기 전용과 `DROP` 판정, 문장 나누기, DDL 작업이 글 731개에서 DB 네 종류 모두 같음 |
@@ -943,3 +953,4 @@ PL/SQL과 PL/pgSQL(`$$` 본문)에서 선언한 `r t%ROWTYPE`, `r c%ROWTYPE`와 
 - 2027-01-02 모듈 밖의 T-SQL 스크립트에서도 `;` 없이 이어 쓴 문장을 나눠 커서의 문장만 읽음(작업 1421, `chromite/task-1421-plain-script`, 위 "본문 안의 문장"). 영향받을 수 있는 기능: SQL Server·Sybase의 자동 완성, 이름 이동. 회귀 테스트는 실행하지 않았다
 - 2027-01-02 `USING`을 테이블 앞에 쓴 `CREATE INDEX`를 읽음(작업 1423, `chromite/task-1423-index-using`, 위 "비어 있는 값과 열 목록"). 영향받을 수 있는 기능: 위 "이 문법을 읽는 곳"의 자동 완성, 이름 이동, DDL 뒤 탐색기 갱신. 회귀 테스트는 실행하지 않았다
 - 2027-01-02 `CROSS APPLY`와 `OUTER APPLY`를 읽음(작업 1426, `chromite/task-1426-apply`, 위 "CROSS APPLY와 OUTER APPLY"). 영향받을 수 있는 기능: 위 "이 문법을 읽는 곳"의 자동 완성, 이름 이동. 회귀 테스트는 실행하지 않았다
+- 2027-01-02 `AND`, `OR`, `NOT`으로 끝난 조건과 `THEN` 없는 `WHEN`을 읽음(작업 1427, `chromite/task-1427-unfinished-conditions`, 위 "끝나지 않은 조건"). 영향받을 수 있는 기능: 위 "이 문법을 읽는 곳"의 자동 완성, 이름 이동. 회귀 테스트는 실행하지 않았다
