@@ -61,7 +61,7 @@ public final class MappedSourceColumn implements DBSEntityAttribute {
 
     private static final long NO_LENGTH = -1;
     // Its new tables get the source's type text as it is, from both MySQL and MariaDB
-    private static final String MYSQL_DIALECT_ID = "mysql";
+    static final String MYSQL_DIALECT_ID = "mysql";
 
     private final DBSEntityAttribute column;
     private final long maxLength;

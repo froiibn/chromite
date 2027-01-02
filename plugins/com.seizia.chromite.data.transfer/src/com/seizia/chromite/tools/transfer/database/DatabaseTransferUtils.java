@@ -49,6 +49,7 @@ import org.jkiss.utils.BeanUtils;
 import org.jkiss.utils.CommonUtils;
 import org.jkiss.utils.Pair;
 
+import java.sql.Types;
 import java.util.*;
 
 /**
@@ -84,6 +85,8 @@ import java.util.*;
  *   (작업 1258, 같은 문서 "새 테이블의 주석")
  * - 2027-01-02 Chromite: 자동 생성 열의 값을 옮기지 않으면 새 테이블의 번호 열이 스스로 번호를 매김({@link #startNumbering}). 전에는 값도 번호도 없는
  *   NOT NULL 열이 되어 모든 행이 거절되었다 (작업 1395, 같은 문서 "번호를 옮기지 않는 새 테이블")
+ * - 2027-01-02 Chromite: 번호를 매길 정수 열은 원본의 소수 자릿수를 받지 않음. NUMBER(9,2)에 bigint를 골라도 SQL Server와 H2에서 번호 열이 되지
+ *   못했다 (작업 1435, 같은 문서 "번호를 옮기지 않는 새 테이블")
 */
 public class DatabaseTransferUtils {
 
@@ -587,6 +590,10 @@ public class DatabaseTransferUtils {
                         && newAttribute.isRequired()
                         && mappingSource instanceof DBSAttributeNumbering numberingSource && numberingSource.isNumbering()
                         && newAttribute instanceof DBSAttributeNumbering numbering) {
+                        if (newAttribute instanceof DBSTypedObjectExt2 typedAttr && isIntegerType(newAttribute)) {
+                            // It has the decimals of its source, and the drivers number no column with decimals
+                            typedAttr.setScale(null);
+                        }
                         numberingColumns.put(mappingSource, numbering);
                     }
 
@@ -647,6 +654,17 @@ public class DatabaseTransferUtils {
     }
 
     /**
+     * @param newColumn a new column knows its type by the name only
+     */
+    private static boolean isIntegerType(@NotNull DBSEntityAttribute newColumn) {
+        DBSDataType type = DBUtils.getLocalDataType(newColumn.getDataSource(), newColumn.getTypeName());
+        return type != null && switch (type.getTypeID()) {
+            case Types.TINYINT, Types.SMALLINT, Types.INTEGER, Types.BIGINT -> true;
+            default -> false;
+        };
+    }
+
+    /**
      * Makes columns of a new table number the rows by themselves. Their source columns do, and their values are not copied.
      *
      * @return whether the server wants the primary key together with such a column
@@ -658,10 +676,7 @@ public class DatabaseTransferUtils {
         boolean another = false;
         boolean keyNeeded = false;
         for (Map.Entry<DBSAttributeBase, DBSAttributeNumbering> column : columns.entrySet()) {
-            DBSAttributeNumbering.KeyPlace place = primaryKeyNames.indexOf(column.getKey().getName()) != 0 ?
-                DBSAttributeNumbering.KeyPlace.NONE :
-                primaryKeyNames.size() == 1 ? DBSAttributeNumbering.KeyPlace.ONLY : DBSAttributeNumbering.KeyPlace.FIRST;
-            if (column.getValue().startNumbering(place, another)) {
+            if (column.getValue().startNumbering(getKeyPlace(primaryKeyNames, column.getKey().getName()), another)) {
                 another = true;
                 keyNeeded |= column.getValue().isKeyNeededForNumbering();
             }
@@ -669,12 +684,20 @@ public class DatabaseTransferUtils {
         return keyNeeded;
     }
 
+    @NotNull
+    static DBSAttributeNumbering.KeyPlace getKeyPlace(@NotNull List<String> primaryKeyNames, @NotNull String column) {
+        if (primaryKeyNames.indexOf(column) != 0) {
+            return DBSAttributeNumbering.KeyPlace.NONE;
+        }
+        return primaryKeyNames.size() == 1 ? DBSAttributeNumbering.KeyPlace.ONLY : DBSAttributeNumbering.KeyPlace.FIRST;
+    }
+
     /**
      * Column names of the primary key of a source table, in key order; empty for other sources and tables without
      * one. Only a declared primary key counts: a unique key may allow NULL, which a primary key does not.
      */
     @NotNull
-    private static List<String> getPrimaryKeyNames(@NotNull DBRProgressMonitor monitor, @Nullable DBSObject source) throws DBException {
+    static List<String> getPrimaryKeyNames(@NotNull DBRProgressMonitor monitor, @Nullable DBSObject source) throws DBException {
         if (!(source instanceof DBSEntity entity)) {
             return Collections.emptyList();
         }
@@ -694,24 +717,31 @@ public class DatabaseTransferUtils {
     }
 
     /**
-     * Whether a column of a new table gets the NOT NULL of its source column: from a table only. What a query says about its
-     * columns is a guess of the driver or the column of a table behind an outer join, and views are queries. The server doesn't
-     * check the rows of a foreign table, and a transformer can make NULL of any value.
+     * Whether a column of a new table gets the NOT NULL of its source column ({@link #isSourceNotNullCopied}).
      */
     private static boolean isNotNullCopied(
         @NotNull DBSDataContainer source,
         @NotNull DatabaseMappingAttribute mapping,
         @NotNull DBSEntityAttribute newColumn
     ) {
-        if (mapping.getSource() == null || !mapping.getSource().isRequired() || mapping.getTransformer() != null
-            || !(source instanceof DBSEntity table) || DBUtils.isView(table)
-            || source instanceof DBPForeignObject foreign && foreign.isForeignObject()) {
+        if (!isSourceNotNullCopied(source, mapping)) {
             return false;
         }
         // Oracle stores '' as NULL, and other databases have it in NOT NULL columns
         boolean text = newColumn.getDataKind() == DBPDataKind.STRING || newColumn.getDataKind() == DBPDataKind.CONTENT;
         return !text || !ORACLE_DIALECT_ID.equals(newColumn.getDataSource().getSQLDialect().getDialectId())
             || source.getDataSource() != null && ORACLE_DIALECT_ID.equals(source.getDataSource().getSQLDialect().getDialectId());
+    }
+
+    /**
+     * Whether the NOT NULL of a source column holds for the copied values: of a table only. What a query says about its columns is
+     * a guess of the driver or the column of a table behind an outer join, and views are queries. The server doesn't check the rows
+     * of a foreign table, and a transformer can make NULL of any value.
+     */
+    static boolean isSourceNotNullCopied(@Nullable DBSDataContainer source, @NotNull DatabaseMappingAttribute mapping) {
+        return mapping.getSource() != null && mapping.getSource().isRequired() && mapping.getTransformer() == null
+            && source instanceof DBSEntity table && !DBUtils.isView(table)
+            && !(source instanceof DBPForeignObject foreign && foreign.isForeignObject());
     }
 
     /**

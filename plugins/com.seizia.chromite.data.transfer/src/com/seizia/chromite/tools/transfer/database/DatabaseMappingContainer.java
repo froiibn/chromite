@@ -1,7 +1,7 @@
 /*
  * DBeaver - Universal Database Manager
  * Copyright (C) 2010-2026 DBeaver Corp and others
- * Modifications Copyright (C) 2026 Chromite contributors
+ * Modifications Copyright (C) 2026-2027 Chromite contributors
  *
  * Licensed under the Apache License, Version 2.0 (the "License");
  * you may not use this file except in compliance with the License.
@@ -26,6 +26,7 @@ import org.jkiss.code.Nullable;
 import org.jkiss.dbeaver.DBException;
 import com.seizia.chromite.Log;
 import com.seizia.chromite.model.DBIcon;
+import com.seizia.chromite.model.DBPDataSource;
 import com.seizia.chromite.model.DBPEvaluationContext;
 import com.seizia.chromite.model.DBPImage;
 import com.seizia.chromite.model.DBPRefreshableObject;
@@ -70,6 +71,8 @@ import java.util.*;
  *   (작업 1305, 같은 문서 "내용이 없는 파일")
  * - 2026-12-29 {@link #getAttributeMapping}이 원본의 이름 그대로 먼저 찾음: 원본에 a와 A가 있고 대상이 Oracle이나 H2이면 A가 a의 매핑을 받았다
  *   (작업 1282)
+ * - 2027-01-02 Chromite: 번호 열의 새 형식이 기본 키에서의 자리에 달렸으면 그 키도 미리 읽음({@link #getKeyPlace}) (작업 1435,
+ *   docs/chromite/swing-data-transfer.md "번호를 옮기지 않는 새 테이블")
  */
 public class DatabaseMappingContainer implements DatabaseMappingObject {
 
@@ -88,6 +91,8 @@ public class DatabaseMappingContainer implements DatabaseMappingObject {
     private Object extraMappingState;
     // Read again only by the next readSourceKeys. The types are asked for on the UI thread
     private volatile Set<DBSEntity> tablesWithUnreadKeys = Set.of();
+    // Of the source, read with the other keys and only when the type of a numbering column depends on it
+    private volatile List<String> primaryKeyNames = List.of();
     // Columns of the source that the loaded mapping doesn't name
     private final List<DatabaseMappingAttribute> unknownAttributes = new ArrayList<>();
     private final Set<String> columnsNotMapped = Collections.synchronizedSet(new LinkedHashSet<>());
@@ -263,6 +268,40 @@ public class DatabaseMappingContainer implements DatabaseMappingObject {
             }
         }
         tablesWithUnreadKeys = unread;
+        primaryKeyNames = readPrimaryKeyNames(monitor);
+    }
+
+    @NotNull
+    private List<String> readPrimaryKeyNames(@NotNull DBRProgressMonitor monitor) {
+        // Also while the option to copy generated values is on: turning it off doesn't map the columns again
+        for (DatabaseMappingAttribute attribute : hasNewTargetObject() ? attributeMappings : List.<DatabaseMappingAttribute>of()) {
+            DBPDataSource targetDataSource = consumerSettings.getTargetDataSource(attribute);
+            if (targetDataSource != null && attribute.findNumberingType(targetDataSource) != null) {
+                try {
+                    return DatabaseTransferUtils.getPrimaryKeyNames(monitor, source);
+                } catch (DBException e) {
+                    log.debug("Can't read the primary key of " + source.getName(), e);
+                    return List.of();
+                }
+            }
+        }
+        return List.of();
+    }
+
+    /**
+     * The place that a source column gets in the primary key of the new table. A table that lacks a column of its key gets none.
+     */
+    @NotNull
+    DBSAttributeNumbering.KeyPlace getKeyPlace(@NotNull String sourceColumn) {
+        List<String> names = primaryKeyNames;
+        for (String name : names) {
+            if (attributeMappings.stream().noneMatch(attribute ->
+                attribute.getMappingType() == DatabaseMappingType.create && attribute.getSource().getName().equals(name))
+            ) {
+                return DBSAttributeNumbering.KeyPlace.NONE;
+            }
+        }
+        return DatabaseTransferUtils.getKeyPlace(names, sourceColumn);
     }
 
     /**
