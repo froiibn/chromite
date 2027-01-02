@@ -60,6 +60,7 @@ import java.util.stream.Stream;
  * - 2026-11-08 최초 작성: 업데이트 진행 창 (docs/chromite/auto-update.md "업데이트 진행 창")
  * - 2026-11-09 기록에 설치 범위({@code allUsers}) (docs/chromite/auto-update.md "관리자 권한으로 설치")
  * - 2027-01-02 업데이트가 진행 중인지({@link #isBusy}): 그동안 남은 파일을 정리하지 않음 (작업 1462, docs/chromite/auto-update.md "남은 파일 정리")
+ * - 2027-01-02 {@link #removeCopy}: 돌고 있는 사본은 일부만 지우지 않고 통째로 남김 (작업 1464, docs/chromite/auto-update.md "남은 파일 정리")
  */
 public final class UpdateRun {
 
@@ -277,11 +278,19 @@ public final class UpdateRun {
     }
 
     /**
-     * Removes the copy of an update before (it has ended by now; a copy that still runs keeps its files and the next
-     * start tries again).
+     * Removes the copy of an update before. One that still runs (its window tells a failure) stays whole, and the next start
+     * tries again: its Java holds files of the folder open, and Windows does not rename such a folder.
      */
     public void removeCopy() {
-        UpdateFiles.deleteTree(getCopyFolder());
+        Path old = folder.resolve(OLD_COPY_FOLDER);
+        UpdateFiles.deleteTree(old);
+        try {
+            Files.move(getCopyFolder(), old, StandardCopyOption.ATOMIC_MOVE);
+        } catch (IOException e) {
+            // (there is none, or it runs)
+            return;
+        }
+        UpdateFiles.deleteTree(old);
     }
 
     /**
@@ -293,14 +302,11 @@ public final class UpdateRun {
             return true;
         }
         Path copy = getCopyFolder();
-        Path old = folder.resolve(OLD_COPY_FOLDER);
         try {
-            UpdateFiles.deleteTree(old);
             // (a copy is made before its record is written)
-            if (UpdateFiles.isRealFolder(copy) && now - Files.getLastModifiedTime(copy).toMillis() > FRESH_MS) {
-                // Windows renames no folder whose program runs: nothing of such a copy goes
-                Files.move(copy, old, StandardCopyOption.ATOMIC_MOVE);
-                UpdateFiles.deleteTree(old);
+            if (!Files.exists(copy, LinkOption.NOFOLLOW_LINKS)
+                || UpdateFiles.isRealFolder(copy) && now - Files.getLastModifiedTime(copy).toMillis() > FRESH_MS) {
+                removeCopy();
             }
         } catch (IOException e) {
             return true;
