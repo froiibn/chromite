@@ -58,11 +58,12 @@ import javax.swing.Timer;
  *     같은 계정을 쓰는 루트가 여럿이면 저마다 한 번씩 보낸다. 앱을 다시 시작하면 기억하지 않는다.</li>
  *     <li>실패는 대화상자로 알리지 않고 트리에 "가져오기 실패"로, 이유와 마지막으로 확인한 시각은 도구 설명으로 보인다. 지난번 수가 새로 확인한 수로 보이면 안 된다.</li>
  * </ul>
- * 상태({@link State})와 타이머는 EDT에서만 쓴다.
+ * 상태({@link State})와 타이머는 EDT에서만 쓴다. 한 번에 브랜치 하나만 받으므로 상태는 브랜치마다 둔다. 브랜치를 바꾸면 다른 브랜치를 확인한 시각이 보이면 안 된다.
  *
  * 변경 이력:
  * - 2027-01-02 처음 만듦 (작업 1448, docs/chromite/swing-query-library.md "새 커밋 확인")
  * - 2027-01-02 서버가 로그인을 거절하면 사용자의 다음 Pull까지 쉼 (작업 1448, docs/chromite/swing-query-library.md "새 커밋 확인")
+ * - 2027-01-02 상태를 작업 사본이 아니라 그 브랜치마다 둠 (작업 1448, docs/chromite/swing-query-library.md "브랜치")
  */
 final class QueryLibraryFetcher {
 
@@ -84,7 +85,7 @@ final class QueryLibraryFetcher {
     }
 
     /**
-     * What is known about the remote of a working copy.
+     * What is known about the remote of a branch of a working copy.
      */
     static final class State {
         // System.nanoTime of the last check, if there was one
@@ -126,11 +127,14 @@ final class QueryLibraryFetcher {
         List<QueryLibrary.Folder> getRoots();
 
         /**
-         * A check ended.
+         * A check of a branch ended.
          *
          * @param distance the commits to push and to pull, or null if it failed
          */
-        void checked(@NotNull Path workTree, @Nullable QueryLibraryGit.Distance distance);
+        void checked(@NotNull Path workTree, @NotNull String branch, @Nullable QueryLibraryGit.Distance distance);
+    }
+
+    private record Key(@NotNull Path workTree, @NotNull String branch) {
     }
 
     private record Run(@NotNull Future<?> task, @NotNull CountDownLatch done) {
@@ -143,7 +147,7 @@ final class QueryLibraryFetcher {
         thread.setDaemon(true);
         return thread;
     });
-    private final Map<Path, State> states = new HashMap<>();
+    private final Map<Key, State> states = new HashMap<>();
     // Servers that refused a sign-in, with the text for the user. Read and written by the check and by the user's git commands
     private final Map<String, String> refusals = new ConcurrentHashMap<>();
     // Set on the EDT, read by the jobs of the user's git commands too
@@ -173,8 +177,8 @@ final class QueryLibraryFetcher {
     }
 
     @NotNull
-    State getState(@NotNull Path workTree) {
-        return states.computeIfAbsent(workTree, path -> new State());
+    State getState(@NotNull Path workTree, @NotNull String branch) {
+        return states.computeIfAbsent(new Key(workTree, branch), key -> new State());
     }
 
     /**
@@ -193,12 +197,14 @@ final class QueryLibraryFetcher {
                     }
                 }
             }
-            fetched(workTree);
+            if (branch != null) {
+                fetched(workTree, branch);
+            }
         });
     }
 
-    private void fetched(@NotNull Path workTree) {
-        State state = getState(workTree);
+    private void fetched(@NotNull Path workTree, @NotNull String branch) {
+        State state = getState(workTree, branch);
         state.lastCheck = System.nanoTime();
         state.failures = 0;
         state.succeeded = LocalDateTime.now();
@@ -247,10 +253,11 @@ final class QueryLibraryFetcher {
             return;
         }
         // Two roots can be in one working copy
-        Map<Path, QueryLibrary.Folder> due = new LinkedHashMap<>();
+        Map<Path, String> due = new LinkedHashMap<>();
         for (QueryLibrary.Folder root : host.getRoots()) {
-            if (root.workTree != null && root.git != null && root.git.upstream() && isDue(getState(root.workTree), interval)) {
-                due.putIfAbsent(root.workTree, root);
+            if (root.workTree != null && root.git != null && root.git.upstream() && root.git.branch() != null
+                && isDue(getState(root.workTree, root.git.branch()), interval)) {
+                due.putIfAbsent(root.workTree, root.git.branch());
             }
         }
         if (due.isEmpty()) {
@@ -260,7 +267,7 @@ final class QueryLibraryFetcher {
         CountDownLatch done = new CountDownLatch(1);
         running = new Run(worker.submit(() -> {
             try {
-                for (Map.Entry<Path, QueryLibrary.Folder> entry : due.entrySet()) {
+                for (Map.Entry<Path, String> entry : due.entrySet()) {
                     if (interrupted) {
                         break;
                     }
@@ -284,17 +291,17 @@ final class QueryLibraryFetcher {
         return System.nanoTime() - state.lastCheck >= TimeUnit.MINUTES.toNanos(pause);
     }
 
-    private void fetch(@NotNull Path workTree, @NotNull QueryLibrary.Folder root) {
+    private void fetch(@NotNull Path workTree, @NotNull String branch) {
         QueryLibraryGit.Distance distance = null;
         String problem = null;
         String refusedBy = null;
         try {
-            String server = QueryLibraryGit.getServer(root.path, root.git.branch());
+            String server = QueryLibraryGit.getServer(workTree, branch);
             // Another root of this server can have been refused just now
             if (server == null || !refusals.containsKey(server)) {
-                QueryLibraryGit.Result result = QueryLibraryGit.fetchInBackground(root.path, root.git.branch());
+                QueryLibraryGit.Result result = QueryLibraryGit.fetchInBackground(workTree, branch);
                 if (result.ok()) {
-                    distance = QueryLibraryGit.readDistance(root.path, root.git.branch());
+                    distance = QueryLibraryGit.readDistance(workTree, branch);
                 } else if (server != null && QueryLibraryGit.isSignInRefused(result)) {
                     refusals.put(server, ToolsMessages.library_git_sign_in_refused);
                 } else if (server != null && QueryLibraryGit.isProxyRefused(result)) {
@@ -320,18 +327,18 @@ final class QueryLibraryFetcher {
         String refusing = refusedBy;
         SwingUtilities.invokeLater(() -> {
             if (found != null) {
-                fetched(workTree);
+                fetched(workTree, branch);
             } else if (stopped && refusing == null) {
                 // Ended for the user's own command: checked again after it
                 return;
             } else {
-                State state = getState(workTree);
+                State state = getState(workTree, branch);
                 state.lastCheck = System.nanoTime();
                 state.failures++;
                 state.problem = reason;
                 state.refusedBy = refusing;
             }
-            host.checked(workTree, found);
+            host.checked(workTree, branch, found);
         });
     }
 }

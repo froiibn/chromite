@@ -34,6 +34,7 @@ import java.nio.file.Path;
 import java.util.ArrayList;
 import java.util.Collections;
 import java.util.Comparator;
+import java.util.HashSet;
 import java.util.LinkedHashMap;
 import java.util.LinkedHashSet;
 import java.util.List;
@@ -77,6 +78,8 @@ import java.util.stream.Stream;
  *     <li>복제({@link #cloneRepository})와 저장소 만들기({@link #init})도 시스템 git이 한다. 원격이 없는 저장소는 처음 Commit &amp; Push 할 때 받은 주소를
  *     {@code origin}으로 더한다. 커밋하기 전에 주소에 연결되는지, 그 저장소에 여기 없는 커밋이 있는지 본다({@link #findUnknownBranches}).
  *     비밀번호가 든 주소는 Git이 {@code .git/config}에 그대로 적으므로 받지 않는다({@link #hasPassword}).</li>
+ *     <li>브랜치를 바꿀 때({@link #switchBranch}) 강제 옵션이나 stash를 쓰지 않는다. 커밋하지 않은 변경은 Git이 그대로 들고 가고, 덮어쓰게 되면 Git이 거절한다.
+ *     무시된 파일은 Git이 기본으로 덮어쓰므로 그것도 거절하게 한다({@code --no-overwrite-ignore}).</li>
  *     <li>Git의 사람용 출력은 언어 설정에 따라 바뀌므로 해석하지 않는다. 성공 여부는 종료 코드, 충돌은 다시 읽은 상태로 정하고, 출력은 사용자에게 그대로 보인다.</li>
  * </ul>
  *
@@ -93,6 +96,8 @@ import java.util.stream.Stream;
  *   docs/chromite/swing-query-library.md "복제와 저장소 만들기")
  * - 2027-01-02 거절된 로그인을 알아봄({@link #isSignInRefused}), 원격의 서버({@link #getServer}) (작업 1448,
  *   docs/chromite/swing-query-library.md "새 커밋 확인")
+ * - 2027-01-02 브랜치 목록, 바꾸기, 만들기({@link #readBranches}, {@link #switchBranch}, {@link #createBranch}) (작업 1448,
+ *   docs/chromite/swing-query-library.md "브랜치")
  */
 final class QueryLibraryGit {
 
@@ -116,6 +121,8 @@ final class QueryLibraryGit {
     private static final Pattern PROXY_REFUSED = Pattern.compile("(?:error:|HTTP code|response) 407\\b"); //$NON-NLS-1$
     // scheme://user:password@host
     private static final Pattern ADDRESS_WITH_PASSWORD = Pattern.compile("[a-z][a-z0-9+.-]*://[^/?#]*:[^/?#]*@.*", Pattern.CASE_INSENSITIVE); //$NON-NLS-1$
+    private static final String LOCAL_BRANCHES = "refs/heads/"; //$NON-NLS-1$
+    private static final String REMOTE_BRANCHES = "refs/remotes/"; //$NON-NLS-1$
     private static final String FETCH_HEAD = "FETCH_HEAD"; //$NON-NLS-1$
     private static final String MERGE_HEAD = "MERGE_HEAD"; //$NON-NLS-1$
 
@@ -154,6 +161,27 @@ final class QueryLibraryGit {
      * @param behind remote commits not pulled, as of the last fetch
      */
     record Distance(int ahead, int behind) {
+    }
+
+    /**
+     * A branch to switch to.
+     *
+     * @param ref     full name of the reference
+     * @param name    name for the user: "main", or "origin/main" for a branch that only the remote has
+     * @param current whether it is checked out
+     */
+    record Branch(@NotNull String ref, @NotNull String name, boolean current) {
+        boolean isLocal() {
+            return ref.startsWith(LOCAL_BRANCHES);
+        }
+
+        /**
+         * The name of the local branch for a branch of a remote: without the remote's name.
+         */
+        @NotNull
+        private String localName() {
+            return isLocal() ? name : name.substring(name.indexOf('/') + 1);
+        }
     }
 
     /**
@@ -662,6 +690,64 @@ final class QueryLibraryGit {
      */
     static boolean hasDefaultRemote(@NotNull Path root) throws IOException {
         return run(root, LOCAL_TIMEOUT_SECONDS, null, "remote", "get-url", DEFAULT_REMOTE).ok(); //$NON-NLS-1$ //$NON-NLS-2$
+    }
+
+    /**
+     * The local branches, then the branches of remotes (as of the last fetch) that no local branch has the name of.
+     */
+    @NotNull
+    static List<Branch> readBranches(@NotNull Path root) throws IOException {
+        Result result = run(root, LOCAL_TIMEOUT_SECONDS, null,
+            "for-each-ref", "--format=%(refname)%09%(HEAD)%09%(symref)", LOCAL_BRANCHES, REMOTE_BRANCHES); //$NON-NLS-1$ //$NON-NLS-2$
+        if (!result.ok()) {
+            throw new IOException(result.output().strip());
+        }
+        List<Branch> branches = new ArrayList<>();
+        Set<String> local = new HashSet<>();
+        for (String line : result.output().split("\n")) { //$NON-NLS-1$
+            String[] parts = line.split("\t", -1); //$NON-NLS-1$
+            if (parts.length != 3 || !parts[2].isEmpty()) {
+                // origin/HEAD is another name of a branch
+                continue;
+            }
+            boolean isLocal = parts[0].startsWith(LOCAL_BRANCHES);
+            Branch branch = new Branch(parts[0], parts[0].substring((isLocal ? LOCAL_BRANCHES : REMOTE_BRANCHES).length()), "*".equals(parts[1])); //$NON-NLS-1$
+            if (isLocal) {
+                local.add(branch.name());
+            }
+            if (isLocal || !local.contains(branch.localName())) {
+                branches.add(branch);
+            }
+        }
+        return branches;
+    }
+
+    /**
+     * Counts the commits that only HEAD has: without a branch checked out they are hard to find after a switch.
+     */
+    static int countLoneCommits(@NotNull Path root) throws IOException {
+        Result result = run(root, LOCAL_TIMEOUT_SECONDS, null, "rev-list", "--count", "HEAD", "--not", "--branches", "--remotes", "--tags"); //$NON-NLS-1$ //$NON-NLS-2$ //$NON-NLS-3$ //$NON-NLS-4$ //$NON-NLS-5$ //$NON-NLS-6$ //$NON-NLS-7$
+        return result.ok() ? parseCount(result.output().strip()) : 0;
+    }
+
+    /**
+     * {@code git switch}; a branch of a remote gets a local one that follows it. Changes that are not committed go along, and Git
+     * refuses a switch that would overwrite one.
+     */
+    @NotNull
+    static Result switchBranch(@NotNull Path root, @NotNull Branch branch) throws IOException {
+        // A large file may be downloaded only now (Git LFS)
+        return branch.isLocal()
+            ? run(root, REMOTE_TIMEOUT_SECONDS, null, "switch", "--no-overwrite-ignore", "--no-guess", branch.name()) //$NON-NLS-1$ //$NON-NLS-2$ //$NON-NLS-3$
+            : run(root, REMOTE_TIMEOUT_SECONDS, null, "switch", "--no-overwrite-ignore", "-c", branch.localName(), "--track", branch.ref()); //$NON-NLS-1$ //$NON-NLS-2$ //$NON-NLS-3$ //$NON-NLS-4$
+    }
+
+    /**
+     * Creates a branch at the current commit and switches to it. It gets its upstream from the first {@link #commitAndPush}.
+     */
+    @NotNull
+    static Result createBranch(@NotNull Path root, @NotNull String name) throws IOException {
+        return run(root, LOCAL_TIMEOUT_SECONDS, null, "switch", "--no-track", "-c", name); //$NON-NLS-1$ //$NON-NLS-2$ //$NON-NLS-3$
     }
 
     /**
