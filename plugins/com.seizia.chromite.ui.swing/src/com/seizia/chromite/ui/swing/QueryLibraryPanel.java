@@ -68,6 +68,7 @@ import java.util.List;
 import java.util.Locale;
 import java.util.Map;
 import java.util.Set;
+import java.util.function.Consumer;
 
 /**
  * Query Library 도구 창: 라이브러리 루트·폴더·쿼리 트리와 쿼리 명령(실행, 편집, 새로 만들기, 이름 바꾸기, 복제, 삭제, 끌어다 옮기기).
@@ -125,6 +126,8 @@ import java.util.Set;
  *   docs/chromite/swing-query-library.md "Git 루트")
  * - 2027-01-02 새 커밋의 자동 확인({@link QueryLibraryFetcher})과 그 실패·시각 표시, Pull은 물어본 커밋만 병합함 (작업 1448,
  *   docs/chromite/swing-query-library.md "새 커밋 확인", "Git 루트")
+ * - 2027-01-02 루트를 Git 저장소로 만들고, 원격이 없으면 처음 Commit &amp; Push 할 때 주소를 물음 (작업 1448,
+ *   docs/chromite/swing-query-library.md "복제와 저장소 만들기")
  */
 final class QueryLibraryPanel extends JPanel {
 
@@ -202,6 +205,7 @@ final class QueryLibraryPanel extends JPanel {
     private final Action importAction;
     private final Action pullAction;
     private final Action commitPushAction;
+    private final Action createRepositoryAction;
     private final Action cancelMergeAction;
     private final JScrollPane scrollPane;
     private final QueryLibraryWatcher watcher;
@@ -239,6 +243,7 @@ final class QueryLibraryPanel extends JPanel {
         importAction = createAction(ToolsMessages.library_action_import, ToolsMessages.library_action_import_tip, this::importArchive);
         pullAction = createAction(ToolsMessages.library_git_pull, ToolsMessages.library_git_pull_tip, this::pull);
         commitPushAction = createAction(ToolsMessages.library_git_commit_push, ToolsMessages.library_git_commit_push_tip, this::commitAndPush);
+        createRepositoryAction = createAction(ToolsMessages.library_git_create, ToolsMessages.library_git_create_tip, this::createRepository);
         cancelMergeAction = createAction(ToolsMessages.library_git_cancel_merge, ToolsMessages.library_git_cancel_merge_tip, this::cancelMerge);
 
         tree.setRootVisible(false);
@@ -708,6 +713,7 @@ final class QueryLibraryPanel extends JPanel {
         pullAction.setEnabled(workingCopy && gitAvailable && !gitRunning);
         commitPushAction.setEnabled(workingCopy && gitAvailable && !gitRunning && !root.root.readOnly());
         cancelMergeAction.setEnabled(workingCopy && gitAvailable && !gitRunning);
+        ContextMenus.set(createRepositoryAction, root != null && !workingCopy && !root.missing && !root.root.readOnly(), !gitRunning);
         // Why the commands are off when git can't be run
         pullAction.putValue(Action.SHORT_DESCRIPTION, gitAvailable ? ToolsMessages.library_git_pull_tip : ToolsMessages.library_git_missing);
         commitPushAction.putValue(Action.SHORT_DESCRIPTION, !gitAvailable ? ToolsMessages.library_git_missing
@@ -771,6 +777,9 @@ final class QueryLibraryPanel extends JPanel {
             if (root.merging) {
                 menu.add(cancelMergeAction);
             }
+        } else if (root != null) {
+            menu.addSeparator();
+            menu.add(createRepositoryAction);
         }
         menu.addSeparator();
         menu.add(openFolderAction);
@@ -1312,8 +1321,34 @@ final class QueryLibraryPanel extends JPanel {
     }
 
     /**
+     * Create Git Repository: {@code git init} in the root. The address of a remote is asked for by the first Commit &amp; Push.
+     */
+    private void createRepository() {
+        QueryLibrary.Folder root = getSelectedRoot();
+        if (root == null || gitRunning) {
+            return;
+        }
+        runGit(ToolsMessages.library_git_create, monitor -> {
+            // A root that the repository around it ignores or does not track has no Git commands either
+            Path enclosing = QueryLibraryGit.findWorkTree(root.path);
+            String problem = !QueryLibraryGit.checkAvailable() ? ToolsMessages.library_git_missing
+                : enclosing != null ? NLS.bind(ToolsMessages.library_git_inside, root.path, enclosing) : null;
+            if (problem != null) {
+                return () -> JOptionPane.showMessageDialog(host.getComponent(), problem, ToolsMessages.library_git_create, JOptionPane.WARNING_MESSAGE);
+            }
+            QueryLibraryGit.Result result = QueryLibraryGit.init(root.path);
+            return () -> {
+                if (!result.ok()) {
+                    showOutput(ToolsMessages.library_git_create, ToolsMessages.library_git_create_failed, result.output(), JOptionPane.ERROR_MESSAGE);
+                }
+            };
+        });
+    }
+
+    /**
      * Commit &amp; Push…: asks for a commit message (with the changed files), then commits the root's changes and
-     * pushes. What would fail after the commit (no branch, no remote) and a conflict that is not resolved stop it before.
+     * pushes. What would fail after the commit (no branch, a remote that can't take it) and a conflict that is not resolved stop it
+     * before. Without a remote it asks for its address.
      */
     private void commitAndPush() {
         QueryLibrary.Folder root = getSelectedRoot();
@@ -1324,13 +1359,13 @@ final class QueryLibraryPanel extends JPanel {
         runGit(ToolsMessages.library_git_commit_push_title, monitor -> {
             QueryLibraryGit.Status status = QueryLibraryGit.status(root.path, workTree);
             boolean canPush = status.upstream() || QueryLibraryGit.hasDefaultRemote(root.path);
+            boolean hasCommit = QueryLibraryGit.hasCommit(root.path);
             Map<QueryLibraryGit.Conflict, QueryLibraryGit.ConflictState> conflicts = new LinkedHashMap<>();
             for (QueryLibraryGit.Conflict conflict : QueryLibraryGit.conflicts(workTree)) {
                 conflicts.put(conflict, QueryLibraryGit.examine(root.path, workTree, conflict));
             }
             return () -> {
-                String problem = status.branch() == null ? ToolsMessages.library_git_no_branch
-                    : !canPush ? ToolsMessages.library_git_no_remote : describeUnresolved(root.path, conflicts);
+                String problem = status.branch() == null ? ToolsMessages.library_git_no_branch : describeUnresolved(root.path, conflicts);
                 if (problem != null) {
                     JOptionPane.showMessageDialog(host.getComponent(), problem, ToolsMessages.library_git_commit_push_title,
                         JOptionPane.WARNING_MESSAGE);
@@ -1340,27 +1375,85 @@ final class QueryLibraryPanel extends JPanel {
                 if (choices == null) {
                     return;
                 }
-                if (status.changes().isEmpty() && status.upstream() && status.ahead() == 0) {
+                if (status.changes().isEmpty() && (status.upstream() ? status.ahead() == 0 : !hasCommit)) {
                     JOptionPane.showMessageDialog(host.getComponent(), ToolsMessages.library_git_nothing,
                         ToolsMessages.library_git_commit_push_title, JOptionPane.INFORMATION_MESSAGE);
                     return;
                 }
-                String message = askCommitMessage(root, status);
-                if (message == null) {
-                    return;
+                if (canPush) {
+                    commitAndPush(root, workTree, status, choices, null);
+                } else {
+                    askRemote(root, "", address -> commitAndPush(root, workTree, status, choices, address)); //$NON-NLS-1$
                 }
-                runGit(ToolsMessages.library_git_commit_push_title, m -> {
-                    QueryLibraryGit.Result result = QueryLibraryGit.commitAndPush(root.path, workTree, message, status.upstream(), choices);
-                    return () -> {
-                        if (result.ok()) {
-                            DBWorkbench.getPlatformUI().showNotification(ToolsMessages.library_git_commit_push_title,
-                                NLS.bind(ToolsMessages.library_git_pushed, root.getName()), false, null);
-                        } else {
-                            showOutput(ToolsMessages.library_git_commit_push_title, ToolsMessages.library_git_push_failed, result.output(),
-                                JOptionPane.ERROR_MESSAGE);
-                        }
-                    };
-                });
+            };
+        });
+    }
+
+    /**
+     * Asks for the commit message, commits and pushes.
+     *
+     * @param address the remote to add before, or null if there is one. It is only kept if the push succeeds, as it can't be changed
+     *                here
+     */
+    private void commitAndPush(
+        @NotNull QueryLibrary.Folder root,
+        @NotNull Path workTree,
+        @NotNull QueryLibraryGit.Status status,
+        @NotNull Map<String, QueryLibraryGit.Choice> choices,
+        @Nullable String address
+    ) {
+        String message = askCommitMessage(root, status);
+        if (message == null) {
+            return;
+        }
+        runGit(ToolsMessages.library_git_commit_push_title, monitor -> {
+            QueryLibraryGit.Result added = address == null ? null : QueryLibraryGit.addRemote(root.path, address);
+            QueryLibraryGit.Result result = added != null && !added.ok() ? added
+                : QueryLibraryGit.commitAndPush(root.path, workTree, message, status.upstream(), choices);
+            if (added != null && added.ok() && !result.ok()) {
+                QueryLibraryGit.removeRemote(root.path);
+            }
+            return () -> {
+                if (result.ok()) {
+                    DBWorkbench.getPlatformUI().showNotification(ToolsMessages.library_git_commit_push_title,
+                        NLS.bind(ToolsMessages.library_git_pushed, root.getName()), false, null);
+                } else {
+                    showOutput(ToolsMessages.library_git_commit_push_title, ToolsMessages.library_git_push_failed, result.output(),
+                        JOptionPane.ERROR_MESSAGE);
+                }
+            };
+        });
+    }
+
+    /**
+     * Asks for the address of the remote repository and checks that it can take the commits of the root, before anything changes.
+     */
+    private void askRemote(@NotNull QueryLibrary.Folder root, @NotNull String initial, @NotNull Consumer<String> next) {
+        Object answer = JOptionPane.showInputDialog(host.getComponent(), ToolsMessages.library_git_remote_address,
+            NLS.bind(ToolsMessages.library_git_commit_title, root.getName()), JOptionPane.PLAIN_MESSAGE, null, null, initial);
+        String address = CommonUtils.toString(answer).strip();
+        if (address.isEmpty()) {
+            return;
+        }
+        if (QueryLibraryGit.hasPassword(address)) {
+            JOptionPane.showMessageDialog(host.getComponent(), ToolsMessages.library_git_address_password,
+                ToolsMessages.library_git_commit_push_title, JOptionPane.WARNING_MESSAGE);
+            askRemote(root, address, next);
+            return;
+        }
+        runGit(ToolsMessages.library_git_commit_push_title, monitor -> {
+            QueryLibraryGit.Result unknown = QueryLibraryGit.findUnknownBranches(root.path, address);
+            return () -> {
+                if (!unknown.ok()) {
+                    showOutput(ToolsMessages.library_git_commit_push_title, ToolsMessages.library_git_remote_failed, unknown.output(),
+                        JOptionPane.ERROR_MESSAGE);
+                    askRemote(root, address, next);
+                } else if (!unknown.output().isEmpty()) {
+                    JOptionPane.showMessageDialog(host.getComponent(), ToolsMessages.library_git_remote_not_empty,
+                        ToolsMessages.library_git_commit_push_title, JOptionPane.WARNING_MESSAGE);
+                } else {
+                    next.accept(address);
+                }
             };
         });
     }
@@ -1521,6 +1614,16 @@ final class QueryLibraryPanel extends JPanel {
      * A message with the output of a command below it (scrollable).
      */
     private void showOutput(@NotNull String title, @NotNull String message, @NotNull String output, int messageType) {
+        showOutput(host.getComponent(), title, message, output, messageType);
+    }
+
+    static void showOutput(
+        @NotNull Component parent,
+        @NotNull String title,
+        @NotNull String message,
+        @NotNull String output,
+        int messageType
+    ) {
         JPanel panel = new JPanel(new BorderLayout(0, 8));
         JTextArea messageArea = new JTextArea(message);
         messageArea.setEditable(false);
@@ -1532,7 +1635,7 @@ final class QueryLibraryPanel extends JPanel {
             outputArea.setFont(new Font(Font.MONOSPACED, Font.PLAIN, outputArea.getFont().getSize()));
             panel.add(new JScrollPane(outputArea), BorderLayout.CENTER);
         }
-        JOptionPane.showMessageDialog(host.getComponent(), panel, title, messageType);
+        JOptionPane.showMessageDialog(parent, panel, title, messageType);
     }
 
     private void editRoots() {

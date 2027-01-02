@@ -45,6 +45,7 @@ import java.util.List;
  * - 2026-11-07 ④ 공유: 쿼리 파일에 비밀번호·토큰을 넣지 않는다는 안내(공유 루트는 폴더에 접근하는 모든 사람이 읽음)
  *   (docs/chromite/swing-query-library.md "공유")
  * - 2026-12-29 앱의 HTML 글을 {@link UiHtml#own}으로 표시: 표시하지 않은 글은 {@code <html>}로 시작해도 글자 그대로 보임 (작업 1157, docs/chromite/outside-text.md)
+ * - 2027-01-02 Git 저장소를 복제해 루트로 더함({@link QueryLibraryCloneDialog}) (작업 1448, docs/chromite/swing-query-library.md "복제와 저장소 만들기")
  */
 final class QueryLibraryRootsDialog extends JDialog {
 
@@ -78,6 +79,15 @@ final class QueryLibraryRootsDialog extends JDialog {
                 model.fireTableDataChanged();
             }
         });
+        JButton cloneButton = new JButton(ToolsMessages.library_roots_clone);
+        cloneButton.setToolTipText(ToolsMessages.library_roots_clone_tip);
+        cloneButton.addActionListener(e -> {
+            QueryLibrary.Root root = QueryLibraryCloneDialog.open(this);
+            if (root != null) {
+                roots.add(root);
+                model.fireTableDataChanged();
+            }
+        });
         JButton removeButton = new JButton(ToolsMessages.library_roots_remove);
         removeButton.setToolTipText(ToolsMessages.library_roots_remove_tip);
         removeButton.addActionListener(e -> {
@@ -101,6 +111,7 @@ final class QueryLibraryRootsDialog extends JDialog {
         });
         JPanel tableButtons = new JPanel(new FlowLayout(FlowLayout.LEFT, 6, 0));
         tableButtons.add(addButton);
+        tableButtons.add(cloneButton);
         tableButtons.add(removeButton);
         tableButtons.add(defaultButton);
 

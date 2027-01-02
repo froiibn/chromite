@@ -447,12 +447,20 @@ public class ToolsMessages extends NLS {
     public static String library_roots_column_read_only;
     public static String library_roots_title;
     public static String library_roots_add;
+    public static String library_roots_clone;
+    public static String library_roots_clone_tip;
     public static String library_roots_choose_title;
     public static String library_roots_remove;
     public static String library_roots_remove_tip;
     public static String library_roots_add_default;
     public static String library_roots_add_default_tip;
     public static String library_roots_hint;
+    public static String library_clone_title;
+    public static String library_clone_address;
+    public static String library_clone_button;
+    public static String library_clone_running;
+    public static String library_clone_folder;
+    public static String library_clone_failed;
 
     public static String schedule_condition_rows;
     public static String schedule_condition_first;
@@ -623,6 +631,10 @@ public class ToolsMessages extends NLS {
     public static String library_git_commit_push;
     public static String library_git_commit_push_title;
     public static String library_git_commit_push_tip;
+    public static String library_git_create;
+    public static String library_git_create_tip;
+    public static String library_git_create_failed;
+    public static String library_git_inside;
     public static String library_git_missing;
     public static String library_git_read_only;
     public static String library_git_pull_done;
@@ -638,7 +650,10 @@ public class ToolsMessages extends NLS {
     public static String library_git_keep_file;
     public static String library_git_delete_file;
     public static String library_git_no_branch;
-    public static String library_git_no_remote;
+    public static String library_git_remote_address;
+    public static String library_git_address_password;
+    public static String library_git_remote_failed;
+    public static String library_git_remote_not_empty;
     public static String library_git_nothing;
     public static String library_git_commit_title;
     public static String library_git_message;

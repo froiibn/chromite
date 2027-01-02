@@ -20,17 +20,20 @@ import org.jkiss.code.NotNull;
 import org.jkiss.code.Nullable;
 import org.jkiss.utils.CommonUtils;
 import com.seizia.chromite.Log;
+import com.seizia.chromite.utils.RuntimeUtils;
 
 import java.io.ByteArrayOutputStream;
 import java.io.IOException;
 import java.io.InputStream;
 import java.io.OutputStream;
+import java.io.UncheckedIOException;
 import java.nio.charset.StandardCharsets;
 import java.nio.file.Files;
 import java.nio.file.LinkOption;
 import java.nio.file.Path;
 import java.util.ArrayList;
 import java.util.Collections;
+import java.util.Comparator;
 import java.util.LinkedHashMap;
 import java.util.LinkedHashSet;
 import java.util.List;
@@ -41,6 +44,7 @@ import java.util.concurrent.TimeUnit;
 import java.util.function.Consumer;
 import java.util.regex.Matcher;
 import java.util.regex.Pattern;
+import java.util.stream.Stream;
 
 /**
  * Query Library 루트가 Git 작업 사본일 때의 Git 명령: 상태(브랜치, 앞섬/뒤처짐, 충돌 파일), Pull, Commit &amp; Push.
@@ -70,6 +74,9 @@ import java.util.regex.Pattern;
  *     <li>Commit &amp; Push는 루트 폴더 아래만 올린다({@code git add -A -- .}, {@code git commit -- .}). 병합 중에는 Git이 일부 커밋을 받지 않으므로
  *     색인 전체를 커밋한다. 메시지는 표준 입력(UTF-8)으로 넘긴다. 올라갈 브랜치가 없으면 {@code origin}에 같은 이름으로 올린다.
  *     루트 밖의 충돌은 해결하지 않고 멈춘다(루트 밖의 파일은 건드리지 않는다).</li>
+ *     <li>복제({@link #cloneRepository})와 저장소 만들기({@link #init})도 시스템 git이 한다. 원격이 없는 저장소는 처음 Commit &amp; Push 할 때 받은 주소를
+ *     {@code origin}으로 더한다. 커밋하기 전에 주소에 연결되는지, 그 저장소에 여기 없는 커밋이 있는지 본다({@link #findUnknownBranches}).
+ *     비밀번호가 든 주소는 Git이 {@code .git/config}에 그대로 적으므로 받지 않는다({@link #hasPassword}).</li>
  *     <li>Git의 사람용 출력은 언어 설정에 따라 바뀌므로 해석하지 않는다. 성공 여부는 종료 코드, 충돌은 다시 읽은 상태로 정하고, 출력은 사용자에게 그대로 보인다.</li>
  * </ul>
  *
@@ -82,6 +89,8 @@ import java.util.regex.Pattern;
  * - 2027-01-02 Pull을 받기와 병합으로 나누고 병합 취소({@link #abortMerge})를 더함 (작업 1448, docs/chromite/swing-query-library.md "Git 루트")
  * - 2027-01-02 새 커밋의 자동 확인({@link #fetchInBackground}), 끝내는 명령은 그것이 띄운 프로세스도 끝냄({@link #kill}), Pull은 물어본 커밋만
  *   병합함({@link Incoming}) (작업 1448, docs/chromite/swing-query-library.md "새 커밋 확인", "Git 루트")
+ * - 2027-01-02 복제({@link #cloneRepository}), 저장소 만들기({@link #init}), 원격 더하기({@link #addRemote}) (작업 1448,
+ *   docs/chromite/swing-query-library.md "복제와 저장소 만들기")
  */
 final class QueryLibraryGit {
 
@@ -91,6 +100,8 @@ final class QueryLibraryGit {
     private static final long LOCAL_TIMEOUT_SECONDS = 30;
     private static final long REMOTE_TIMEOUT_SECONDS = 300;
     private static final long BACKGROUND_TIMEOUT_SECONDS = 60;
+    // The user can cancel a clone, and a large one on a slow network takes long
+    private static final long CLONE_TIMEOUT_SECONDS = TimeUnit.DAYS.toSeconds(1);
     // Exit code of a command that was ended after its time limit
     static final int TIMED_OUT = -1;
     private static final String CONFLICT_MARKER = "<<<<<<< "; //$NON-NLS-1$
@@ -98,6 +109,8 @@ final class QueryLibraryGit {
     // An entry of "git ls-files -u -z": mode, blob, stage (1 base, 2 mine, 3 theirs) and path
     private static final Pattern UNMERGED_ENTRY = Pattern.compile("([0-7]{6}) ([0-9a-f]{40,64}) ([123])\t(.+)$", Pattern.DOTALL); //$NON-NLS-1$
     private static final String DEFAULT_REMOTE = "origin"; //$NON-NLS-1$
+    // scheme://user:password@host
+    private static final Pattern ADDRESS_WITH_PASSWORD = Pattern.compile("[a-z][a-z0-9+.-]*://[^/?#]*:[^/?#]*@.*", Pattern.CASE_INSENSITIVE); //$NON-NLS-1$
     private static final String FETCH_HEAD = "FETCH_HEAD"; //$NON-NLS-1$
     private static final String MERGE_HEAD = "MERGE_HEAD"; //$NON-NLS-1$
 
@@ -609,6 +622,134 @@ final class QueryLibraryGit {
      */
     static boolean hasDefaultRemote(@NotNull Path root) throws IOException {
         return run(root, LOCAL_TIMEOUT_SECONDS, null, "remote", "get-url", DEFAULT_REMOTE).ok(); //$NON-NLS-1$ //$NON-NLS-2$
+    }
+
+    /**
+     * Whether an address of a repository contains a password.
+     */
+    static boolean hasPassword(@NotNull String address) {
+        return ADDRESS_WITH_PASSWORD.matcher(address).matches();
+    }
+
+    /**
+     * The name of the folder that Git makes for an address: its last part without ".git". Empty if there is none.
+     */
+    @NotNull
+    static String getRepositoryName(@NotNull String address) {
+        String name = address.strip().replaceFirst("[/\\\\]+$", ""); //$NON-NLS-1$ //$NON-NLS-2$
+        name = name.substring(Math.max(Math.max(name.lastIndexOf('/'), name.lastIndexOf('\\')), name.lastIndexOf(':')) + 1);
+        return name.endsWith(".git") ? name.substring(0, name.length() - ".git".length()) : name; //$NON-NLS-1$ //$NON-NLS-2$
+    }
+
+    /**
+     * {@code git clone} into a folder that is not there or empty. Interrupting the thread cancels it.
+     *
+     * @return null if it was canceled; the folder is then as it was
+     */
+    @Nullable
+    static Result cloneRepository(@NotNull String address, @NotNull Path folder) throws IOException {
+        boolean exists = Files.exists(folder);
+        boolean clean = !exists || isEmptyFolder(folder);
+        Result result = null;
+        try {
+            result = run(Path.of(".").toAbsolutePath(), CLONE_TIMEOUT_SECONDS, null, "clone", "--", address, folder.toString()); //$NON-NLS-1$ //$NON-NLS-2$ //$NON-NLS-3$
+        } catch (IOException e) {
+            if (!Thread.interrupted()) {
+                throw e;
+            }
+        }
+        // Git itself removes what it wrote when it fails, but not when it is ended
+        if (clean && (result == null || result.exitCode() == TIMED_OUT)) {
+            deleteClone(folder, exists);
+        }
+        return result;
+    }
+
+    private static boolean isEmptyFolder(@NotNull Path folder) throws IOException {
+        if (!Files.isDirectory(folder)) {
+            return false;
+        }
+        try (Stream<Path> files = Files.list(folder)) {
+            return files.findAny().isEmpty();
+        }
+    }
+
+    /**
+     * Deletes what an ended clone wrote into a folder that had nothing in it.
+     */
+    private static void deleteClone(@NotNull Path folder, boolean keepFolder) throws IOException {
+        for (int attempt = 0; Files.exists(folder); attempt++) {
+            try (Stream<Path> files = Files.walk(folder)) {
+                for (Path path : files.sorted(Comparator.reverseOrder()).toList()) {
+                    if (keepFolder && path.equals(folder)) {
+                        continue;
+                    }
+                    if (!Files.isSymbolicLink(path)) {
+                        // Git writes its object files read-only, and Windows does not delete such a file
+                        path.toFile().setWritable(true);
+                    }
+                    Files.delete(path);
+                }
+                return;
+            } catch (IOException | UncheckedIOException e) {
+                // The processes that were ended hold their files a moment longer
+                if (attempt == 20) {
+                    throw new IOException(e.getMessage(), e);
+                }
+                RuntimeUtils.pause(100);
+            }
+        }
+    }
+
+    /**
+     * {@code git init}: makes a folder a repository. Its files are not committed.
+     */
+    @NotNull
+    static Result init(@NotNull Path root) throws IOException {
+        return run(root, LOCAL_TIMEOUT_SECONDS, null, "init"); //$NON-NLS-1$
+    }
+
+    /**
+     * Whether the current branch has a commit: a new repository has none.
+     */
+    static boolean hasCommit(@NotNull Path root) throws IOException {
+        return run(root, LOCAL_TIMEOUT_SECONDS, null, "rev-parse", "-q", "--verify", "HEAD").ok(); //$NON-NLS-1$ //$NON-NLS-2$ //$NON-NLS-3$ //$NON-NLS-4$
+    }
+
+    /**
+     * Asks a remote that is not configured for its branches. The output lists the ones with a commit that this repository does not
+     * have: nothing can be pushed to them, and Git does not merge a history that has nothing in common with this one.
+     */
+    @NotNull
+    static Result findUnknownBranches(@NotNull Path root, @NotNull String address) throws IOException {
+        Result branches = run(root, REMOTE_TIMEOUT_SECONDS, null, "ls-remote", "--heads", "--", address); //$NON-NLS-1$ //$NON-NLS-2$ //$NON-NLS-3$
+        if (!branches.ok()) {
+            return branches;
+        }
+        // Git may write a warning between the lines
+        List<String> commits = branches.output().lines().filter(line -> line.contains("\trefs/heads/")) //$NON-NLS-1$
+            .map(line -> line.substring(0, line.indexOf('\t'))).toList();
+        if (commits.isEmpty()) {
+            return new Result(0, ""); //$NON-NLS-1$
+        }
+        Result known = run(root, LOCAL_TIMEOUT_SECONDS, String.join("\n", commits) + "\n", "cat-file", "--batch-check=%(objectname)"); //$NON-NLS-1$ //$NON-NLS-2$ //$NON-NLS-3$ //$NON-NLS-4$
+        return new Result(known.exitCode(), known.ok()
+            ? String.join("\n", known.output().lines().filter(line -> line.endsWith(" missing")).toList()) : known.output()); //$NON-NLS-1$ //$NON-NLS-2$
+    }
+
+    /**
+     * Adds the remote that {@link #commitAndPush} pushes a branch without an upstream to.
+     */
+    @NotNull
+    static Result addRemote(@NotNull Path root, @NotNull String address) throws IOException {
+        return run(root, LOCAL_TIMEOUT_SECONDS, null, "remote", "add", "--", DEFAULT_REMOTE, address); //$NON-NLS-1$ //$NON-NLS-2$ //$NON-NLS-3$
+    }
+
+    /**
+     * Takes back {@link #addRemote}.
+     */
+    static void removeRemote(@NotNull Path root) throws IOException {
+        run(root, LOCAL_TIMEOUT_SECONDS, null, "remote", "remove", DEFAULT_REMOTE); //$NON-NLS-1$ //$NON-NLS-2$
     }
 
     /**
