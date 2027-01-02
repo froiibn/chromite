@@ -1,7 +1,7 @@
 /*
  * DBeaver - Universal Database Manager
  * Copyright (C) 2010-2024 DBeaver Corp and others
- * Modifications Copyright (C) 2026 Chromite contributors
+ * Modifications Copyright (C) 2026-2027 Chromite contributors
  *
  * Licensed under the Apache License, Version 2.0 (the "License");
  * you may not use this file except in compliance with the License.
@@ -57,6 +57,8 @@ import java.util.Map;
  * - 2026-12-28 Chromite: the declaration of a saved index quotes its name as the server's (task 869, docs/chromite/model-fixes.md
  *   "따옴표로 싸인 것처럼 보이는 이름"). Writing the DDL no longer gives the index its quoted name: a saved index {@code My Idx}
  *   was shown as {@code "My Idx"} after its DDL was written once
+ * - 2027-01-02 Chromite: {@link #appendIndexOptions}, for what a product writes after the columns: MySQL has the comment of the
+ *   index there (task 1484, docs/chromite/swing-object-properties.md "다시 만드는 객체의 설명")
  */
 public abstract class SQLIndexManager<OBJECT_TYPE extends AbstractTableIndex, TABLE_TYPE extends AbstractTable>
     extends SQLObjectEditor<OBJECT_TYPE, TABLE_TYPE>
@@ -112,6 +114,7 @@ public abstract class SQLIndexManager<OBJECT_TYPE extends AbstractTableIndex, TA
             return;
         }
         decl.append(")"); //$NON-NLS-1$
+        appendIndexOptions(index, decl);
 
         actions.add(
             new SQLDatabasePersistAction(ModelMessages.model_jdbc_create_new_index, decl.toString())
@@ -136,6 +139,10 @@ public abstract class SQLIndexManager<OBJECT_TYPE extends AbstractTableIndex, TA
         if (!indexColumn.isAscending()) {
             decl.append(" DESC"); //$NON-NLS-1$
         }
+    }
+
+    protected void appendIndexOptions(OBJECT_TYPE index, StringBuilder decl) {
+
     }
 
     @Override

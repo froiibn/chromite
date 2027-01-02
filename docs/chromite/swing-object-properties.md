@@ -94,6 +94,13 @@ Refresh까지 보였다(결함 550). 취소·실패·문장 없는 변경은 되
   루틴과 트리거는 그때 다시 만들었다.
 - 새 스키마는 설명이 있으면 만들 때 함께 쓴다.
 
+### 다시 만드는 객체의 설명
+
+- 속성 하나를 바꾸려고 지우고 다시 만드는 객체는 설명도 다시 쓴다(작업 1484). 설명은 지운 객체와 함께 없어지고, 26.6.0까지는 말없이 잃었다.
+- PostgreSQL 외래 키(삭제·갱신 규칙), MySQL·MariaDB 인덱스(고유 여부, 종류), SQL Server 인덱스(고유 여부)가 여기에 든다.
+- MySQL·MariaDB는 설명이 `CREATE INDEX`의 절이라 문장 안에 쓰고(`SQLIndexManager.appendIndexOptions`), 나머지는 만든 뒤 따로 쓴다.
+- 설명과 다른 속성을 함께 바꾸면 새 설명만 쓴다.
+
 ## PostgreSQL 테이블스페이스 (앱 변경 #129)
 
 ### 목적
@@ -553,3 +560,5 @@ DB 상태는 매번 `docker exec`로 카탈로그를 읽어 확인했다.
   `chromite/defect-585-documents-after-reconnect`). 회귀 테스트는 실행하지 않았다. 영향받을 수 있는 기능: 연결을 고른 채의 연결·끊기·다시 연결 뒤 Properties 창
 - 2027-01-02 작업 1461(`chromite/task-1461-emptied-comments`): PostgreSQL에서 제약 조건·외래 키·루틴·스키마의 설명을 비우면 서버에서도 지우고, 루틴과 트리거를 다시 만들지 않음("비운 설명"). 회귀 테스트는 실행하지 않았다.
   영향받을 수 있는 기능: PostgreSQL 계열의 설명 편집(속성 탭, Properties 창, 테이블 디자이너)과 스키마 비교가 쓰는 설명.
+- 2027-01-02 작업 1484(`chromite/task-1484-remade-comments`): 속성을 바꾸느라 다시 만든 PostgreSQL 외래 키와 MySQL·MariaDB·SQL Server 인덱스가 설명을 지킴("다시 만드는 객체의 설명"). 회귀 테스트는
+  실행하지 않았다. 영향받을 수 있는 기능: 속성 창과 테이블 디자이너의 외래 키·인덱스 편집, MySQL 인덱스의 CREATE 문.

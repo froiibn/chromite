@@ -1,7 +1,7 @@
 /*
  * DBeaver - Universal Database Manager
  * Copyright (C) 2010-2026 DBeaver Corp and others
- * Modifications Copyright (C) 2026 Chromite contributors
+ * Modifications Copyright (C) 2026-2027 Chromite contributors
  *
  * Licensed under the Apache License, Version 2.0 (the "License");
  * you may not use this file except in compliance with the License.
@@ -42,6 +42,7 @@ import org.jkiss.utils.CommonUtils;
 
 import java.sql.SQLException;
 import java.util.ArrayList;
+import java.util.HashMap;
 import java.util.List;
 import java.util.Map;
 import java.util.stream.Collectors;
@@ -65,6 +66,8 @@ import java.util.stream.Stream;
  *   followed by the statement of its description (defect 580, docs/chromite/mssql-schema-ddl.md "설명").
  * - 2026-12-29 Chromite: the indexes of a memory-optimized table are in its {@code CREATE TABLE} ({@link #getNestedDeclaration}):
  *   the server doesn't make the table without one (task 1270, docs/chromite/mssql-schema-ddl.md "메모리 최적화 테이블").
+ * - 2027-01-02 Chromite: an index that is made again for a changed property gets its description again (task 1484,
+ *   docs/chromite/swing-object-properties.md "다시 만드는 객체의 설명").
  */
 public class SQLServerIndexManager extends SQLIndexManager<SQLServerTableIndex, SQLServerTableBase> {
 
@@ -246,7 +249,10 @@ public class SQLServerIndexManager extends SQLIndexManager<SQLServerTableIndex, 
         // Dropped and created again: an index that can't be written stops the change before the drop (its comment, as the
         // DDL has it, is skipped when saving and would leave the index dropped)
         List<DBEPersistAction> createActions = new ArrayList<>();
-        addIndexCreateActions(monitor, executionContext, createActions, makeCreateCommand(command.getObject(), options), options);
+        // The description goes with the dropped index
+        Map<String, Object> createOptions = new HashMap<>(options);
+        createOptions.put(DBPScriptObject.OPTION_INCLUDE_COMMENTS, true);
+        addIndexCreateActions(monitor, executionContext, createActions, makeCreateCommand(command.getObject(), createOptions), createOptions);
         addObjectDeleteActions(monitor, executionContext, actionList, new ObjectDeleteCommand(command.getObject(), command.getTitle()), options);
         actionList.addAll(createActions);
     }

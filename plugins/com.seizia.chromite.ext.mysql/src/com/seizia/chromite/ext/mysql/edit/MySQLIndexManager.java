@@ -1,7 +1,7 @@
 /*
  * DBeaver - Universal Database Manager
  * Copyright (C) 2010-2026 DBeaver Corp and others
- * Modifications Copyright (C) 2026 Chromite contributors
+ * Modifications Copyright (C) 2026-2027 Chromite contributors
  *
  * Licensed under the Apache License, Version 2.0 (the "License");
  * you may not use this file except in compliance with the License.
@@ -33,6 +33,7 @@ import com.seizia.chromite.model.impl.jdbc.cache.JDBCCompositeCache;
 import com.seizia.chromite.model.impl.sql.edit.struct.SQLIndexManager;
 import com.seizia.chromite.model.messages.ModelMessages;
 import com.seizia.chromite.model.runtime.DBRProgressMonitor;
+import com.seizia.chromite.model.sql.SQLUtils;
 import com.seizia.chromite.model.struct.cache.DBSObjectCache;
 import com.seizia.chromite.model.struct.rdb.DBSIndexType;
 import com.seizia.chromite.model.struct.rdb.DBSTableIndexColumn;
@@ -54,6 +55,8 @@ import java.util.Map;
  *   docs/chromite/swing-explorer-object-actions.md "MariaDB·MySQL·PostgreSQL 키를 지운 뒤 남던 인덱스")
  * - 2026-12-29 Chromite: 이름을 바꿀 때 옛 이름을 서버의 이름으로 쌈. 따옴표로 싸인 것처럼 보이는 이름은 다른 객체를 가리켰다 (작업 869 PR 2,
  *   docs/chromite/model-fixes.md "따옴표로 싸인 것처럼 보이는 이름")
+ * - 2027-01-02 Chromite: 인덱스의 CREATE 문에 설명을 씀. 고유 여부나 종류를 바꾸느라 다시 만든 인덱스가 설명을 잃었다 (작업 1484,
+ *   docs/chromite/swing-object-properties.md "다시 만드는 객체의 설명")
  */
 public class MySQLIndexManager extends SQLIndexManager<MySQLTableIndex, MySQLTable> implements DBEObjectRenamer<MySQLTableIndex> {
 
@@ -121,6 +124,13 @@ public class MySQLIndexManager extends SQLIndexManager<MySQLTableIndex, MySQLTab
         }
         if (!indexColumn.isAscending()) {
             decl.append(" DESC"); //$NON-NLS-1$
+        }
+    }
+
+    @Override
+    protected void appendIndexOptions(MySQLTableIndex index, StringBuilder decl) {
+        if (!CommonUtils.isEmpty(index.getDescription())) {
+            decl.append(" COMMENT ").append(SQLUtils.quoteString(index, index.getDescription())); //$NON-NLS-1$
         }
     }
 
