@@ -3391,8 +3391,14 @@ SQL 도구(`runSql` 등)는 JDBC를 직접 읽는다(`AgentSql.Runner.execute`, 
 - **`copyTable`이 만든 테이블**(2026-12-27, 작업 829): DDL을 바로 커밋하는 DB(드라이버의 `dataDefinitionCausesTransactionCommit`: MySQL, MariaDB, Oracle)에서는 `createTarget`의
   `CREATE TABLE` 뒤에 실패하면 테이블이 남는다. 어떤 롤백도 되돌리지 못한다. 결과가 `createdTable`(테이블 이름)과 `createdTableNote`로 말한다: 테이블은 남고, 이 호출이 넣은 행은
   롤백되었다(트랜잭션이 없는 엔진은 제외). 열린 트랜잭션이나 수동 커밋이면 행은 `transactionNote`가 말하는 대로다. 답이 오지 않은 커밋이면 행을, 답이 오지 않은 `CREATE`면 테이블을
-  모른다고 한다. 도구는 테이블을 지우지 않는다. 전에는 자동 커밋에서 오류만 답했고, 수동 커밋에서는 실행한 것이 모두 커밋되지 않았다고 했다. `CREATE`가 롤백되는 DB(PostgreSQL, SQL Server,
-  SQLite)의 결과는 그대로다.
+  모른다고 한다. 도구는 테이블을 지우지 않는다. 전에는 자동 커밋에서 오류만 답했고, 수동 커밋에서는 실행한 것이 모두 커밋되지 않았다고 했다.
+  - **`CREATE`가 롤백되는 DB의 열린 트랜잭션**(PostgreSQL, SQL Server, SQLite, 2027-01-02, 작업 1438, `CreatedTable`): 테이블이 트랜잭션 안에 남고 나중의 커밋이 확정한다. 26.6.0까지 답은
+    트랜잭션이 열려 있다고만 했다. 이제 `createdTable`과 `createdTableNote`가 테이블을 말한다. 오류 직후 같은 세션에서 행 수를 세어, 아직 있으면 "커밋하면 남고 롤백하면 사라진다"와 행
+    수를, PostgreSQL이 중단한 트랜잭션이면 롤백만 되고 그때 사라진다고, 서버가 트랜잭션을 끝냈으면(SQL Server `XACT_ABORT`) 그 트랜잭션이 커밋되지 않았으면 없다고 한다.
+  - DDL을 바로 커밋하는 DB의 수동 커밋에서도 남은 테이블의 지금 행 수를 말한다.
+  - 도구가 테이블을 만든 뒤에 값을 거절한 것도(열보다 긴 글 등) 실행한 뒤의 실패로 답한다: `transactionOpen`과 `transactionNote`가 붙는다.
+  - 공유 세션은 `transactionNote`가 말하는 대로다. PostgreSQL에서는 앱이 호출을 되돌려 테이블이 없다. SQL Server의 열린 트랜잭션에는 남으므로 위와 같이 말한다.
+  - 도구는 커밋, 롤백, 삭제를 하지 않는다. 열린 트랜잭션 밖의 답은 그대로다: PostgreSQL, SQL Server, SQLite에서는 호출 전체가 롤백되어 테이블이 없다.
 - **`runScript`**: 문장(드라이버 구분자로 나눈 것)마다 실행하는 것은 그대로다(2026-11-12 앱 변경 #88부터 SQL Server는 `GO` 배치마다, 아래 "runScript의 실행 단위"). 실패한 문장이 있으면 호출을 오류로 끝내되 문장마다의 결과를 모두 돌려준다
   (요약 "1 of 3 statements failed; statement 2: … (1 statement(s) after it ran)" 또는 "(the script stopped there)"). 실패한 문장 안에서 오류 뒤가 실행됐으면
   그 문장 항목에 `steps`·`ranAfterError`가 붙는다. `stopOnError=false`로 실패 뒤 문장이 실행됐으면 `ranAfterError`. 취소는 늘 스크립트를 끝낸다(위 "취소된 스크립트").
@@ -5389,6 +5395,8 @@ SQL Server와 PostgreSQL의 문장은 스키마까지만 말한다. 26.5.1까지
   이제 보낼 글을 다시 읽어 확인한다(`AgentValues.toSessionTime`). `insertRows`, `updateRows`, `importCsv`에 오프셋이 있는 글을 줄 때도 이 확인을 쓴다.
 
 ## 변경 이력
+- 2027-01-02 작업 1438(`chromite/task-1438-failed-copy-table`): 열린 트랜잭션에서 실패한 `copyTable`이 만든 테이블이 어떻게 되었는지와 행 수를 답함(위 "배치의 부분 실패"). `CreatedTable`(새로), `TransferTools`. 회귀 테스트는 실행하지 않았다.
+  영향받을 수 있는 기능: `createTarget`을 준 `copyTable`이 실패했을 때의 답.
 - 2027-01-02 작업 1434(`chromite/task-1434-copied-counter`): `copyTable`이 만든 PostgreSQL 테이블의 `serial` 열이 복사한 번호보다 뒤처진 것을 답이 알림(위 "넣은 번호와 카운터"). `WrittenNumbers`, `TransferTools`. 회귀 테스트는 실행하지 않았다.
   영향받을 수 있는 기능: `createTarget`을 준 `copyTable`의 답, `insertRows`·`importCsv`·`copyTable`의 카운터 알림의 글.
 - 2027-01-02 작업 1422(`chromite/task-1422-negative-scale`): `insertRows`·`updateRows`·`importCsv`·`copyTable`이 PostgreSQL `numeric(10,-1)`과 그 배열에 넣는 소수를 거절하고, `describeTable`과 `createTarget`이 그 소수 자리를 바로 읽음([postgresql-negative-scale.md](postgresql-negative-scale.md)). 회귀 테스트는 실행하지 않았다.
