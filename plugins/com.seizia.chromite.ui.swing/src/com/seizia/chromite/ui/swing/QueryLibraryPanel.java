@@ -133,6 +133,7 @@ import java.util.function.Consumer;
  *   docs/chromite/swing-query-library.md "새 커밋 확인")
  * - 2027-01-02 Git 명령이 바꾼 SQL 파일의 창을 새로 읽거나 알림: 그 창의 Save가 받아 온 변경을 되돌렸다 (작업 1448,
  *   docs/chromite/swing-query-library.md "바뀐 SQL 파일의 창")
+ * - 2027-01-02 브랜치 바꾸기와 만들기 (작업 1448, docs/chromite/swing-query-library.md "브랜치")
  */
 final class QueryLibraryPanel extends JPanel {
 
@@ -211,6 +212,8 @@ final class QueryLibraryPanel extends JPanel {
     private final Action pullAction;
     private final Action commitPushAction;
     private final Action createRepositoryAction;
+    private final Action switchBranchAction;
+    private final Action newBranchAction;
     private final Action cancelMergeAction;
     private final JScrollPane scrollPane;
     private final QueryLibraryWatcher watcher;
@@ -249,6 +252,8 @@ final class QueryLibraryPanel extends JPanel {
         pullAction = createAction(ToolsMessages.library_git_pull, ToolsMessages.library_git_pull_tip, this::pull);
         commitPushAction = createAction(ToolsMessages.library_git_commit_push, ToolsMessages.library_git_commit_push_tip, this::commitAndPush);
         createRepositoryAction = createAction(ToolsMessages.library_git_create, ToolsMessages.library_git_create_tip, this::createRepository);
+        switchBranchAction = createAction(ToolsMessages.library_git_switch, ToolsMessages.library_git_switch_tip, this::switchBranch);
+        newBranchAction = createAction(ToolsMessages.library_git_new_branch, ToolsMessages.library_git_new_branch_tip, this::createBranch);
         cancelMergeAction = createAction(ToolsMessages.library_git_cancel_merge, ToolsMessages.library_git_cancel_merge_tip, this::cancelMerge);
 
         tree.setRootVisible(false);
@@ -349,8 +354,8 @@ final class QueryLibraryPanel extends JPanel {
             }
 
             @Override
-            public void checked(@NotNull Path workTree, @Nullable QueryLibraryGit.Distance distance) {
-                showDistance(workTree, distance);
+            public void checked(@NotNull Path workTree, @NotNull String branch, @Nullable QueryLibraryGit.Distance distance) {
+                showDistance(workTree, branch, distance);
             }
         });
         // Alerts and schedule state show in the tree
@@ -471,7 +476,8 @@ final class QueryLibraryPanel extends JPanel {
                     if (serial == loadSerial) {
                         folders = loaded;
                         for (QueryLibrary.Folder folder : loaded) {
-                            folder.remote = folder.workTree != null ? fetcher.getState(folder.workTree) : null;
+                            folder.remote = folder.git != null && folder.git.branch() != null
+                                ? fetcher.getState(folder.workTree, folder.git.branch()) : null;
                         }
                         rebuildTree(automatic);
                         QueryLibraryEditor.libraryRead(host, queries);
@@ -510,11 +516,13 @@ final class QueryLibraryPanel extends JPanel {
     /**
      * Shows what a check of the remote found. The files are not read again for it: a shared folder can be slow.
      */
-    private void showDistance(@NotNull Path workTree, @Nullable QueryLibraryGit.Distance distance) {
+    private void showDistance(@NotNull Path workTree, @NotNull String branch, @Nullable QueryLibraryGit.Distance distance) {
         for (int i = 0; i < rootNode.getChildCount(); i++) {
             TreeNode node = rootNode.getChildAt(i);
-            if (((DefaultMutableTreeNode) node).getUserObject() instanceof QueryLibrary.Folder folder && workTree.equals(folder.workTree)) {
-                if (distance != null && folder.git != null) {
+            // The branch may have been switched since
+            if (((DefaultMutableTreeNode) node).getUserObject() instanceof QueryLibrary.Folder folder && workTree.equals(folder.workTree)
+                && folder.git != null && branch.equals(folder.git.branch())) {
+                if (distance != null) {
                     folder.git = folder.git.withDistance(distance);
                 }
                 treeModel.nodeChanged(node);
@@ -718,6 +726,9 @@ final class QueryLibraryPanel extends JPanel {
         pullAction.setEnabled(workingCopy && gitAvailable && !gitRunning);
         commitPushAction.setEnabled(workingCopy && gitAvailable && !gitRunning && !root.root.readOnly());
         cancelMergeAction.setEnabled(workingCopy && gitAvailable && !gitRunning);
+        switchBranchAction.setEnabled(workingCopy && gitAvailable && !gitRunning && !root.merging);
+        // A read-only root gets no commits; switching only reads, as Pull does
+        ContextMenus.set(newBranchAction, workingCopy && !root.root.readOnly(), gitAvailable && !gitRunning && workingCopy && !root.merging);
         ContextMenus.set(createRepositoryAction, root != null && !workingCopy && !root.missing && !root.root.readOnly(), !gitRunning);
         // Why the commands are off when git can't be run
         pullAction.putValue(Action.SHORT_DESCRIPTION, gitAvailable ? ToolsMessages.library_git_pull_tip : ToolsMessages.library_git_missing);
@@ -779,6 +790,8 @@ final class QueryLibraryPanel extends JPanel {
             menu.addSeparator();
             menu.add(pullAction);
             menu.add(commitPushAction);
+            menu.add(switchBranchAction);
+            menu.add(newBranchAction);
             if (root.merging) {
                 menu.add(cancelMergeAction);
             }
@@ -1292,24 +1305,128 @@ final class QueryLibraryPanel extends JPanel {
     }
 
     /**
-     * Asks about the query windows of the root with changes that are not saved: the commit takes the files as they are on disk.
-     *
-     * @return false if the commit is not to go on
+     * Switch Branch…: the files of the whole working copy change. Nothing is thrown away: changes that are not committed go along,
+     * which it asks about, and Git refuses a switch that would overwrite one.
      */
-    private boolean saveWindows(@NotNull QueryLibrary.Folder root) {
-        Path folder = root.path.toAbsolutePath().normalize();
+    private void switchBranch() {
+        QueryLibrary.Folder root = getSelectedRoot();
+        String title = ToolsMessages.library_git_switch_title;
+        if (root == null || root.workTree == null || gitRunning
+            || !saveWindows(root.workTree, title, ToolsMessages.library_git_switch_unsaved, false)) {
+            return;
+        }
+        Path workTree = root.workTree;
+        runGit(title, monitor -> {
+            QueryLibraryGit.Status status = QueryLibraryGit.status(workTree, workTree);
+            int lone = status.branch() == null ? QueryLibraryGit.countLoneCommits(workTree) : 0;
+            List<QueryLibraryGit.Branch> branches = QueryLibraryGit.readBranches(workTree);
+            return () -> {
+                QueryLibraryGit.Branch current = branches.stream().filter(QueryLibraryGit.Branch::current).findFirst().orElse(null);
+                QueryLibraryGit.Branch branch = ObjectChooserDialog.choose(host.getComponent(), title, branches, current,
+                    QueryLibraryGit.Branch::name, item -> null, ToolsMessages.library_git_switch_button, null);
+                // Text can have been typed while the branches were read
+                if (branch == null || branch.current() || !confirmSwitch(workTree, status, lone, branch)
+                    || !saveWindows(workTree, title, ToolsMessages.library_git_switch_unsaved, false)) {
+                    return;
+                }
+                runGit(title, m -> {
+                    QueryLibraryGit.Result result = QueryLibraryGit.switchBranch(workTree, branch);
+                    return () -> {
+                        if (!result.ok()) {
+                            showOutput(title, ToolsMessages.library_git_switch_failed, result.output(), JOptionPane.ERROR_MESSAGE);
+                        }
+                    };
+                });
+            };
+        });
+    }
+
+    /**
+     * Asks before a switch that does more than show other files: changes that are not committed, commits without a branch, active
+     * schedules.
+     */
+    private boolean confirmSwitch(
+        @NotNull Path workTree,
+        @NotNull QueryLibraryGit.Status status,
+        int loneCommits,
+        @NotNull QueryLibraryGit.Branch branch
+    ) {
+        List<String> notes = new ArrayList<>();
+        if (!status.changes().isEmpty()) {
+            notes.add(NLS.bind(ToolsMessages.library_git_switch_changes, describeFiles(workTree, status.changes())));
+        }
+        if (loneCommits > 0) {
+            notes.add(NLS.bind(ToolsMessages.library_git_switch_lone, loneCommits));
+        }
+        Map<String, QueryLibraryItem> queries = new HashMap<>();
+        folders.stream().filter(folder -> workTree.equals(folder.workTree)).forEach(folder -> collectQueries(folder, queries));
+        long schedules = queries.values().stream().filter(item -> item.getId() != null && item.getSchedule() != null
+            && item.getSchedule().isEnabled() && QueryLibraryState.isScheduleActive(item)).count();
+        if (schedules > 0) {
+            notes.add(NLS.bind(ToolsMessages.library_git_switch_schedules, schedules));
+        }
+        if (notes.isEmpty()) {
+            return true;
+        }
+        notes.add(NLS.bind(ToolsMessages.library_git_switch_question, branch.name()));
+        String[] options = {ToolsMessages.library_git_switch_button, ToolsMessages.button_cancel};
+        return JOptionPane.showOptionDialog(host.getComponent(), String.join("\n\n", notes), ToolsMessages.library_git_switch_title, //$NON-NLS-1$
+            JOptionPane.DEFAULT_OPTION, JOptionPane.WARNING_MESSAGE, null, options, options[0]) == 0;
+    }
+
+    /**
+     * New Branch…: starts at the current commit, so no file changes. It is pushed by the next Commit &amp; Push.
+     */
+    private void createBranch() {
+        QueryLibrary.Folder root = getSelectedRoot();
+        if (root != null && root.workTree != null && !gitRunning) {
+            createBranch(root, root.workTree, ""); //$NON-NLS-1$
+        }
+    }
+
+    private void createBranch(@NotNull QueryLibrary.Folder root, @NotNull Path workTree, @NotNull String initial) {
+        String title = ToolsMessages.library_git_new_branch_title;
+        String current = root.git != null && root.git.branch() != null ? root.git.branch() : ToolsMessages.library_tree_git_detached;
+        Object answer = JOptionPane.showInputDialog(host.getComponent(), NLS.bind(ToolsMessages.library_git_new_branch_name, current), title,
+            JOptionPane.PLAIN_MESSAGE, null, null, initial);
+        String name = CommonUtils.toString(answer).strip();
+        if (name.isEmpty()) {
+            return;
+        }
+        runGit(title, monitor -> {
+            QueryLibraryGit.Result result = QueryLibraryGit.createBranch(workTree, name);
+            return () -> {
+                if (!result.ok()) {
+                    showOutput(title, ToolsMessages.library_git_new_branch_failed, result.output(), JOptionPane.ERROR_MESSAGE);
+                    createBranch(root, workTree, name);
+                }
+            };
+        });
+    }
+
+    /**
+     * Asks about the query windows of a folder with changes that are not saved: Git takes the files as they are on disk.
+     *
+     * @param question the text before the files
+     * @param optional whether the command can go on without the changes
+     * @return false if the command is not to go on
+     */
+    private boolean saveWindows(@NotNull Path path, @NotNull String title, @NotNull String question, boolean optional) {
+        Path folder = path.toAbsolutePath().normalize();
         List<SqlEditorPanel> windows = host.getQueryWindows().stream()
             .filter(editor -> editor.isDirty() && editor.getFile() != null && editor.getFile().toAbsolutePath().normalize().startsWith(folder))
             .toList();
         if (windows.isEmpty()) {
             return true;
         }
-        String[] options = {ToolsMessages.library_git_save_all, ToolsMessages.library_git_commit_without, ToolsMessages.button_cancel};
-        int answer = JOptionPane.showOptionDialog(host.getComponent(), NLS.bind(ToolsMessages.library_git_unsaved,
-            describeFiles(root.path, windows.stream().map(SqlEditorPanel::getFile).toList())), ToolsMessages.library_git_commit_push_title,
+        String[] options = optional
+            ? new String[]{ToolsMessages.library_git_save_all, ToolsMessages.library_git_commit_without, ToolsMessages.button_cancel}
+            : new String[]{ToolsMessages.library_git_save_all, ToolsMessages.button_cancel};
+        int answer = JOptionPane.showOptionDialog(host.getComponent(), NLS.bind(question,
+            describeFiles(folder, windows.stream().map(SqlEditorPanel::getFile).toList())), title,
             JOptionPane.DEFAULT_OPTION, JOptionPane.WARNING_MESSAGE, null, options, options[0]);
         if (answer != 0) {
-            return answer == 1;
+            return optional && answer == 1;
         }
         SqlEditorPanel active = host.getActiveQueryWindow();
         for (SqlEditorPanel editor : windows) {
@@ -1357,7 +1474,8 @@ final class QueryLibraryPanel extends JPanel {
      */
     private void commitAndPush() {
         QueryLibrary.Folder root = getSelectedRoot();
-        if (root == null || root.workTree == null || root.root.readOnly() || gitRunning || !saveWindows(root)) {
+        if (root == null || root.workTree == null || root.root.readOnly() || gitRunning
+            || !saveWindows(root.path, ToolsMessages.library_git_commit_push_title, ToolsMessages.library_git_unsaved, true)) {
             return;
         }
         Path workTree = root.workTree;
