@@ -25,8 +25,10 @@ import com.seizia.chromite.ext.oracle.model.OracleDataType;
 import com.seizia.chromite.ext.oracle.model.OracleTableBase;
 import com.seizia.chromite.ext.oracle.model.OracleTableColumn;
 import com.seizia.chromite.ext.oracle.model.OracleTableColumnIdentity;
+import com.seizia.chromite.model.DBConstants;
 import com.seizia.chromite.model.DBPDataKind;
 import com.seizia.chromite.model.DBPEvaluationContext;
+import com.seizia.chromite.model.DBPScriptObject;
 import com.seizia.chromite.model.DBUtils;
 import com.seizia.chromite.model.edit.DBECommandContext;
 import com.seizia.chromite.model.edit.DBEObjectRenamer;
@@ -71,6 +73,8 @@ import java.util.Set;
  * - 2027-01-02 기본값에 ON NULL을 적음({@link OracleTableColumn#getDefaultOnNull}). 전에는 형식만 바꿔도 MODIFY가 ON NULL과 NOT NULL을 없앴다.
  *   지운 기본값은 {@code DEFAULT NULL}로 적음. 전에는 MODIFY에 아무것도 적지 않아 기본값이 남았다
  *   (작업 1385, docs/chromite/schema-compare.md "Oracle의 DEFAULT ON NULL")
+ * - 2027-01-02 MODIFY에 서버의 열이 이미 그런 NULL·NOT NULL을 적지 않음({@link #isNullabilityKept}). 키 때문에만 NOT NULL인 열을 키를 지우면서 NULL
+ *   허용으로 바꾸면 키를 지운 뒤에 멈췄다 (작업 1469, docs/chromite/swing-table-designer.md "Oracle의 기본 키와 NOT NULL")
  */
 public class OracleTableColumnManager extends SQLTableColumnManager<OracleTableColumn, OracleTableBase>
     implements DBEObjectRenamer<OracleTableColumn> {
@@ -162,6 +166,12 @@ public class OracleTableColumnManager extends SQLTableColumnManager<OracleTableC
         }
     };
 
+    private final ColumnModifier<OracleTableColumn> SavedNullNotNullModifier = (monitor, column, sql, command) -> {
+        if (!isNullabilityKept(monitor, column, command)) {
+            OracleNullNotNullModifier.appendModifier(monitor, column, sql, command);
+        }
+    };
+
     @Nullable
     @Override
     public DBSObjectCache<? extends DBSObject, OracleTableColumn> getObjectsCache(OracleTableColumn object) {
@@ -170,10 +180,12 @@ public class OracleTableColumnManager extends SQLTableColumnManager<OracleTableC
 
     @NotNull
     protected ColumnModifier[] getSupportedModifiers(OracleTableColumn column, Map<String, Object> options) {
+        ColumnModifier<OracleTableColumn> nullability = CommonUtils.getOption(options, DBPScriptObject.OPTION_OBJECT_SAVE) ?
+            SavedNullNotNullModifier : OracleNullNotNullModifier;
         if (column.getVirtualExpression() != null) {
-            return new ColumnModifier[] {OracleDataTypeModifier, OracleVirtualModifier, OracleNullNotNullModifier};
+            return new ColumnModifier[] {OracleDataTypeModifier, OracleVirtualModifier, nullability};
         }
-        return new ColumnModifier[] {OracleDataTypeModifier, OracleIdentityModifier, OracleDefaultModifier, OracleNullNotNullModifier};
+        return new ColumnModifier[] {OracleDataTypeModifier, OracleIdentityModifier, OracleDefaultModifier, nullability};
     }
 
     private static boolean isChanged(
@@ -183,6 +195,27 @@ public class OracleTableColumnManager extends SQLTableColumnManager<OracleTableC
     ) {
         return column.isPersisted() && command instanceof DBECommandComposite<?, ?> change && change.getObject() == column
             && change.hasProperty(property);
+    }
+
+    /**
+     * Whether the column is NULL or NOT NULL as the change wants it, on the server or once the primary key is dropped in the same save.
+     * Oracle refuses to say it again (ORA-01442, ORA-01451). The server is asked, because the model has the new value already.
+     * Only the table designer saves a key and its columns together, so the other callers don't ask.
+     */
+    private static boolean isNullabilityKept(
+        @NotNull DBRProgressMonitor monitor,
+        @NotNull OracleTableColumn column,
+        @NotNull DBECommandAbstract<OracleTableColumn> command
+    ) {
+        if (!isChanged(column, command, DBConstants.PROP_ID_REQUIRED)) {
+            return false;
+        }
+        try {
+            return column.isRequired() ? column.isRequiredOnServer(monitor)
+                : column.getOwnNotNull(monitor) == null && !OracleConstraintManager.isInPrimaryKey(monitor, column);
+        } catch (DBException e) {
+            throw ColumnsReadException.carry(ColumnsReadException.COLUMNS, column, e);
+        }
     }
 
     /**
@@ -340,7 +373,9 @@ public class OracleTableColumnManager extends SQLTableColumnManager<OracleTableC
     ) {
         final OracleTableColumn column = command.getObject();
         boolean hasComment = command.getProperty("comment") != null;
-        if (!hasComment || command.getProperties().size() > 1) {
+        boolean nothingElse = CommonUtils.getOption(options, DBPScriptObject.OPTION_OBJECT_SAVE)
+            && command.getProperties().size() == (hasComment ? 2 : 1) && isNullabilityKept(monitor, column, command);
+        if ((!hasComment || command.getProperties().size() > 1) && !nothingElse) {
             actionList.add(new SQLDatabasePersistAction(
                 "Modify column",
                 "ALTER TABLE " + column.getTable().getFullyQualifiedName(DBPEvaluationContext.DDL) + //$NON-NLS-1$

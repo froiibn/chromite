@@ -855,6 +855,20 @@ PK 확인란 → 저장 → 미리 보기 실행, 다른 연결에서 `sys.index
 - 다른 드라이버(26.4.4 뒤의 코드에서 디자이너의 문장만 봄): 자릿수 없는 `decimal`, `numeric`은 PostgreSQL, MySQL, MariaDB, H2, SQLite에서 적은 대로다. SQL Server는 `decimal(38,0)`이 된다. 서버의
   기본값도 정수(`decimal(18,0)`)라 소수를 잃는 것은 같고, 더 넓다.
 
+## Oracle의 기본 키와 NOT NULL (작업 1469, 2027-01-02)
+
+- 기본 키에 든 열은 모두 NOT NULL로 보이지만, 키를 지우면 스스로 NOT NULL인 열만 그대로 남고 나머지는 NULL 허용이 된다. 카탈로그에서 둘은 CHECK(`"A" IS NOT NULL`)가 있는지로만 갈린다
+  ([schema-compare.md](schema-compare.md) "Oracle의 기본 키와 NOT NULL").
+- 디자이너는 저장한 뒤 화면에 보이던 대로 남긴다.
+  - 키를 지우거나 열을 키에서 빼고 NOT NULL 표시를 그대로 두면, 키를 지운 뒤 `MODIFY … NOT NULL`을 쓴다(`OracleConstraintManager.addObjectDeleteActions`). PostgreSQL, MySQL, MariaDB, SQL Server는 키를 지워도
+    NOT NULL이 남으므로 이제 다섯 제품이 같다. 새 키에 든 열, 함께 지우는 열, 스스로 NOT NULL인 열에는 쓰지 않는다. 열의 NOT NULL이 꺼져 있으면 새로 걸 수 없으므로(ORA-01442) 그 제약 조건을 켠다.
+  - 표시를 끄면 쓸 문장이 없다. 키와 함께 없어지기 때문이다. 스스로 NOT NULL인 열에는 전처럼 `MODIFY … NULL`을 쓴다.
+- Oracle은 열이 이미 그런 `NULL`·`NOT NULL`을 거절하므로(ORA-01451, ORA-01442) `MODIFY`에 적지 않는다(`OracleTableColumnManager.isNullabilityKept`). 모델의 열은 이미 새 값을 가지고 있어서 서버에 묻는다.
+  키와 열을 한 번에 저장하는 것은 디자이너뿐이라 디자이너에서만(`OPTION_OBJECT_SAVE`) 묻는다.
+  키를 두고 표시만 끄면 전처럼 서버가 거절한다. 키에 든 열은 NULL 허용이 될 수 없다.
+- 26.6.0까지는 키를 지우고 표시를 끄면 키를 지운 뒤 ORA-01451로 멈춰 나머지 변경이 저장되지 않았고, 표시를 그대로 두면 열이 말없이 NULL 허용이 되었다.
+- 탐색기에서 키만 지우는 문장과 스키마 비교의 스크립트는 그대로다. 비교는 원본의 열에 맞춰 스스로 다시 건다.
+
 ## 남긴 것
 
 - **New View…:** 뷰는 SQL 정의를 편집해야 해서 디자이너 표가 맞지 않는다. 다음에 "CREATE VIEW 틀을 쿼리 창으로 열기"로 만든다.
@@ -944,3 +958,5 @@ PK 확인란 → 저장 → 미리 보기 실행, 다른 연결에서 `sys.index
   기능: Oracle 테이블 디자이너, DDL 보기, Oracle끼리의 스키마 비교와 데이터 전송, 같은 코드를 쓰는 YashanDB(서버가 없어서 확인하지 못했다).
 - 2027-01-02 작업 1471(`chromite/task-1471-float-precision`): Oracle `FLOAT` 열의 정밀도 칸에 적은 자릿수를 씀(위 "Oracle의 NUMBER"). 회귀 테스트는 실행하지 않았다. 영향받을 수 있는 기능: Oracle 테이블 디자이너와
   속성 탭의 정밀도, 열 복사, Oracle로 옮기는 데이터 전송의 새 테이블.
+- 2027-01-02 작업 1469(`chromite/task-1469-oracle-key-not-null`): Oracle의 기본 키를 지울 때 열의 NOT NULL을 화면에 보이는 대로 저장함("Oracle의 기본 키와 NOT NULL"). 회귀 테스트는 실행하지 않았다.
+  영향받을 수 있는 기능: Oracle 테이블 디자이너의 기본 키와 NOT NULL.

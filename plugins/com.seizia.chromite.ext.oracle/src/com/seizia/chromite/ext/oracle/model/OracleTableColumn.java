@@ -119,6 +119,8 @@ import java.util.regex.Pattern;
  *   (작업 1430, docs/chromite/swing-table-designer.md "Oracle의 NUMBER")
  * - 2027-01-02 Chromite: 정밀도 칸에 적은 FLOAT의 자릿수와 복사한 열의 자릿수를 씀({@link #setPrecision}, {@link #copyDigits}). FLOAT(126)이
  *   되었다 (작업 1471, 같은 문서)
+ * - 2027-01-02 Chromite: {@link #getOwnNotNull}, {@link #isRequiredOnServer}: 기본 키를 지우면 NOT NULL이 남는지와, 서버의 열이 지금 NOT NULL인지
+ *   (작업 1469, 같은 문서 "Oracle의 기본 키와 NOT NULL")
  */
 public class OracleTableColumn extends JDBCTableColumn<OracleTableBase> implements
     DBSTableColumn, DBSTypedObjectEx, DBSTypedObjectExt3, DBPHiddenObject, DBPNamedObject2, DBSTypedObjectExt4<OracleDataType>, DBPObjectWithLazyDescription, DBSDescriptionEditable,
@@ -643,6 +645,70 @@ public class OracleTableColumn extends JDBCTableColumn<OracleTableBase> implemen
     @NotNull
     private String getQuotedTableName() {
         return DBUtils.getQuotedIdentifier(getTable().getSchema()) + "." + DBUtils.getQuotedIdentifier(getTable()); //$NON-NLS-1$
+    }
+
+    /**
+     * The constraint that keeps the saved column NOT NULL without the primary key.
+     *
+     * @param enabled whether it applies. Oracle refuses another NOT NULL (ORA-01442) also while it doesn't
+     */
+    public record OwnNotNull(@NotNull String name, boolean enabled) {
+    }
+
+    /**
+     * The NOT NULL of the column itself, null if it has none. The catalog lists such a column like one that is NOT NULL through the
+     * primary key only, but it alone has a CHECK for that.
+     */
+    @Nullable
+    public OwnNotNull getOwnNotNull(@NotNull DBRProgressMonitor monitor) throws DBException {
+        String condition = "\"" + getName() + "\" IS NOT NULL"; //$NON-NLS-1$ //$NON-NLS-2$
+        for (String[] check : readCatalog(monitor, 3,
+            "SELECT c.SEARCH_CONDITION, c.CONSTRAINT_NAME, c.STATUS FROM " + OracleUtils.getAdminAllViewPrefix(monitor, getDataSource(), "CONSTRAINTS") + " c, " + //$NON-NLS-1$ //$NON-NLS-2$ //$NON-NLS-3$
+                OracleUtils.getAdminAllViewPrefix(monitor, getDataSource(), "CONS_COLUMNS") + " col" + //$NON-NLS-1$ //$NON-NLS-2$
+                " WHERE col.OWNER=? AND col.TABLE_NAME=? AND col.COLUMN_NAME=? AND c.OWNER=col.OWNER AND c.CONSTRAINT_NAME=col.CONSTRAINT_NAME" + //$NON-NLS-1$
+                " AND c.CONSTRAINT_TYPE='C'" //$NON-NLS-1$
+        )) {
+            if (condition.equals(check[0])) {
+                return new OwnNotNull(check[1], "ENABLED".equals(check[2])); //$NON-NLS-1$
+            }
+        }
+        return null;
+    }
+
+    /**
+     * Whether the column is NOT NULL now, by itself or through the primary key. {@link #isRequired} has a change that isn't saved yet.
+     */
+    public boolean isRequiredOnServer(@NotNull DBRProgressMonitor monitor) throws DBException {
+        return readCatalog(monitor, 1,
+            "SELECT NULLABLE FROM " + OracleUtils.getAdminAllViewPrefix(monitor, getDataSource(), "TAB_COLS") + //$NON-NLS-1$ //$NON-NLS-2$
+                " WHERE OWNER=? AND TABLE_NAME=? AND COLUMN_NAME=?" //$NON-NLS-1$
+        ).stream().anyMatch(row -> "N".equals(row[0])); //$NON-NLS-1$
+    }
+
+    /**
+     * @param sql with the schema, the table and the column as its parameters, and this number of columns
+     */
+    @NotNull
+    private List<String[]> readCatalog(@NotNull DBRProgressMonitor monitor, int columns, @NotNull String sql) throws DBException {
+        List<String[]> rows = new ArrayList<>();
+        try (JDBCSession session = DBUtils.openMetaSession(monitor, this, "Read NOT NULL"); //$NON-NLS-1$
+             JDBCPreparedStatement dbStat = session.prepareStatement(sql)) {
+            dbStat.setString(1, getTable().getSchema().getName());
+            dbStat.setString(2, getTable().getName());
+            dbStat.setString(3, getName());
+            try (JDBCResultSet dbResult = dbStat.executeQuery()) {
+                while (dbResult.next()) {
+                    String[] row = new String[columns];
+                    for (int i = 0; i < columns; i++) {
+                        row[i] = dbResult.getString(i + 1);
+                    }
+                    rows.add(row);
+                }
+            }
+        } catch (SQLException e) {
+            throw new DBDatabaseException(e, getDataSource());
+        }
+        return rows;
     }
 
     @Nullable
