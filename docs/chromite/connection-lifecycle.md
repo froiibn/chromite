@@ -138,7 +138,7 @@ SWT의 모두 끊기(`DataSourceDisconnectAllHandler`), 다른 연결 끊기(`�
   그 창의 연결·끊기 메뉴를 모두 뺐다([swing-registered-servers.md](swing-registered-servers.md) "서버 정보만"). Object Explorer에는 그룹이 없어
   그룹 연결 끊기(SWT `FolderDisconnectHandler`)는 옮기지 않고 없앴다(문구 `disconnect_group`도 지움).
 - 트랜잭션: SWT는 연결마다 물었다. Chromite는 끊을 연결 모두의 열린 트랜잭션을 **한 질문**으로 묻는다(`ExitTransactionCheck.confirmDisconnect(Component, Collection)`,
-  끝낼 때 질문과 같은 찾기·끝내기, 끊긴 세션은 버리기). 취소하면 아무 연결도 끊지 않는다. 연결·끊기 Job이 이미 있는 연결은 빼고 묻는다(하나 끊기와 같음).
+  끝낼 때 질문과 같은 찾기·끝내기, 끊긴 세션은 버리기, 답이 없는 세션은 먼저 버리기를 물음). 취소하면 아무 연결도 끊지 않는다. 연결·끊기 Job이 이미 있는 연결은 빼고 묻는다(하나 끊기와 같음).
 
 ## 무효화·다시 연결
 

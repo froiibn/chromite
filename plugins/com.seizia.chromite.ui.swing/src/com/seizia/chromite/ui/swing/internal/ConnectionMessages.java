@@ -570,6 +570,7 @@ public class ConnectionMessages extends NLS {
     public static String lost_txn_commit_message;
     public static String lost_txn_note;
     public static String lost_txn_discard;
+    public static String unanswered_txn_message;
 
     public static String settings_tab_shell_commands;
     public static String shell_event;

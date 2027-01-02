@@ -48,8 +48,10 @@ import java.awt.*;
 import java.sql.SQLException;
 import java.util.ArrayList;
 import java.util.Collection;
+import java.util.HashMap;
 import java.util.LinkedHashSet;
 import java.util.List;
+import java.util.Map;
 import java.util.Set;
 import java.util.function.Function;
 
@@ -79,7 +81,10 @@ import java.util.function.Function;
  *     연결 편집 뒤 다시 연결이 모두 {@code ConnectionCommands}의 한 끊기 경로를 지나므로 그곳에서 부른다.</li>
  *     <li>연결이 끊긴 세션({@link TransactionRecoveryGuard#isSessionLost}): 커밋·롤백이 끊긴 연결에서 실패해 창을 닫거나 연결을 끊을 수 없었다.
  *     끊긴 세션에서는 끝낼 수 없으므로 커밋·롤백 대신 버리기·취소를 묻는다. 서버는 커밋하지 않은 것을 롤백하지만, 답이 오지 않은 커밋은 되었을 수 있다. 살아 있는 세션과 섞이면 한 질문에서 살아 있는 세션은
- *     커밋·롤백을 묻고 끊긴 세션은 버린다고 적는다. 확인이 답하지 않아 살아 있다고 본 세션이 커밋·롤백에서 연결 끊김 오류를 내면 그때 버리기를 묻는다.</li>
+ *     커밋·롤백을 묻고 끊긴 세션은 버린다고 적는다. 커밋·롤백이 연결 끊김 오류를 내면 그때 버리기를 묻는다.</li>
+ *     <li>답이 없는 세션({@link TransactionRecoveryGuard.SessionState#UNANSWERED}): 세션을 닫는 기능은 버리기·취소를 다른 질문보다 먼저 묻는다.
+ *     커밋과 롤백은 답이 올 때까지 기다리기 때문이다. 먼저 묻는 것은 어느 질문에서 취소해도 아무것도 바뀌지 않게 하려는 것이다. 세션을 닫지 않는 기능(개체
+ *     변경 등)에서는 살아 있는 세션처럼 묻고, 기다림은 진행 대화상자에서 취소한다.</li>
  * </ul>
  *
  * 변경 이력:
@@ -137,6 +142,8 @@ import java.util.function.Function;
  * - 2026-12-29 세션 목록을 읽지 못한 연결을 묻지 않고 넘기지 않음: 주 세션을 "확인할 수 없음"으로 물음 (작업 1296,
  *   docs/chromite/idle-transactions.md "앱의 기록이 없을 때")
  * - 2026-12-29 {@link #confirmPasswordChange} (작업 1309, docs/chromite/swing-conn-advanced.md "비밀번호 바꾸기")
+ * - 2027-01-02 세션을 닫기 전에 답이 없는 세션은 커밋·롤백 대신 버리기·취소를 먼저 물음. 전에는 커밋이나 롤백을 고르면 서버의 답을 끝없이 기다렸다
+ *   (작업 1453, docs/chromite/transactions.md "닫히지 않는 연결")
  */
 final class ExitTransactionCheck {
 
@@ -149,7 +156,7 @@ final class ExitTransactionCheck {
      * @return true when Chromite may close: no open transaction, or each one was committed or rolled back as asked
      */
     static boolean confirm(@NotNull Component parent) {
-        return confirm(parent, DataSourceRegistry.getAllDataSources(), list -> NLS.bind(UpdateMessages.exit_txn_message, list), UpdateMessages.exit_txn_error);
+        return confirm(parent, DataSourceRegistry.getAllDataSources(), true, list -> NLS.bind(UpdateMessages.exit_txn_message, list), UpdateMessages.exit_txn_error);
     }
 
     /**
@@ -159,7 +166,7 @@ final class ExitTransactionCheck {
      * @return true when it may be disconnected: no open transaction, or each one was committed or rolled back as asked
      */
     static boolean confirmDisconnect(@Nullable Component parent, @NotNull DBPDataSourceContainer container) {
-        return confirm(parent, List.of(container), list -> NLS.bind(ConnectionMessages.disconnect_txn_message, container.getName(), list),
+        return confirm(parent, List.of(container), true, list -> NLS.bind(ConnectionMessages.disconnect_txn_message, container.getName(), list),
             ConnectionMessages.disconnect_txn_error);
     }
 
@@ -170,7 +177,7 @@ final class ExitTransactionCheck {
      * @return true when they may be disconnected: no open transaction, or each one was committed or rolled back as asked
      */
     static boolean confirmDisconnect(@Nullable Component parent, @NotNull Collection<? extends DBPDataSourceContainer> containers) {
-        return confirm(parent, containers, list -> NLS.bind(LifecycleMessages.disconnect_many_txn_message, list),
+        return confirm(parent, containers, true, list -> NLS.bind(LifecycleMessages.disconnect_many_txn_message, list),
             ConnectionMessages.disconnect_txn_error);
     }
 
@@ -181,7 +188,7 @@ final class ExitTransactionCheck {
      * @return true when they may be reconnected: no open transaction, or each one was committed or rolled back as asked
      */
     static boolean confirmReconnect(@Nullable Component parent, @NotNull Collection<? extends DBPDataSourceContainer> containers) {
-        return confirm(parent, containers, list -> NLS.bind(LifecycleMessages.reconnect_txn_message, list),
+        return confirm(parent, containers, true, list -> NLS.bind(LifecycleMessages.reconnect_txn_message, list),
             LifecycleMessages.reconnect_txn_error);
     }
 
@@ -196,7 +203,7 @@ final class ExitTransactionCheck {
         if (!QMUtils.getTransactionState(context).isOpen()) {
             return true;
         }
-        return confirm(parent, List.of(context), List.of(), list -> NLS.bind(ConnectionMessages.window_txn_message, windowName, list),
+        return confirm(parent, List.of(context), List.of(), true, list -> NLS.bind(ConnectionMessages.window_txn_message, windowName, list),
             ConnectionMessages.window_txn_error);
     }
 
@@ -267,7 +274,7 @@ final class ExitTransactionCheck {
             return true;
         }
         DBPDataSourceContainer container = context.getDataSource().getContainer();
-        return confirm(parent, List.of(context), List.of(), list -> NLS.bind(message, new Object[]{container.getName(), list, target}), error);
+        return confirm(parent, List.of(context), List.of(), false, list -> NLS.bind(message, new Object[]{container.getName(), list, target}), error);
     }
 
     /**
@@ -289,43 +296,70 @@ final class ExitTransactionCheck {
      * The question of {@link #confirmObjectChange} for an action that ends the open transactions but does not write.
      */
     static boolean confirmOpenTransactions(@Nullable Component parent, @NotNull DBPDataSourceContainer container) {
-        return confirm(parent, List.of(container), list -> NLS.bind(NavigatorMessages.navigator_change_txn_message, container.getName(), list),
+        return confirm(parent, List.of(container), false, list -> NLS.bind(NavigatorMessages.navigator_change_txn_message, container.getName(), list),
             NavigatorMessages.navigator_change_txn_error);
     }
 
     /**
+     * @param closes  whether the sessions are closed next: then one that does not answer can be given up. Otherwise it counts as
+     *                live, and the commit or rollback waits for it in the progress dialog, where it can be canceled
      * @param message the question for the list of open transactions
      * @param error   the error of a failed commit or rollback, {@code {0}} = the connection
      */
     private static boolean confirm(
         @Nullable Component parent,
         @NotNull Collection<? extends DBPDataSourceContainer> containers,
+        boolean closes,
         @NotNull Function<String, String> message,
         @NotNull String error
     ) {
-        return confirm(parent, findActive(containers), findAgentActive(containers), message, error);
+        return confirm(parent, findActive(containers), findAgentActive(containers), closes, message, error);
     }
 
     private static boolean confirm(
         @Nullable Component parent,
         @NotNull List<DBCExecutionContext> active,
         @NotNull List<DBPDataSourceContainer> agentActive,
+        boolean closes,
         @NotNull Function<String, String> message,
         @NotNull String error
     ) {
         if (active.isEmpty() && agentActive.isEmpty()) {
             return true;
         }
+        List<DBCExecutionContext> agentSessions = closes
+            ? agentActive.stream().flatMap(container -> AgentSql.getPendingSessions(container).stream()).toList() : List.of();
+        Map<DBCExecutionContext, TransactionRecoveryGuard.SessionState> states = checkSessions(active, agentSessions);
         // Sessions whose connection is gone: Commit and Roll back cannot work there, and nothing is left to keep
-        List<DBCExecutionContext> lost = findLost(active);
+        List<DBCExecutionContext> lost = filter(active, states, TransactionRecoveryGuard.SessionState.LOST);
         List<DBCExecutionContext> live = new ArrayList<>(active);
         live.removeAll(lost);
-        if (live.isEmpty() && agentActive.isEmpty()) {
-            return confirmDiscard(parent, lost, describe(lost), ConnectionMessages.lost_txn_message);
+        List<DBCExecutionContext> agentUnanswered = filter(agentSessions, states, TransactionRecoveryGuard.SessionState.UNANSWERED);
+        List<DBPDataSourceContainer> agentLive = new ArrayList<>(agentActive);
+        if (closes) {
+            // Commit and Roll back would wait in these for as long as the server is silent. Asked first: until the last question
+            // is answered nothing is changed. What was not committed stays recorded as open until the session is closed, so
+            // that the close does not take it for a session with nothing to lose
+            List<DBCExecutionContext> unanswered = filter(active, states, TransactionRecoveryGuard.SessionState.UNANSWERED);
+            live.removeAll(unanswered);
+            agentLive.removeIf(container -> !AgentSql.getPendingSessions(container).isEmpty()
+                && agentUnanswered.containsAll(AgentSql.getPendingSessions(container)));
+            Set<String> names = new LinkedHashSet<>(describe(unanswered));
+            agentUnanswered.forEach(session -> names.add(describeAgent(session.getDataSource().getContainer())));
+            if (!names.isEmpty() && !askDiscard(parent, names, ConnectionMessages.unanswered_txn_message)) {
+                return false;
+            }
+        }
+        if (live.isEmpty() && agentLive.isEmpty()) {
+            if (!lost.isEmpty() && !confirmDiscard(parent, lost, describe(lost), ConnectionMessages.lost_txn_message)) {
+                return false;
+            }
+            closeAgentSessions(agentUnanswered);
+            return true;
         }
         Set<String> names = new LinkedHashSet<>(describe(live));
-        for (DBPDataSourceContainer container : agentActive) {
-            names.add(NLS.bind(UpdateMessages.exit_txn_agent_item, container.getName()));
+        for (DBPDataSourceContainer container : agentLive) {
+            names.add(describeAgent(container));
         }
         String question = message.apply(String.join("\n", names)); //$NON-NLS-1$
         if (!lost.isEmpty()) {
@@ -366,9 +400,10 @@ final class ExitTransactionCheck {
                 return false;
             }
         }
-        for (DBPDataSourceContainer container : agentActive) {
+        for (DBPDataSourceContainer container : agentLive) {
             try {
-                ProgressDialog.runTask(UpdateMessages.exit_txn_progress, monitor -> AgentSql.endTransaction(monitor, container, commit));
+                ProgressDialog.runTask(UpdateMessages.exit_txn_progress,
+                    monitor -> AgentSql.endTransaction(monitor, container, commit, agentUnanswered));
             } catch (DBException e) {
                 log.warn("Cannot end the AI agent transaction of " + container.getName(), e); //$NON-NLS-1$
                 ErrorDialog.show(parent, UpdateMessages.exit_txn_title, SwingIdleTransactionService.describeFailedEnd(
@@ -380,7 +415,23 @@ final class ExitTransactionCheck {
             }
         }
         discard(lost);
+        closeAgentSessions(agentUnanswered);
         return true;
+    }
+
+    private static void closeAgentSessions(@NotNull List<DBCExecutionContext> sessions) {
+        if (sessions.isEmpty()) {
+            return;
+        }
+        try {
+            ProgressDialog.runTask(UpdateMessages.exit_txn_progress, monitor -> {
+                AgentSql.closeSessions(sessions);
+                return null;
+            });
+        } catch (DBException e) {
+            // The close goes on without the dialog
+            log.debug("Closing the AI agent sessions: " + e.getMessage()); //$NON-NLS-1$
+        }
     }
 
     /**
@@ -411,15 +462,18 @@ final class ExitTransactionCheck {
         @NotNull List<String> described,
         @NotNull String message
     ) {
-        String[] options = {ConnectionMessages.lost_txn_discard, CoreMessages.common_cancel};
-        int answer = JOptionPane.showOptionDialog(parent,
-            NLS.bind(message, String.join("\n", described)), //$NON-NLS-1$
-            UpdateMessages.exit_txn_title, JOptionPane.OK_CANCEL_OPTION, JOptionPane.WARNING_MESSAGE, null, options, options[1]);
-        if (answer != 0) {
+        if (!askDiscard(parent, described, message)) {
             return false;
         }
         discard(lost);
         return true;
+    }
+
+    private static boolean askDiscard(@Nullable Component parent, @NotNull Collection<String> described, @NotNull String message) {
+        String[] options = {ConnectionMessages.lost_txn_discard, CoreMessages.common_cancel};
+        return JOptionPane.showOptionDialog(parent,
+            NLS.bind(message, String.join("\n", described)), //$NON-NLS-1$
+            UpdateMessages.exit_txn_title, JOptionPane.OK_CANCEL_OPTION, JOptionPane.WARNING_MESSAGE, null, options, options[1]) == 0;
     }
 
     private static void discard(@NotNull List<DBCExecutionContext> lost) {
@@ -431,28 +485,45 @@ final class ExitTransactionCheck {
     }
 
     /**
-     * The sessions among {@code active} whose server session is gone ({@link TransactionRecoveryGuard#isSessionLost}).
-     * A session that cannot be checked counts as live, so it is asked about as before.
+     * Asks the server of each session ({@link TransactionRecoveryGuard#checkSession}). A session that cannot be checked is
+     * missing and counts as live, so it is asked about as before.
      */
     @NotNull
-    private static List<DBCExecutionContext> findLost(@NotNull List<DBCExecutionContext> active) {
-        if (active.isEmpty()) {
-            return List.of();
+    private static Map<DBCExecutionContext, TransactionRecoveryGuard.SessionState> checkSessions(
+        @NotNull List<DBCExecutionContext> active,
+        @NotNull List<DBCExecutionContext> agentSessions
+    ) {
+        Set<DBCExecutionContext> sessions = new LinkedHashSet<>(active);
+        sessions.addAll(agentSessions);
+        if (sessions.isEmpty()) {
+            return Map.of();
         }
         try {
             return ProgressDialog.runTask(ConnectionMessages.lost_txn_checking, monitor -> {
-                List<DBCExecutionContext> lost = new ArrayList<>();
-                for (DBCExecutionContext context : active) {
-                    if (TransactionRecoveryGuard.isSessionLost(monitor, context)) {
-                        lost.add(context);
-                    }
+                Map<DBCExecutionContext, TransactionRecoveryGuard.SessionState> states = new HashMap<>();
+                for (DBCExecutionContext context : sessions) {
+                    states.put(context, TransactionRecoveryGuard.checkSession(monitor, context));
                 }
-                return lost;
+                return states;
             });
         } catch (DBException e) {
             log.debug("Cannot check the sessions: " + e.getMessage()); //$NON-NLS-1$
-            return List.of();
+            return Map.of();
         }
+    }
+
+    @NotNull
+    private static List<DBCExecutionContext> filter(
+        @NotNull List<DBCExecutionContext> sessions,
+        @NotNull Map<DBCExecutionContext, TransactionRecoveryGuard.SessionState> states,
+        @NotNull TransactionRecoveryGuard.SessionState state
+    ) {
+        return sessions.stream().filter(context -> states.get(context) == state).toList();
+    }
+
+    @NotNull
+    private static String describeAgent(@NotNull DBPDataSourceContainer container) {
+        return NLS.bind(UpdateMessages.exit_txn_agent_item, container.getName());
     }
 
     /**
