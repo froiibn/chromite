@@ -81,6 +81,8 @@ import java.util.Map;
  * - 2026-12-29 암묵적 커밋 앞의 질문이 호출이 쓰는 세션의 트랜잭션만 끝냄 (작업 1175, docs/chromite/ai-agent.md "암묵적 커밋 앞의 질문")
  * - 2026-12-29 확인 요청이 데이터베이스를 보임 (작업 1231,
  *   docs/chromite/ai-agent.md "질문의 데이터베이스")
+ * - 2027-01-02 SQL Server의 {@code renameColumn}이 따옴표로 싼 새 이름을 다른 DB처럼 읽고, 점이나 대괄호가 든 이름의 테이블에서도 됨 (작업 1439,
+ *   docs/chromite/ai-agent.md "따옴표가 든 이름")
  */
 public class DdlTools extends AgentTool implements AIToolAccessClassifier, AIToolPreviewProvider, AIToolTransactionGuard {
 
@@ -185,7 +187,7 @@ public class DdlTools extends AgentTool implements AIToolAccessClassifier, AIToo
         }
         List<String> primaryKey = AgentArgs.getList(args, "primaryKey");
         if (!primaryKey.isEmpty()) {
-            parts.add("    CONSTRAINT " + DBUtils.getQuotedIdentifier(dataSource, "pk_" + table.name()) + " PRIMARY KEY (" +
+            parts.add("    CONSTRAINT " + AgentNames.quote(dataSource, "pk_" + table.name()) + " PRIMARY KEY (" +
                 quoteList(dataSource, primaryKey) + ")");
         }
         return sql.append(String.join(",\n", parts)).append("\n)").toString();
@@ -254,8 +256,9 @@ public class DdlTools extends AgentTool implements AIToolAccessClassifier, AIToo
             case "renameColumn" -> {
                 String newName = AgentArgs.require(args, "newName");
                 if (family == DbFamily.SQLSERVER) {
-                    return "EXEC sp_rename " + SQLUtils.quoteString(dataSource, table.display() + "." + column) + ", " +
-                        SQLUtils.quoteString(dataSource, newName) + ", 'COLUMN'";
+                    // It reads the first name as SQL does, and takes the second one as it is, quotes included
+                    return "EXEC sp_rename " + SQLUtils.quoteString(dataSource, quotedTable + "." + quotedColumn) + ", " +
+                        SQLUtils.quoteString(dataSource, DBUtils.getUnQuotedIdentifier(dataSource, newName)) + ", 'COLUMN'";
                 }
                 return "ALTER TABLE " + quotedTable + " RENAME COLUMN " + quotedColumn + " TO " + DBUtils.getQuotedIdentifier(dataSource, newName);
             }
@@ -340,7 +343,7 @@ public class DdlTools extends AgentTool implements AIToolAccessClassifier, AIToo
         String index = DBUtils.getQuotedIdentifier(dataSource, AgentArgs.require(args, "index"));
         return switch (family) {
             case SQLSERVER, MYSQL, MARIADB -> "DROP INDEX " + index + " ON " + table.quoted(dataSource);
-            default -> "DROP INDEX " + (table.schema() == null ? "" : DBUtils.getQuotedIdentifier(dataSource, table.schema()) + ".") + index;
+            default -> "DROP INDEX " + (table.schema() == null ? "" : AgentNames.quote(dataSource, table.schema()) + ".") + index;
         };
     }
 

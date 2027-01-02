@@ -26,6 +26,8 @@ import com.seizia.chromite.model.ai.agent.AIToolArgumentException;
 import com.seizia.chromite.model.ai.agent.AIToolCallContext;
 import com.seizia.chromite.model.impl.jdbc.JDBCUtils;
 import com.seizia.chromite.model.runtime.DBRProgressMonitor;
+import com.seizia.chromite.model.sql.SQLDialect;
+import org.jkiss.utils.ArrayUtils;
 
 import java.sql.Connection;
 import java.sql.DatabaseMetaData;
@@ -54,6 +56,8 @@ import java.util.regex.Pattern;
  *   docs/chromite/ai-agent.md "질문의 데이터베이스")
  * - 2027-01-02 {@link #pattern}이 이스케이프 문자를 {@link JDBCUtils#escapeWildCards}와 같은 규칙으로 가림 (작업 1382, docs/chromite/model-fixes.md
  *   "패턴으로 읽히는 이름")
+ * - 2027-01-02 따옴표로 싼 이름을 서버가 읽는 대로 읽음({@link #split}, {@link #normalize}): 안에 두 번 쓴 닫는 따옴표는 한 글자다. 이름에 든 따옴표는
+ *   SQL에서도 이름의 글자다({@link #quote}) (작업 1439, docs/chromite/ai-agent.md "따옴표가 든 이름")
  */
 public final class AgentNames {
 
@@ -71,12 +75,12 @@ public final class AgentNames {
         public String quoted(@NotNull DBPDataSource dataSource) {
             StringBuilder text = new StringBuilder();
             if (catalog != null) {
-                text.append(DBUtils.getQuotedIdentifier(dataSource, catalog)).append('.');
+                text.append(quote(dataSource, catalog)).append('.');
             }
             if (schema != null) {
-                text.append(DBUtils.getQuotedIdentifier(dataSource, schema)).append('.');
+                text.append(quote(dataSource, schema)).append('.');
             }
-            return text.append(DBUtils.getQuotedIdentifier(dataSource, name)).toString();
+            return text.append(quote(dataSource, name)).toString();
         }
 
         @NotNull
@@ -86,6 +90,21 @@ public final class AgentNames {
     }
 
     private AgentNames() {
+    }
+
+    /**
+     * A name as the server has it, for SQL: quotes at both ends belong to it. {@link DBUtils#getQuotedIdentifier} is for a name that
+     * somebody typed.
+     */
+    @NotNull
+    static String quote(@NotNull DBPDataSource dataSource, @NotNull String name) {
+        SQLDialect dialect = dataSource.getSQLDialect();
+        String[][] quotes = dialect.getIdentifierQuoteStrings();
+        if (ArrayUtils.isEmpty(quotes) || !dialect.isQuotedIdentifier(name)) {
+            return DBUtils.getQuotedIdentifier(dataSource, name);
+        }
+        String close = quotes[0][1];
+        return quotes[0][0] + name.replace(close, close + close) + close;
     }
 
     /**
@@ -237,14 +256,16 @@ public final class AgentNames {
     }
 
     /**
-     * Unquotes a quoted part; changes the case of an unquoted one as the database stores it.
+     * Unquotes a quoted part, in which a closing quote is written twice; changes the case of an unquoted one as the database
+     * stores it.
      */
     @NotNull
     static String normalize(@NotNull DatabaseMetaData meta, @NotNull String part) throws SQLException {
         String p = part.strip();
         if (p.length() >= 2 && (p.startsWith("\"") && p.endsWith("\"") || p.startsWith("[") && p.endsWith("]") ||
             p.startsWith("`") && p.endsWith("`"))) {
-            return p.substring(1, p.length() - 1);
+            String close = p.substring(p.length() - 1);
+            return p.substring(1, p.length() - 1).replace(close + close, close);
         }
         if (meta.storesUpperCaseIdentifiers()) {
             return p.toUpperCase(Locale.ROOT);
@@ -259,12 +280,20 @@ public final class AgentNames {
     static List<String> split(@NotNull String text) {
         List<String> parts = new ArrayList<>();
         StringBuilder current = new StringBuilder();
+        String name = text.strip();
         char quote = 0;
-        for (char c : text.strip().toCharArray()) {
+        for (int i = 0; i < name.length(); i++) {
+            char c = name.charAt(i);
             if (quote != 0) {
                 current.append(c);
                 if (c == quote) {
-                    quote = 0;
+                    if (i + 1 < name.length() && name.charAt(i + 1) == quote) {
+                        // Written twice: a character of the name
+                        current.append(quote);
+                        i++;
+                    } else {
+                        quote = 0;
+                    }
                 }
             } else if (c == '"' || c == '`') {
                 quote = c;

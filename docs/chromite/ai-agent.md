@@ -5394,7 +5394,19 @@ SQL Server와 PostgreSQL의 문장은 스키마까지만 말한다. 26.5.1까지
 - 대상의 세션에 두 번 있는 시각의 둘째 순간은 거절한다. MySQL에서는 전부터 그랬지만 MariaDB에서는 말없이 1시간 이른 순간이 저장되었다: MariaDB는 `UNIX_TIMESTAMP(FROM_UNIXTIME(n))`을 시각으로 바꾸지 않고 그대로 돌려줘 확인이 늘 맞았다.
   이제 보낼 글을 다시 읽어 확인한다(`AgentValues.toSessionTime`). `insertRows`, `updateRows`, `importCsv`에 오프셋이 있는 글을 줄 때도 이 확인을 쓴다.
 
+## 따옴표가 든 이름 (작업 1439, 2027-01-02)
+
+- 도구가 받는 테이블·뷰·스키마 이름은 서버가 SQL에서 읽는 대로 읽는다(`AgentNames.split`, `AgentNames.normalize`). 따옴표로 싼 부분 안에 두 번 쓴 닫는 따옴표는 이름의 글자 하나이고, 그 뒤의 점은 이름을 나누지 않는다.
+  `"…"`, `` `…` ``, `[…]`에서 모두 같다.
+- 이렇게 읽은 이름은 서버에 있는 이름이다. 이름이 따옴표로 시작하고 끝나도 그 따옴표까지 이름이므로 SQL에는 다시 싸서 쓴다(`AgentNames.quote`).
+- 확인 요청과 실행은 같은 글을 같은 함수(`AgentNames.resolve`)로 읽는다. 사용자가 본 테이블이 바뀌는 테이블이다.
+- 따옴표 없는 이름과 보통 이름은 읽는 법도, 만드는 SQL도 전과 같다.
+- SQL Server의 `renameColumn`: `sp_rename`은 새 이름을 따옴표까지 이름으로 받으므로 도구가 따옴표를 벗겨 준다. 바꿀 열은 테이블과 함께 따옴표로 싸서 주어, 점이나 대괄호가 든
+  이름의 테이블에서도 된다.
+
 ## 변경 이력
+- 2027-01-02 작업 1439(`chromite/task-1439-agent-quoted-names`): 따옴표로 싼 이름 안의 두 번 쓴 따옴표를 한 글자로 읽고, SQL Server의 `renameColumn`이 따옴표로 싼 새 이름을 벗겨 씀(위 "따옴표가 든 이름"). `AgentNames`, `DdlTools`. 회귀 테스트는 실행하지 않았다.
+  영향받을 수 있는 기능: 테이블, 뷰, 스키마 이름을 받는 모든 Agent 도구와 그 확인 요청.
 - 2027-01-02 작업 1438(`chromite/task-1438-failed-copy-table`): 열린 트랜잭션에서 실패한 `copyTable`이 만든 테이블이 어떻게 되었는지와 행 수를 답함(위 "배치의 부분 실패"). `CreatedTable`(새로), `TransferTools`. 회귀 테스트는 실행하지 않았다.
   영향받을 수 있는 기능: `createTarget`을 준 `copyTable`이 실패했을 때의 답.
 - 2027-01-02 작업 1434(`chromite/task-1434-copied-counter`): `copyTable`이 만든 PostgreSQL 테이블의 `serial` 열이 복사한 번호보다 뒤처진 것을 답이 알림(위 "넣은 번호와 카운터"). `WrittenNumbers`, `TransferTools`. 회귀 테스트는 실행하지 않았다.
