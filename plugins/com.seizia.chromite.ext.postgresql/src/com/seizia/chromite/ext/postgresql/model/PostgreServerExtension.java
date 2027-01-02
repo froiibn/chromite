@@ -47,6 +47,8 @@ import java.util.Map;
  *   docs/chromite/transactions.md "첫 질의 전의 트랜잭션")
  * - 2027-01-02 {@link #supportsUnlimitedNumeric}: 다른 DB의 정밀도 없는 수를 numeric으로 만들어도 되는지를 서버 형식이 답함 (작업 1405,
  *   docs/chromite/swing-data-transfer.md "정밀도 없는 수")
+ * - 2027-01-02 {@link #supportsBaseColumnsInResults}: 결과 열이 어느 테이블의 열인지 서버가 알려 주는 말을 믿어도 되는지를 서버 형식이 답함
+ *   (작업 1027, docs/chromite/swing-grid-editing.md "PostgreSQL이 알려 주는 열")
  */
 public interface PostgreServerExtension {
     @NotNull
@@ -227,6 +229,12 @@ public interface PostgreServerExtension {
     // True if driver returns source table name in ResultSetMetaData.
     // It works for original PG driver but doesn't work for many forks (e.g. Redshift).
     boolean supportsEntityMetadataInResults();
+
+    /**
+     * True if the server names the table column of a result column also behind aliases, subqueries and CTEs. The grid writes
+     * to that column, so only server types where this was checked say so.
+     */
+    boolean supportsBaseColumnsInResults();
 
     /** True if supports special column with check constraint expression */
     boolean supportsPGConstraintExpressionColumn();

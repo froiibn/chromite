@@ -35,6 +35,7 @@ import java.util.Collection;
 import java.util.HashMap;
 import java.util.List;
 import java.util.Map;
+import java.util.Objects;
 import java.util.function.UnaryOperator;
 
 /**
@@ -50,12 +51,15 @@ import java.util.function.UnaryOperator;
  * 조인에서 테이블 이름 없이 쓴 열은 그 이름을 가진 것이 FROM에 하나뿐이면 그것의 열이다({@link #findNamedSource}). 하나로 정해지지 않으면
  * {@code *}처럼 고른다(USING의 열).
  * 한 테이블이 FROM에 두 번 나오면(자기 조인) 한쪽의 열만 잇는다. 키는 한쪽 행의 것이라 다른 쪽 열을 고치면 화면과 다른 행이 바뀐다.
+ * 드라이버가 테이블의 열까지 알려 주면({@link DBCAttributeMetaData#getBaseColumnName}, PostgreSQL) 열은 그것이 증명하고, 글은 행만 증명한다:
+ * 테이블을 한 번만 읽는 쿼리에서 한 결과 행에 있는 그 테이블의 열은 모두 한 행의 것이다({@link SQLResultColumnOrigins#isReadOnce}).
  *
  * 변경 이력:
  * - 2026-12-28 최초 작성. 전에는 드라이버의 테이블 이름과 결과 열의 이름만 맞으면 이었다 (작업 1021,
  *   docs/chromite/swing-grid-editing.md "결과 열이 어느 테이블의 열인지")
  * - 2026-12-28 다른 연결이 목록을 읽은 뒤에 만든 테이블은 그 이름 하나를 서버에서 읽음({@link MissingObjectReadMonitor}). 전에는 다시 연결할
  *   때까지 결과를 편집할 수 없었다 (작업 1011, 같은 문서 "다른 연결이 만든 테이블의 결과")
+ * - 2027-01-02 드라이버가 알려 주는 테이블의 열도 이음: PostgreSQL에서 하위 쿼리와 CTE를 지난 열 (작업 1027, 같은 문서 "PostgreSQL이 알려 주는 열")
  */
 final class ResultColumnTables {
 
@@ -108,7 +112,13 @@ final class ResultColumnTables {
         @NotNull List<? extends DBCAttributeMetaData> columns
     ) throws DBException {
         SQLResultColumnOrigins origins = SQLResultColumnOrigins.read(context.getDataSource(), query);
-        return origins == null ? new TableColumn[columns.size()] : new ResultColumnTables(monitor, context, origins).find(columns);
+        if (origins == null) {
+            return new TableColumn[columns.size()];
+        }
+        ResultColumnTables tables = new ResultColumnTables(monitor, context, origins);
+        TableColumn[] result = tables.find(columns);
+        tables.addBaseColumns(columns, result);
+        return result;
     }
 
     @NotNull
@@ -146,6 +156,25 @@ final class ResultColumnTables {
             }
         }
         return result;
+    }
+
+    /**
+     * Adds the table columns that the driver names and the text doesn't prove, except those whose table can give two rows
+     * to a row of the result. Next to columns that the text proves only those of their table: a result with the columns of
+     * two tables is not edited at all.
+     */
+    private void addBaseColumns(@NotNull List<? extends DBCAttributeMetaData> columns, @NotNull TableColumn[] result) throws DBException {
+        List<DBSEntity> proven = Arrays.stream(result).filter(Objects::nonNull).map(TableColumn::table).toList();
+        for (int i = 0; i < result.length; i++) {
+            String columnName = columns.get(i).getBaseColumnName();
+            DBCEntityMetaData reported = columns.get(i).getEntityMetaData();
+            if (result[i] == null && columnName != null && reported != null && origins.isReadOnce(reported.getEntityName())) {
+                DBSEntity table = findTable(reported.getCatalogName(), reported.getSchemaName(), reported.getEntityName(), true);
+                if (table != null && (proven.isEmpty() || proven.contains(table))) {
+                    result[i] = new TableColumn(table, columnName);
+                }
+            }
+        }
     }
 
     /**
