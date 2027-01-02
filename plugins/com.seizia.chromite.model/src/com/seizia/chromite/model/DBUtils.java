@@ -1,7 +1,7 @@
 /*
  * DBeaver - Universal Database Manager
  * Copyright (C) 2010-2026 DBeaver Corp and others
- * Modifications Copyright (C) 2026 Chromite contributors
+ * Modifications Copyright (C) 2026-2027 Chromite contributors
  *
  * Licensed under the Apache License, Version 2.0 (the "License");
  * you may not use this file except in compliance with the License.
@@ -97,6 +97,8 @@ import java.util.*;
  *   "Oracle 쿼리 결과의 형식")
  * - 2026-12-29 {@link #getReferencedAttributes}: 외래 키의 열마다 그것이 가리키는 열. getReferenceAttribute가 참조 키의 열을 순서로 짝지어, 키와 다른
  *   순서로 가리키는 외래 키에서 다른 열을 주었다 (작업 1172, docs/chromite/generic-keys.md "외래 키의 참조 열")
+ * - 2027-01-02 makeStatement: 읽은 행을 커서로 건너뛸 수 있는지 데이터 원본에 물음 (작업 1466, docs/chromite/model-fixes.md
+ *   "columnstore 테이블의 이어 읽기")
  */
 public final class DBUtils {
 
@@ -1756,6 +1758,11 @@ public final class DBUtils {
         } catch (Exception e) {
             log.debug("Error transforming SQL query", e);
             queryText = sqlQuery.getText();
+        }
+
+        if (doScrollable && session.getDataSource().getInfo().supportsResultSetScroll()
+            && DBUtils.getAdapter(DBCQueryTransformProvider.class, session.getDataSource()) instanceof DBCQueryTransformProviderExt qtp) {
+            doScrollable = qtp.isScrollApplicableTo(session, queryText);
         }
 
         DBCStatement dbStat = getStatement(executionSource, session, statementType, sqlQuery, queryText, doScrollable);
