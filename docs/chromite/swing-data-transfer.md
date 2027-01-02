@@ -3394,12 +3394,17 @@ SQL Server의 `rowversion`(서버와 드라이버가 부르는 이름은 `timest
 | 원본: PostgreSQL `numeric`, Oracle `NUMBER`, H2 `DECFLOAT` | 새 열 | 값 |
 |---|---|---|
 | Oracle | `NUMBER`. SQLite의 `DECIMAL`, `BOOLEAN`처럼 정밀도를 말하지 않는 다른 이름도 같다(2027-01-02, 작업 1404) | 약 40자리까지 정확. 그보다 긴 값은 말없이 잘린다 |
-| PostgreSQL | `numeric` | 정확 |
+| PostgreSQL | `numeric`. SQLite의 `DECIMAL`, `BOOLEAN`도 같다(2027-01-02, 작업 1405) | 정확 |
 | H2 | `DECFLOAT` | 정확 |
 | SQLite | `NUMERIC` | 정수는 2^63까지 정확. 나머지는 15~17자리([sqlite-type-mapping.md](sqlite-type-mapping.md)) |
 | MySQL, MariaDB, TiDB | `DECIMAL(65,30)` | 정수 부분 35자리, 소수 30자리(TiDB는 재지 않음) |
 | SQL Server | `decimal(38,18)` | 정수 부분 20자리, 소수 18자리 |
 
+- PostgreSQL과 같은 방언을 쓰는 서버는 저마다 `numeric`에 자릿수가 없을 때의 뜻이 다르다. Redshift는 `numeric(18,0)`이어서 소수가 말없이 사라진다. 그래서 서버 형식이 답한다(`PostgreServerExtension.supportsUnlimitedNumeric`).
+  - 자릿수를 정하지 않는 PostgreSQL(TimescaleDB, Google Cloud SQL 포함), EDB, YugabyteDB, CockroachDB, Greenplum 계열만 `numeric`이다. PostgreSQL 말고는 공개 문서로만 확인했다.
+  - Redshift, Materialize, RisingWave, CrateDB, Yellowbrick, GaussDB, Kingbase와 모르는 서버는 전처럼 `double precision`이다.
+  - 26.6.0까지는 PostgreSQL에서도 SQLite의 `DECIMAL`, `NUMERIC`, `BOOLEAN` 열이 `double precision`이 되었다. 약 16자리만 말없이 남아 9007199254740993이 9007199254740992가 되었다. Oracle `NUMBER`와 H2 `DECFLOAT`은
+    이름으로 찾으므로 전부터 `numeric`이다.
 - MySQL, MariaDB, SQL Server의 새 열은 26.5.1까지 `DOUBLE`과 `float`이었고 약 16자리만 말없이 남았다. 이제 방언이 형식을 말한다(`SQLDataTypeConverter.getUnlimitedDecimalType`). 값에 없는 소수도
   0으로 채워 보인다(12.34가 12.340000000000000000).
 - **담지 못하는 수는 거절한다.** 정수 부분의 자리가 하나라도 바뀌거나, 줄이고 남는 유효 숫자가 15자리보다 적으면 그 행을 거절하고 행 번호, 열, 형식, 값을 말한다. 실수가 지키는
@@ -3715,6 +3720,8 @@ MariaDB `items`·`tags`, SQL Server `dbo.customers`에 지울 행 2개). 한국�
 
 ## 변경 이력
 
+- 2027-01-02 작업 1405(`chromite/task-1405-pg-numeric`): SQLite의 정밀도 없는 수의 열이 새 PostgreSQL 테이블에서 `numeric`이 됨("정밀도 없는 수"). `ext.postgresql`, `ext.greenplum`. 회귀 테스트는 실행하지 않았다.
+  영향받을 수 있는 기능: 정밀도 없는 소수 열을 PostgreSQL과 그 계열로 옮기는 데이터 옮기기와 스키마 비교, Agent의 `copyTable`이 만드는 소수 열
 - 2027-01-02 작업 1413(`chromite/task-1413-decimal-doubles`): 실수를 십진수 열에 그 실수의 가장 짧은 십진수로 저장함("십진수 열로 옮기는 실수"). `model.jdbc`, `ext.mssql`. 회귀 테스트는 실행하지 않았다.
   영향받을 수 있는 기능: 실수를 십진수 열로 옮기는 데이터 옮기기, 모든 JDBC DB의 십진수 열에 쓰는 실수
 - 2027-01-02 작업 1404(`chromite/task-1404-oracle-double`): 다른 DB의 정수가 Oracle `FLOAT`·`REAL`·`DOUBLE PRECISION`과 SQL Server `float` 열에 그대로 저장되고, SQLite의 정밀도 없는 `DECIMAL` 열이 새 Oracle 테이블에서

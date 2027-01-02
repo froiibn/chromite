@@ -1,7 +1,7 @@
 /*
  * DBeaver - Universal Database Manager
  * Copyright (C) 2010-2026 DBeaver Corp and others
- * Modifications Copyright (C) 2026 Chromite contributors
+ * Modifications Copyright (C) 2026-2027 Chromite contributors
  *
  * Licensed under the Apache License, Version 2.0 (the "License");
  * you may not use this file except in compliance with the License.
@@ -45,6 +45,8 @@ import java.util.Map;
  *   (작업 761, docs/chromite/materialized-view-data-changes.md)
  * - 2026-12-29 {@link #isStartSearchPathQuery}: 세션이 시작할 때의 경로는 한 번만 읽음 (작업 1139,
  *   docs/chromite/transactions.md "첫 질의 전의 트랜잭션")
+ * - 2027-01-02 {@link #supportsUnlimitedNumeric}: 다른 DB의 정밀도 없는 수를 numeric으로 만들어도 되는지를 서버 형식이 답함 (작업 1405,
+ *   docs/chromite/swing-data-transfer.md "정밀도 없는 수")
  */
 public interface PostgreServerExtension {
     @NotNull
@@ -280,6 +282,12 @@ public interface PostgreServerExtension {
 
     /** True if supports external types - types from another databases (like Athena). These types in this case will be turned into fake types */
     boolean supportsExternalTypes();
+
+    /**
+     * True if a numeric column without precision holds numbers of any length with any number of decimals. In Redshift it is
+     * numeric(18,0), which rounds every fraction away.
+     */
+    boolean supportsUnlimitedNumeric();
 
     boolean supportsBackslashStringEscape();
 

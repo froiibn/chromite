@@ -1,7 +1,7 @@
 /*
  * DBeaver - Universal Database Manager
  * Copyright (C) 2010-2026 DBeaver Corp and others
- * Modifications Copyright (C) 2026 Chromite contributors
+ * Modifications Copyright (C) 2026-2027 Chromite contributors
  *
  * Licensed under the Apache License, Version 2.0 (the "License");
  * you may not use this file except in compliance with the License.
@@ -52,6 +52,8 @@ import java.util.Map;
  *   (작업 1083, docs/chromite/table-ddl-read-errors.md)
  * - 2026-12-30 Chromite: {@link #getTableModifiers}: 테이블스페이스의 이름을 필요하면 따옴표로 쌈 (작업 1334,
  *   docs/chromite/quoted-names.md)
+ * - 2027-01-02 Chromite: {@link #supportsUnlimitedNumeric}는 기본 거짓. 자릿수를 정하는 서버 형식이 있고, 거기서는 소수가 말없이 사라진다
+ *   (작업 1405, docs/chromite/swing-data-transfer.md "정밀도 없는 수")
  */
 public abstract class PostgreServerExtensionBase implements PostgreServerExtension {
 
@@ -574,6 +576,11 @@ public abstract class PostgreServerExtensionBase implements PostgreServerExtensi
 
     @Override
     public boolean supportsExternalTypes() {
+        return false;
+    }
+
+    @Override
+    public boolean supportsUnlimitedNumeric() {
         return false;
     }
 

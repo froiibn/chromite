@@ -1,7 +1,7 @@
 /*
  * DBeaver - Universal Database Manager
  * Copyright (C) 2010-2026 DBeaver Corp and others
- * Modifications Copyright (C) 2026 Chromite contributors
+ * Modifications Copyright (C) 2026-2027 Chromite contributors
  *
  * Licensed under the Apache License, Version 2.0 (the "License");
  * you may not use this file except in compliance with the License.
@@ -25,6 +25,10 @@ import com.seizia.chromite.model.exec.jdbc.JDBCSession;
 
 /**
  * PostgreServerPostgreSQL
+ *
+ * 변경 이력:
+ * - 2027-01-02 Chromite: {@link #supportsUnlimitedNumeric} 켬. PostgreSQL에서 나온 서버다. 서버로는 확인하지 못했다 (작업 1405,
+ *   docs/chromite/swing-data-transfer.md "정밀도 없는 수")
  */
 public class PostgreServerEdb extends PostgreServerExtensionBase {
 
@@ -95,6 +99,11 @@ public class PostgreServerEdb extends PostgreServerExtensionBase {
     public boolean isPGObject(@NotNull Object object) {
         String className = object.getClass().getName();
         return EDB_OBJECT_CLASS.equals(className);
+    }
+
+    @Override
+    public boolean supportsUnlimitedNumeric() {
+        return true;
     }
 }
 
