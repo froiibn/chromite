@@ -1,7 +1,7 @@
 /*
  * DBeaver - Universal Database Manager
  * Copyright (C) 2010-2026 DBeaver Corp and others
- * Modifications Copyright (C) 2026 Chromite contributors
+ * Modifications Copyright (C) 2026-2027 Chromite contributors
  *
  * Licensed under the Apache License, Version 2.0 (the "License");
  * you may not use this file except in compliance with the License.
@@ -72,6 +72,8 @@ import java.util.Properties;
  *   그동안 모델을 읽는 다른 스레드가 NullPointerException을 만나거나 빈 목록을 받았다 (작업 749, docs/chromite/generic-refresh.md)
  * - 2026-12-29 Chromite: 저장한 URL과 다르다는 경고에서 비밀번호를 가림 (작업 1200, docs/chromite/connection-lifecycle.md
  *   "URL의 비밀번호 가리기")
+ * - 2027-01-02 Chromite: 서버에서 지운 스키마를 목록에서 뺌({@link #removeSchema}) (작업 1084,
+ *   docs/chromite/navigator-refresh-dropped-object.md "스키마와 데이터베이스")
  */
 public class GenericDataSource extends JDBCDataSource implements DBPTermProvider, GenericStructContainer {
     private static final Log log = Log.getLog(GenericDataSource.class);
@@ -355,6 +357,23 @@ public class GenericDataSource extends JDBCDataSource implements DBPTermProvider
     public GenericSchema getSchema(String name) {
         SimpleObjectCache<GenericStructContainer, GenericSchema> schemas = structure.schemas();
         return schemas == null ? null : schemas.getCachedObject(name);
+    }
+
+    /**
+     * Takes a schema the server no longer has out of the list.
+     *
+     * @return false if it is the only one: a connection without schemas has its tables itself ({@link Structure})
+     */
+    boolean removeSchema(@NotNull GenericSchema schema) {
+        SimpleObjectCache<GenericStructContainer, GenericSchema> schemas = structure.schemas();
+        if (schemas == null) {
+            return true;
+        }
+        if (schemas.getCachedObjects().stream().allMatch(other -> other == schema)) {
+            return false;
+        }
+        schemas.removeObject(schema, false);
+        return true;
     }
 
     public SimpleObjectCache getSchemaCache() {

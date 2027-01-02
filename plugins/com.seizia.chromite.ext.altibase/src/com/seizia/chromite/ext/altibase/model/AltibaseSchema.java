@@ -1,7 +1,7 @@
 /*
  * DBeaver - Universal Database Manager
  * Copyright (C) 2010-2025 DBeaver Corp and others
- * Modifications Copyright (C) 2026 Chromite contributors
+ * Modifications Copyright (C) 2026-2027 Chromite contributors
  *
  * Licensed under the Apache License, Version 2.0 (the "License");
  * you may not use this file except in compliance with the License.
@@ -53,6 +53,8 @@ import java.util.List;
  * - 2026-11-22 {@link #getChildren}, {@link #getChild}가 서버 확장의 객체를 더함(질의로 부르는 스트림 테이블·연속 테이블: 자동 완성,
  *   이름 찾기). 확장이 없으면 질의가 늘지 않는다. 새로 고치면 확장에 알려 그 객체를 다시 읽게 함(앱 변경 #163, docs/chromite/altibase.md
  *   "서버 확장")
+ * - 2027-01-02 {@link #refreshObject}: 서버에서 지운 스키마면 null (작업 1084,
+ *   docs/chromite/navigator-refresh-dropped-object.md "스키마와 데이터베이스")
  */
 public class AltibaseSchema extends GenericSchema implements DBPObjectStatisticsCollector {
 
@@ -71,13 +73,13 @@ public class AltibaseSchema extends GenericSchema implements DBPObjectStatistics
 
     @Override
     public synchronized DBSObject refreshObject(@NotNull DBRProgressMonitor monitor) throws DBException {
-        super.refreshObject(monitor);
+        DBSObject refreshed = super.refreshObject(monitor);
         this.dbLinkCache.clearCache();
         this.libraryCache.clearCache();
         this.directoryCache.clearCache();
         hasStatistics = false;
         ((AltibaseDataSource) getDataSource()).schemaRefreshed(this);
-        return this;
+        return refreshed;
     }
     
     public List<AltibaseDbLink> getDbLinks(DBRProgressMonitor monitor) throws DBException {

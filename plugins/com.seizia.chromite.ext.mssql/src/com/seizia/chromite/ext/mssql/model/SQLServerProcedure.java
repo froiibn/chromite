@@ -1,7 +1,7 @@
 /*
  * DBeaver - Universal Database Manager
  * Copyright (C) 2010-2025 DBeaver Corp and others
- * Modifications Copyright (C) 2026 Chromite contributors
+ * Modifications Copyright (C) 2026-2027 Chromite contributors
  *
  * Licensed under the Apache License, Version 2.0 (the "License");
  * you may not use this file except in compliance with the License.
@@ -55,6 +55,8 @@ import java.util.Map;
  * - 2026-12-25 Chromite: 새로 읽기 옵션({@code OPTION_REFRESH}, DDL 생성기와 수정이 줌)이면 서버에서 읽은 정의를 다시 읽음(뷰와 같음, 편집기가 넣은
  *   글은 그대로). 한 번 읽은 루틴은 다른 세션이 지우거나 바꾼 뒤에도 옛 글이 DDL로 보였다 (결함 707, docs/chromite/schema-compare.md
  *   "읽을 수 없는 정의")
+ * - 2027-01-02 Chromite: 혼자 새로 고치기 전에 스키마의 id를 다시 읽음({@link SQLServerSchema#refreshForObject}). 지우고 다시 만든 스키마의 옛 id가
+ *   다른 스키마의 것이면 그 스키마의 루틴이 되었다 (작업 1084, docs/chromite/navigator-refresh-dropped-object.md "스키마와 데이터베이스")
  */
 public class SQLServerProcedure extends AbstractProcedure<SQLServerDataSource, SQLServerSchema> implements DBPRefreshableObject, DBSObjectWithScript, SQLServerObject {
     private static final Log log = Log.getLog(SQLServerProcedure.class);
@@ -202,7 +204,9 @@ public class SQLServerProcedure extends AbstractProcedure<SQLServerDataSource, S
 
     @Override
     public DBSObject refreshObject(@NotNull DBRProgressMonitor monitor) throws DBException {
-
+        if (!getContainer().refreshForObject(monitor)) {
+            return null;
+        }
         return getContainer().getProcedureCache().refreshObject(monitor, getContainer(), this);
     }
 

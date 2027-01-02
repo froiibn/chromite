@@ -1,7 +1,7 @@
 /*
  * DBeaver - Universal Database Manager
  * Copyright (C) 2010-2026 DBeaver Corp and others
- * Modifications Copyright (C) 2026 Chromite contributors
+ * Modifications Copyright (C) 2026-2027 Chromite contributors
  *
  * Licensed under the Apache License, Version 2.0 (the "License");
  * you may not use this file except in compliance with the License.
@@ -85,6 +85,8 @@ import java.util.concurrent.ConcurrentHashMap;
  *   docs/chromite/schema-compare.md "CHECK 제약 조건")
  * - 2026-12-30 Chromite: 새로 고치면 로그인의 권한도 다시 읽음({@link MySQLLoginGrants}) (작업 1370, docs/chromite/unread-table-parts.md
  *   "권한으로 가려진 열과 CHECK")
+ * - 2027-01-02 Chromite: 새로 고치면 서버에 있는지 확인함({@link #isDropped}). 서버에서 지운 데이터베이스가 탐색기에 남아 열면 오류였다 (작업 1084,
+ *   docs/chromite/navigator-refresh-dropped-object.md "스키마와 데이터베이스")
  */
 public class MySQLCatalog implements
     DBSCatalog, DBPSaveableObject, DBPRefreshableObject, DBPSystemObject,
@@ -609,8 +611,37 @@ public class MySQLCatalog implements
         triggerCache.clearCache();
         eventCache.clearCache();
         sequenceCache.clearCache();
+        if (isDropped(monitor)) {
+            getDataSource().getCatalogCache().removeObject(this, false);
+            return null;
+        }
         refreshAdditionalInfo(monitor);
         return this;
+    }
+
+    /**
+     * Whether the server no longer has the database. {@code information_schema.SCHEMATA} has no row either for a database the
+     * login may not see, so the server is asked for the database itself: it tells the two apart, error 1049 for an unknown
+     * database and 1044 for one the login has no rights on. Any other failure tells nothing, so the database stays.
+     */
+    private boolean isDropped(@NotNull DBRProgressMonitor monitor) {
+        if (!isPersisted()) {
+            return false;
+        }
+        try (JDBCSession session = DBUtils.openMetaSession(monitor, this, "Check database");
+             JDBCPreparedStatement dbStat = session.prepareStatement(
+                 "SHOW CREATE DATABASE " + getDataSource().getSQLDialect().getQuotedObjectName(getName()))
+        ) {
+            dbStat.executeQuery().close();
+        } catch (SQLException e) {
+            if (e.getErrorCode() == MySQLConstants.ER_BAD_DB_ERROR) {
+                return true;
+            }
+            log.debug("Can't check whether database '" + getName() + "' exists", e);
+        } catch (DBException e) {
+            log.debug("Can't check whether database '" + getName() + "' exists", e);
+        }
+        return false;
     }
 
     @Override

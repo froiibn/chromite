@@ -1,7 +1,7 @@
 /*
  * DBeaver - Universal Database Manager
  * Copyright (C) 2010-2026 DBeaver Corp and others
- * Modifications Copyright (C) 2026 Chromite contributors
+ * Modifications Copyright (C) 2026-2027 Chromite contributors
  *
  * Licensed under the Apache License, Version 2.0 (the "License");
  * you may not use this file except in compliance with the License.
@@ -265,6 +265,7 @@ public class MySQLConstants {
     public static final String PRIVILEGE_GRANT_OPTION_NAME = "Grant option";
 
     // https://dev.mysql.com/doc/mysql-errors/8.4/en/server-error-reference.html
+    public static final int ER_BAD_DB_ERROR = 1049;
     public static final int ER_ACCESS_DENIED_ERROR = 1045;
     /** The password is expired and the login is refused. */
     public static final int ER_MUST_CHANGE_PASSWORD_LOGIN = 1862;

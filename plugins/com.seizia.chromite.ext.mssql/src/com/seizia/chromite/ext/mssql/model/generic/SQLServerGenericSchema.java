@@ -1,7 +1,7 @@
 /*
  * DBeaver - Universal Database Manager
  * Copyright (C) 2010-2025 DBeaver Corp and others
- * Modifications Copyright (C) 2026 Chromite contributors
+ * Modifications Copyright (C) 2026-2027 Chromite contributors
  *
  * Licensed under the Apache License, Version 2.0 (the "License");
  * you may not use this file except in compliance with the License.
@@ -43,6 +43,8 @@ import java.sql.SQLException;
 * - 2026-12-20 Chromite: 테이블 통계를 스키마 이름으로 읽음(SQL Server, 전용 드라이버와 같은 문장). 테이블마다 한 행이라 파티션된 테이블과 필터
 *   인덱스가 있는 테이블도 전체 값이다. Sybase는 전처럼 소유자 uid로 읽는다 (결함 620, docs/chromite/model-fixes.md "일반 SQL Server 모델의
 *   테이블 통계")
+* - 2027-01-02 Chromite: 빈 스키마를 숨기는 목록으로는 지운 스키마인지 가리지 않음({@link #isDropped}) (작업 1084,
+*   docs/chromite/navigator-refresh-dropped-object.md "스키마와 데이터베이스")
 */
 public class SQLServerGenericSchema extends GenericSchema implements DBPObjectStatisticsCollector {
 
@@ -59,6 +61,14 @@ public class SQLServerGenericSchema extends GenericSchema implements DBPObjectSt
     @Property(viewable = true, order = 3)
     public long getSchemaId() {
         return schemaId;
+    }
+
+    /**
+     * Without "Show all schemas" the list has no schema without objects: one that lost its last table is not dropped.
+     */
+    @Override
+    protected boolean isDropped(@NotNull DBRProgressMonitor monitor) {
+        return SQLServerUtils.isShowAllSchemas(getDataSource()) && super.isDropped(monitor);
     }
 
     @Override

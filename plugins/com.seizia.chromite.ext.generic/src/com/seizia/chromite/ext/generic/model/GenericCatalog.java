@@ -1,7 +1,7 @@
 /*
  * DBeaver - Universal Database Manager
  * Copyright (C) 2010-2025 DBeaver Corp and others
- * Modifications Copyright (C) 2026 Chromite contributors
+ * Modifications Copyright (C) 2026-2027 Chromite contributors
  *
  * Licensed under the Apache License, Version 2.0 (the "License");
  * you may not use this file except in compliance with the License.
@@ -33,6 +33,7 @@ import com.seizia.chromite.model.struct.DBSObject;
 import com.seizia.chromite.model.struct.rdb.DBSCatalog;
 import org.jkiss.utils.CommonUtils;
 
+import java.util.ArrayList;
 import java.util.Collection;
 import java.util.List;
 
@@ -48,6 +49,8 @@ import java.util.List;
  * 변경 이력:
  * - 2026-12-20 Chromite: 스키마 목록을 한 번만 읽음. 동시에 처음 읽은 목록이 서로를 바꿔 탐색기 노드가 캐시에 없는 스키마 객체를 가리켰다
  *   (결함 617, docs/chromite/model-fixes.md "일반 모델 카탈로그의 스키마 목록 동시 읽기")
+ * - 2027-01-02 Chromite: 서버에서 지운 스키마를 목록에서 뺌({@link #removeSchema}) (작업 1084,
+ *   docs/chromite/navigator-refresh-dropped-object.md "스키마와 데이터베이스")
  */
 public class GenericCatalog extends GenericObjectContainer implements DBSCatalog, DBPSystemObject {
     private final String catalogName;
@@ -110,6 +113,24 @@ public class GenericCatalog extends GenericObjectContainer implements DBSCatalog
             this.schemas = this.getDataSource().getMetaModel().loadSchemas(session, getDataSource(), this);
             this.isInitialized = true;
         }
+    }
+
+    /**
+     * Takes a schema the server no longer has out of the list, which is replaced: others may be going through it.
+     *
+     * @return false if it is the only one: a catalog without schemas has its tables itself
+     */
+    synchronized boolean removeSchema(@NotNull GenericSchema schema) {
+        if (schemas == null) {
+            return true;
+        }
+        List<GenericSchema> others = new ArrayList<>(schemas);
+        others.remove(schema);
+        if (others.isEmpty()) {
+            return false;
+        }
+        schemas = others;
+        return true;
     }
 
     public GenericSchema getSchema(DBRProgressMonitor monitor, String name)

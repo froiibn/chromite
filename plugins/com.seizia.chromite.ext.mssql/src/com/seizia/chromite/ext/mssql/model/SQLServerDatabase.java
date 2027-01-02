@@ -1,7 +1,7 @@
 /*
  * DBeaver - Universal Database Manager
  * Copyright (C) 2010-2026 DBeaver Corp and others
- * Modifications Copyright (C) 2026 Chromite contributors
+ * Modifications Copyright (C) 2026-2027 Chromite contributors
  *
  * Licensed under the Apache License, Version 2.0 (the "License");
  * you may not use this file except in compliance with the License.
@@ -88,6 +88,8 @@ import java.util.TreeSet;
 * - 2026-12-29 다른 연결이 만든 스키마의 테이블도 결과에서 편집되게 함: 없는 이름이면 목록을 다시 읽음 (작업 1183,
 *   docs/chromite/swing-grid-editing.md "다른 연결이 만든 테이블의 결과")
 * - 2026-12-29 {@link #findSameColumnNames}: 데이터베이스의 collation이 같은 이름으로 보는 두 열 (작업 1282)
+* - 2027-01-02 Chromite: 새로 고치면 서버에 있는지를 이름으로 확인함({@link #refreshDatabaseId}). 서버에서 지운 데이터베이스가 탐색기에 남아 열면
+*   오류였다 (작업 1084, docs/chromite/navigator-refresh-dropped-object.md "스키마와 데이터베이스")
 */
 public class SQLServerDatabase
     implements
@@ -120,7 +122,7 @@ public class SQLServerDatabase
         "CI", "CS", "AI", "AS", "KS", "WS", "BIN", "BIN2", "SC", "UTF8");
 
     private final SQLServerDataSource dataSource;
-    private final long databaseId;
+    private volatile long databaseId;
     private final boolean isTempDatabase;
     private boolean persisted;
     private String name;
@@ -324,12 +326,50 @@ public class SQLServerDatabase
         databaseTotalSize = null;
         description = null;
         supportedCollations = null;
+        if (!refreshDatabaseId(monitor)) {
+            dataSource.getDatabaseCache().removeObject(this, false);
+            return null;
+        }
         try {
             refreshObjectState(monitor);
         } catch (DBCException e) {
             log.debug("Error refreshing database state", e);
         }
         return this;
+    }
+
+    /**
+     * Reads the database's id by its name: a database that was dropped and created again may have another one.
+     *
+     * @return false if the server no longer has the database. {@code sys.databases} hides databases from a login that may not
+     * see them, and one that is offline from every login without ALTER ANY DATABASE: for such a login the database stays, as
+     * after a failed read
+     */
+    private boolean refreshDatabaseId(@NotNull DBRProgressMonitor monitor) {
+        if (!persisted) {
+            return true;
+        }
+        try (JDBCSession session = DBUtils.openMetaSession(monitor, dataSource, "Read database");
+             JDBCPreparedStatement dbStat = session.prepareStatement(
+                 "SELECT (SELECT db.database_id FROM sys.databases db WHERE db.name = N'" + SQLServerUtils.escapeLiteral(name) + "')," +
+                     " HAS_PERMS_BY_NAME(NULL, NULL, 'ALTER ANY DATABASE')");
+             JDBCResultSet dbResult = dbStat.executeQuery()
+        ) {
+            if (dbResult.next()) {
+                long id = dbResult.getLong(1);
+                if (dbResult.wasNull()) {
+                    return dbResult.getInt(2) != 1;
+                }
+                databaseId = id;
+            }
+        } catch (DBException | SQLException e) {
+            log.debug("Can't read the row of database '" + name + "'", e);
+        }
+        return true;
+    }
+
+    void removeSchema(@NotNull SQLServerSchema schema) {
+        schemaCache.removeObject(schema, false);
     }
 
     void refreshDataTypes() {

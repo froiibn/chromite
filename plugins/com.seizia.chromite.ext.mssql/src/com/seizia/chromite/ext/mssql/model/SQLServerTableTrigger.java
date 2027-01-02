@@ -1,7 +1,7 @@
 /*
  * DBeaver - Universal Database Manager
  * Copyright (C) 2010-2025 DBeaver Corp and others
- * Modifications Copyright (C) 2026 Chromite contributors
+ * Modifications Copyright (C) 2026-2027 Chromite contributors
  *
  * Licensed under the Apache License, Version 2.0 (the "License");
  * you may not use this file except in compliance with the License.
@@ -34,6 +34,8 @@ import java.sql.ResultSet;
  * 변경 이력:
  * - 2026-12-20 Chromite: 설명 문장({@link #getDescriptionStatement}): 테이블·뷰 아래 수준 2의 트리거 (결함 580,
  *   docs/chromite/mssql-schema-ddl.md "설명")
+ * - 2027-01-02 Chromite: 혼자 새로 고치기 전에 스키마의 id를 다시 읽음({@link SQLServerSchema#refreshForObject}). 지우고 다시 만든 스키마의 옛 id가
+ *   다른 스키마의 것이면 그 스키마의 트리거가 되었다 (작업 1084, docs/chromite/navigator-refresh-dropped-object.md "스키마와 데이터베이스")
  */
 public class SQLServerTableTrigger extends SQLServerTriggerBase<SQLServerTableBase> {
 
@@ -69,6 +71,9 @@ public class SQLServerTableTrigger extends SQLServerTriggerBase<SQLServerTableBa
 
     @Override
     public DBSObject refreshObject(@NotNull DBRProgressMonitor monitor) throws DBException {
+        if (!getSchema().refreshForObject(monitor)) {
+            return null;
+        }
         return getTable().getSchema().getTriggerCache().refreshObject(monitor, getSchema(), this);
     }
 
