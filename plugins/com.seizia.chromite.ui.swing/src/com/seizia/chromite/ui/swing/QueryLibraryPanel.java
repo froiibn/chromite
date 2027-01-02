@@ -119,6 +119,8 @@ import java.util.Set;
  * - 2026-12-30 고른 글을 저장할 때 줄바꿈을 그대로 둠 (작업 1325, docs/chromite/swing-query-library.md "저장 형식")
  * - 2027-01-02 Commit &amp; Push가 충돌 표시 없는 충돌 파일의 버전을 묻고, 브랜치나 원격이 없으면 커밋하기 전에 멈춤 (작업 1449,
  *   docs/chromite/swing-query-library.md "충돌 해결")
+ * - 2027-01-02 Commit &amp; Push가 저장하지 않은 쿼리 창을 묻고, Pull이 병합하기 전에 묻고, 병합을 취소할 수 있음 (작업 1448,
+ *   docs/chromite/swing-query-library.md "Git 루트")
  */
 final class QueryLibraryPanel extends JPanel {
 
@@ -149,6 +151,13 @@ final class QueryLibraryPanel extends JPanel {
         SqlEditorPanel getActiveQueryWindow();
 
         void showQueryWindow(@NotNull SqlEditorPanel editor);
+
+        /**
+         * Saves a query window.
+         *
+         * @return false if it was not saved (canceled or failed)
+         */
+        boolean saveQueryWindow(@NotNull SqlEditorPanel editor);
 
         /**
          * Opens a new query window tab.
@@ -189,6 +198,7 @@ final class QueryLibraryPanel extends JPanel {
     private final Action importAction;
     private final Action pullAction;
     private final Action commitPushAction;
+    private final Action cancelMergeAction;
     private final JScrollPane scrollPane;
     private final QueryLibraryWatcher watcher;
     private List<QueryLibrary.Folder> folders = List.of();
@@ -224,6 +234,7 @@ final class QueryLibraryPanel extends JPanel {
         importAction = createAction(ToolsMessages.library_action_import, ToolsMessages.library_action_import_tip, this::importArchive);
         pullAction = createAction(ToolsMessages.library_git_pull, ToolsMessages.library_git_pull_tip, this::pull);
         commitPushAction = createAction(ToolsMessages.library_git_commit_push, ToolsMessages.library_git_commit_push_tip, this::commitAndPush);
+        cancelMergeAction = createAction(ToolsMessages.library_git_cancel_merge, ToolsMessages.library_git_cancel_merge_tip, this::cancelMerge);
 
         tree.setRootVisible(false);
         tree.setShowsRootHandles(true);
@@ -454,6 +465,7 @@ final class QueryLibraryPanel extends JPanel {
         }
         try {
             folder.git = QueryLibraryGit.status(folder.path, folder.workTree);
+            folder.merging = QueryLibraryGit.isMerging(folder.path);
         } catch (IOException e) {
             log.debug("Can't read the Git status of " + folder.path + ": " + e.getMessage());
         }
@@ -654,6 +666,7 @@ final class QueryLibraryPanel extends JPanel {
         boolean workingCopy = root != null && root.workTree != null;
         pullAction.setEnabled(workingCopy && gitAvailable && !gitRunning);
         commitPushAction.setEnabled(workingCopy && gitAvailable && !gitRunning && !root.root.readOnly());
+        cancelMergeAction.setEnabled(workingCopy && gitAvailable && !gitRunning);
         // Why the commands are off when git can't be run
         pullAction.putValue(Action.SHORT_DESCRIPTION, gitAvailable ? ToolsMessages.library_git_pull_tip : ToolsMessages.library_git_missing);
         commitPushAction.putValue(Action.SHORT_DESCRIPTION, !gitAvailable ? ToolsMessages.library_git_missing
@@ -714,6 +727,9 @@ final class QueryLibraryPanel extends JPanel {
             menu.addSeparator();
             menu.add(pullAction);
             menu.add(commitPushAction);
+            if (root.merging) {
+                menu.add(cancelMergeAction);
+            }
         }
         menu.addSeparator();
         menu.add(openFolderAction);
@@ -1116,8 +1132,8 @@ final class QueryLibraryPanel extends JPanel {
     // Git
 
     /**
-     * Pull: {@code git pull} in the root. Conflicts are not merged here: the conflicted files are marked in the tree
-     * and listed.
+     * Pull: gets the new commits and merges them. With commits on both sides it asks first, as that makes a merge commit (or
+     * conflicts). Conflicts are not merged here: the conflicted files are marked in the tree and listed.
      */
     private void pull() {
         QueryLibrary.Folder root = getSelectedRoot();
@@ -1126,20 +1142,115 @@ final class QueryLibraryPanel extends JPanel {
         }
         Path workTree = root.workTree;
         runGit(ToolsMessages.library_git_pull, monitor -> {
-            QueryLibraryGit.Result result = QueryLibraryGit.pull(root.path);
-            QueryLibraryGit.Status status = QueryLibraryGit.status(root.path, workTree);
+            QueryLibraryGit.Status before = QueryLibraryGit.status(root.path, workTree);
+            if (!before.conflicts().isEmpty()) {
+                return () -> showConflicts(root, before, ""); //$NON-NLS-1$
+            }
+            if (QueryLibraryGit.isMerging(root.path)) {
+                return () -> JOptionPane.showMessageDialog(host.getComponent(), NLS.bind(ToolsMessages.library_git_merging, root.getName()),
+                    ToolsMessages.library_git_pull, JOptionPane.WARNING_MESSAGE);
+            }
+            QueryLibraryGit.Result result = QueryLibraryGit.fetch(root.path);
+            if (!result.ok()) {
+                return () -> showOutput(ToolsMessages.library_git_pull, ToolsMessages.library_git_pull_failed, result.output(),
+                    JOptionPane.ERROR_MESSAGE);
+            }
+            QueryLibraryGit.Status fetched = QueryLibraryGit.status(root.path, workTree);
+            if (fetched.ahead() == 0 || fetched.behind() == 0) {
+                return mergeFetched(root, workTree);
+            }
             return () -> {
-                if (!status.conflicts().isEmpty()) {
-                    showOutput(ToolsMessages.library_git_pull, NLS.bind(ToolsMessages.library_git_conflicts,
-                        describeFiles(root.path, status.conflicts())), result.output(), JOptionPane.WARNING_MESSAGE);
-                } else if (!result.ok()) {
-                    showOutput(ToolsMessages.library_git_pull, ToolsMessages.library_git_pull_failed, result.output(), JOptionPane.ERROR_MESSAGE);
-                } else {
-                    DBWorkbench.getPlatformUI().showNotification(ToolsMessages.library_git_pull,
-                        NLS.bind(ToolsMessages.library_git_pull_done, root.getName()), false, null);
+                String[] options = {ToolsMessages.library_git_merge, ToolsMessages.button_cancel};
+                if (JOptionPane.showOptionDialog(host.getComponent(),
+                    NLS.bind(ToolsMessages.library_git_merge_question, fetched.behind(), fetched.ahead()), ToolsMessages.library_git_pull,
+                    JOptionPane.DEFAULT_OPTION, JOptionPane.QUESTION_MESSAGE, null, options, options[0]) == 0) {
+                    runGit(ToolsMessages.library_git_pull, m -> mergeFetched(root, workTree));
                 }
             };
         });
+    }
+
+    /**
+     * The merge of a Pull (job thread).
+     */
+    @NotNull
+    private Runnable mergeFetched(@NotNull QueryLibrary.Folder root, @NotNull Path workTree) throws IOException {
+        QueryLibraryGit.Result result = QueryLibraryGit.mergeFetched(root.path);
+        QueryLibraryGit.Status status = QueryLibraryGit.status(root.path, workTree);
+        return () -> {
+            if (!status.conflicts().isEmpty()) {
+                showConflicts(root, status, result.output());
+            } else if (!result.ok()) {
+                showOutput(ToolsMessages.library_git_pull, ToolsMessages.library_git_pull_failed, result.output(), JOptionPane.ERROR_MESSAGE);
+            } else {
+                DBWorkbench.getPlatformUI().showNotification(ToolsMessages.library_git_pull,
+                    NLS.bind(ToolsMessages.library_git_pull_done, root.getName()), false, null);
+            }
+        };
+    }
+
+    private void showConflicts(@NotNull QueryLibrary.Folder root, @NotNull QueryLibraryGit.Status status, @NotNull String output) {
+        showOutput(ToolsMessages.library_git_pull, NLS.bind(ToolsMessages.library_git_conflicts,
+            describeFiles(root.path, status.conflicts())), output, JOptionPane.WARNING_MESSAGE);
+    }
+
+    /**
+     * Cancel Merge: puts the folder back to before the Pull. What was resolved is lost, so it asks.
+     */
+    private void cancelMerge() {
+        QueryLibrary.Folder root = getSelectedRoot();
+        if (root == null || root.workTree == null || gitRunning) {
+            return;
+        }
+        Path workTree = root.workTree;
+        String[] options = {ToolsMessages.library_git_cancel_merge, ToolsMessages.library_git_keep_merging};
+        if (JOptionPane.showOptionDialog(host.getComponent(), NLS.bind(ToolsMessages.library_git_cancel_merge_question, root.getName()),
+            ToolsMessages.library_git_cancel_merge, JOptionPane.DEFAULT_OPTION, JOptionPane.WARNING_MESSAGE, null, options, options[1]) != 0) {
+            return;
+        }
+        runGit(ToolsMessages.library_git_cancel_merge, monitor -> {
+            QueryLibraryGit.Result result = QueryLibraryGit.abortMerge(workTree);
+            return () -> {
+                if (!result.ok()) {
+                    showOutput(ToolsMessages.library_git_cancel_merge, ToolsMessages.library_git_cancel_merge_failed, result.output(),
+                        JOptionPane.ERROR_MESSAGE);
+                }
+            };
+        });
+    }
+
+    /**
+     * Asks about the query windows of the root with changes that are not saved: the commit takes the files as they are on disk.
+     *
+     * @return false if the commit is not to go on
+     */
+    private boolean saveWindows(@NotNull QueryLibrary.Folder root) {
+        Path folder = root.path.toAbsolutePath().normalize();
+        List<SqlEditorPanel> windows = host.getQueryWindows().stream()
+            .filter(editor -> editor.isDirty() && editor.getFile() != null && editor.getFile().toAbsolutePath().normalize().startsWith(folder))
+            .toList();
+        if (windows.isEmpty()) {
+            return true;
+        }
+        String[] options = {ToolsMessages.library_git_save_all, ToolsMessages.library_git_commit_without, ToolsMessages.button_cancel};
+        int answer = JOptionPane.showOptionDialog(host.getComponent(), NLS.bind(ToolsMessages.library_git_unsaved,
+            describeFiles(root.path, windows.stream().map(SqlEditorPanel::getFile).toList())), ToolsMessages.library_git_commit_push_title,
+            JOptionPane.DEFAULT_OPTION, JOptionPane.WARNING_MESSAGE, null, options, options[0]);
+        if (answer != 0) {
+            return answer == 1;
+        }
+        SqlEditorPanel active = host.getActiveQueryWindow();
+        for (SqlEditorPanel editor : windows) {
+            // In view, as saving may ask
+            host.showQueryWindow(editor);
+            if (!host.saveQueryWindow(editor)) {
+                return false;
+            }
+        }
+        if (active != null) {
+            host.showQueryWindow(active);
+        }
+        return true;
     }
 
     /**
@@ -1148,7 +1259,7 @@ final class QueryLibraryPanel extends JPanel {
      */
     private void commitAndPush() {
         QueryLibrary.Folder root = getSelectedRoot();
-        if (root == null || root.workTree == null || root.root.readOnly() || gitRunning) {
+        if (root == null || root.workTree == null || root.root.readOnly() || gitRunning || !saveWindows(root)) {
             return;
         }
         Path workTree = root.workTree;
@@ -1752,6 +1863,9 @@ final class QueryLibraryPanel extends JPanel {
                     }
                     if (folder.git != null) {
                         parts.add(describeGit(folder.git));
+                        if (folder.merging && folder.git.conflicts().isEmpty()) {
+                            parts.add(ToolsMessages.library_tree_git_merging);
+                        }
                     }
                     secondaryText = parts.isEmpty() ? null : String.join(" · ", parts); //$NON-NLS-1$
                 }
