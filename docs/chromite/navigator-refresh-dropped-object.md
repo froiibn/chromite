@@ -106,6 +106,21 @@ MariaDB의 1049, SQL Server의 208). SQL Server에서 지우고 다시 만든 �
 - **열린 디자이너의 변경은 남는다.** 지운 스키마의 테이블이면 "더 이상 없습니다", 다시 만든 테이블이면 다시 열라는 알림이 나온다. 지운 테이블과 같은 길이다.
 - **스키마 비교.** 고른 뒤에 지운 스키마는 "찾지 못했습니다"로 거절된다. 전에는 H2에서 빈 스키마와 비교했고 MariaDB에서는 서버 오류가 나왔다.
 
+### PostgreSQL의 데이터베이스
+
+작업 1432(2027-01-02). "모든 데이터베이스 표시"를 켠 연결에서 다른 연결이 지운 데이터베이스는 그 노드를 새로 고쳐도 남았다(26.6.0까지). Chromite의 세션이 있었으면 3D000 오류가 나왔고, 없었으면 아무 말이
+없었다. 이제 `PostgreDatabase.refreshObject`가 `pg_database`의 자기 행을 먼저 읽고, 없으면 목록에서 빼고 null을 준다.
+`KingbaseDatabase`는 그 답을 그대로 준다(전에는 버리고 자신을 줌). 코드로만 확인했다.
+
+- **기본 데이터베이스의 메타데이터 세션에서 묻는다.** 그 데이터베이스의 세션은 지웠으면 열 수 없고, 세션이 없는 데이터베이스는 묻기만 하려고 세션을 열게 된다. 기본 데이터베이스 자신은 묻지 않는다. 연결이 그 안에서
+  일하므로, 지웠으면 전처럼 서버의 오류가 나온다. 빼면 연결이 말없이 다른 데이터베이스를 기본으로 삼는다.
+- **있다고 보는 때.** 읽지 못했을 때, 답에 기본 데이터베이스의 행도 없을 때(행을 가리는 서버), 같은 OID의 행이 있을 때. 서버는 이름을 세션이 있는 데이터베이스의 인코딩으로 주므로, 인코딩이 다른 데이터베이스에서 읽은
+  이름은 다를 수 있다. 그래서 다른 연결이 이름을 바꾼 데이터베이스도 연결을 새로 고칠 때까지 옛 이름으로 남는다.
+- **세션은 닫지도 옮기지도 않는다.** PostgreSQL은 세션이 있는 데이터베이스를 `WITH (FORCE)`로만 지우고, 그때 그 세션을 서버가 끝낸다. 그 안의 쿼리 창은 실행하면 서버의 오류를 받고, 다른 데이터베이스로 가지 않는다.
+  데이터베이스는 세션이 남아 있는 동안 목록 밖의 인스턴스로 남는다(`PostgreDataSource.removeDatabase`, `getAvailableInstances`). 그래서 연결을 끊을 때 그 세션도 함께 묻고 닫는다.
+- **다시 만든 데이터베이스.** 지운 사이에 새로 고치지 않았으면 같은 객체가 새 OID를 받고 캐시를 비운다. Chromite의 세션은 전처럼 실행 복구가 다시 연다. 사이에 새로 고쳐 노드가 빠졌으면 연결을 새로 고칠 때 같은
+  객체가 목록에 돌아온다. 쿼리 창은 그 전에도 실행하면 새 데이터베이스에 다시 연결된다.
+
 ## upstream 대비 변경점
 
 - 스키마와 데이터베이스의 새로 고침이 서버에 있는지 확인한다(upstream은 자기 자신을 줌).
@@ -164,10 +179,11 @@ MariaDB의 1049, SQL Server의 208). SQL Server에서 지우고 다시 만든 �
 | `PostgreSchema.refreshObject` | `ext.postgresql` | 데이터베이스 스키마 캐시 | 맞음(**고침**, 작업 982, 전에는 이름에 `_`가 있으면 다른 행) | `PostgreSchema.java:519`, 조회 `PostgreDatabase.java:1408` |
 | `RedshiftExternalTable.refreshObject` | `ext.postgresql` | 외부 테이블 캐시 | 맞음 | `RedshiftExternalTable.java:241` |
 | `PostgreJob`, `PostgreJobStep`, `PostgreJobSchedule` | `ext.postgresql` | pgAgent 캐시 | ID | `PostgreJob.java:229`, `PostgreJobStep.java:197`, `PostgreJobSchedule.java:187` |
-| `PostgreDatabase`, `PostgreRole`, `PostgreCronScheduler` | `ext.postgresql` | 없음(`return this`) | 남음 | `PostgreDatabase.java:928`, `PostgreRole.java:842`, `PostgreCronScheduler.java:289` |
+| `PostgreDatabase` | `ext.postgresql` | 데이터베이스 목록에서 뺌 | 맞음(**고침**, 작업 1432) | `pg_database`. 앱 확인 |
+| `PostgreRole`, `PostgreCronScheduler` | `ext.postgresql` | 없음(`return this`) | 남음 | `PostgreRole.java:842`, `PostgreCronScheduler.java:289` |
 | `PostgreDataSource` | `ext.postgresql` | — | 연결 | `PostgreDataSource.java:570` |
 | `KingbaseProcedure.refreshObject`, `KingbaseFunction.refreshObject` | `ext.kingbase` | 스키마의 Kingbase 프로시저·함수 캐시(탐색기 목록과 같은 캐시) | ID(**고침**, 전에는 빠짐, 결함 512 전부터) | `KingbaseProcedure.java:110`, `KingbaseFunction.java:52`, 캐시 `KingbaseSchema.java:90`, `:133`(OID로 거름). 전에는 읽힌 적 없는 PostgreSQL 루틴 캐시 → 다 읽히지 않은 길 → 키 `f(int4)`와 이름 `f` 불일치 → null. 코드로만(서버 없음) |
-| `KingbaseDatabase` | `ext.kingbase` | `super` → `return this` | 남음 | `KingbaseDatabase.java:129` |
+| `KingbaseDatabase` | `ext.kingbase` | `PostgreDatabase`의 답 | 맞음(**고침**, 작업 1432) | 전에는 부모의 답을 버리고 `return this`. 코드로만(서버 없음) |
 | `GaussDBProcedure.refreshObject`, `GaussDBFunction.refreshObject` | `ext.gaussdb` | 패키지 루틴은 패키지의 루틴 캐시, 그 밖은 스키마의 GaussDB 프로시저·함수 캐시 | ID(**고침**, 전에는 빠짐, 결함 512 전부터) | `GaussDBProcedure.java:86`, `GaussDBFunction.java:52`, 캐시 `GaussDBSchema.java:123`, `:156`, `GaussDBPackage.java:202`(OID로 거름). 패키지 루틴은 스키마가 읽어 둔 패키지 가운데 `propackageid`가 같은 것의 캐시. 코드로만(서버 없음) |
 | Greenplum 함수(`GreenplumSchema` 캐시) | `ext.greenplum` | 스키마 함수 캐시 | ID | 조회 `GreenplumSchema.java:166`(OID) |
 | `SQLServerTableBase.refreshObject`(테이블, 뷰) | `ext.mssql` | 스키마 테이블 캐시 | 맞음 | `SQLServerTableBase.java:302`, 조회 `SQLServerSchema.java:419`(`o.type IN ('U','S','V','TT') AND o.name = ...`). 앱 확인 |
@@ -228,8 +244,7 @@ MariaDB의 1049, SQL Server의 208). SQL Server에서 지우고 다시 만든 �
 - Oracle 사용자·역할(`OracleGrantee.refreshObject`)은 자기 행을 다시 읽지 않고 하위 캐시만 비운 뒤 자기 자신을 준다. 다른 연결이 지운
   사용자·역할의 노드는 새로 고쳐도 남는다. 이들의 캐시(`OracleDataSource`의 `UserCache`, `RoleCache`)는 한 개체를 읽지 못한다. 시험 서버에서
   로그인·역할을 바꾸지 않는 규칙 때문에 확인할 수도 없어 결함 515에서 고치지 않았다.
-- PostgreSQL의 지운 데이터베이스는 노드가 남고, 새로 고치면 연결 오류 3D000("database … does not exist")이 나온다. 그 데이터베이스에 세션이 없으면 아무 말 없이 남는다
-  (`PostgreDatabase.refreshObject`, 작업 1084에서 확인만 했다). DB2와 Exasol의 스키마, 일반 드라이버의 카탈로그도 남는다.
+- DB2와 Exasol의 스키마, 일반 드라이버의 카탈로그는 남는다.
 - GaussDB·Kingbase 루틴 캐시(`ext.gaussdb`, `ext.kingbase`)는 PostgreSQL 루틴 객체를 물려받지만 자기 캐시라 매개변수 받기(`setParametersFrom`)가
   없어, 새로 고친 루틴의 매개변수가 처음 읽은 것으로 남는다(코드로만 확인, 서버 없음). 범위 밖으로 보고했다.
 - 감사 표에서 "남음"인 개체(자기 자신을 주는 사용자·역할, DB2·Exasol·Altibase·Generic·Vertica·Mimer·Dameng의 루틴 등)는
@@ -354,3 +369,5 @@ MariaDB 11.8, MySQL 8.4(개발 빌드에 MySQL 드라이버 파일이 없어 Mar
 - 2027-01-02 작업 1084(`chromite/task-1084-dropped-schema`): 서버에서 지운 스키마와 데이터베이스의 노드를 새로 고치면 빠진다. SQL Server에서 지우고 다시 만든 스키마를 새로 고치면 새 객체가 보인다("스키마와
   데이터베이스"). 회귀 테스트는 실행하지 않았다.
   영향받을 수 있는 기능: 스키마와 데이터베이스의 새로 고침(SQL Server, MySQL·MariaDB, Oracle, 일반 드라이버), SQL Server의 테이블·루틴·트리거의 새로 고침, 쿼리 창 DDL 뒤의 다시 읽기, 스키마 비교
+- 2027-01-02 작업 1432(`chromite/task-1432-dropped-pg-database`): 서버에서 지운 PostgreSQL 데이터베이스의 노드를 새로 고치면 빠진다("PostgreSQL의 데이터베이스"). 회귀 테스트는 실행하지 않았다.
+  영향받을 수 있는 기능: PostgreSQL과 이를 잇는 제품에서 데이터베이스와 연결의 새로 고침, 연결 끊기와 그때의 트랜잭션 질문, 지운 데이터베이스의 쿼리 창

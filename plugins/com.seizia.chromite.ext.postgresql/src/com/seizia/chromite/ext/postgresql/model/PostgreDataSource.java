@@ -1,7 +1,7 @@
 /*
  * DBeaver - Universal Database Manager
  * Copyright (C) 2010-2026 DBeaver Corp and others
- * Modifications Copyright (C) 2026 Chromite contributors
+ * Modifications Copyright (C) 2026-2027 Chromite contributors
  *
  * Licensed under the Apache License, Version 2.0 (the "License");
  * you may not use this file except in compliance with the License.
@@ -75,6 +75,7 @@ import java.sql.SQLException;
 import java.sql.Statement;
 import java.time.ZoneId;
 import java.util.*;
+import java.util.concurrent.CopyOnWriteArrayList;
 import java.util.regex.Matcher;
 import java.util.regex.Pattern;
 
@@ -103,6 +104,8 @@ import java.util.regex.Pattern;
  * - 2026-12-28 직접 친 EXPLAIN의 결과에서 계획을 읽는 어댑터({@link PostgreExplainResultReader}) (작업 1130)
  * - 2026-12-29 {@link #getServerText}: 글자 열에 넣는 배열과 복합 값의 글 (작업 1199, docs/chromite/swing-data-transfer.md
  *   "글자 열에 넣는 배열과 복합 값")
+ * - 2027-01-02 서버에서 지운 데이터베이스는 목록에서 빠지고, 남은 세션 때문에 인스턴스로만 남음({@link #removeDatabase}). 다시 만들면 같은
+ *   객체가 목록에 돌아온다 (작업 1432, docs/chromite/navigator-refresh-dropped-object.md "PostgreSQL의 데이터베이스")
  */
 public class PostgreDataSource extends JDBCDataSource implements DBSInstanceContainer, DBPAdaptable,
     DBPObjectStatisticsCollector {
@@ -113,6 +116,8 @@ public class PostgreDataSource extends JDBCDataSource implements DBSInstanceCont
     private DatabaseCache databaseCache;
     private SettingCache settingCache;
     private String activeDatabaseName;
+    // Gone from the server and from the list, kept for the sessions Chromite still has in them
+    private final List<PostgreDatabase> droppedDatabases = new CopyOnWriteArrayList<>();
     private PostgreServerExtension serverExtension;
     protected String serverVersion;
     private boolean shouldShowStatistics;
@@ -618,8 +623,8 @@ public class PostgreDataSource extends JDBCDataSource implements DBSInstanceCont
     /**
      * Reads the database list again (as {@link #initializeRemoteInstance} does) and keeps every database Chromite has a
      * session in: the same object, its sessions open. A database without a session is replaced by the one just read.
-     * A database no longer listed keeps its place while it has a session (closing it would end that session's transaction,
-     * and a query window would reopen it outside the list); it goes at the next connect.
+     * A database no longer listed keeps its place while it has a session, unless the server has dropped it
+     * ({@link PostgreDatabase#refreshObject}): a filter can leave it out too.
      *
      * @return the databases kept, whose information and caches the caller reads again ({@link PostgreDatabase#refreshObject})
      */
@@ -633,6 +638,9 @@ public class PostgreDataSource extends JDBCDataSource implements DBSInstanceCont
                 connected.put(database.getName(), database);
             }
         }
+        // One created again is the same object, so that the query windows in it find it
+        droppedDatabases.removeIf(database -> database.getAllContexts().length == 0
+            || connected.putIfAbsent(database.getName(), database) == null);
 
         List<PostgreDatabase> dbList = new ArrayList<>();
         if (!isReadDatabaseList(configuration)) {
@@ -906,7 +914,30 @@ public class PostgreDataSource extends JDBCDataSource implements DBSInstanceCont
     @NotNull
     @Override
     public List<PostgreDatabase> getAvailableInstances() {
-        return databaseCache.getCachedObjects();
+        List<PostgreDatabase> listed = databaseCache.getCachedObjects();
+        if (droppedDatabases.isEmpty()) {
+            return listed;
+        }
+        // Their sessions are closed with the connection, and are asked about like the others
+        List<PostgreDatabase> instances = new ArrayList<>(listed);
+        for (PostgreDatabase database : droppedDatabases) {
+            if (database.getAllContexts().length > 0) {
+                instances.add(database);
+            }
+        }
+        return instances;
+    }
+
+    /**
+     * Takes a database that the server has no longer out of the list. No session is closed or moved: a query window in it
+     * gets the server's error, and works again in the same object once the database is created again and listed
+     * ({@link #reloadDatabases}).
+     */
+    void removeDatabase(@NotNull PostgreDatabase database) {
+        databaseCache.removeObject(database, false);
+        if (database.getAllContexts().length > 0 && !droppedDatabases.contains(database)) {
+            droppedDatabases.add(database);
+        }
     }
 
     void setActiveDatabase(PostgreDatabase newDatabase, DBCExecutionContext context) {
