@@ -51,6 +51,7 @@ import com.seizia.chromite.model.impl.sql.edit.struct.SQLTableColumnManager;
 import com.seizia.chromite.model.impl.sql.edit.struct.SQLTableManager;
 import com.seizia.chromite.model.runtime.DBRProgressMonitor;
 import com.seizia.chromite.model.sql.SQLConstants;
+import com.seizia.chromite.model.sql.SQLDataTypeConverter;
 import com.seizia.chromite.model.sql.SQLDialect;
 import com.seizia.chromite.model.sql.SQLUtils;
 import com.seizia.chromite.model.sql.exec.SQLSecurityPolicies;
@@ -372,6 +373,7 @@ import java.util.regex.Pattern;
  *   "SQL Server와 Oracle의 보안 정책")
  * - 2027-01-02 대상이 모르는 Oracle의 DEFAULT ON NULL은 쓰지 않고 주석으로 알림({@link #resolveDefaultOnNull}) (작업 1398, 같은 문서
  *   "Oracle의 DEFAULT ON NULL")
+ * - 2027-01-02 다른 제품에 만드는 rowversion 열에 주석을 씀({@link #isServerWritten}) (작업 1046, 같은 문서 "rowversion과 다른 종류의 DB")
  */
 public final class SchemaScriptGenerator {
 
@@ -2732,6 +2734,13 @@ public final class SchemaScriptGenerator {
     }
 
     /**
+     * Whether the type of the source's column has values that only its server writes: rowversion of SQL Server.
+     */
+    private static boolean isServerWritten(@NotNull DBSEntityAttribute sourceColumn) {
+        return sourceColumn.getDataSource().getSQLDialect() instanceof SQLDataTypeConverter converter && converter.getCopiedType(sourceColumn) != null;
+    }
+
+    /**
      * Sets a new column's auto-generation like the source column's. A property the driver can change on a saved column
      * too waits until the table's keys exist ({@link #setAutoGenerationLater}): MySQL takes AUTO_INCREMENT only on a key
      * column (1075), and this script adds the keys after CREATE TABLE. A property only a new column takes goes into its
@@ -2751,6 +2760,11 @@ public final class SchemaScriptGenerator {
         if (computed != null) {
             // Not an identity, and the expression is in the source's SQL
             notes.add(noteComputed(table.getName() + "." + sourceColumn.getName(), computed)); //$NON-NLS-1$
+            return;
+        }
+        if (!result.isSameDialect() && isServerWritten(sourceColumn)) {
+            notes.add(comment(NLS.bind(SchemaCompareMessages.script_column_server_written, table.getName() + "." + sourceColumn.getName(), //$NON-NLS-1$
+                sourceColumn.getFullTypeName())));
             return;
         }
         PropertySourceEditable properties = new PropertySourceEditable(context, column, column);

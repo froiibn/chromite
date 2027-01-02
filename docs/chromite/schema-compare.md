@@ -1332,6 +1332,14 @@ MySQL·MariaDB의 외래 키는 키나 인덱스의 앞 열만 가리킬 수 있
 - 남은 것: 이 속성이 없는 드라이버의 생성 열은 전과 같다.
 - 확인: SQLite·PostgreSQL·MySQL·SQL Server·Oracle을 원본으로, 이 다섯을 대상으로(Oracle 대상은 SQLite에서 오는 것만) 새 테이블의 스크립트를 실행하고 다시 비교했다. 더하는 열과 이미 있는 보통 열은 SQLite → PostgreSQL로 봤다.
 
+### rowversion과 다른 종류의 DB (2027-01-02, 작업 1046)
+
+- 증상(26.6.0까지): SQL Server의 `rowversion` 열(서버와 드라이버가 부르는 이름은 `timestamp`)이 다른 제품에서 말없이 보통 열이 되었다: PostgreSQL `bytea`, MySQL·MariaDB `BINARY(8)`, Oracle·SQLite `BLOB`.
+  원본에서는 서버가 행이 바뀔 때마다 새 값을 쓰지만 대상에서는 아무도 쓰지 않는다. 이 열로 바뀐 행을 찾거나 동시 수정을 막는 프로그램은 대상에서 오류 없이 잘못 움직인다.
+- 고침: 형식은 그대로 두고, 새 테이블과 새 열에 생성 열처럼 주석을 쓴다. 무엇이 그런 형식인지는 원본의 방언이 안다(`SQLDataTypeConverter.getCopiedType`).
+- `NOT NULL`도 그대로 옮긴다. 행을 넣는 쪽이 값을 주어야 한다.
+- SQL Server 사이에서는 전과 같이 `timestamp`로 만들고 주석이 없다. 대상이 SQL Server이고 그 열이 `timestamp`이면 열을 바꾸지 않는다는 주석이 전과 같이 나온다.
+
 ### 같은 제품의 생성 열 (2026-12-29, 작업 853)
 
 - 증상(26.5.1까지): 같은 제품끼리도 생성 열이 말없이 바뀌거나 문장이 거절되었고, 식이나 종류가 다른 두 열을 같다고 했다.
@@ -2652,3 +2660,5 @@ SQL Server 2022(`chr_schema_compare` DB의 `cmp_ms` 스키마). 화면 문구는
   영향받을 수 있는 기능: SQL Server와 Oracle의 스키마 비교, 이 두 제품이 원본인 다른 제품과의 비교
 - 2027-01-02 작업 1398(`chromite/task-1398-default-on-null`): 대상이 받지 못하는 `DEFAULT ON NULL`을 주석으로 알리고, 23ai 이전의 Oracle에 `FOR INSERT AND UPDATE`를 쓰지 않는다("Oracle의 DEFAULT ON NULL"). 회귀 테스트는 실행하지 않았다.
   영향받을 수 있는 기능: Oracle이 원본인 스키마 비교, 23ai 이전 Oracle의 테이블 디자이너
+- 2027-01-02 작업 1046(`chromite/task-1046-rowversion-note`): SQL Server의 `rowversion` 열이 다른 제품에서 보통 열이 된다고 주석으로 알린다("rowversion과 다른 종류의 DB"). 회귀 테스트는 실행하지 않았다.
+  영향받을 수 있는 기능: SQL Server가 원본인 다른 제품과의 스키마 비교 스크립트
