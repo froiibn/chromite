@@ -31,6 +31,7 @@ SQLite 테이블의 기본 키, 외래 키와 인덱스를 파일에 적힌 대�
 | `SQLiteMetaModel.prepareUniqueConstraintsLoadStatement` | 기본 키의 열과 순서를 `pragma_table_xinfo`로 읽음. 키의 이름은 pragma에 없어 전처럼 드라이버가 준 것 |
 | `SQLiteMetaModel.createConstraintColumnsImpl` | 기본 키의 열 이름을 그대로 씀(따옴표를 벗기지 않음) |
 | `SQLiteMetaModel.prepareForeignKeysLoadStatement` | `pragma_foreign_key_list`로 읽음. 참조 테이블과 열은 저장된 이름으로 바꿈(`REFERENCES P(ID)`처럼 대소문자가 달라도 찾음), 열을 적지 않은 `REFERENCES p`는 기본 키의 열 |
+| `SQLiteMetaModel.readReferencedColumns` | 참조 열의 저장된 이름을 외래 키마다 따로 물음(아래 "읽지 못하는 것을 가리키는 외래 키") |
 | `SQLiteMetaModel.readForeignKeyNames` | pragma에는 이름이 없어 저장된 `CREATE TABLE`에서 읽음(`SQLiteTableDefinition.getForeignKeys`). 수·참조 테이블·열이 맞을 때만 쓰고, 아니면 전과 같은 `FK_<테이블>_<참조 테이블>` |
 | `ForeignKeysCache`(ext.generic) | 외래 키의 열은 찾은 키에 없어도 참조 테이블에서 읽고, 참조 열과 정확히 같은 열의 고유 키·고유 인덱스가 있으면 그것을 참조 키로 씀(`setReferencedKey`) |
 
@@ -45,6 +46,14 @@ DDL은 저장된 글이라 전에도 맞았다. 테이블 복사는 새 테이�
 | `PK_NAME`을 비움 | 어느 키인지는 참조 열로만 정해진다. 틀린 이름을 주지 않으면 `ForeignKeysCache`가 열로 찾는다 |
 | 한 테이블을 읽을 때만. 카탈로그가 있는 연결(Cloudflare D1)은 드라이버로 | 모든 테이블을 한 번에 읽는 호출에는 드라이버가 답하지 않아 전부터 테이블마다 읽는다. D1은 그 드라이버가 HTTP로 읽는다 |
 | `ForeignKeysCache`의 변경은 모든 Generic 드라이버에 적용 | 찾은 키가 참조 열과 맞으면 전과 같다. 맞지 않을 때만 달라지고, 그때 전에는 열을 잃었다 |
+
+## 읽지 못하는 것을 가리키는 외래 키 (2027-01-02, 작업 1391)
+
+- SQLite는 뷰나 가상 테이블을 가리키는 외래 키도 받는다. 뷰가 읽는 테이블을 지웠거나 가상 테이블의 모듈이 없으면 `pragma_table_xinfo`가 그 이름에 오류를 낸다. 외래 키의 pragma는 그래도 답한다.
+- 26.6.0까지는 외래 키 목록의 조회 안에서 참조 열을 물어, 그런 키 하나가 목록 전체를 오류로 끝냈다. 참조 목록은 파일의 모든 테이블의 외래 키를 읽으므로 관계없는 테이블에서도 오류였다.
+- 지금은 참조 열의 이름을 키마다 목록의 조회 밖에서 묻는다. 오류가 나면 키에 적힌 이름을 둔다. 읽지 못하는 까닭을 하나씩 가려내지 않아도 되고, 읽히는 테이블에는 전과 같은 것을 묻는다.
+- 그다음 `ForeignKeysCache`가 참조하는 쪽의 열을 읽다 같은 오류를 만나면 그 키만 읽지 못한 것으로 적는다([unread-table-parts.md](unread-table-parts.md)). 나머지 키와 다른 테이블의 참조 목록은 보인다.
+- ATTACH한 데이터베이스의 테이블은 목록에 나오지 않아 해당이 없다.
 
 ## 확인
 
@@ -67,3 +76,5 @@ DDL은 저장된 글이라 전에도 맞았다. 테이블 복사는 새 테이�
 - 2026-12-28 작업 964(`chromite/task-964-sqlite-key-columns`): 기본 키의 열을 pragma로 읽음. 쉼표, 괄호, 따옴표가 든 이름, `WITHOUT ROWID`, 이름 있는 키, 다른 대소문자, `INTEGER PRIMARY
   KEY`, NULL이 든 키, 키 없는 테이블, 뷰, 가상 테이블의 키를 읽고 그리드에서 한 행을 고쳐 확인했다. 회귀 테스트는 실행하지 않았다. 영향받을 수 있는 기능: SQLite·LibSQL의 그리드 편집, 데이터
   비교, 되돌리기 스크립트, 스키마 비교, 테이블 다시 만들기
+- 2027-01-02 작업 1391(`chromite/task-1391-broken-view-reference`): 읽지 못하는 뷰나 가상 테이블을 가리키는 외래 키 하나가 목록 전체를 끝내지 않음. 회귀 테스트는 실행하지 않았다.
+  영향받을 수 있는 기능: SQLite·LibSQL의 외래 키와 참조 목록, 스키마 비교, ER 다이어그램, JOIN 제안

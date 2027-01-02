@@ -1,7 +1,7 @@
 /*
  * DBeaver - Universal Database Manager
  * Copyright (C) 2010-2025 DBeaver Corp and others
- * Modifications Copyright (C) 2026 Chromite contributors
+ * Modifications Copyright (C) 2026-2027 Chromite contributors
  *
  * Licensed under the Apache License, Version 2.0 (the "License");
  * you may not use this file except in compliance with the License.
@@ -24,8 +24,10 @@ import com.seizia.chromite.ext.generic.GenericConstants;
 import com.seizia.chromite.ext.generic.model.meta.GenericMetaModel;
 import com.seizia.chromite.ext.generic.model.meta.GenericMetaModelForeignKeyFetcher;
 import com.seizia.chromite.ext.generic.model.meta.GenericMetaObject;
+import com.seizia.chromite.model.DBPErrorAssistant;
 import com.seizia.chromite.model.DBPEvaluationContext;
 import com.seizia.chromite.model.DBUtils;
+import com.seizia.chromite.model.exec.DBExecUtils;
 import com.seizia.chromite.model.exec.jdbc.JDBCResultSet;
 import com.seizia.chromite.model.exec.jdbc.JDBCSession;
 import com.seizia.chromite.model.exec.jdbc.JDBCStatement;
@@ -61,6 +63,8 @@ import java.util.*;
  * - 2026-12-28 만든 키를 테이블에 넣지 않고, 외래 키마다 따로 모든 열로 만듦. 외래 키를 읽고 나면 키가 없는 테이블을 고칠 수 있었고 같은 값의 다른
  *   행까지 바뀌었다 (작업 973, docs/chromite/generic-keys.md)
  * - 2026-12-29 참조하는 테이블이나 열을 찾지 못한 외래 키를 테이블에 적음 (작업 1083, docs/chromite/unread-table-parts.md)
+ * - 2027-01-02 참조하는 테이블의 열을 서버가 읽지 못하는(깨진 뷰) 외래 키도 적음. 그 오류가 테이블의 외래 키 목록을 끝냈고, SQLite에서는 파일의 모든
+ *   테이블의 참조 목록도 끝냈다 (작업 1391, 같은 문서)
  */
 public class ForeignKeysCache
     extends JDBCCompositeCache<GenericStructContainer, GenericTableBase, GenericTableForeignKey, GenericTableForeignKeyColumnTable> {
@@ -161,7 +165,56 @@ public class ForeignKeysCache
             }
         }
 
-        // Find PK
+        try {
+            return createForeignKey(session, owner, parent, pkTable, fkName, pkName, keySeq, deleteRule, updateRule, deferability, dbResult);
+        } catch (DBException e) {
+            checkTableRefused(session.getProgressMonitor(), pkTable, e);
+            log.warn("Can't read PK table " + pkTableFullName, e);
+            noteUnread(
+                parent,
+                DBSPartiallyRead.Part.FOREIGN_KEY,
+                fkName,
+                "the referenced table " + pkTableFullName + " can't be read: " + e.getMessage());
+            return null;
+        }
+    }
+
+    /**
+     * Throws the error again unless it comes from the referenced table itself: the server answers, but refuses to read the
+     * table's columns, as those of a view whose table is gone.
+     */
+    private static void checkTableRefused(
+        @NotNull DBRProgressMonitor monitor,
+        @NotNull GenericTableBase table,
+        @NotNull DBException error
+    ) throws DBException {
+        try {
+            table.getAttributes(monitor);
+        } catch (DBException e) {
+            GenericDataSource dataSource = table.getDataSource();
+            if (!monitor.isCanceled() && !DBExecUtils.isAnswerLost(dataSource, e) && !DBExecUtils.isExecutionCanceled(dataSource, e)
+                && DBExecUtils.discoverErrorType(dataSource, e) != DBPErrorAssistant.ErrorType.TRANSACTION_ABORTED) {
+                return;
+            }
+        }
+        throw error;
+    }
+
+    @Nullable
+    private GenericTableForeignKey createForeignKey(
+        @NotNull JDBCSession session,
+        @NotNull GenericStructContainer owner,
+        @NotNull GenericTableBase parent,
+        @NotNull GenericTableBase pkTable,
+        @Nullable String fkName,
+        @Nullable String pkName,
+        int keySeq,
+        @NotNull DBSForeignKeyModifyRule deleteRule,
+        @NotNull DBSForeignKeyModifyRule updateRule,
+        @NotNull DBSForeignKeyDeferability deferability,
+        @NotNull JDBCResultSet dbResult
+    ) throws DBException {
+        boolean trimNames = owner.getDataSource().getMetaModel().isTrimObjectNames();
         DBSEntityReferrer pk = null;
         if (!CommonUtils.isEmpty(pkName)) {
             pk = DBUtils.findObject(pkTable.getConstraints(session.getProgressMonitor()), pkName);
