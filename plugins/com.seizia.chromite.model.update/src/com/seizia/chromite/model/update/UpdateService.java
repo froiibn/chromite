@@ -23,20 +23,26 @@ import org.jkiss.code.Nullable;
 
 import java.io.IOException;
 import java.net.URI;
+import java.nio.file.DirectoryStream;
 import java.nio.file.Files;
 import java.nio.file.Path;
+import java.nio.file.StandardCopyOption;
 import java.util.List;
 import java.util.Locale;
 import java.util.concurrent.Callable;
+import java.util.concurrent.CancellationException;
 import java.util.concurrent.CopyOnWriteArrayList;
 import java.util.concurrent.CountDownLatch;
 import java.util.concurrent.ExecutionException;
 import java.util.concurrent.Executors;
 import java.util.concurrent.Future;
+import java.util.concurrent.RejectedExecutionException;
 import java.util.concurrent.ScheduledExecutorService;
 import java.util.concurrent.ScheduledFuture;
 import java.util.concurrent.TimeUnit;
 import java.util.concurrent.TimeoutException;
+import java.util.concurrent.atomic.AtomicBoolean;
+import java.util.function.BooleanSupplier;
 import java.util.function.Function;
 import java.util.function.LongSupplier;
 import java.util.stream.Stream;
@@ -58,9 +64,12 @@ import java.util.stream.Stream;
  *     <li>받아서 확인한 버전은 더 높은 버전이 확인을 마쳐야 바뀐다(더 높은 버전이 실패해도 받아 둔 것은 계속 보이고 끝날 때 적용됨).</li>
  *     <li>되돌리기용으로 지금 버전의 설치 파일도 한 번 받아 같은 확인을 거친다(Windows, {@code previous/<버전>/}).
  *     업데이트 뒤 새 버전이 시작하지 못하면 업데이트 진행 창의 [이전 버전으로 되돌리기]가 이 파일을 설치한다(기록의 {@code previous}).</li>
+ *     <li>파일에서({@link #receiveFile}): 사용자가 고른 파일을 업데이트 폴더로 복사해 그 사본만 확인하고, 통과하면 받은 버전과 같은 길을 간다.
+ *     목록이 없으므로 크기와 SHA-256은 사본의 것이고, 버전은 파일이 말하는 것을 서명이 확인한다. 통과하지 못한 것은 실패 기록에 적지 않는다
+ *     (기록은 다시 받을 때를 정하는 것이다).</li>
  *     <li>적용: 끝날 때({@link #applyAtExit}) 확인한 파일을 한 번 더 확인한 뒤 도우미({@link UpdateApplier})를 띄운다.
- *     사용자의 정상 종료 경로(저장 안 한 편집기·트랜잭션 질문)를 거친 뒤에만 불린다. 자동 확인이 꺼져 있거나 Windows 모든 사용자 설치이면
- *     [다시 시작]을 눌렀을 때만 적용한다(모든 사용자 설치는 관리자 확인 창이 뜨므로 진행 창과 함께만). 지난번 끝날 때 설치하지 못한 버전({@link #getInstallFailure}, 도우미가 남긴 결과)은
+ *     사용자의 정상 종료 경로(저장 안 한 편집기·트랜잭션 질문)를 거친 뒤에만 불린다. 자동 확인이 꺼져 있거나(사용자가 고른 파일은 그래도 적용) Windows 모든 사용자 설치이면
+ *     [다시 시작]을 눌렀을 때만 적용한다({@link #isAppliedAtClose}, 모든 사용자 설치는 관리자 확인 창이 뜨므로 진행 창과 함께만). 지난번 끝날 때 설치하지 못한 버전({@link #getInstallFailure}, 도우미가 남긴 결과)은
  *     다음 시작에 한 번 알리고, 그냥 닫을 때는 다시 적용하지 않는다([다시 시작]은 다시 시도한다, 끝날 때마다 실패를 되풀이하지 않게).</li>
  * </ul>
  * 모든 확인·받기는 데몬 스레드 하나({@value #THREAD_NAME})에서 차례로 돈다(겹치지 않아 잠금이 거의 필요 없다).
@@ -82,6 +91,8 @@ import java.util.stream.Stream;
  * - 2026-11-12 끝날 때 도는 중인 확인·받기를 기다리지 않고 멈춤({@link #applyAtExit}, 최대 {@value #EXIT_BUSY_SECONDS}초).
  *   네트워크가 없으면 창이 닫힌 뒤에도 확인의 시간 제한(10초, 이름 풀이는 그보다 길 수 있음)만큼 프로세스가 남아 설치 프로그램이
  *   "실행 중"이라고 했다. 받아서 확인한 파일의 마지막 확인만 기다린다 (앱 변경 #96, docs/chromite/exit-process.md)
+ * - 2027-01-02 파일에서 업데이트({@link #receiveFile}), 창을 닫을 때 설치하는지를 화면도 같은 판단으로 말함({@link #isAppliedAtClose}), 이미 확인한
+ *   버전보다 낮은 버전은 목록에 있어도 받지 않음 (작업 1442, docs/chromite/auto-update.md "파일에서 업데이트")
  */
 public final class UpdateService {
 
@@ -102,6 +113,10 @@ public final class UpdateService {
     private static final String THREAD_NAME = "Chromite updater"; //$NON-NLS-1$
     private static final String PREVIOUS_FOLDER = "previous"; //$NON-NLS-1$
     private static final String ASIDE_PREFIX = "before-"; //$NON-NLS-1$
+    private static final String INCOMING_FOLDER = "incoming"; //$NON-NLS-1$
+    private static final String INCOMING_FILE = "update.part"; //$NON-NLS-1$
+    // How often a waiting receiveFile looks whether the user cancelled
+    private static final long CANCEL_POLL_MS = 100;
 
     public enum Phase {
         /** Nothing to show. */
@@ -124,6 +139,32 @@ public final class UpdateService {
         UP_TO_DATE,
         UNREACHABLE,
         FOUND
+    }
+
+    /**
+     * What became of a file the user picked ({@link #receiveFile}).
+     */
+    public enum FileOutcome {
+        /** Checked and ready, as a received version. */
+        READY,
+        /** The user cancelled, or Chromite ends. */
+        CANCELLED,
+        /** Not a file this installation updates from. */
+        OTHER_FILE,
+        /** The version in use. */
+        SAME_VERSION,
+        /** A version below the one in use. */
+        OLDER_VERSION,
+        /** A version below the one that is ready, which stays ({@link FileResult#version()} is the picked one). */
+        BELOW_READY,
+        /** The check {@link FileResult#step()} did not pass. */
+        REFUSED
+    }
+
+    /**
+     * @param version the version of the file, null for {@link FileOutcome#CANCELLED} and {@link FileOutcome#OTHER_FILE}
+     */
+    public record FileResult(@NotNull FileOutcome outcome, @Nullable String version, @Nullable UpdateStep step) {
     }
 
     /**
@@ -209,9 +250,13 @@ public final class UpdateService {
 
     /**
      * A checked file to apply, and the bundle extracted from it (macOS).
+     *
+     * @param picked the user picked the file ({@link #receiveFile}): a plain close applies it also while automatic checks are off
      */
-    private record Ready(@NotNull UpdateEntry entry, @NotNull Path file, @Nullable Path app) {
+    private record Ready(@NotNull UpdateEntry entry, @NotNull Path file, @Nullable Path app, boolean picked) {
     }
+
+    private static final FileResult CANCELLED = new FileResult(FileOutcome.CANCELLED, null, null);
 
     private static UpdateService instance;
 
@@ -234,17 +279,25 @@ public final class UpdateService {
      */
     @Nullable
     private volatile Thread checkingThread;
+    /**
+     * Guards {@link #checkingThread} against an interrupt that would reach the task after the one it was meant for.
+     */
+    private final Object checkLock = new Object();
+    /**
+     * What {@link #checkingThread} does is the check of a picked file, which no other picked file stops.
+     */
+    private volatile boolean checkingFile;
     @Nullable
     private volatile InstallFailure installFailure;
     /**
      * The version whose installation failed at the last end: not applied again by a plain close, only by [Restart now].
      */
     @Nullable
-    private String failedInstallVersion;
+    private volatile String failedInstallVersion;
     private UpdatePrefs prefs;
     private UpdateVerifier verifier;
     @Nullable
-    private Ready ready;
+    private volatile Ready ready;
     @Nullable
     private UpdateEntry previous;
     @Nullable
@@ -420,6 +473,23 @@ public final class UpdateService {
     }
 
     /**
+     * Whether a plain close installs the version that is ready; otherwise only [Restart now] does.
+     */
+    public boolean isAppliedAtClose() {
+        Ready r = ready;
+        return r != null && isAppliedAtClose(r);
+    }
+
+    private boolean isAppliedAtClose(@NotNull Ready r) {
+        return (state.enabled() || r.picked())
+            // An installation that failed at the last end is tried again only when the user asks ([Restart now])
+            && !r.entry().version().equals(failedInstallVersion)
+            // An installation for all users asks for administrator rights: only with the update window ([Restart now]),
+            // never as a prompt out of nowhere after the window was closed
+            && !place.allUsers();
+    }
+
+    /**
      * Detects the place and schedules the first check. Call once, when the main window is up.
      */
     public void start() {
@@ -430,6 +500,8 @@ public final class UpdateService {
                 place = UpdatePlace.off("detection failed"); //$NON-NLS-1$
                 log.debug("Update place detection failed: " + e.getMessage()); //$NON-NLS-1$
             }
+            // Left when Chromite ended while it checked a picked file
+            UpdateFiles.deleteTree(folder.resolve(INCOMING_FOLDER));
             log.debug("Updates: " + place.mode() + " (" + place.reason() + ")"); //$NON-NLS-1$ //$NON-NLS-2$ //$NON-NLS-3$
             verifier = verifiers.apply(place);
             if (verifier == null && place.mode() == UpdatePlace.Mode.APPLY) {
@@ -538,7 +610,7 @@ public final class UpdateService {
         // Set before the stop is read: the end sets stopped before it reads this, so one of the two sees the other
         checkingThread = Thread.currentThread();
         if (stopped || place.mode() == UpdatePlace.Mode.OFF || place.target() == null || (!manual && !prefs.enabled)) {
-            checkingThread = null;
+            releaseChecking();
             return;
         }
         UpdateTarget here = place.target();
@@ -563,7 +635,7 @@ public final class UpdateService {
                 publish(Phase.AVAILABLE, entry.version(), entry.notesUrl(), null, 0);
                 return;
             }
-            if (ready != null && ready.entry().version().equals(entry.version())) {
+            if (ready != null && !UpdateVersion.isNewer(entry.version(), ready.entry().version())) {
                 return;
             }
             UpdatePrefs.Failure failed = prefs.failed;
@@ -579,7 +651,7 @@ public final class UpdateService {
             // The end stopped this check (a stray interrupt is cleared by the executor before its next task)
             Thread.currentThread().interrupt();
         } finally {
-            checkingThread = null;
+            releaseChecking();
             setChecking(false);
         }
     }
@@ -629,7 +701,7 @@ public final class UpdateService {
             }
             return;
         }
-        ready = new Ready(entry, file, verdict.app());
+        ready = new Ready(entry, file, verdict.app(), false);
         if (prefs.failed != null) {
             prefs.failed = null;
             prefs.write();
@@ -637,6 +709,215 @@ public final class UpdateService {
         removeOtherVersions(entry.version());
         receivePrevious(entries, here);
         publish(Phase.READY, entry.version(), entry.notesUrl(), null, 100);
+    }
+
+    private void releaseChecking() {
+        synchronized (checkLock) {
+            checkingThread = null;
+            checkingFile = false;
+        }
+    }
+
+    /**
+     * Takes the update from a file the user picked, without the list: a copy of it goes through the checks of this place, and
+     * is then ready like a received version. The picked file is only read. A check or download that runs is stopped and
+     * starts again after this. Blocks; call it off the UI thread.
+     *
+     * @param stop polled; true ends this without a change
+     * @throws IOException the file could not be read, or not copied
+     */
+    @NotNull
+    public FileResult receiveFile(@NotNull Path source, @NotNull BooleanSupplier stop) throws IOException {
+        AtomicBoolean begun = new AtomicBoolean();
+        AtomicBoolean ended = new AtomicBoolean();
+        boolean checkStopped = stopChecking(false);
+        Future<FileResult> taken;
+        try {
+            taken = executor.submit(() -> {
+                try {
+                    return begun.compareAndSet(false, true) ? takeFile(source, ended::get) : CANCELLED;
+                } finally {
+                    cancelled = false;
+                    if (checkStopped && prefs.enabled && !stopped) {
+                        schedule(FIRST_CHECK_MS);
+                    }
+                }
+            });
+        } catch (RejectedExecutionException e) {
+            // (Chromite ends)
+            return CANCELLED;
+        }
+        boolean interrupted = false;
+        try {
+            while (true) {
+                try {
+                    return taken.get(CANCEL_POLL_MS, TimeUnit.MILLISECONDS);
+                } catch (TimeoutException e) {
+                    if (!ended.get() && (stop.getAsBoolean() || stopped)) {
+                        ended.set(true);
+                        if (begun.compareAndSet(false, true)) {
+                            // Still behind a check that could not be stopped at once
+                            return CANCELLED;
+                        }
+                        stopChecking(true);
+                    }
+                } catch (InterruptedException e) {
+                    // The user's cancel, too: the file is let go before this returns
+                    interrupted = true;
+                    ended.set(true);
+                    if (begun.compareAndSet(false, true)) {
+                        return CANCELLED;
+                    }
+                    stopChecking(true);
+                } catch (CancellationException e) {
+                    return CANCELLED;
+                } catch (ExecutionException e) {
+                    if (e.getCause() instanceof IOException io) {
+                        throw io;
+                    }
+                    throw new IOException(e.getCause());
+                }
+            }
+        } finally {
+            if (interrupted) {
+                Thread.currentThread().interrupt();
+            }
+        }
+    }
+
+    /**
+     * Interrupts a running check and its download, or the check of a picked file.
+     *
+     * @return whether there was one
+     */
+    private boolean stopChecking(boolean file) {
+        synchronized (checkLock) {
+            Thread thread = checkingThread;
+            if (thread == null || checkingFile != file) {
+                return false;
+            }
+            cancelled = true;
+            thread.interrupt();
+            return true;
+        }
+    }
+
+    /**
+     * {@link #receiveFile} on the updater's thread.
+     */
+    @NotNull
+    private FileResult takeFile(@NotNull Path source, @NotNull BooleanSupplier ended) throws IOException {
+        UpdateTarget here = place.target();
+        if (place.mode() != UpdatePlace.Mode.APPLY || here == null) {
+            throw new IOException("This copy of Chromite is not updated in place"); //$NON-NLS-1$
+        }
+        synchronized (checkLock) {
+            checkingThread = Thread.currentThread();
+            checkingFile = true;
+        }
+        if (state.phase() == Phase.DOWNLOADING && !keepReady()) {
+            publish(Phase.IDLE, null, null, null, 0);
+        }
+        Path incoming = folder.resolve(INCOMING_FOLDER);
+        try {
+            FileResult result = takeFile(source, incoming, here, () -> stopped || ended.getAsBoolean());
+            if (result.step() != null) {
+                log.warn("Update file " + result.version() + " did not pass the check: " + result.step()); //$NON-NLS-1$ //$NON-NLS-2$
+            }
+            return result;
+        } catch (InterruptedException e) {
+            return CANCELLED;
+        } catch (IOException e) {
+            if (stopped || ended.getAsBoolean()) {
+                return CANCELLED;
+            }
+            throw e;
+        } finally {
+            releaseChecking();
+            UpdateFiles.deleteTree(incoming);
+        }
+    }
+
+    @NotNull
+    private FileResult takeFile(@NotNull Path source, @NotNull Path incoming, @NotNull UpdateTarget here, @NotNull BooleanSupplier ended)
+        throws IOException, InterruptedException {
+        // Before the copy, which takes its time: what it claims is enough to refuse it
+        FileResult refused = compare(verifier.claimedVersion(source), here);
+        if (refused != null) {
+            return refused;
+        }
+        UpdateFiles.deleteTree(incoming);
+        Files.createDirectories(incoming);
+        Path copy = incoming.resolve(INCOMING_FILE);
+        String sha256 = UpdateFiles.copy(source, copy, UpdateFeed.MAX_FILE_BYTES, ended);
+        if (sha256 == null) {
+            return CANCELLED;
+        }
+        // From here on only the copy counts
+        String version = verifier.claimedVersion(copy);
+        refused = compare(version, here);
+        if (refused != null) {
+            return refused;
+        }
+        String name = UpdateFeed.expectedFileName(version, here.arch(), here.kind());
+        if (name == null) {
+            return new FileResult(FileOutcome.OTHER_FILE, null, null);
+        }
+        Path file = Files.move(copy, incoming.resolve(name));
+        UpdateEntry entry = new UpdateEntry(name, version, here.arch(), here.kind(), here.platform(), Files.size(file), sha256,
+            URI.create(UpdateFeed.originText(getOrigin()) + UpdateFeed.DOWNLOADS_PATH + name), null, null);
+        UpdateVerifier.Verdict verdict = verifier.verify(file, entry);
+        if (ended.getAsBoolean()) {
+            return CANCELLED;
+        }
+        if (!verdict.ok()) {
+            return new FileResult(FileOutcome.REFUSED, version, verdict.step());
+        }
+        Ready waiting = ready;
+        if (waiting != null && waiting.entry().version().equals(version)) {
+            ready = new Ready(waiting.entry(), waiting.file(), waiting.app(), true);
+        } else {
+            Path versionFolder = folder.resolve(version);
+            UpdateFiles.deleteTree(versionFolder);
+            Files.createDirectories(versionFolder);
+            try (DirectoryStream<Path> children = Files.newDirectoryStream(incoming)) {
+                for (Path child : children) {
+                    Files.move(child, versionFolder.resolve(child.getFileName()), StandardCopyOption.REPLACE_EXISTING);
+                }
+            }
+            ready = new Ready(entry, versionFolder.resolve(name),
+                verdict.app() == null ? null : versionFolder.resolve(incoming.relativize(verdict.app())), true);
+            detail = new Detail(null, entry.size(), entry.size(), null);
+            removeOtherVersions(version);
+        }
+        // The user asks for this version again
+        if (version.equals(failedInstallVersion)) {
+            failedInstallVersion = null;
+        }
+        if (prefs.failed != null) {
+            prefs.failed = null;
+            prefs.write();
+        }
+        publish(Phase.READY, version, ready.entry().notesUrl(), null, 100);
+        return new FileResult(FileOutcome.READY, version, null);
+    }
+
+    /**
+     * Why a file that claims {@code version} (null: not an update file) is not taken; null when it is above the version in use and
+     * not below the one that is ready.
+     */
+    @Nullable
+    private FileResult compare(@Nullable String version, @NotNull UpdateTarget here) {
+        Integer order = UpdateVersion.compare(version, here.version());
+        if (order == null) {
+            return new FileResult(FileOutcome.OTHER_FILE, null, null);
+        }
+        if (order <= 0) {
+            return new FileResult(order == 0 ? FileOutcome.SAME_VERSION : FileOutcome.OLDER_VERSION, version, null);
+        }
+        Ready waiting = ready;
+        return waiting != null && UpdateVersion.isNewer(waiting.entry().version(), version)
+            ? new FileResult(FileOutcome.BELOW_READY, version, null) : null;
     }
 
     /**
@@ -729,9 +1010,11 @@ public final class UpdateService {
         // A check or download in flight is cancelled, never waited for: without a network it waits for its time limit or
         // longer (a name that does not resolve), and the process, which has no window any more, keeps the installation
         // in use (app change #96). Only the final check of a received file is waited for.
-        Thread checking = checkingThread;
-        if (checking != null) {
-            checking.interrupt();
+        synchronized (checkLock) {
+            Thread checking = checkingThread;
+            if (checking != null) {
+                checking.interrupt();
+            }
         }
         CountDownLatch started = new CountDownLatch(1);
         try {
@@ -876,12 +1159,7 @@ public final class UpdateService {
             timer.cancel(false);
             timer = null;
         }
-        if (ready == null || place.mode() != UpdatePlace.Mode.APPLY || (!prefs.enabled && !restart)
-            // An installation that failed at the last end is tried again only when the user asks ([Restart now])
-            || (!restart && ready.entry().version().equals(failedInstallVersion))
-            // An installation for all users asks for administrator rights: only with the update window ([Restart now]),
-            // never as a prompt out of nowhere after the window was closed
-            || (!restart && place.allUsers())) {
+        if (ready == null || place.mode() != UpdatePlace.Mode.APPLY || (!restart && !isAppliedAtClose(ready))) {
             return null;
         }
         UpdateVerifier.Verdict again = verifier.verify(ready.file(), ready.entry());
@@ -892,7 +1170,7 @@ public final class UpdateService {
             ready = null;
             return null;
         }
-        return again.app() != null ? new Ready(ready.entry(), ready.file(), again.app()) : ready;
+        return again.app() != null ? new Ready(ready.entry(), ready.file(), again.app(), ready.picked()) : ready;
     }
 
     private void setChecking(boolean checking) {

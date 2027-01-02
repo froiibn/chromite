@@ -64,6 +64,8 @@ import java.awt.event.WindowEvent;
  *   (docs/chromite/design-spec.md "적용 현황 — 글자 선명도와 대비")
  * - 2026-11-13 실패 메뉴의 설명을 HTML 라벨 대신 {@link WrappingNote}로: Swing 줄 바꿈이 한국어 낱말 가운데서 끊었다(앱 변경 #90,
  *   docs/chromite/swing-options.md "HTML 라벨 안내")
+ * - 2027-01-02 "받아서 확인함" 툴팁이 언제 설치되는지를 모델의 판단으로 고름({@link #describeReady}), 옵션에서도 다시 시작({@link #restart})
+ *   (작업 1442, docs/chromite/auto-update.md "파일에서 업데이트")
  */
 final class UpdateUi {
 
@@ -162,6 +164,7 @@ final class UpdateUi {
             case SHA256 -> UpdateMessages.update_step_sha256;
             case CHECKER -> UpdateMessages.update_step_checker;
             case SIGNATURE -> UpdateMessages.update_step_signature;
+            case TRUST -> UpdateMessages.update_step_trust;
             case PUBLISHER -> UpdateMessages.update_step_publisher;
             case TIMESTAMP -> UpdateMessages.update_step_timestamp;
             case PRODUCT -> UpdateMessages.update_step_product;
@@ -169,6 +172,19 @@ final class UpdateUi {
             case EXTRACT -> UpdateMessages.update_step_extract;
             case NOTARIZATION -> UpdateMessages.update_step_notarization;
         };
+    }
+
+    /**
+     * The text that says when the version that is ready is installed.
+     *
+     * @param atClose  at a restart or a plain close
+     * @param restart  only with [Restart now]
+     * @param allUsers only with [Restart now], after the administrator prompt
+     */
+    @NotNull
+    static String describeReady(@NotNull String atClose, @NotNull String restart, @NotNull String allUsers) {
+        UpdateService service = UpdateService.getInstance();
+        return service.isAllUsers() ? allUsers : service.isAppliedAtClose() ? atClose : restart;
     }
 
     private void show(@NotNull UpdateService.State state) {
@@ -192,10 +208,9 @@ final class UpdateUi {
         switch (state.phase()) {
             case DOWNLOADING -> showButton(NLS.bind(UpdateMessages.update_button_available, version),
                 UpdateMessages.update_window_head_downloading, "foreground: $Component.linkColor"); //$NON-NLS-1$
-            // An installation for all users installs only with [Restart now] (administrator prompt), not at a close
             case READY -> showButton(NLS.bind(UpdateMessages.update_button_ready, version),
-                NLS.bind(service.isAllUsers() ? UpdateMessages.update_button_ready_tip_all_users : UpdateMessages.update_button_ready_tip,
-                    version), "foreground: $Component.linkColor"); //$NON-NLS-1$
+                NLS.bind(describeReady(UpdateMessages.update_button_ready_tip, UpdateMessages.update_button_ready_tip_restart,
+                    UpdateMessages.update_button_ready_tip_all_users), version), "foreground: $Component.linkColor"); //$NON-NLS-1$
             case AVAILABLE -> showButton(NLS.bind(UpdateMessages.update_button_available, version),
                 NLS.bind(UpdateMessages.update_button_available_tip, version), "foreground: $Component.linkColor"); //$NON-NLS-1$
             case FAILED -> {
@@ -235,11 +250,11 @@ final class UpdateUi {
         switch (state.phase()) {
             case DOWNLOADING -> {
                 // No menu: the update window shows the download
-                UpdateProgress.openFromButton(frame, this::restart);
+                UpdateProgress.openFromButton(frame, () -> restart(frame));
                 return;
             }
             case READY -> {
-                menu.add(item(UpdateMessages.update_restart_now, this::restart));
+                menu.add(item(UpdateMessages.update_restart_now, () -> restart(frame)));
                 addNotes(menu, state);
             }
             case AVAILABLE -> {
@@ -281,7 +296,7 @@ final class UpdateUi {
     /**
      * [Restart now]: the window's normal close, which asks about unsaved editors and open transactions first.
      */
-    private void restart() {
+    static void restart(@NotNull Window frame) {
         restartRequested = true;
         frame.dispatchEvent(new WindowEvent(frame, WindowEvent.WINDOW_CLOSING));
         if (frame.isDisplayable()) {

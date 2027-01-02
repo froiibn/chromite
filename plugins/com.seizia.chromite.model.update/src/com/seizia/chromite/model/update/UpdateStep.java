@@ -24,6 +24,7 @@ package com.seizia.chromite.model.update;
  *
  * 변경 이력:
  * - 2026-11-07 최초 작성 (docs/chromite/auto-update.md)
+ * - 2027-01-02 {@link #TRUST}: 인터넷에 연결한 적이 없는 PC의 까닭을 따로 말함 (작업 1442, docs/chromite/auto-update.md "파일에서 업데이트")
  */
 public enum UpdateStep {
     /** The file's size is not the list's. */
@@ -34,6 +35,8 @@ public enum UpdateStep {
     CHECKER,
     /** Windows: Authenticode is not {@code Valid}. macOS: {@code codesign --verify --deep --strict} failed. */
     SIGNATURE,
+    /** Windows: the signature names our publisher, but Windows does not trust it (the root certificate may be missing). */
+    TRUST,
     /** Windows: the signer is not our publisher. macOS: another bundle id or Team ID than the running app. */
     PUBLISHER,
     /** Windows: the signature has no timestamp. */

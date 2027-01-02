@@ -20,6 +20,8 @@ import org.jkiss.code.NotNull;
 import org.jkiss.code.Nullable;
 
 import java.io.IOException;
+import java.io.InputStream;
+import java.nio.charset.StandardCharsets;
 import java.nio.file.Files;
 import java.nio.file.LinkOption;
 import java.nio.file.Path;
@@ -29,6 +31,9 @@ import java.util.List;
 import java.util.Map;
 import java.util.regex.Matcher;
 import java.util.regex.Pattern;
+import java.util.zip.ZipEntry;
+import java.util.zip.ZipException;
+import java.util.zip.ZipFile;
 
 /**
  * The checks of a downloaded macOS update zip ({@code Chromite-<v>-arm64.zip}) before its app replaces this one.
@@ -55,6 +60,7 @@ import java.util.regex.Pattern;
  * - 2026-11-07 최초 작성 (docs/chromite/auto-update.md)
  * - 2026-11-09 앱 묶음 이름이 {@code ChromiteSwing.app}에서 {@value #BUNDLE_NAME}으로 바뀜: 실행 중인 앱과 이름이 다른 {@value #BUNDLE_NAME}
  *   zip도 받는다({@link #bundleInside}, docs/chromite/auto-update.md "macOS 확인")
+ * - 2027-01-02 사용자가 고른 zip의 버전({@link #claimedVersion}) (작업 1442, docs/chromite/auto-update.md "파일에서 업데이트")
  */
 public final class MacUpdateVerifier implements UpdateVerifier {
 
@@ -71,6 +77,8 @@ public final class MacUpdateVerifier implements UpdateVerifier {
     private static final Duration CHECK_TIME = Duration.ofSeconds(120);
     private static final Map<String, String> TOOL_ENV = Map.of("PATH", "/usr/bin:/bin:/usr/sbin:/sbin"); //$NON-NLS-1$ //$NON-NLS-2$
     private static final Pattern TEAM = Pattern.compile("^[A-Z0-9]{10}$"); //$NON-NLS-1$
+    private static final Pattern PLIST_VERSION = Pattern.compile("<key>CFBundleShortVersionString</key>\\s*<string>([^<]*)</string>"); //$NON-NLS-1$
+    private static final int MAX_PLIST_BYTES = 1024 * 1024;
     private static final Pattern IDENTIFIER_LINE = Pattern.compile("^Identifier=(.+)$", Pattern.MULTILINE); //$NON-NLS-1$
     private static final Pattern TEAM_LINE = Pattern.compile("^TeamIdentifier=(.+)$", Pattern.MULTILINE); //$NON-NLS-1$
 
@@ -130,6 +138,28 @@ public final class MacUpdateVerifier implements UpdateVerifier {
             return Verdict.fail(step);
         }
         return new Verdict(null, app);
+    }
+
+    /**
+     * The version in the {@code Info.plist} of the app the zip holds (an XML property list, product/swing/pom.xml).
+     */
+    @Nullable
+    @Override
+    public String claimedVersion(@NotNull Path file) throws IOException {
+        try (ZipFile zip = new ZipFile(file.toFile())) {
+            String bundleName = bundleInside(zip.stream().map(ZipEntry::getName).toList(), runningApp.getFileName().toString());
+            ZipEntry info = bundleName == null ? null : zip.getEntry(bundleName + "/Contents/Info.plist"); //$NON-NLS-1$
+            if (info == null) {
+                return null;
+            }
+            try (InputStream in = zip.getInputStream(info)) {
+                Matcher version = PLIST_VERSION.matcher(new String(in.readNBytes(MAX_PLIST_BYTES), StandardCharsets.UTF_8));
+                return version.find() ? version.group(1).trim() : null;
+            }
+        } catch (ZipException | IllegalArgumentException e) {
+            // (not a zip, or a broken one)
+            return null;
+        }
     }
 
     /**
