@@ -609,3 +609,4 @@ TRIGGER_FOR: [\uFDD8]; // the FOR before the events of a T-SQL trigger
 TRIGGER_COMMA: [\uFDD9]; // a comma in the heading of a T-SQL trigger
 TRIGGER_OPTION: [\uFDDA]; // the WITH before its options, the NOT of NOT FOR REPLICATION
 APPLY_JOIN: [\uFDDB]; // the CROSS or OUTER before APPLY
+SUBQUERY_WITH: [\uFDDC]; // the WITH a subquery starts with

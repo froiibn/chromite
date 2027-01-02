@@ -345,7 +345,7 @@ valueRefIndexingStepSlice: signedNumericLiteral? Colon signedNumericLiteral?;
 valueRefMemberStep: Period identifier?;
 correlationName: identifier;
 
-withClause: WITH RECURSIVE? cteList;
+withClause: (WITH|SUBQUERY_WITH) RECURSIVE? cteList;
 cteList: with_list_element (Comma with_list_element)*;
 with_list_element: queryName (LeftParen columnNameList RightParen)? AS anyWordsWithProperty? subquery;
 queryName: identifier;
@@ -369,7 +369,7 @@ asClause: (AS)? columnName;
 tableExpression: fromClause whereClause? groupByClause? havingClause? orderByClause? limitClause?;
 queryPrimary: (nonJoinQueryPrimary|joinedTable);
 queryTerm: (nonJoinQueryTerm|joinedTable);
-queryExpression: (joinedTable|nonJoinQueryTerm) (unionTerm|exceptTerm)*;
+queryExpression: (joinedTable|nonJoinQueryTerm) (unionTerm|exceptTerm)*|subqueryWithQuery;
 
 // from
 fromClause: FROM tableReference (Comma fromClauseTerm)*;
@@ -398,8 +398,8 @@ joinColumnList: columnNameList;
 // conditions
 whereClause: WHERE searchCondition?;
 groupByClause: GROUP BY groupingColumnReferenceList?;
-groupingColumnReferenceList: groupingColumnReference (Comma groupingColumnReference)*;
-groupingColumnReference: columnIndex | valueReference | anyWordsWithProperty;
+groupingColumnReferenceList: groupingColumnReference (Comma (groupingColumnReference|unfinishedPart))*;
+groupingColumnReference: columnIndex | valueReference | subqueryKey | anyWordsWithProperty;
 havingClause: HAVING searchCondition?;
 tableValueConstructor: VALUES ((rowValueConstructor|unfinishedRow) (Comma (rowValueConstructor|unfinishedRow))*);
 explicitTable: TABLE tableName?;
@@ -485,9 +485,9 @@ referencingColumns: referenceColumnList;
 // order by
 orderByClause: ORDER BY sortSpecificationList?;
 limitClause: LIMIT valueExpression (OFFSET valueExpression)? (Comma valueExpression)?;
-sortSpecificationList: sortSpecification (Comma sortSpecification)* anyWordsWithProperty??;
+sortSpecificationList: sortSpecification (Comma (sortSpecification|unfinishedPart))* anyWordsWithProperty??;
 sortSpecification: sortKey (orderingSpecification)?;
-sortKey: valueReference | columnIndex | anyWordsWithProperty;
+sortKey: valueReference | subqueryKey | columnIndex | anyWordsWithProperty;
 columnIndex: UnsignedInteger;
 orderingSpecification: (ASC|DESC);
 
@@ -644,7 +644,7 @@ MATCH path = (a:RuleEnd)-[r:BeginAlternative|EndAlternativeBranch|EnterRule|Exit
 WHERE f.payload in ['naturalJoinTerm','searchCondition','selectSublist','tableReference'] return distinct t.payload
 */
 anyUnexpected: ((~(LeftParen|RightParen|Period|Semicolon|Comma|
-THEN|GROUP|HAVING|UNION|EXCEPT|WITH|INTERSECT|ORDER|ON|USING|WHERE|INTO|FROM|END|INSERT|LooseControlWord|MERGE|INSERT_CONFLICT|INSERT_DUPLICATE|RETURNING
+THEN|GROUP|HAVING|UNION|EXCEPT|WITH|INTERSECT|ORDER|ON|USING|WHERE|INTO|FROM|END|INSERT|LooseControlWord|MERGE|INSERT_CONFLICT|INSERT_DUPLICATE|RETURNING|SUBQUERY_WITH
 ))|unexpectedCase|(identifier Period)|(LeftParen anyUnexpected* RightParen))+;
 
 tableHintKeywords: WITH | UPDATE | IN | KEY | JOIN | ORDER BY | GROUP BY;
@@ -888,9 +888,9 @@ unfinishedCast: AS;
 // CREATE INDEX … WHERE …: an index of some of the rows. A rule of its own, because not every database takes it
 indexCondition: indexOptions?? WHERE searchCondition?;
 indexOptions: (~(WHERE|Semicolon))+;
-// Nothing is written yet behind AND, OR or NOT, or behind the condition of a WHEN. Without it the word falls to the rules for unknown
-// text: anyUnexpected, and ddlStatementTail in a CREATE INDEX … WHERE. A rule of its own, so that what stands behind the condition is
-// not proposed there
+// Nothing is written yet behind AND, OR or NOT, behind the condition of a WHEN, or behind a comma of ORDER BY or GROUP BY.
+// Without it the word falls to the rules for unknown text: anyUnexpected, and ddlStatementTail in a CREATE INDEX … WHERE. A rule of its
+// own, so that what stands behind the condition is not proposed there
 unfinishedPart: ;
 
 // CREATE CLUSTERED COLUMNSTORE INDEX, CREATE PRIMARY XML INDEX, CREATE BITMAP INDEX: each database has other kinds. Rules of their own,
@@ -909,3 +909,10 @@ applyWords: APPLY_JOIN anyWord;
 batchTriggerPart: TRIGGER_FOR triggerEventList? | TRIGGER_OPTION (FOR anyWord|batchTriggerOption (TRIGGER_COMMA batchTriggerOption)*);
 batchTriggerEvent: TRIGGER_COMMA triggerEvent?;
 batchTriggerOption: (EXECUTE|EXEC) AS (characterStringLiteral|anyWord)|anyWord;
+
+// A subquery that starts with a WITH. The WITH has a token of its own, as in mergeTail, so that the one of a statement is read as if
+// this rule weren't there
+subqueryWithQuery: SUBQUERY_WITH RECURSIVE? cteList queryExpression;
+
+// A key of ORDER BY or GROUP BY that starts with a subquery
+subqueryKey: subquery ((ConcatenationOperator|Asterisk|Solidus|sign) (valueExpression|unfinishedPart))?;

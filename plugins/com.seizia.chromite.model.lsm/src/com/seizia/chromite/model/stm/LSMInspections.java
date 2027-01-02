@@ -44,6 +44,7 @@ import java.util.stream.StreamSupport;
  * 앞의 토큰으로 ATN을 돌린다.
  *
  * 변경 이력:
+ * - 2027-01-02 Chromite: 서브쿼리 안의 {@code WITH}는 읽기만 하고 내놓지 않음 (작업 1446, docs/chromite/swing-sql-completion.md "서브쿼리의 이름")
  * - 2027-01-02 Chromite: 조건 끝의 {@code AND}, {@code OR}, {@code NOT} 뒤에 값의 낱말을 제안하고, 조건 뒤에 오는 {@code GROUP}이나
  *   {@code ORDER}는 제안하지 않음 (작업 1427, docs/chromite/swing-sql-completion.md "끝나지 않은 조건")
  * - 2027-01-02 Chromite: 여는 괄호 바로 뒤에 빈칸이 이어지면 괄호 앞이 아니라 안의 자리로 봄: {@code CAST(| AS int)}
@@ -191,7 +192,7 @@ public class LSMInspections {
         // The AS of a CAST whose value is not written yet
         SQLStandardParser.RULE_unfinishedCast,
 
-        // What AND, OR, NOT or WHEN still waits for
+        // What AND, OR, NOT, WHEN or a comma of ORDER BY or GROUP BY still waits for
         SQLStandardParser.RULE_unfinishedPart,
 
         // Conditions that not every database takes there
@@ -205,6 +206,9 @@ public class LSMInspections {
         SQLStandardParser.RULE_unnamedIndex,
         SQLStandardParser.RULE_indexMethod,
         SQLStandardParser.RULE_applyWords,
+
+        // A WITH inside a subquery, that not every database takes
+        SQLStandardParser.RULE_subqueryWithQuery,
 
         // Tokens without a text of their own
         SQLStandardParser.RULE_batchTriggerPart,
