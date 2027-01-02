@@ -1,7 +1,7 @@
 /*
  * DBeaver - Universal Database Manager
  * Copyright (C) 2010-2026 DBeaver Corp and others
- * Modifications Copyright (C) 2026 Chromite contributors
+ * Modifications Copyright (C) 2026-2027 Chromite contributors
  *
  * Licensed under the Apache License, Version 2.0 (the "License");
  * you may not use this file except in compliance with the License.
@@ -23,7 +23,9 @@ import org.jkiss.dbeaver.DBException;
 import com.seizia.chromite.DBDatabaseException;
 import com.seizia.chromite.ext.mysql.MySQLConstants;
 import com.seizia.chromite.ext.mysql.MySQLMessages;
+import com.seizia.chromite.ext.mysql.model.MySQLCharset;
 import com.seizia.chromite.ext.mysql.model.MySQLColumnCheck;
+import com.seizia.chromite.ext.mysql.model.MySQLLostLabel;
 import com.seizia.chromite.ext.mysql.model.MySQLNarrowedColumn;
 import com.seizia.chromite.ext.mysql.model.MySQLTable;
 import com.seizia.chromite.ext.mysql.model.MySQLTableBase;
@@ -40,11 +42,14 @@ import com.seizia.chromite.model.edit.DBECommandContext;
 import com.seizia.chromite.model.edit.DBEObjectRenamer;
 import com.seizia.chromite.model.edit.DBEObjectReorderer;
 import com.seizia.chromite.model.edit.DBEPersistAction;
+import com.seizia.chromite.model.edit.prop.DBECommandComposite;
 import com.seizia.chromite.model.edit.prop.DBECommandDeleteObject;
 import com.seizia.chromite.model.exec.DBCException;
 import com.seizia.chromite.model.exec.DBCExecutionContext;
 import com.seizia.chromite.model.exec.DBCExecutionPurpose;
 import com.seizia.chromite.model.exec.DBCSession;
+import com.seizia.chromite.model.exec.jdbc.JDBCPreparedStatement;
+import com.seizia.chromite.model.exec.jdbc.JDBCResultSet;
 import com.seizia.chromite.model.exec.jdbc.JDBCSession;
 import com.seizia.chromite.model.impl.edit.DBECommandAbstract;
 import com.seizia.chromite.model.impl.edit.SQLDatabasePersistAction;
@@ -70,6 +75,7 @@ import java.util.List;
 import java.util.Locale;
 import java.util.Map;
 import java.util.Set;
+import java.util.regex.Matcher;
 import java.util.regex.Pattern;
 
 /**
@@ -101,11 +107,15 @@ import java.util.regex.Pattern;
  *   docs/chromite/model-fixes.md "따옴표로 싸인 것처럼 보이는 이름")
  * - 2026-12-29 Chromite: 스키마 비교가 정한 CHECK를 열의 정의에 씀. 새 CHECK는 ALGORITHM=COPY로 더함: 그러지 않으면 서버가 이미 있는 행을 확인하지
  *   않는다 (작업 1154, docs/chromite/schema-compare.md "MariaDB의 열에 붙은 CHECK")
+ * - 2027-01-02 Chromite: 열의 문자 집합이 담지 못하는 ENUM과 SET의 값을 거절함({@link #findLostLabel}): 서버가 오류 없이 ?로 저장하고, 다른 값이던 행이
+ *   같은 값이 된다 (작업 890, docs/chromite/mysql-narrowed-columns.md "ENUM과 SET의 값과 문자 집합")
  */
 public class MySQLTableColumnManager extends SQLTableColumnManager<MySQLTableColumn, MySQLTableBase>
     implements DBEObjectRenamer<MySQLTableColumn>, DBEObjectReorderer<MySQLTableColumn>
 {
 
+    // The options follow the columns on a line of their own. Names and comments before it can't begin one with a parenthesis
+    private static final Pattern TABLE_CHARSET = Pattern.compile("^\\) [^'\n]*?\\bCHARSET=(\\w+)", Pattern.MULTILINE); //$NON-NLS-1$
     // The kind of a generated column in EXTRA, with MariaDB's comma before the next attribute
     private static final Pattern GENERATED_KIND = Pattern.compile("(\\w+) GENERATED,?", Pattern.CASE_INSENSITIVE);
     // What the server keeps with a backslash in a literal: \, NUL, LF, CR and 0x1A, as they are or as bytes in hex. (A quote
@@ -319,6 +329,135 @@ public class MySQLTableColumnManager extends SQLTableColumnManager<MySQLTableCol
     }
 
     /**
+     * Looks for a value of an ENUM or SET that the server would store as another one, without an error.
+     *
+     * @param tableName      the name of the table on the server
+     * @param charsetChanged for a column that takes the character set of its table: whether the statement runs after the one that
+     *                       gives the table the character set of the model. Null if that isn't known, as for a script: then a
+     *                       value has to be lost with both character sets
+     * @return null also if the server couldn't be asked
+     */
+    @Nullable
+    static DBException findLostLabel(
+        @NotNull DBRProgressMonitor monitor,
+        @NotNull DBCExecutionContext executionContext,
+        @NotNull MySQLTableColumn column,
+        @NotNull String tableName,
+        @Nullable Boolean charsetChanged
+    ) {
+        String type = column.getFullTypeName();
+        if (!MySQLLostLabel.isLabeled(type)) {
+            return null;
+        }
+        String charset = MySQLLostLabel.getNamedCharset(type);
+        if (charset == null && takesCharset(column) && column.getCharset() != null) {
+            charset = column.getCharset().getName();
+        }
+        // The character set of a table is read only for a value that can be lost
+        if (charset == null ? MySQLLostLabel.isAscii(type) : !MySQLLostLabel.canLose(type, charset)) {
+            return null;
+        }
+        MySQLLostLabel lost;
+        try (JDBCSession session = (JDBCSession) executionContext.openSession(monitor, DBCExecutionPurpose.UTIL, "Check the values of the type")) {
+            if (charset != null) {
+                lost = MySQLLostLabel.find(session, type, charset);
+            } else {
+                MySQLTableBase table = column.getTable();
+                boolean stored = table.isPersisted() && !Boolean.TRUE.equals(charsetChanged);
+                lost = stored ? findLostLabel(session, type, readTableCharset(session, table, tableName)) : null;
+                if (!stored || lost != null && charsetChanged == null) {
+                    lost = findLostLabel(session, type, getTableCharset(monitor, table));
+                }
+            }
+        } catch (DBCException | SQLException e) {
+            log.debug("Can't check the values of column " + column.getName(), e);
+            return null;
+        }
+        return lost == null ? null : new DBException(NLS.bind(
+            MySQLMessages.column_label_lost, new Object[] {column.getName(), lost.charset(), lost.value(), lost.stored()}));
+    }
+
+    @Nullable
+    private static MySQLLostLabel findLostLabel(@NotNull JDBCSession session, @NotNull String type, @Nullable String charset) throws SQLException {
+        return charset == null ? null : MySQLLostLabel.find(session, type, charset);
+    }
+
+    /**
+     * The character set that the table has on the server. Not read from information_schema: with manual commit that leaves a
+     * transaction open on MySQL 8, and the user's next queries would not see what others commit.
+     */
+    @Nullable
+    private static String readTableCharset(@NotNull JDBCSession session, @NotNull MySQLTableBase table, @NotNull String tableName) throws SQLException {
+        String sql = "SHOW CREATE TABLE " + DBUtils.getQuotedIdentifier(table.getContainer()) //$NON-NLS-1$
+            + "." + DBUtils.getQuotedIdentifier(table.getDataSource(), tableName); //$NON-NLS-1$
+        try (JDBCPreparedStatement statement = session.prepareStatement(sql); JDBCResultSet row = statement.executeQuery()) {
+            String ddl = row.next() ? row.getString(2) : null;
+            Matcher options = ddl == null ? null : TABLE_CHARSET.matcher(ddl);
+            return options != null && options.find() ? options.group(1) : null;
+        }
+    }
+
+    /**
+     * The character set that the table has in the model, or takes from its database.
+     */
+    @Nullable
+    private static String getTableCharset(@NotNull DBRProgressMonitor monitor, @NotNull MySQLTableBase table) throws DBCException {
+        MySQLCharset charset = null;
+        if (table instanceof MySQLTable mySQLTable) {
+            MySQLTable.AdditionalInfo info = mySQLTable.getAdditionalInfo(monitor);
+            charset = info.getCollation() != null ? info.getCollation().getCharset() : info.getCharset();
+        }
+        if (charset == null) {
+            charset = table.getContainer().getAdditionalInfo(monitor).getDefaultCharset();
+        }
+        return charset == null ? null : charset.getName();
+    }
+
+    /**
+     * The refusal of a statement that would lose a value of the column's ENUM or SET, to be written in its place.
+     */
+    @Nullable
+    static DBEPersistAction makeLostLabelRefusal(
+        @NotNull DBRProgressMonitor monitor,
+        @NotNull DBCExecutionContext executionContext,
+        @NotNull MySQLTableColumn column
+    ) {
+        DBException lost = findLostLabel(monitor, executionContext, column, column.getTable().getName(), null);
+        return lost == null ? null : makeRefusal(column, lost);
+    }
+
+    private static void checkLabels(
+        @NotNull DBRProgressMonitor monitor,
+        @NotNull DBCExecutionContext executionContext,
+        @NotNull DBECommand<MySQLTableColumn> command,
+        @NotNull List<DBECommand<?>> commands
+    ) throws DBException {
+        MySQLTableColumn column = command.getObject();
+        MySQLTableBase table = column.getTable();
+        String tableName = table.getName();
+        boolean charsetChanged = false;
+        boolean before = true;
+        for (DBECommand<?> other : commands) {
+            before &= other != command;
+            if (other instanceof DBECommandDeleteObject<?> && (other.getObject() == column || other.getObject() == table)) {
+                return;
+            }
+            if (other.getObject() != table) {
+                continue;
+            }
+            if (other instanceof SQLObjectEditor<?, ?>.ObjectRenameCommand rename) {
+                tableName = rename.getOldName();
+            } else if (before && other instanceof DBECommandComposite<?, ?> change) {
+                charsetChanged |= change.hasProperty("charset") || change.hasProperty("collation"); //$NON-NLS-1$ //$NON-NLS-2$
+            }
+        }
+        DBException lost = findLostLabel(monitor, executionContext, column, tableName, charsetChanged);
+        if (lost != null) {
+            throw lost;
+        }
+    }
+
+    /**
      * Asks the server once per column for a value that the new definition can't hold, and for a CHECK that can't be repeated.
      */
     @Override
@@ -328,6 +467,7 @@ public class MySQLTableColumnManager extends SQLTableColumnManager<MySQLTableCol
         @NotNull DBECommand<MySQLTableColumn> command,
         @NotNull List<DBECommand<?>> commands
     ) throws DBException {
+        checkLabels(monitor, executionContext, command, commands);
         MySQLTableColumn column = command.getObject();
         MySQLTableBase table = column.getTable();
         if (!column.isPersisted() || !table.isPersisted() || !(table instanceof MySQLTable) || !MySQLNarrowedColumn.isSupported(column)) {
@@ -521,6 +661,11 @@ public class MySQLTableColumnManager extends SQLTableColumnManager<MySQLTableCol
         @NotNull Map<String, Object> options
     ) throws DBException {
         checkBackslashEscapes(monitor, executionContext, command.getObject());
+        DBEPersistAction refusal = makeLostLabelRefusal(monitor, executionContext, command.getObject());
+        if (refusal != null) {
+            actions.add(refusal);
+            return;
+        }
         super.addObjectCreateActions(monitor, executionContext, actions, command, options);
     }
 
@@ -529,6 +674,11 @@ public class MySQLTableColumnManager extends SQLTableColumnManager<MySQLTableCol
     {
         final MySQLTableColumn column = command.getObject();
         checkBackslashEscapes(monitor, executionContext, column);
+        DBEPersistAction refusal = makeLostLabelRefusal(monitor, executionContext, column);
+        if (refusal != null) {
+            actionList.add(refusal);
+            return;
+        }
         String check;
         try {
             check = getCheckClause(monitor, executionContext, column);
@@ -570,6 +720,12 @@ public class MySQLTableColumnManager extends SQLTableColumnManager<MySQLTableCol
             return;
         }
         checkBackslashEscapes(monitor, executionContext, column);
+        // CHANGE defines the column as the model has it, with a new type of the same save too
+        DBEPersistAction refusal = makeLostLabelRefusal(monitor, executionContext, column);
+        if (refusal != null) {
+            actions.add(refusal);
+            return;
+        }
         String check;
         try {
             check = getRenamedCheckClause(
@@ -592,6 +748,11 @@ public class MySQLTableColumnManager extends SQLTableColumnManager<MySQLTableCol
     protected void addObjectReorderActions(@NotNull DBRProgressMonitor monitor, @NotNull DBCExecutionContext executionContext, @NotNull List<DBEPersistAction> actions, @NotNull ObjectReorderCommand command, @NotNull Map<String, Object> options) throws DBException {
         final MySQLTableColumn column = command.getObject();
         checkBackslashEscapes(monitor, executionContext, column);
+        DBEPersistAction refusal = makeLostLabelRefusal(monitor, executionContext, column);
+        if (refusal != null) {
+            actions.add(refusal);
+            return;
+        }
         // The column follows the one before it in the siblings: the caller (Object Explorer) gives them in their order after
         // this move. Its context is atomic, so the model's positions change only after the save, and a move of several columns
         // is one command per column, each given the order the ones before it leave.
