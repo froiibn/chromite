@@ -69,7 +69,7 @@ public class UpdateHttp {
     public static final String USER_AGENT = "Chromite"; //$NON-NLS-1$
     public static final Duration FEED_TIMEOUT = Duration.ofSeconds(10);
     public static final Duration STALL_TIMEOUT = Duration.ofSeconds(60);
-    private static final String PART = ".part"; //$NON-NLS-1$
+    static final String PART = ".part"; //$NON-NLS-1$
 
     private static final ScheduledExecutorService WATCHDOG = Executors.newSingleThreadScheduledExecutor(r -> {
         Thread t = new Thread(r, "Chromite update watchdog"); //$NON-NLS-1$

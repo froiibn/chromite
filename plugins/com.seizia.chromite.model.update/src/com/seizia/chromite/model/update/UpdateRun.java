@@ -26,6 +26,7 @@ import java.io.InputStream;
 import java.nio.charset.StandardCharsets;
 import java.nio.file.AtomicMoveNotSupportedException;
 import java.nio.file.Files;
+import java.nio.file.LinkOption;
 import java.nio.file.Path;
 import java.nio.file.StandardCopyOption;
 import java.nio.file.StandardOpenOption;
@@ -58,6 +59,7 @@ import java.util.stream.Stream;
  * 변경 이력:
  * - 2026-11-08 최초 작성: 업데이트 진행 창 (docs/chromite/auto-update.md "업데이트 진행 창")
  * - 2026-11-09 기록에 설치 범위({@code allUsers}) (docs/chromite/auto-update.md "관리자 권한으로 설치")
+ * - 2027-01-02 업데이트가 진행 중인지({@link #isBusy}): 그동안 남은 파일을 정리하지 않음 (작업 1462, docs/chromite/auto-update.md "남은 파일 정리")
  */
 public final class UpdateRun {
 
@@ -66,6 +68,7 @@ public final class UpdateRun {
      * The folder of the copy of the app that shows the window while the installer runs, under the updates folder.
      */
     public static final String COPY_FOLDER = "window-app"; //$NON-NLS-1$
+    private static final String OLD_COPY_FOLDER = "window-app-old"; //$NON-NLS-1$
     /**
      * A record older than this is not an update in progress any more.
      */
@@ -279,6 +282,30 @@ public final class UpdateRun {
      */
     public void removeCopy() {
         UpdateFiles.deleteTree(getCopyFolder());
+    }
+
+    /**
+     * Whether an update is under way in this folder, or may be: a helper or the copy runs, a record is there (it can offer going
+     * back), or a copy is there that is new or runs. An old copy that does not run goes.
+     */
+    boolean isBusy(long now) {
+        if (UpdateApplier.isRunning(folder) || Files.exists(getFile(), LinkOption.NOFOLLOW_LINKS)) {
+            return true;
+        }
+        Path copy = getCopyFolder();
+        Path old = folder.resolve(OLD_COPY_FOLDER);
+        try {
+            UpdateFiles.deleteTree(old);
+            // (a copy is made before its record is written)
+            if (UpdateFiles.isRealFolder(copy) && now - Files.getLastModifiedTime(copy).toMillis() > FRESH_MS) {
+                // Windows renames no folder whose program runs: nothing of such a copy goes
+                Files.move(copy, old, StandardCopyOption.ATOMIC_MOVE);
+                UpdateFiles.deleteTree(old);
+            }
+        } catch (IOException e) {
+            return true;
+        }
+        return Files.exists(copy, LinkOption.NOFOLLOW_LINKS);
     }
 
     /**

@@ -22,14 +22,16 @@ import org.jkiss.code.Nullable;
 import java.io.IOException;
 import java.io.InputStream;
 import java.io.OutputStream;
+import java.nio.file.FileVisitResult;
 import java.nio.file.Files;
+import java.nio.file.LinkOption;
 import java.nio.file.Path;
+import java.nio.file.SimpleFileVisitor;
+import java.nio.file.attribute.BasicFileAttributes;
 import java.security.MessageDigest;
 import java.security.NoSuchAlgorithmException;
-import java.util.Comparator;
 import java.util.HexFormat;
 import java.util.function.BooleanSupplier;
-import java.util.stream.Stream;
 
 /**
  * File helpers of the updates folder.
@@ -40,6 +42,8 @@ import java.util.stream.Stream;
  * 변경 이력:
  * - 2026-11-07 최초 작성 (docs/chromite/auto-update.md)
  * - 2027-01-02 {@link #copy}: 사용자가 고른 파일을 업데이트 폴더로 복사 (작업 1442, docs/chromite/auto-update.md "파일에서 업데이트")
+ * - 2027-01-02 {@link #deleteTree}: 링크와 정션은 그것만 지우고 안으로 들어가지 않음({@code Files.walk}는 정션을 폴더로 보고 들어감)
+ *   (작업 1462, docs/chromite/auto-update.md "남은 파일 정리")
  */
 final class UpdateFiles {
 
@@ -79,18 +83,62 @@ final class UpdateFiles {
         return HexFormat.of().formatHex(digest.digest());
     }
 
+    /**
+     * Deletes a file, or a folder with what is in it. A link or a junction in it goes, what it points to stays. What cannot be
+     * deleted now is left for the next round.
+     */
     static void deleteTree(@NotNull Path root) {
-        if (!Files.exists(root)) {
-            return;
-        }
-        try (Stream<Path> walk = Files.walk(root)) {
-            walk.sorted(Comparator.reverseOrder()).forEach(p -> {
-                try {
-                    Files.deleteIfExists(p);
-                } catch (IOException ignored) {
-                    // (left for the next round)
+        try {
+            Files.walkFileTree(root, new SimpleFileVisitor<>() {
+                @Override
+                public FileVisitResult preVisitDirectory(Path folder, BasicFileAttributes attributes) {
+                    if (attributes.isOther()) {
+                        delete(folder);
+                        return FileVisitResult.SKIP_SUBTREE;
+                    }
+                    return FileVisitResult.CONTINUE;
+                }
+
+                @Override
+                public FileVisitResult visitFile(Path file, BasicFileAttributes attributes) {
+                    delete(file);
+                    return FileVisitResult.CONTINUE;
+                }
+
+                @Override
+                public FileVisitResult visitFileFailed(Path file, IOException e) {
+                    return FileVisitResult.CONTINUE;
+                }
+
+                @Override
+                public FileVisitResult postVisitDirectory(Path folder, IOException e) {
+                    delete(folder);
+                    return FileVisitResult.CONTINUE;
                 }
             });
+        } catch (IOException ignored) {
+            // (left for the next round)
+        }
+    }
+
+    /**
+     * Whether {@code path} is a folder itself, not a link or a junction to one (Windows: a junction is a folder that is "other").
+     */
+    static boolean isRealFolder(@NotNull Path path) {
+        try {
+            BasicFileAttributes attributes = Files.readAttributes(path, BasicFileAttributes.class, LinkOption.NOFOLLOW_LINKS);
+            return attributes.isDirectory() && !attributes.isOther();
+        } catch (IOException e) {
+            return false;
+        }
+    }
+
+    /**
+     * Deletes a file or an empty folder.
+     */
+    static void delete(@NotNull Path path) {
+        try {
+            Files.deleteIfExists(path);
         } catch (IOException ignored) {
             // (left for the next round)
         }
