@@ -44,6 +44,7 @@ import java.util.stream.Stream;
  * 설계: 테이블과 괄호 안의 열, WHERE의 조건만 읽는다. 그 밖의 것(USING, INCLUDE, 저장 옵션)은 DB마다 달라 읽지 않는다.
  * <p>
  * 변경 이력:
+ * - 2027-01-02 이름 없는 색인의 테이블을 읽음 (작업 1415, 같은 문서의 같은 절)
  * - 2027-01-02 WHERE의 조건을 읽음 (작업 1388, 같은 문서의 같은 절)
  * - 2026-12-30 새로 만듦 (작업 1363, docs/chromite/swing-sql-completion.md "비어 있는 값과 열 목록")
  */
@@ -92,7 +93,8 @@ public class SQLQueryIndexCreateModel extends SQLQueryModelContent {
      */
     @Nullable
     public static SQLQueryIndexCreateModel recognize(@NotNull SQLQueryModelRecognizer recognizer, @NotNull STMTreeNode node) {
-        STMTreeNode tableNode = node.findFirstChildOfName(STMKnownRuleNames.tableName);
+        STMTreeNode unnamedNode = node.findFirstChildOfName(STMKnownRuleNames.unnamedIndex);
+        STMTreeNode tableNode = (unnamedNode == null ? node : unnamedNode).findFirstChildOfName(STMKnownRuleNames.tableName);
         STMTreeNode columnsNode = node.findFirstChildOfName(STMKnownRuleNames.indexColumns);
         STMTreeNode conditionNode = node.findFirstChildOfName(STMKnownRuleNames.indexCondition);
         STMTreeNode whereNode = conditionNode == null ? null

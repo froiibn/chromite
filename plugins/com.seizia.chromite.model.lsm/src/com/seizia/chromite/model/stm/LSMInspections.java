@@ -193,6 +193,11 @@ public class LSMInspections {
         SQLStandardParser.RULE_indexCondition,
         SQLStandardParser.RULE_selectCondition,
 
+        // Parts of CREATE INDEX that not every database has
+        SQLStandardParser.RULE_indexKind,
+        SQLStandardParser.RULE_indexConcurrently,
+        SQLStandardParser.RULE_unnamedIndex,
+
         // The start of a statement that not every database has
         SQLStandardParser.RULE_mergeWord
     );

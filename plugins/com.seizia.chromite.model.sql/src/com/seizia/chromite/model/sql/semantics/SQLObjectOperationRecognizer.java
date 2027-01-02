@@ -1,7 +1,7 @@
 /*
  * DBeaver - Universal Database Manager
  * Copyright (C) 2010-2026 DBeaver Corp and others
- * Modifications Copyright (C) 2026 Chromite contributors
+ * Modifications Copyright (C) 2026-2027 Chromite contributors
  *
  * Licensed under the Apache License, Version 2.0 (the "License");
  * you may not use this file except in compliance with the License.
@@ -63,6 +63,8 @@ import java.util.regex.Pattern;
  * - 2026-11-24 문법에 없는 저장 단위(패키지·형식·Altibase 타입세트·트리거)의 CREATE는 글의 머리에서 이름을 읽음({@link #recognizeStoredUnitHead}).
  *   Swing 쿼리 창에만 있던 Oracle 전용 대체 경로를 이것으로 바꿔 Altibase도 같은 길을 탄다. 문법이 읽은 CREATE TRIGGER도 찾음
  *   ({@link #createTriggerOperation}, 전에는 인식하지 않아 Altibase 트리거를 고친 뒤 DDL 보기가 옛 본문이었다)(앱 변경 181)
+ * - 2027-01-02 이름 없는 색인({@code CREATE INDEX ON t (a)})은 테이블이 바뀐 것으로 봄 (작업 1415, docs/chromite/swing-query-commands.md
+ *   "DDL 뒤 탐색기 갱신")
  */
 public final class SQLObjectOperationRecognizer {
 
@@ -467,6 +469,15 @@ public final class SQLObjectOperationRecognizer {
         @NotNull SQLObjectOperation.Operation operation
     ) {
         STMTreeNode indexNameNode = statement.findFirstChildOfName(STMKnownRuleNames.qualifiedName);
+        STMTreeNode unnamedNode = statement.findFirstChildOfName(STMKnownRuleNames.unnamedIndex);
+        if (unnamedNode != null) {
+            // The database chooses the name, so only the table is known
+            return createOperation(
+                SQLObjectOperation.Operation.ALTER,
+                SQLObjectOperation.ObjectKind.TABLE,
+                unnamedNode.findFirstChildOfName(STMKnownRuleNames.tableName)
+            );
+        }
         STMTreeNode tableNameNode = statement.findFirstChildOfName(STMKnownRuleNames.tableName);
         List<String> indexName = getNameParts(indexNameNode);
         List<String> tableName = getNameParts(tableNameNode);

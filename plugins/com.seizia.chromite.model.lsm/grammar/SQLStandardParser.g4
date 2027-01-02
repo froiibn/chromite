@@ -528,7 +528,8 @@ viewColumnList: columnNameList;
 levelsClause: (CASCADED|LOCAL);
 
 // schema ddl
-createIndexStatement: CREATE (OR REPLACE)? UNIQUE? INDEX (IF NOT EXISTS)? qualifiedName ON tableName indexColumns? indexCondition? ddlStatementTail?;
+createIndexStatement: CREATE (OR REPLACE)? UNIQUE? indexKind? INDEX indexConcurrently? (IF NOT EXISTS)? (qualifiedName ON tableName|unnamedIndex)
+    indexColumns? indexCondition? ddlStatementTail?;
 createNamedObjectStatement: (CREATE (OR (REPLACE|ALTER))?|RECREATE) routineCreateModifier* createObjectKind (IF NOT EXISTS)? qualifiedName
     (routineDefinition|ddlStatementTail)?;
 createObjectKind: FUNCTION|PROCEDURE|PROC|TABLE FUNCTION|SEQUENCE|SYNONYM|ROLE|USER;
@@ -887,3 +888,10 @@ indexCondition: indexOptions?? WHERE (searchCondition unfinishedCondition?)?;
 indexOptions: (~(WHERE|Semicolon))+;
 // WHERE a = 1 AND: without it ddlStatementTail takes the AND. The factor behind it is never there: it says what can be written at this place
 unfinishedCondition: (AND|OR) booleanFactor?;
+
+// CREATE CLUSTERED COLUMNSTORE INDEX, CREATE PRIMARY XML INDEX, CREATE BITMAP INDEX: each database has other kinds. Rules of their own,
+// so that their words are not proposed where the database doesn't take them
+indexKind: PRIMARY? Identifier Identifier?;
+indexConcurrently: CONCURRENTLY;
+// CREATE INDEX ON t (a) of PostgreSQL, CREATE FULLTEXT INDEX ON t (a) of SQL Server
+unnamedIndex: ON tableName;
