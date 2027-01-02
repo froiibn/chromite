@@ -1285,7 +1285,7 @@ public final class DBStructUtils {
         switch (typeName) {
             case "uuid", "geometry", "geography", "linestring", "multipoint", "multilinestring", "multipolygon", "geometrycollection",
                  "geomcollection":
-                // Not a text everywhere. The text of a geometry has no SRID: a refused value is better than a stored one
+                // Not a text everywhere: the dialect of the target knows whether it has a type for geometries
                 return null;
             case "point", "polygon":
                 if (source instanceof DBSObject object && object.getDataSource() != null

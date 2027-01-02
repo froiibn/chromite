@@ -9,7 +9,8 @@ Bundle-ActivationPolicy: lazy
 Export-Package: com.seizia.chromite.model.ai.tools,
  com.seizia.chromite.model.ai.tools.chat,
  com.seizia.chromite.model.ai.tools.mcp
-Require-Bundle: com.seizia.chromite.model,
+Require-Bundle: com.seizia.chromite.data.gis,
+ com.seizia.chromite.model,
  com.seizia.chromite.model.ai,
  com.seizia.chromite.model.jdbc,
  com.seizia.chromite.model.sql,

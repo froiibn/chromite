@@ -4696,7 +4696,6 @@ Oracle 진단 결과의 대문자 열 이름(소문자로 맞춤), PostgreSQL에
 - `hierarchyid` 열에 빈 글을 넣으면 루트(`/`)로 저장되었다. 이제 서버가 거절한다.
 - 확인: SQL Server 2022에서 `insertRows`, `updateRows`, `importCsv`, `copyTable`(있는 테이블, 새 테이블). 원본은 SQL Server, MariaDB(SRID 0, 4326, 4269), MySQL(SRID 4326, `point`와 `geometrycollection` 열).
 - 남은 것
-  - `copyTable`의 `createTarget`은 MySQL과 MariaDB의 기하 열을 SQL Server에 `VARBINARY(MAX)`로 만든다. 기하로 옮기려면 테이블을 먼저 만든다.
   - MySQL과 MariaDB의 기하 열에 `insertRows`로 WKT를 넣으면 서버가 거절한다. `runSql`에서 `ST_GeomFromText`를 쓴다.
   - 열의 `REF_SYSTEM_ID`나 `SRID`는 보지 않고 값의 SRID만 본다.
 
@@ -5216,7 +5215,6 @@ SQL Server와 PostgreSQL의 문장은 스키마까지만 말한다. 26.5.1까지
 | 단정밀도의 `1.1`(SQL Server·PostgreSQL `real`, Oracle `BINARY_FLOAT`)을 더 정밀한 열에, SQLite면 글자 열에도 | `1.1` | `1.1000000238418579` |
 | H2 `DECFLOAT`의 `1E+100`을 글자 열에 | `1E+100` | 0을 모두 적음 |
 | `NaN`을 `numeric`이나 SQLite의 숫자 열에 | 거절 | PostgreSQL에는 `NaN`, SQLite에는 거절 |
-| MySQL·MariaDB의 `geometry`를 PostgreSQL, SQL Server의 새 테이블에 | 이진 열에 서버의 바이트 | 이진 열을 만들고 넣을 때 거절 |
 | H2의 배열을 글자 열에 | `[1,2]` | `{1,2}` |
 | PostgreSQL `interval`을 글자 열에 | `1 days 2 hours 3 mins 4.5 secs` | `1 day 02:03:04.5` |
 | PostgreSQL `money`를 다른 DB의 소수 열에 | 거절 | 저장 |
@@ -5225,8 +5223,20 @@ SQL Server와 PostgreSQL의 문장은 스키마까지만 말한다. 26.5.1까지
   - Oracle의 기하를 SQL Server, MySQL, MariaDB의 기하 열에 넣으면 둘 다 거절한다. 원본 쿼리에서 `SDO_UTIL.TO_WKTGEOMETRY`로 읽는다.
   - `exportData`의 CSV와 XLSX는 Oracle의 객체와 VARRAY를 전처럼 드라이버 객체의 이름으로 쓴다(위 "배열과 객체").
   - SQL Server의 기하는 서버의 이진 형식이라 다른 DB의 기하 열은 둘 다 거절한다.
-  - `createTarget`은 다른 종류의 DB에 기하 열을 만들지 않는다. 기하로 옮기려면 테이블을 먼저 만든다.
   - 확인하지 못한 것: PostGIS(시험 서버에 확장이 없다), Oracle의 `XMLTYPE`과 `JSON`(시험한 테이블스페이스에 만들 수 없었다).
+
+## copyTable이 만드는 기하 열 (작업 1355)
+
+- 26.6.0까지 `createTarget`은 다른 종류의 DB에서 온 기하에 이진 열(`BYTEA`, `VARBINARY(MAX)`, `BLOB`)이나 글자 열을 만들었다. 이진 열에는 원본 서버의 바이트가 들어가 대상에서 기하로 쓸 수 없었다.
+- 지금은 데이터 전송과 같은 형식을 만든다(`CopyTypes.getGeometryType`): SQL Server `geometry`, Oracle `SDO_GEOMETRY`, H2와 MySQL, MariaDB의 기하 형식, SQLite `GEOMETRY`, PostgreSQL은 PostGIS가 있으면 `geometry`, 없으면 `text`.
+  형식마다의 까닭과 담지 못하는 값은 [swing-data-transfer.md](swing-data-transfer.md) "다른 DB의 기하를 옮길 새 열"에 있다.
+- 답에 만든 형식을 적는다: `"geometryColumns": {"v": "geometry"}`. 모델이 사용자에게 글자 열인지 기하 열인지 말할 수 있다.
+- 새 열이 담지 못하는 값이 있으면 테이블을 만들기 전에 거절한다(`CopiedObjects.checkGeometries`). 도구는 매핑을 받지 않으므로 피할 방법은 테이블을 먼저 만드는 것이다:
+  `Row 2, column V: the type MDSYS.SDO_GEOMETRY, which this copy gives the column, can't hold the geometry POINT EMPTY (Oracle has no empty shape). No table was created. Create the target table with a text type for the column, then copy with createTarget false.`
+  기하가 아닌 바이트이면 글자 형식이 아니라 이진 형식을 권한다.
+- 있는 테이블에 넣는 값(`createTarget` 없이)과 같은 종류의 DB 사이의 복사는 전과 같다.
+- 확인: MySQL, MariaDB, H2, SQLite에서 SQL Server, Oracle, PostgreSQL, SQLite, MySQL, MariaDB, H2로. 만든 형식과 저장된 값이 데이터 전송과 같았고, 거절한 호출은 테이블을 남기지 않았다.
+- 확인하지 못한 것: PostGIS(시험 서버에 확장이 없다).
 
 ## copyTable이 말없이 바꾸던 값 (작업 1353)
 
@@ -5281,6 +5291,8 @@ SQL Server와 PostgreSQL의 문장은 스키마까지만 말한다. 26.5.1까지
 
 ## 변경 이력
 - 2027-01-02 작업 1399(`chromite/task-1399b-copy-notes`): `copyTable`의 답이 원본의 행 보안을 말함(위 "copyTable과 행 보안"). 회귀 테스트는 실행하지 않았다. 영향받을 수 있는 기능: `copyTable`.
+- 2027-01-02 작업 1355(`chromite/task-1355a-spatial-columns`): `copyTable`의 `createTarget`이 다른 종류의 DB의 기하에 데이터 전송과 같은 기하 열을 만들고 답에 적음(위 "copyTable이 만드는 기하 열"). `model.ai.tools`의 `CopyTypes`, `CopiedObjects`, `TransferTools`. 새 회귀 테스트는 쓰지 않았고 기존 테스트는 전체를 실행했다.
+  영향받을 수 있는 기능: 기하 열이 있는 테이블을 다른 종류의 DB에 만드는 `copyTable`.
 - 2027-01-02 작업 1355(`chromite/task-1355c-rowversion`): SQL Server 사이의 `copyTable`이 `createTarget`에서 `rowversion` 대신 `binary(8)` 열을 만듦([swing-data-transfer.md](swing-data-transfer.md) "rowversion의 복사"). `model.ai.tools`의 `TransferTools`. 새 회귀 테스트는 쓰지 않았고 기존 테스트는 전체를 실행했다.
   영향받을 수 있는 기능: SQL Server 사이의 `copyTable`.
 - 2027-01-02 작업 1380(`chromite/task-1356b-local-zone-target`): `copyTable`이 PostgreSQL `timestamptz`를 `sql_variant` 열에 `datetimeoffset`으로 넣음(위 "copyTable이 말없이 바꾸던 값"). `model.ai.tools`의 `CopiedObjects`. 새 회귀 테스트는 쓰지 않았고 기존 테스트는 전체를 실행했다.

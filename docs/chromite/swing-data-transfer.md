@@ -2948,11 +2948,12 @@ SQL Server의 `rowversion`(서버와 드라이버가 부르는 이름은 `timest
 |---|---|
 | Oracle | 빈 도형(모음 안의 것도), 절댓값이 1e126 이상인 좌표, 곡선과 읽지 못하는 글, "값을 문장에 직접 쓰기"로 쓰는 모든 기하 |
 | SQL Server | Z 없이 M만 있는 값, 0~999999가 아닌 SRID, NaN과 무한대 좌표, 읽지 못하는 글 |
+| MySQL, MariaDB(H2의 기하) | Z나 M이 있는 값, 빈 도형, NaN과 무한대 좌표. 전부터 거절했고 이제 행과 피할 방법을 말한다 |
 
 - **SQL Server의 긴 좌표:** 서버는 수 하나를 30자까지만 읽는다. 지수 없이 쓴 `0.00000000000000012246467991473532`나 1e300이 거절되었다. 30자가 넘는 수는 지수로 쓴다(`1.2246467991473532E-16`). 있는 기하 열에도 이제 들어간다.
 - **빈 글:** SQLite의 기하 열에 있는 빈 글은 SQL Server와 Oracle의 기하 열에서 NULL이 된다. CSV의 빈 글과 같다.
 - **SQLite → MySQL, MariaDB, H2:** 전처럼 긴 글자 열이다. SQLite의 기하 열은 아무 글이나 담고, MySQL은 Z, M, 빈 도형, 모르는 SRID, 범위 밖의 위도와 경도까지 거절한다. 마지막 둘은 서버만 알아 행과 피할 방법을 말할 수 없다.
-- Schema Compare가 만드는 테이블도 같은 방언의 매핑을 쓴다.
+- Schema Compare가 만드는 테이블도 같은 방언의 매핑을 쓴다. Agent의 `copyTable`도 같다([ai-agent.md](ai-agent.md) "copyTable이 만드는 기하 열").
 - 확인: MySQL 8.4, MariaDB 11.8, H2 2.2, SQLite(WKT와 GeoPackage)에서 SQL Server 2022, Oracle 23.26, PostgreSQL(PostGIS 없음), SQLite, MySQL, MariaDB, H2의 새 테이블로. 일곱 도형 형식, NULL, SRID 0, 3857, 4326, 5179, 12345, 1000000, Z, M, ZM,
   빈 도형, 200개 점의 선, 아주 크고 작은 좌표. 저장된 값의 SRID와 좌표를 서버에서 읽었다. 거절되는 값은 형식을 글자로 고른 매핑으로 다시 옮겼다. 묶음, 여러 행 INSERT, 값을 문장에 직접 쓰기, 쿼리 원본, 다시 만들기.
 - 확인하지 못한 것: PostGIS(시험 서버에 확장이 없다)로 가는 것과 거기서 오는 것, Oracle Spatial이 없는 Oracle, Sybase, TiDB.
@@ -3656,6 +3657,8 @@ MariaDB `items`·`tags`, SQL Server `dbo.customers`에 지울 행 2개). 한국�
 
 - 2027-01-02 행 보안이 있는 테이블의 복사(작업 1399, `chromite/task-1399b-copy-notes`): 요약과 결과가 행 보안 없이 만드는 새 테이블과, 행이 숨겨질 수 있는 원본을 말함(위 "행 보안이 있는 테이블의 복사").
   `model.sql`, `data.transfer`, `model.ai.tools`, `ui.swing`. 회귀 테스트는 실행하지 않았다. 영향받을 수 있는 기능: 테이블 복사 마법사, 저장한 복사 작업, Agent의 `copyTable`.
+- 2027-01-02 작업 1355(`chromite/task-1355a-spatial-columns`): MySQL과 MariaDB의 새 기하 열도 담지 못하는 H2의 기하를 피할 방법과 함께 거절함("다른 DB의 기하를 옮길 새 열"). `ext.mysql`의 `MySQLGeometryValueHandler`.
+  새 회귀 테스트는 쓰지 않았고 기존 테스트는 전체를 실행했다. 영향받을 수 있는 기능: H2의 기하 열을 MySQL과 MariaDB의 새 테이블로 옮기는 데이터 전송.
 - 2027-01-02 작업 1355(`chromite/task-1355a-spatial-columns`): 다른 DB의 기하를 옮길 새 열을 기하 형식으로 만들고, 그 형식이 담지 못하는 값을 행과 열, 피할 방법을 말하며 거절함("다른 DB의 기하를 옮길 새 열"). `data.gis`, `data.transfer`, `ext.mssql`, `ext.oracle`, `ext.postgresql`, `ext.h2`.
   새 회귀 테스트는 쓰지 않았고 기존 테스트는 전체를 실행했다. 영향받을 수 있는 기능: 기하 열을 다른 DB의 새 테이블로 옮기는 데이터 전송과 저장된 작업, Schema Compare가 만드는 테이블, SQL Server 기하 열에 넣는 긴 좌표와 빈 글.
 - 2027-01-02 작업 1355(`chromite/task-1355c-rowversion`): `rowversion` 열이 있는 테이블을 SQL Server의 새 테이블로 옮김("rowversion의 복사"). `SQLDataTypeConverter`, `DatabaseMappingAttribute`, `SQLServerDialectMssql`, `SQLServerTableBase`, `TransferTools`.

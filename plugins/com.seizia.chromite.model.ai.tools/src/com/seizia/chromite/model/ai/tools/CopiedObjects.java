@@ -19,10 +19,13 @@ package com.seizia.chromite.model.ai.tools;
 import org.jkiss.code.NotNull;
 import org.jkiss.code.Nullable;
 import org.jkiss.dbeaver.DBException;
+import com.seizia.chromite.data.gis.handlers.GISGeometryLimits;
 import com.seizia.chromite.ext.mssql.model.data.SQLServerSpatialValueHandler;
 import com.seizia.chromite.model.DBPDataKind;
 import com.seizia.chromite.model.DBPDataSource;
+import com.seizia.chromite.model.DBPDataTypeProvider;
 import com.seizia.chromite.model.DBUtils;
+import com.seizia.chromite.model.ai.agent.AIToolArgumentException;
 import com.seizia.chromite.model.ai.agent.AIToolExecutor;
 import com.seizia.chromite.model.data.DBDContent;
 import com.seizia.chromite.model.data.DBDCopiedValueHandler;
@@ -38,11 +41,14 @@ import com.seizia.chromite.model.exec.jdbc.JDBCSession;
 import com.seizia.chromite.model.gis.DBGeometry;
 import com.seizia.chromite.model.impl.data.formatters.DateTimeDataFormatter;
 import com.seizia.chromite.model.impl.jdbc.exec.JDBCColumnMetaData;
+import com.seizia.chromite.model.runtime.DBRProgressMonitor;
 import com.seizia.chromite.model.struct.DBSAttributeBase;
+import com.seizia.chromite.model.struct.DBSDataType;
 import com.seizia.chromite.model.struct.DBSEntity;
 import com.seizia.chromite.model.struct.DBSObjectContainer;
 import com.seizia.chromite.tools.transfer.database.DatabaseTransferConsumer;
 import com.seizia.chromite.utils.ContentUtils;
+import org.jkiss.utils.CommonUtils;
 import org.locationtech.jts.geom.Geometry;
 
 import java.sql.Connection;
@@ -81,6 +87,8 @@ import java.util.Map;
  *   9시간 이른 순간이 되었다. PostgreSQL {@code timestamptz}를 {@code TIMESTAMP}에 넣을 때는 대상 세션의 시각으로 씀 (작업 1375, docs/chromite/ai-agent.md "MySQL과 MariaDB의 TIMESTAMP를 복사할 때")
  * - 2027-01-02 {@code sql_variant} 열에 넣는 PostgreSQL {@code timestamptz}를 데이터 전송처럼 {@code datetimeoffset}으로 저장함
  *   (작업 1380, docs/chromite/swing-data-transfer.md "원본 열의 형식을 아는 값")
+ * - 2027-01-02 다른 DB의 기하를 옮길 새 열을 데이터 전송과 같은 형식으로 만들고, 그 형식이 담지 못하는 기하를 만들기 전에 거절함({@link #checkGeometries}) (작업 1355,
+ *   docs/chromite/ai-agent.md "copyTable이 만드는 기하 열")
  */
 final class CopiedObjects {
 
@@ -88,6 +96,7 @@ final class CopiedObjects {
      * What a point can take in a statement: two coordinates in bytes, twice for escapes, and its part of the headers.
      */
     private static final long POINT_SIZE = 64;
+    private static final int MAX_ERROR_VALUE_LENGTH = 100;
 
     private final Map<Integer, SourceColumn> sourceColumns = new HashMap<>();
     // The values of each sql_variant column with the types that they have there, in the order of the rows
@@ -155,6 +164,41 @@ final class CopiedObjects {
         DBDValueHandler handler = DBUtils.findValueHandler(dataSource, attribute);
         sourceColumns.put(column, new SourceColumn(
             attribute, handler, meta.getColumnType(column + 1), attribute.getDataKind() == DBPDataKind.STRUCT || isGeometry(attribute, handler)));
+    }
+
+    /**
+     * Refuses a geometry that the new column would not store, before the table is created.
+     *
+     * @param type the type that the copy gives the column
+     */
+    void checkGeometries(
+        @NotNull DBRProgressMonitor monitor,
+        @NotNull DBPDataSource target,
+        int column,
+        @NotNull String name,
+        @NotNull String type,
+        @NotNull List<List<Object>> rows
+    ) throws DBException {
+        DBPDataTypeProvider types = DBUtils.getAdapter(DBPDataTypeProvider.class, target);
+        DBSDataType dataType = types == null ? null : types.resolveDataType(monitor, type);
+        if (dataType == null) {
+            return;
+        }
+        DBDValueHandler handler = DBUtils.findValueHandler(target, dataType);
+        for (int r = 0; r < rows.size(); r++) {
+            if (rows.get(r).get(column) instanceof SourceValue source) {
+                Object value = source.value();
+                String refusedPart = GISGeometryLimits.findRefusedPart(handler, value, false);
+                if (refusedPart != null) {
+                    boolean bytes = value instanceof byte[];
+                    String text = bytes ? "[" + sourceColumns.get(column).attribute().getTypeName() + "]"
+                        : CommonUtils.truncateString(value.toString(), MAX_ERROR_VALUE_LENGTH);
+                    throw new AIToolArgumentException(getPlace(r, name) + ": the type " + type + ", which this copy gives the column, can't hold the geometry " +
+                        text + " (" + refusedPart + "). No table was created." +
+                        " Create the target table with a " + (bytes ? "binary" : "text") + " type for the column, then copy with createTarget false.");
+                }
+            }
+        }
     }
 
     /**
