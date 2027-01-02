@@ -20,7 +20,6 @@ package com.seizia.chromite.ext.postgresql.edit;
 import org.jkiss.code.NotNull;
 import org.jkiss.code.Nullable;
 import org.jkiss.dbeaver.DBException;
-import com.seizia.chromite.ext.postgresql.model.PostgreRole;
 import com.seizia.chromite.ext.postgresql.model.PostgreTable;
 import com.seizia.chromite.ext.postgresql.model.PostgreTablePolicy;
 import com.seizia.chromite.model.DBPDataSource;
@@ -38,7 +37,6 @@ import com.seizia.chromite.model.struct.cache.DBSObjectCache;
 
 import java.util.List;
 import java.util.Map;
-import java.util.stream.Collectors;
 
 /**
  * 변경 이력:
@@ -46,6 +44,8 @@ import java.util.stream.Collectors;
  *   docs/chromite/model-fixes.md "따옴표로 싸인 것처럼 보이는 이름")
  * - 2027-01-02 Chromite: 이름을 바꿀 때 테이블의 스키마도 씀. 검색 경로에 같은 이름의 테이블이 있으면 그 테이블의 정책 이름이 바뀌었다
  *   (작업 1390, docs/chromite/model-fixes.md "행 보안 정책의 이름 바꾸기")
+ * - 2027-01-02 Chromite: 정책을 고칠 때 역할을 쓰지 않음. 저장된 정책의 역할은 고칠 수 없으므로 서버의 것을 그대로 둔다
+ *   (작업 1396, 같은 문서 "행 보안 정책의 역할")
  */
 public class PostgreTablePolicyManager
     extends SQLObjectEditor<PostgreTablePolicy, PostgreTable>
@@ -105,16 +105,6 @@ public class PostgreTablePolicyManager
         StringBuilder sql = new StringBuilder();
 
         sql.append("ALTER POLICY ").append(getNameClause(policy));
-
-        {
-            List<PostgreRole> roles = policy.getRoles();
-            sql.append("\n\tTO ");
-            if (!roles.isEmpty()) {
-                sql.append(roles.stream().map(DBUtils::getQuotedIdentifier).collect(Collectors.joining(",")));
-            } else {
-                sql.append("PUBLIC");
-            }
-        }
 
         if (command.hasProperty("using")) {
             sql.append("\n\tUSING (").append(policy.getUsing()).append(")");

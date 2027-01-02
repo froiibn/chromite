@@ -1,7 +1,7 @@
 /*
  * DBeaver - Universal Database Manager
  * Copyright (C) 2010-2026 DBeaver Corp and others
- * Modifications Copyright (C) 2026 Chromite contributors
+ * Modifications Copyright (C) 2026-2027 Chromite contributors
  *
  * Licensed under the Apache License, Version 2.0 (the "License");
  * you may not use this file except in compliance with the License.
@@ -41,6 +41,13 @@ import java.util.stream.Collectors;
 /**
  * An object describing row-level security policy.
  *
+ * 설계: 정책의 역할은 서버가 준 이름이 기준이다. 역할이 없는 CREATE POLICY는 모두(PUBLIC)에게 적용되므로, 역할을 빼거나 모르는 채로 문장을 만들지
+ * 않는다.
+ *
+ * 변경 이력:
+ * - 2027-01-02 Chromite: 역할 목록에 없는 역할도 서버가 준 이름으로 두고, 역할을 읽지 못했으면 정의를 만들지 않음 (작업 1396,
+ *   docs/chromite/model-fixes.md "행 보안 정책의 역할")
+ *
  * @see <a href="5.8. Row Security Policies">https://www.postgresql.org/docs/current/ddl-rowsecurity.html</a>
  */
 public class PostgreTablePolicy implements DBSObject, DBPNamedObject2, DBPSaveableObject, DBPScriptObject {
@@ -54,6 +61,7 @@ public class PostgreTablePolicy implements DBSObject, DBPNamedObject2, DBPSaveab
     private String using;
     private String check;
     private boolean persisted;
+    private boolean rolesUnread;
 
     public PostgreTablePolicy(
         @NotNull DBRProgressMonitor monitor,
@@ -66,12 +74,15 @@ public class PostgreTablePolicy implements DBSObject, DBPNamedObject2, DBPSaveab
         this.name = JDBCUtils.safeGetString(results, "policyname");
 
         String[] roleNames = JDBCUtils.<String[]> safeGetArray(results, "roles");
-        if (!ArrayUtils.isEmpty(roleNames)) {
+        // The server names PUBLIC too: a policy has always a role
+        this.rolesUnread = ArrayUtils.isEmpty(roleNames);
+        if (!rolesUnread) {
             for (String roleName : roleNames) {
                 PostgreRole role = database.getRoleByReference(monitor, new PostgreRoleReference(database, roleName, null));
                 if (role == null) {
-                    log.debug("Role '" + roleName + "' not found");
-                    continue;
+                    // Not in the list of roles, as the one of PUBLIC: known by its name only
+                    role = new PostgreRole(database, roleName, null, false);
+                    role.setPersisted(true);
                 }
                 roles.add(role);
             }
@@ -189,6 +200,10 @@ public class PostgreTablePolicy implements DBSObject, DBPNamedObject2, DBPSaveab
     @NotNull
     @Override
     public String getObjectDefinitionText(@NotNull DBRProgressMonitor monitor, @NotNull Map<String, Object> options) throws DBException {
+        if (rolesUnread) {
+            // Without TO the policy would be for everybody
+            throw new DBException("The roles of policy '" + name + "' could not be read");
+        }
         StringBuilder sql = new StringBuilder();
         sql.append("CREATE POLICY ")
             .append(DBUtils.getQuotedIdentifier(this))
