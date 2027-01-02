@@ -121,6 +121,7 @@ import java.util.Objects;
  * - 2026-12-29 SQL Server 열의 성질 차이의 이름 (작업 1076, docs/chromite/schema-compare.md "SQL Server 열의 성질")
  * - 2026-12-29 CHECK 항목의 이름과 아이콘 (작업 1154, docs/chromite/schema-compare.md "CHECK 제약 조건")
  * - 2026-12-30 CHECK를 비교하지 않은 제품을 요약 아래 한 줄로 알림 (작업 1291, 같은 절)
+ * - 2027-01-02 행 보안과 정책 항목의 이름과 아이콘 (작업 1399, docs/chromite/schema-compare.md "PostgreSQL의 행 보안")
  */
 final class SchemaComparePanel extends JPanel implements ToolDocument {
 
@@ -441,8 +442,8 @@ final class SchemaComparePanel extends JPanel implements ToolDocument {
         if (path == null || compared == null || !(((DefaultMutableTreeNode) path.getLastPathComponent()).getUserObject() instanceof SchemaCompareItem item)) {
             return;
         }
-        // A column, key or trigger shows its table
-        SchemaCompareItem shown = item.getParent() != null ? item.getParent() : item;
+        // A column, key or trigger shows its table. A policy shows itself: the text of the table doesn't have it
+        SchemaCompareItem shown = item.getParent() != null && item.getKind() != SchemaCompareItem.Kind.POLICY ? item.getParent() : item;
         DBSObject source = shown.getSource();
         DBSObject target = shown.getTarget();
         int serial = ++ddlSerial;
@@ -642,6 +643,7 @@ final class SchemaComparePanel extends JPanel implements ToolDocument {
             case CHECK -> "check"; //$NON-NLS-1$
             case INDEX -> "index"; //$NON-NLS-1$
             case TRIGGER -> "trigger"; //$NON-NLS-1$
+            case ROW_SECURITY, POLICY -> "role"; //$NON-NLS-1$
         };
     }
 
@@ -659,6 +661,8 @@ final class SchemaComparePanel extends JPanel implements ToolDocument {
             case CHECK -> CompareMessages.compare_kind_check;
             case INDEX -> CompareMessages.compare_kind_index;
             case TRIGGER -> CompareMessages.compare_kind_trigger;
+            case ROW_SECURITY -> CompareMessages.compare_kind_row_security;
+            case POLICY -> CompareMessages.compare_kind_policy;
         };
     }
 

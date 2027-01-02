@@ -36,6 +36,7 @@ import org.eclipse.osgi.util.NLS;
  *   (작업 1073, docs/chromite/schema-compare.md "읽지 못한 것과 없는 것")
  * - 2026-12-29 {@code compare_property_unread} (작업 1083, docs/chromite/unread-table-parts.md)
  * - 2026-12-29 {@code compare_kind_check} (작업 1154, docs/chromite/schema-compare.md "CHECK 제약 조건")
+ * - 2027-01-02 {@code compare_kind_row_security}, {@code compare_kind_policy} (작업 1399, docs/chromite/schema-compare.md "PostgreSQL의 행 보안")
  */
 public class CompareMessages extends NLS {
     private static final String BUNDLE_NAME = "com.seizia.chromite.ui.swing.internal.CompareMessages"; //$NON-NLS-1$
@@ -87,6 +88,8 @@ public class CompareMessages extends NLS {
     public static String compare_kind_check;
     public static String compare_kind_index;
     public static String compare_kind_trigger;
+    public static String compare_kind_row_security;
+    public static String compare_kind_policy;
     public static String compare_only_source;
     public static String compare_only_target;
     public static String compare_property_type;
