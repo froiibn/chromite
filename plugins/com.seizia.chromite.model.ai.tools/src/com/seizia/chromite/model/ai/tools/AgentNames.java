@@ -38,7 +38,6 @@ import java.util.ArrayList;
 import java.util.List;
 import java.util.Locale;
 import java.util.Map;
-import java.util.regex.Pattern;
 
 /**
  * Object names given by the model: splitting {@code db.schema.table}, case of unquoted names, quoting for SQL.
@@ -58,11 +57,13 @@ import java.util.regex.Pattern;
  *   "패턴으로 읽히는 이름")
  * - 2027-01-02 따옴표로 싼 이름을 서버가 읽는 대로 읽음({@link #split}, {@link #normalize}): 안에 두 번 쓴 닫는 따옴표는 한 글자다. 이름에 든 따옴표는
  *   SQL에서도 이름의 글자다({@link #quote}) (작업 1439, docs/chromite/ai-agent.md "따옴표가 든 이름")
+ * - 2027-01-02 열, 인덱스, 새 이름도 여기서 읽음({@link #getName}, {@link #identifier}): 이름 인자는 식별자 하나가 되거나 거절된다
+ *   (작업 1447, docs/chromite/ai-agent.md "문장에 들어가는 이름과 글")
  */
 public final class AgentNames {
 
-    private static final Pattern SAFE_TYPE = Pattern.compile(
-        "(?i)[a-z][a-z0-9_ ]{0,60}(\\(\\s*(\\d+( (char|byte))?|max)\\s*(,\\s*\\d+\\s*)?\\))?(\\s*\\[\\])?( (unsigned|zerofill|with(out)? time zone|varying|character set \\w+|collate \\w+))*");
+    // What a name without quotes can hold for every database: letters, digits and these
+    private static final String PLAIN_SIGNS = "_$#@";
 
     /**
      * A resolved name; catalog/schema may be null.
@@ -72,7 +73,7 @@ public final class AgentNames {
          * Quoted name for SQL.
          */
         @NotNull
-        public String quoted(@NotNull DBPDataSource dataSource) {
+        public String quoted(@NotNull DBPDataSource dataSource) throws AIToolArgumentException {
             StringBuilder text = new StringBuilder();
             if (catalog != null) {
                 text.append(quote(dataSource, catalog)).append('.');
@@ -95,16 +96,96 @@ public final class AgentNames {
     /**
      * A name as the server has it, for SQL: quotes at both ends belong to it. {@link DBUtils#getQuotedIdentifier} is for a name that
      * somebody typed.
+     *
+     * @throws AIToolArgumentException the database has no quotes, and the name needs them
      */
     @NotNull
-    static String quote(@NotNull DBPDataSource dataSource, @NotNull String name) {
+    static String quote(@NotNull DBPDataSource dataSource, @NotNull String name) throws AIToolArgumentException {
         SQLDialect dialect = dataSource.getSQLDialect();
-        String[][] quotes = dialect.getIdentifierQuoteStrings();
-        if (ArrayUtils.isEmpty(quotes) || !dialect.isQuotedIdentifier(name)) {
-            return DBUtils.getQuotedIdentifier(dataSource, name);
+        String text = dialect.isQuotedIdentifier(name) ? name : DBUtils.getQuotedIdentifier(dataSource, name);
+        if (!text.equals(name)) {
+            return text;
+        }
+        if (name.chars().allMatch(c -> Character.isLetterOrDigit(c) || PLAIN_SIGNS.indexOf(c) >= 0)) {
+            return name;
+        }
+        return quoteAlways(dataSource, name);
+    }
+
+    @NotNull
+    private static String quoteAlways(@NotNull DBPDataSource dataSource, @NotNull String name) throws AIToolArgumentException {
+        String[][] quotes = dataSource.getSQLDialect().getIdentifierQuoteStrings();
+        if (ArrayUtils.isEmpty(quotes)) {
+            throw new AIToolArgumentException("The name '" + name + "' needs quotes, and this database has none");
         }
         String close = quotes[0][1];
         return quotes[0][0] + name.replace(close, close + close) + close;
+    }
+
+    /**
+     * The name of a column that the server has, for SQL. A driver whose names were not checked may give them in quotes
+     * ({@link SQLDialect#isObjectNamePlain}).
+     */
+    @NotNull
+    static String quoteColumn(@NotNull DBPDataSource dataSource, @NotNull String column) throws AIToolArgumentException {
+        String[] quotes = dataSource.getSQLDialect().isObjectNamePlain() ? null : findQuotes(dataSource, column);
+        return quotes != null && !isMalformed(column, quotes) ? column : quote(dataSource, column);
+    }
+
+    /**
+     * The name that an argument of a call means: a name in quotes of the database is read as the server reads it, any other text is
+     * the name itself.
+     *
+     * @throws AIToolArgumentException the text is empty, or its quotes end before it does
+     */
+    @NotNull
+    static String getName(@NotNull DBPDataSource dataSource, @NotNull String text) throws AIToolArgumentException {
+        String[] quotes = findQuotes(dataSource, text);
+        if (text.isEmpty() || quotes != null && isMalformed(text, quotes)) {
+            throw malformed(text);
+        }
+        return quotes == null ? text
+            : text.substring(quotes[0].length(), text.length() - quotes[1].length()).replace(quotes[1] + quotes[1], quotes[1]);
+    }
+
+    /**
+     * {@link #getName} for SQL: always one identifier. A name in quotes stays as the call gave it if the server reads it so.
+     */
+    @NotNull
+    static String identifier(@NotNull DBPDataSource dataSource, @NotNull String text) throws AIToolArgumentException {
+        String name = getName(dataSource, text);
+        String[] quotes = findQuotes(dataSource, text);
+        if (quotes == null) {
+            return quote(dataSource, name);
+        }
+        boolean first = quotes[0].equals(dataSource.getSQLDialect().getIdentifierQuoteStrings()[0][0]);
+        // MySQL: "…" is a text there unless the session has ANSI_QUOTES. SQLite has no way to write a ] between brackets
+        boolean kept = first || !isMySQL(DbFamily.of(dataSource.getContainer())) && (quotes[0].equals(quotes[1]) || !name.contains(quotes[1]));
+        return kept ? text : quoteAlways(dataSource, name);
+    }
+
+    @Nullable
+    private static String[] findQuotes(@NotNull DBPDataSource dataSource, @NotNull String text) {
+        String[][] quotes = dataSource.getSQLDialect().getIdentifierQuoteStrings();
+        if (!ArrayUtils.isEmpty(quotes)) {
+            for (String[] pair : quotes) {
+                if (text.length() >= pair[0].length() + pair[1].length() && text.startsWith(pair[0]) && text.endsWith(pair[1])) {
+                    return pair;
+                }
+            }
+        }
+        return null;
+    }
+
+    private static boolean isMalformed(@NotNull String text, @NotNull String[] quotes) {
+        String inside = text.substring(quotes[0].length(), text.length() - quotes[1].length());
+        return inside.isEmpty() || inside.replace(quotes[1] + quotes[1], "").contains(quotes[1]);
+    }
+
+    @NotNull
+    private static AIToolArgumentException malformed(@NotNull String text) {
+        return new AIToolArgumentException(
+            "'" + text + "' is not one name. Inside a name in quotes, write the closing quote twice, or give the name without quotes");
     }
 
     /**
@@ -260,11 +341,14 @@ public final class AgentNames {
      * stores it.
      */
     @NotNull
-    static String normalize(@NotNull DatabaseMetaData meta, @NotNull String part) throws SQLException {
+    static String normalize(@NotNull DatabaseMetaData meta, @NotNull String part) throws SQLException, AIToolArgumentException {
         String p = part.strip();
         if (p.length() >= 2 && (p.startsWith("\"") && p.endsWith("\"") || p.startsWith("[") && p.endsWith("]") ||
             p.startsWith("`") && p.endsWith("`"))) {
             String close = p.substring(p.length() - 1);
+            if (isMalformed(p, new String[] {p.substring(0, 1), close})) {
+                throw malformed(part);
+            }
             return p.substring(1, p.length() - 1).replace(close + close, close);
         }
         if (meta.storesUpperCaseIdentifiers()) {
@@ -327,29 +411,5 @@ public final class AgentNames {
             return name;
         }
         return JDBCUtils.escapeWildCards(meta, name, escape);
-    }
-
-    /**
-     * Checks a column type written by the model (DDL tools): a type name, optional length/precision and common modifiers.
-     */
-    @NotNull
-    static String checkType(@NotNull String type) throws AIToolArgumentException {
-        String t = type.strip();
-        if (!SAFE_TYPE.matcher(t).matches()) {
-            throw new AIToolArgumentException("Unsupported column type '" + type + "'");
-        }
-        return t;
-    }
-
-    /**
-     * Checks a default value or expression written by the model: one literal or function call, no statement separators or comments.
-     */
-    @NotNull
-    static String checkExpression(@NotNull String expression) throws AIToolArgumentException {
-        String e = expression.strip();
-        if (e.contains(";") || e.contains("--") || e.contains("/*")) {
-            throw new AIToolArgumentException("Default expression must not contain ';' or comments");
-        }
-        return e;
     }
 }

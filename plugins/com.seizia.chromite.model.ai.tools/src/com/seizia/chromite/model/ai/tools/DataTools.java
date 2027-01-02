@@ -233,7 +233,7 @@ public class DataTools extends AgentTool implements AIToolOtherConnections, AITo
                 if (runner.getMonitor().isCanceled()) {
                     break;
                 }
-                String q = dataSource.getSQLDialect().getQuotedObjectName(column);
+                String q = AgentNames.quoteColumn(dataSource, column);
                 JsonObject profile = new JsonObject();
                 profile.addProperty("column", column);
                 String refusal = columns.getRefusal(column);
@@ -591,7 +591,7 @@ public class DataTools extends AgentTool implements AIToolOtherConnections, AITo
         }
         StringBuilder sql = new StringBuilder("INSERT INTO ").append(quotedTable).append(" (");
         for (int i = 0; i < names.size(); i++) {
-            sql.append(i > 0 ? ", " : "").append(dataSource.getSQLDialect().getQuotedObjectName(names.get(i)));
+            sql.append(i > 0 ? ", " : "").append(AgentNames.quoteColumn(dataSource, names.get(i)));
         }
         sql.append(") VALUES (").append("?, ".repeat(Math.max(0, names.size() - 1))).append(names.isEmpty() ? "" : "?").append(')');
         try (PreparedStatement statement = connection.prepareStatement(sql.toString())) {
@@ -698,7 +698,7 @@ public class DataTools extends AgentTool implements AIToolOtherConnections, AITo
                         boolean first = true;
                         for (Map.Entry<String, JsonElement> e : valuesArg.getAsJsonObject().entrySet()) {
                             String column = columns.column(e.getKey());
-                            sql.append(first ? "" : ", ").append(dataSource.getSQLDialect().getQuotedObjectName(column)).append(" = ?");
+                            sql.append(first ? "" : ", ").append(AgentNames.quoteColumn(dataSource, column)).append(" = ?");
                             values.add(e.getValue());
                             types.add(columns.type(column));
                             first = false;
@@ -710,7 +710,7 @@ public class DataTools extends AgentTool implements AIToolOtherConnections, AITo
                     // The columns whose value is looked for as bytes and as the text that shows them
                     Map<String, String> bytesOrText = new LinkedHashMap<>();
                     for (Map.Entry<String, Object> e : storedKey.entrySet()) {
-                        where.append(first ? "" : " AND ").append(dataSource.getSQLDialect().getQuotedObjectName(e.getKey()));
+                        where.append(first ? "" : " AND ").append(AgentNames.quoteColumn(dataSource, e.getKey()));
                         byte[] shownBytes = AgentValues.getShownBytes(e.getValue(), columns.type(e.getKey()));
                         if (e.getValue() instanceof JsonElement json && json.isJsonNull()) {
                             where.append(" IS NULL");
@@ -738,7 +738,7 @@ public class DataTools extends AgentTool implements AIToolOtherConnections, AITo
                     }
                     if (rows > 1) {
                         for (Map.Entry<String, String> e : bytesOrText.entrySet()) {
-                            String isBytes = " AND typeof(" + dataSource.getSQLDialect().getQuotedObjectName(e.getKey()) + ") = 'blob'";
+                            String isBytes = " AND typeof(" + AgentNames.quoteColumn(dataSource, e.getKey()) + ") = 'blob'";
                             long rowsOfBytes = countRows(connection, runner, quoted + where + isBytes, keyValues, keyTypes);
                             if (rowsOfBytes > 0 && rowsOfBytes < rows) {
                                 throw new AgentSql.PartialResultException("The key " + key.keySet() +
@@ -897,13 +897,13 @@ public class DataTools extends AgentTool implements AIToolOtherConnections, AITo
         @NotNull AgentValues.TableColumns columns,
         @NotNull List<Object> keyValues,
         @NotNull List<AgentValues.ColumnType> keyTypes
-    ) throws SQLException {
+    ) throws SQLException, AIToolArgumentException {
         for (Map.Entry<String, Object> e : key.entrySet()) {
             AgentValues.ColumnType type = columns.type(e.getKey());
             if (!AgentValues.mayBeMoved(e.getValue(), type)) {
                 continue;
             }
-            String sql = "SELECT " + dataSource.getSQLDialect().getQuotedObjectName(e.getKey()) + " FROM " + from;
+            String sql = "SELECT " + AgentNames.quoteColumn(dataSource, e.getKey()) + " FROM " + from;
             try (PreparedStatement statement = connection.prepareStatement(sql)) {
                 for (int i = 0; i < keyValues.size(); i++) {
                     AgentValues.bind(statement, i + 1, keyValues.get(i), keyTypes.get(i));

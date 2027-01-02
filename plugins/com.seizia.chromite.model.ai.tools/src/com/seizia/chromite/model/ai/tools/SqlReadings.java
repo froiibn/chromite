@@ -47,13 +47,21 @@ import java.util.regex.Pattern;
  * 변경 이력:
  * - 2026-12-28 최초 작성 (작업 1121)
  * - 2026-12-28 서버의 규칙으로 읽는 {@link Server}와 {@link #plain} (작업 1129, docs/chromite/ai-agent.md "숨은 문장")
+ * - 2027-01-02 뺀 방법이 있는지 {@link #open}이 답함: 문장의 일부인 글에서는 뒤에 오는 글이 따옴표를 닫을 수 있다 (작업 1447)
  *
  * @param tokens  the readings; not empty without a refusal
  * @param plain   the readings as texts without comments and the content of strings, so that every reader finds the same words in
  *                them; equal ones once. A number ends before a letter that follows it
  * @param refusal why the text can't be read, as the end of a sentence about it, or null
+ * @param open    whether a reading was left out because it ends inside a quote or a comment. That is a syntax error only if nothing
+ *                follows the text
  */
-record SqlReadings(@NotNull List<List<SqlReadings.Token>> tokens, @NotNull List<String> plain, @Nullable String refusal) {
+record SqlReadings(
+    @NotNull List<List<SqlReadings.Token>> tokens,
+    @NotNull List<String> plain,
+    @Nullable String refusal,
+    boolean open
+) {
 
     /**
      * The marks that databases read differently, with the text that shows that one may be there.
@@ -219,6 +227,7 @@ record SqlReadings(@NotNull List<List<SqlReadings.Token>> tokens, @NotNull List<
         List<String> plain = new ArrayList<>();
         String refusal = null;
         boolean closed = false;
+        boolean open = false;
         for (int choice = 0; choice < 1 << doubtful.size(); choice++) {
             Set<Reading> readings = EnumSet.noneOf(Reading.class);
             readings.addAll(server.always);
@@ -229,6 +238,7 @@ record SqlReadings(@NotNull List<List<SqlReadings.Token>> tokens, @NotNull List<
             }
             ServerReader reader = new ServerReader(server, readings, sql);
             reader.read();
+            open |= !reader.closed;
             // A quote that is not closed is a syntax error, but the PostgreSQL driver sends what stands before a ';' by itself
             boolean sent = reader.closed || server == Server.POSTGRESQL && reader.tokens.stream().anyMatch(token -> token.is(";"));
             if (!sent || reader.tokens.isEmpty()) {
@@ -245,7 +255,7 @@ record SqlReadings(@NotNull List<List<SqlReadings.Token>> tokens, @NotNull List<
                 refusal = reader.refusal;
             }
         }
-        return new SqlReadings(all, plain, !closed ? "its quotes or comments are not closed" : refusal);
+        return new SqlReadings(all, plain, !closed ? "its quotes or comments are not closed" : refusal, open);
     }
 
     @NotNull
@@ -267,6 +277,7 @@ record SqlReadings(@NotNull List<List<SqlReadings.Token>> tokens, @NotNull List<
         }
         List<List<Token>> all = new ArrayList<>();
         List<String> plain = new ArrayList<>();
+        boolean open = false;
         for (int choice = 0; choice < 1 << doubtful.size(); choice++) {
             Set<Reading> readings = EnumSet.noneOf(Reading.class);
             for (int i = 0; i < doubtful.size(); i++) {
@@ -277,6 +288,7 @@ record SqlReadings(@NotNull List<List<SqlReadings.Token>> tokens, @NotNull List<
             try {
                 List<Token> tokens = new ArrayList<>();
                 if (!read(sql, readings, tokens)) {
+                    open = true;
                     // Mostly a syntax error, but a driver may send what stands before a ';' by itself
                     if (startsStatement(tokens) && tokens.stream().anyMatch(token -> token.is(";"))) {
                         return refuse("its quotes may end elsewhere, and what follows may be another statement");
@@ -289,7 +301,7 @@ record SqlReadings(@NotNull List<List<SqlReadings.Token>> tokens, @NotNull List<
                 return refuse(e.getMessage());
             }
         }
-        return all.isEmpty() ? refuse("its quotes or comments are not closed") : new SqlReadings(all, plain, null);
+        return all.isEmpty() ? refuse("its quotes or comments are not closed") : new SqlReadings(all, plain, null, open);
     }
 
     // A text that starts with a comment has a reading that starts with its mark: a syntax error in every database
@@ -303,7 +315,7 @@ record SqlReadings(@NotNull List<List<SqlReadings.Token>> tokens, @NotNull List<
 
     @NotNull
     private static SqlReadings refuse(@NotNull String reason) {
-        return new SqlReadings(List.of(), List.of(), reason);
+        return new SqlReadings(List.of(), List.of(), reason, true);
     }
 
     @NotNull
