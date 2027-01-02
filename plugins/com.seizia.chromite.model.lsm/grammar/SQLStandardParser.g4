@@ -57,7 +57,8 @@ options {
         SQLStandardLexer.RIGHT,
         SQLStandardLexer.FULL,
         SQLStandardLexer.NATURAL,
-        SQLStandardLexer.STRAIGHT_JOIN
+        SQLStandardLexer.STRAIGHT_JOIN,
+        SQLStandardLexer.APPLY_JOIN
     );
 
     private boolean isAnonymousParametersEnabled;
@@ -384,7 +385,8 @@ derivedTable: tableSubquery;
 tableSubquery: subquery;
 
 //joins
-crossJoinTerm: CROSS JOIN LATERAL? tableReference;
+// Only one table behind APPLY: the next join starts from all tables before it, so that their columns stay visible
+crossJoinTerm: CROSS JOIN LATERAL? tableReference | applyWords (nonjoinedTableReference|(LeftParen joinedTable RightParen)|anyUnexpected??);
 naturalJoinTerm: ((NATURAL? joinType? JOIN LATERAL?)|(STRAIGHT_JOIN)) tableReference (joinSpecification|anyUnexpected??)?;
 joinType: (INNER|outerJoinType (OUTER)?|UNION);
 outerJoinType: (LEFT|RIGHT|FULL);
@@ -897,6 +899,8 @@ indexConcurrently: CONCURRENTLY;
 unnamedIndex: ON tableName;
 // CREATE INDEX i USING btree ON t (a) of MySQL and MariaDB
 indexMethod: USING anyWord;
+// CROSS APPLY and OUTER APPLY of SQL Server and Oracle
+applyWords: APPLY_JOIN anyWord;
 
 // The heading of a T-SQL trigger. Its first words have tokens of their own, so that the triggers of other databases are read as if this
 // rule weren't there: a predicate is not asked while the parser looks ahead

@@ -199,6 +199,7 @@ public class LSMInspections {
         SQLStandardParser.RULE_indexConcurrently,
         SQLStandardParser.RULE_unnamedIndex,
         SQLStandardParser.RULE_indexMethod,
+        SQLStandardParser.RULE_applyWords,
 
         // Tokens without a text of their own
         SQLStandardParser.RULE_batchTriggerPart,

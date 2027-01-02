@@ -1,7 +1,7 @@
 /*
  * DBeaver - Universal Database Manager
  * Copyright (C) 2010-2026 DBeaver Corp and others
- * Modifications Copyright (C) 2026 Chromite contributors
+ * Modifications Copyright (C) 2026-2027 Chromite contributors
  *
  * Licensed under the Apache License, Version 2.0 (the "License");
  * you may not use this file except in compliance with the License.
@@ -42,6 +42,7 @@ import java.util.function.Function;
  * 설계: {@code WITH}의 하위 쿼리는 한 곳({@code collectCteSubqueries})에서 읽는다. SELECT와 INSERT, UPDATE, DELETE, MERGE가 같은 모양으로 쓴다.
  * <p>
  * 변경 이력:
+ * - 2027-01-02 Chromite: CROSS APPLY와 OUTER APPLY를 읽음 (작업 1426, docs/chromite/swing-sql-completion.md "CROSS APPLY와 OUTER APPLY")
  * - 2026-12-30 Chromite: INSERT의 열 목록 없는 쿼리도 읽음. UNION, EXCEPT, INTERSECT를 잇는 코드를 하나로 모음 (작업 1348,
  *   docs/chromite/swing-sql-completion.md "열 목록 없는 INSERT와 그 뒤의 WITH")
  * - 2026-12-30 Chromite: WITH를 읽는 부분을 메서드로 뺌 (작업 1340, docs/chromite/swing-sql-completion.md "INSERT, UPDATE, DELETE, MERGE 앞의 WITH")
@@ -197,8 +198,14 @@ public class SQLQueryExpressionMapper extends SQLQueryTreeMapper<SQLQueryRowsSou
                                     }
                                 }
                             }
-                            case SQLStandardParser.RULE_crossJoinTerm ->
-                                new SQLQueryRowsCrossJoinModel(range, childNode, currSource, nextSource, rightTableScope, isLateral);
+                            case SQLStandardParser.RULE_crossJoinTerm -> {
+                                boolean isApply = childNode.findFirstChildOfName(STMKnownRuleNames.applyWords) != null;
+                                if (!isApply) {
+                                    showTablesToLateralJoins(currSource, childNode, nextSource);
+                                }
+                                yield new SQLQueryRowsCrossJoinModel(
+                                    range, childNode, currSource, nextSource, rightTableScope, isLateral || isApply);
+                            }
                             default -> throw new UnsupportedOperationException(
                                 "Unexpected child node kind at queryExpression: " + childNode.getNodeName());
                         };
@@ -345,6 +352,33 @@ public class SQLQueryExpressionMapper extends SQLQueryTreeMapper<SQLQueryRowsSou
             parent = current.getParentNode();
         }
         return current;
+    }
+
+    /**
+     * {@code a CROSS JOIN b CROSS APPLY c} has the APPLY in the right side of the CROSS JOIN, but c sees the columns of a too.
+     */
+    private static void showTablesToLateralJoins(
+        @NotNull SQLQueryRowsSourceModel tables,
+        @NotNull STMTreeNode joinTerm,
+        @Nullable SQLQueryRowsSourceModel joined
+    ) {
+        STMTreeNode tableNode = joinTerm.findFirstChildOfName(STMKnownRuleNames.tableReference);
+        STMTreeNode joinNode = tableNode == null ? null : tableNode.findFirstChildOfName(STMKnownRuleNames.joinedTable);
+        if (joinNode == null) {
+            return;
+        }
+        List<STMTreeNode> terms = joinNode.findNonErrorChildren();
+        // The last join holds the ones before it on its left
+        for (int i = terms.size() - 1; i > 0 && joined instanceof SQLQueryRowsSetOperationModel join; i--) {
+            if (join instanceof SQLQueryRowsCrossJoinModel crossJoin) {
+                if (crossJoin.isLateral()) {
+                    crossJoin.addTablesBefore(tables);
+                } else {
+                    showTablesToLateralJoins(tables, terms.get(i), crossJoin.getRight());
+                }
+            }
+            joined = join.getLeft();
+        }
     }
 
     /**

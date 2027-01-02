@@ -750,6 +750,16 @@ Oracle이 아닌 DB의 트리거·프로시저·함수 본문에서 자동 완�
 - 같은 까닭으로 읽지 못하던 `FROM (x JOIN y ON …) LEFT JOIN z`도 읽는다. 괄호 뒤의 조인은 테이블 힌트로 읽혔다.
 - 남은 것: `;` 없이 `ON |` 다음 줄에 다른 `SELECT`가 이어지면 비어 있는 조건이 그 `SELECT`까지 이어진 것으로 읽혀 열이 나오지 않는다.
 
+### CROSS APPLY와 OUTER APPLY
+
+SQL Server와 Oracle의 `FROM t x OUTER APPLY (SELECT | FROM u) y`(작업 1426). 26.6.0까지 문법은 `t x`부터 `APPLY`까지를 모르는 글로 읽고 그 뒤를 읽지 못했다. 그래서 하위 쿼리 안과 그 뒤의 절에 열 대신 테이블이 나왔다.
+
+- **오른쪽.** 테이블, 함수, 하위 쿼리와 그 별칭, 열 이름을 읽는다(`crossJoinTerm`). 여러 번 이어 쓰거나 조인과 섞어도 된다. `APPLY`의 오른쪽에는 테이블 하나만 둔다. 그래야 다음 조인이 앞의 모든 테이블에서 이어진다.
+- **보이는 이름.** 오른쪽에서는 `LATERAL`처럼 왼쪽 테이블의 열도 보인다. 조인한 보통 하위 쿼리에서는 보이지 않는다.
+- **`a CROSS JOIN b CROSS APPLY c`.** 나무에서는 `b CROSS APPLY c`가 `CROSS JOIN`의 오른쪽에 들어가지만 `c`는 `a`의 열도 본다(`SQLQueryRowsCrossJoinModel.addTablesBefore`). `CROSS JOIN LATERAL`도 같다.
+- **토큰.** `APPLY`, `CROSS`, `OUTER`를 이름으로 쓸 수 있는 DB가 있다. `KeywordNameTokenSource`가 테이블 뒤에 있고 `APPLY`가 이어지는 `CROSS`와 `OUTER`에만 따로 둔 토큰(`APPLY_JOIN`)을 준다. 이름으로 쓴 글은 전과 같이 읽힌다. 낱말은 DB마다 다르므로 제안하지 않는다.
+- 남은 것: 바깥 쿼리의 열은 그 안의 `APPLY`와 `LATERAL`의 오른쪽에서 보이지 않는다(`WHERE EXISTS (SELECT 1 FROM u CROSS APPLY (SELECT x.|) q)`). `FROM a, b CROSS APPLY c`의 `c`에는 `b`의 열만 나온다. SQL Server는 그것만 받지만 Oracle은 `a`의 열도 받는다.
+
 ### RETURNING과 괄호로 묶은 INSERT의 쿼리
 
 `INSERT`, `UPDATE`, `DELETE` 뒤의 `RETURNING |`과 `INSERT INTO t (SELECT | FROM u)`. 26.6.0까지 `INSERT … VALUES`와 `DELETE` 뒤의 `RETURNING`은 읽지 않았다. `UPDATE t SET nm = 1 RETURNING id, nm`에서는 `RETURNING`을 별칭처럼, 그 뒤의 열을 `SET` 목록의 이어지는 대상으로 읽어 Outline에 바꾸는 열이 틀리게 나왔다. 괄호로 묶은 쿼리는 열 목록으로 읽었다.
@@ -859,6 +869,7 @@ PL/SQL과 PL/pgSQL(`$$` 본문)에서 선언한 `r t%ROWTYPE`, `r c%ROWTYPE`와 
 | 열 목록 없는 `INSERT`와 그 뒤의 `WITH`, 비어 있는 `ORDER BY` | 새로 고른 자리 154곳과 거기에 글자를 친 616곳(로컬 SQLite 파일). 빈 자리 130곳과 글자를 친 317곳에 그 쿼리의 이름이 나오거나 올 수 없는 낱말이 빠짐. 앞의 자리 5,844곳은 같은 모양의 글 말고는 같음(`VALUES (\|)`에 `WITH`가 하나 더 나옴) | DB마다 30~66개, 모두 이 두 모양의 글이고 오류는 늘지 않음. 나머지 약 3,000개는 같음 | 읽기 전용·`DROP` 판단, 문장 나누기, DDL 작업은 글 1,429개와 저장소·시험의 글 2,902개에서 같음. 읽는 이름과 별칭 목록이 늘고 Outline에 `INSERT`의 쿼리가 나옴. 2,000줄 본문을 읽는 시간은 같음 |
 | `ON CONFLICT`, `ON DUPLICATE KEY UPDATE`, `DROP COLUMN`, 괄호로 묶은 `SET`의 값 | 새로 고른 자리 209곳과 거기에 글자를 친 836곳(로컬 SQLite 파일). 빈 자리 166곳과 글자를 친 574곳의 목록이 바뀜. 이미 있는 행의 열이 나오고, 그 자리에 올 수 없는 테이블, `SELECT`의 이름, 낱말이 빠짐. 앞의 자리 약 6,600곳은 같은 모양의 글 9곳 말고는 같음 | DB마다 6개, 모두 이 모양의 글이고 오류는 늘지 않음. 나머지 약 3,000개는 같음 | 읽기 전용·`DROP` 판단과 문장 나누기는 글 1,444개와 저장소·시험의 글 2,902개에서 같음. `ALTER TABLE … DROP COLUMN`을 DDL 작업으로 알아봄. Outline에 충돌 절이 나옴. 2,000줄 본문을 읽는 시간은 같음 |
 | 블록 안의 `JOIN` | 블록 안에 `JOIN`을 쓴 자리 161곳 중 문장만 쓴 것과 이름이 다른 곳이 70곳에서 16곳으로 줄어듦 | DB마다 1개. 괄호 뒤에 조인이 이어진 글이고 오류는 그대로 | 읽는 이름, 별칭 목록, Outline에 조인한 테이블이 더 나옴. 문장 나누기, 읽기 전용·`DROP` 판단, DDL 작업은 글 730개와 저장소·시험의 글 2,902개에서 같음 |
+| `CROSS APPLY`와 `OUTER APPLY` | 새로 고른 자리 90곳(DB마다). 테이블이 나오거나 비어 있던 자리에 열이 나옴. `APPLY`가 없는 자리는 `CROSS JOIN` 두 번 뒤의 `LATERAL` 하나 말고는 같음. Ctrl+클릭 13곳 모두 찾음(전에는 3곳) | 글 약 5,000개 중 `APPLY`가 있는 9개, 오류가 줄어듦 | DDL 작업 없음 |
 | `RETURNING`, 괄호로 묶은 `INSERT`의 쿼리 | 비어 있거나 틀린 목록이던 자리에 열이 나옴. 이전에 잰 자리 약 8,700곳은 `INSERT … RETURNING \|` 하나 말고는 같음 | 위의 것 말고는 없음 | `UPDATE … RETURNING`의 Outline이 바꾸는 열만 보임. 나머지 답은 위와 같은 글에서 같음. 2,000줄 본문을 읽는 시간은 같음 |
 | 트리거의 `NEW`와 `OLD` | 트리거의 빈 자리 32곳과 글자를 친 45곳(로컬 SQLite 파일), PostgreSQL 3곳, Oracle 13곳. `NEW.`과 `OLD.` 뒤의 자리에 트리거를 건 테이블의 열이 나옴. Oracle은 위의 남은 것 말고 모두 나옴. 트리거가 아닌 자리는 같음 | 트리거의 머리에 `WHEN`이 있는 글, `FROM` 없는 `SELECT`에 `WHERE`가 있는 글. 오류는 늘지 않음 | 읽기 전용·`DROP` 판단, 문장 나누기, DDL 작업은 글 731개(SQLite·SQL Server·PostgreSQL·Oracle 방언)와 저장소·시험의 글 2,903개에서 같음. 읽는 이름과 Outline은 트리거의 조건과 두 행에서 늘어남 |
 | 비어 있는 값과 열 목록 | 함수의 인자, `VALUES`, 제약 조건, `CREATE INDEX`의 빈 자리 72곳과 글자를 친 117곳(로컬 SQLite 파일), PostgreSQL 6곳. 비어 있거나 테이블이 나오던 자리에 열이나 값의 낱말이 나옴. 앞의 자리 약 8,700곳은 같은 모양의 글(`VALUES`의 빈 값, 함수의 빈 인자, `CREATE INDEX`의 괄호) 말고는 같음 | DB마다 4개. `CREATE INDEX`가 있는 글과 여러 문장을 이어 쓴 글 하나이고 오류는 늘지 않음 | 읽기 전용·`DROP` 판단, 문장 나누기, DDL 작업은 위와 같은 글에서 같음. 읽는 이름에 `CREATE INDEX`의 열이 더 있음. 2,000줄 본문과 행 300개의 `INSERT`를 읽는 시간은 같음 |
@@ -931,3 +942,4 @@ PL/SQL과 PL/pgSQL(`$$` 본문)에서 선언한 `r t%ROWTYPE`, `r c%ROWTYPE`와 
 - 2027-01-02 T-SQL 트리거의 머리에 있는 여러 이벤트와 옵션을 읽음(작업 1417, `chromite/task-1417-trigger-heads`, 위 "T-SQL 트리거의 머리"). 영향받을 수 있는 기능: 위 "이 문법을 읽는 곳"의 자동 완성, 이름 이동, DDL 뒤 탐색기 갱신(SQL Server, Sybase). 회귀 테스트는 실행하지 않았다
 - 2027-01-02 모듈 밖의 T-SQL 스크립트에서도 `;` 없이 이어 쓴 문장을 나눠 커서의 문장만 읽음(작업 1421, `chromite/task-1421-plain-script`, 위 "본문 안의 문장"). 영향받을 수 있는 기능: SQL Server·Sybase의 자동 완성, 이름 이동. 회귀 테스트는 실행하지 않았다
 - 2027-01-02 `USING`을 테이블 앞에 쓴 `CREATE INDEX`를 읽음(작업 1423, `chromite/task-1423-index-using`, 위 "비어 있는 값과 열 목록"). 영향받을 수 있는 기능: 위 "이 문법을 읽는 곳"의 자동 완성, 이름 이동, DDL 뒤 탐색기 갱신. 회귀 테스트는 실행하지 않았다
+- 2027-01-02 `CROSS APPLY`와 `OUTER APPLY`를 읽음(작업 1426, `chromite/task-1426-apply`, 위 "CROSS APPLY와 OUTER APPLY"). 영향받을 수 있는 기능: 위 "이 문법을 읽는 곳"의 자동 완성, 이름 이동. 회귀 테스트는 실행하지 않았다
