@@ -88,6 +88,27 @@ Markdown, TXT, HTML은 사람이 읽는 글이라 표에 보이는 대로 둔다
 - 글에 있는 자리가 값의 자리보다 적을 때만 초 뒤를 채운다(`DBValueFormatting.getExactDisplayString`). 그 밖의 글은 한 글자도 다르지 않다.
 - 표 메뉴의 CSV는 시작할 때의 값을 넘겨받아 파일을 쓰는 스레드에서 자리를 채운다(`ResultSetGrid.Host.getCellValues`). 칸이 많아도 창이 멈추지 않고, 글을 미리 만들어 두지 않는다.
 
+## 파일에 쓰는 시간대 없는 시각 (작업 1373, 2027-01-02)
+
+옵션 "데이터 형식 > 타임스탬프 > 표준 시간대"는 시간대 없는 시각을 앱의 시간대의 순간으로 보고 정한 시간대로 옮겨 보인다. 26.6.0까지는 파일에도 옮긴 시각이 쓰였다.
+파일에는 어느 시간대로 옮겼는지가 적히지 않으므로, 이제 **시간대 없는 열은 열에 있는 시각 그대로 쓴다**(2027-01-02 사용자 결정).
+
+아래는 앱이 `Asia/Seoul`, 옵션이 `America/New_York`일 때 `2026-07-01 10:20:30`이다.
+
+| 내보내기 | 열 | 26.6.0까지 | 지금 |
+|---|---|---|---|
+| CSV, XML, HTML, Markdown, TXT | `timestamp`, `datetime`, `datetime2`, `smalldatetime`, MySQL·MariaDB `TIMESTAMP`, Oracle `TIMESTAMP`와 `DATE` | `2026-06-30 21:20:30` | `2026-07-01 10:20:30` |
+| JSON, 소스 코드, DbUnit, Excel | PostgreSQL `timestamp[]`의 요소 | `2026-06-30 21:20:30` | `2026-07-01 10:20:30` |
+| 모두 | `timestamptz`, `datetimeoffset`, `WITH TIME ZONE`, `WITH LOCAL TIME ZONE` | 아래 "파일로 내보내는 순간" | 같음 |
+
+- **MySQL과 MariaDB의 `TIMESTAMP`** 는 순간을 담지만 서버가 세션 시간대의 시각으로 준다. 그 시각을 쓴다.
+- **사용자가 정한 형식은 그대로다.** 옵션과 연결의 패턴, 내보내기에서 고른 형식 프로필의 패턴과 언어를 쓰고, 그 프로필의 시간대만 시간대 없는 열에 쓰지 않는다.
+- **같은 길을 쓰는 곳:** 내보내기 마법사(클립보드로 내보낸 것도), 저장한 내보내기 작업, 스크립트의 내보내기 명령(`@export`). Agent의 `exportData`는 형식 옵션을 쓰지 않아 전부터 그랬다.
+- **그대로인 것:** 표와 표에서 복사한 글은 보이는 대로다.
+- **구조:** 내보내기의 세션에 형식 프로필을 `WallTimeFormatterProfile`로 싸서 준다(`StreamTransferConsumer.initExporter`). 열의 형식을 아는 곳은 형식을 만드는 `createFormatter`뿐이고, 배열과 구조체의 요소도 이곳을 지난다.
+  내보내기 형식마다 고치면 요소가 빠지고, 값을 거꾸로 옮기면 서머타임으로 없는 시각이 달라진다.
+- **가져오기:** 읽는 규칙과 26.6.0까지 쓴 파일은 [date-input.md](date-input.md) "파일과 글 열의 글"에 있다.
+
 ## 파일로 내보내는 순간 (작업 1362)
 
 Oracle `TIMESTAMP WITH LOCAL TIME ZONE`과 PostgreSQL `timestamptz`는 순간이다. 앱은 앱의 시간대 시각으로 읽고, 화면의 기본 형식은 Oracle 열에 오프셋을 보이지 않는다.
@@ -105,7 +126,7 @@ Oracle `TIMESTAMP WITH LOCAL TIME ZONE`과 PostgreSQL `timestamptz`는 순간이
 
 - 순간인지는 열의 처리기가 답한다(`DBDInstantValueHandler.getInstant`). MySQL과 MariaDB의 `TIMESTAMP`는 답이 없어 전과 같은 글이다.
 - CSV와 XML의 글은 `DBValueFormatting.getExactDisplayString`이 만든다. 표 메뉴의 CSV, Excel에 글로 쓰는 1900년 전의 시각도 같다. Excel의 날짜 칸에는 오프셋을 담을 수 없다.
-- **사용자가 정한 형식은 그대로 쓴다.** 시간대만 바꾼 형식은 그 시간대의 시각과 오프셋을 쓴다(`2026-12-29 14:32:03.123456 -0500`).
+- **사용자가 정한 형식은 그대로 쓴다.** 시간대만 바꾼 형식은 순간에 그 시간대의 시각과 오프셋을 쓴다(`2026-12-29 14:32:03.123456 -0500`).
 - DbUnit의 오프셋은 화면의 시간대와 관계없이 이 컴퓨터의 것이다. 읽는 규칙은 [swing-data-transfer.md](swing-data-transfer.md) "DbUnit 내보내기의 오프셋이 있는 날짜와 시각"에 있다.
 - **가져오기:** Oracle 서버는 `WITH LOCAL TIME ZONE` 열에서 오프셋이 있는 글을 거절한다(`ORA-01830`). 그래서 앱이 `+0900`, `+09:00`, `+08:27:52`를 읽어 순간으로 묶는다(`OracleTimestampValueHandler.readInstantText`).
 - **시간대가 없는 열로 가져올 때:** 이제 `WITH LOCAL TIME ZONE`에서 나온 CSV도 `timestamptz`의 CSV와 같다. PostgreSQL `timestamp`와 MySQL `DATETIME`은 받고, Oracle `TIMESTAMP`, SQL Server `datetime2`, H2 `TIMESTAMP`는
@@ -219,6 +240,8 @@ PostgreSQL에서 다른 데이터베이스로 복사할 때도 `23:59:59`가 되
 
 ## 변경 이력
 
+- 2027-01-02 작업 1373(`chromite/task-1373-file-times`): 파일로 내보낼 때 시간대 없는 시각을 옵션의 시간대로 옮기지 않음. "파일에 쓰는 시간대 없는 시각" 절. 번들 `model`, `data.transfer`, `ext.mysql`.
+  회귀 테스트는 실행하지 않았다. 영향받을 수 있는 기능: 옵션에 타임스탬프의 시간대를 정한 사용자의 내보내기, 저장한 내보내기 작업, CSV 가져오기, 글 열을 시각 열로 복사.
 - 2026-12-30 작업 1362(`chromite/task-1362-export-offset`): CSV와 XML에 Oracle `TIMESTAMP WITH LOCAL TIME ZONE`의 오프셋을, DbUnit에 PostgreSQL `timestamptz`와 이 형식의 오프셋을 씀. Oracle 가져오기가 그 글을 읽음. "파일로 내보내는 순간" 절.
   회귀 테스트는 실행하지 않았다. 영향받을 수 있는 기능: 마법사의 CSV, XML, Excel, JSON, 소스 코드, DbUnit 내보내기, 표 메뉴의 CSV와 Excel, Oracle `WITH LOCAL TIME ZONE` 열로 가져오기와 복사.
 - 2026-12-30 작업 1327(`chromite/task-1327-instant-text`): PostgreSQL `timestamptz`와 Oracle `TIMESTAMP WITH LOCAL TIME ZONE`을 글자 열에 오프셋과 함께 씀. "글자 열로 복사하는 순간" 절.
