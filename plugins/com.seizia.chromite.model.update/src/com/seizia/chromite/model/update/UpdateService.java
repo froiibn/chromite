@@ -25,6 +25,7 @@ import java.io.IOException;
 import java.net.URI;
 import java.nio.file.DirectoryStream;
 import java.nio.file.Files;
+import java.nio.file.LinkOption;
 import java.nio.file.Path;
 import java.nio.file.StandardCopyOption;
 import java.util.List;
@@ -45,6 +46,7 @@ import java.util.concurrent.atomic.AtomicBoolean;
 import java.util.function.BooleanSupplier;
 import java.util.function.Function;
 import java.util.function.LongSupplier;
+import java.util.regex.Pattern;
 import java.util.stream.Stream;
 
 /**
@@ -96,6 +98,8 @@ import java.util.stream.Stream;
  *   버전보다 낮은 버전은 목록에 있어도 받지 않음 (작업 1442, docs/chromite/auto-update.md "파일에서 업데이트")
  * - 2027-01-02 지금 버전을 설치한 파일을 되돌리기용으로 씀({@link #keepPrevious}): 다시 받지 않고, 파일에서 한 업데이트도 되돌릴 수 있음
  *   (작업 1442, docs/chromite/auto-update.md "받기")
+ * - 2027-01-02 앞선 업데이트가 남긴 파일을 지움({@link #removeLeftovers}): 이전 버전 설치 파일이 업데이트마다 하나씩 쌓이던 것
+ *   (작업 1462, docs/chromite/auto-update.md "남은 파일 정리")
  */
 public final class UpdateService {
 
@@ -116,6 +120,12 @@ public final class UpdateService {
     private static final String THREAD_NAME = "Chromite updater"; //$NON-NLS-1$
     private static final String PREVIOUS_FOLDER = "previous"; //$NON-NLS-1$
     private static final String ASIDE_PREFIX = "before-"; //$NON-NLS-1$
+    private static final String APP_SUFFIX = ".app"; //$NON-NLS-1$
+    // The state files while they are written (UpdatePrefs, UpdateRun)
+    private static final Pattern STATE_PART = Pattern.compile(
+        "(" + Pattern.quote(UpdatePrefs.FILE_NAME) + "|" + Pattern.quote(UpdateRun.RUN_FILE) + ")\\.\\d+\\.part"); //$NON-NLS-1$ //$NON-NLS-2$ //$NON-NLS-3$
+    // A file unfinished for this long was left by a process that ended
+    private static final long OLD_PART_MS = 24 * 60 * 60 * 1000L;
     private static final String INCOMING_FOLDER = "incoming"; //$NON-NLS-1$
     private static final String INCOMING_FILE = "update.part"; //$NON-NLS-1$
     // How often a waiting receiveFile looks whether the user cancelled
@@ -533,6 +543,8 @@ public final class UpdateService {
                 }
             }
             publish(state.phase(), state.version(), state.notesUrl(), state.step(), state.progress());
+            // Later than the first start's window, which removes its copy
+            executor.schedule(this::removeLeftovers, FIRST_CHECK_MS, TimeUnit.MILLISECONDS);
             if (place.mode() != UpdatePlace.Mode.OFF && prefs.enabled) {
                 schedule(FIRST_CHECK_MS);
             }
@@ -948,6 +960,7 @@ public final class UpdateService {
                 UpdateEntry entry = listed != null ? listed : newEntry(file, here.version(), UpdateVerifier.sha256Of(file), here);
                 if (verifier.verify(file, entry).ok()) {
                     previous = entry;
+                    removeLeftovers();
                     return;
                 }
             }
@@ -961,6 +974,7 @@ public final class UpdateService {
                 return;
             }
             previous = listed;
+            removeLeftovers();
         } catch (IOException e) {
             log.debug("Previous installer not kept: " + e.getMessage()); //$NON-NLS-1$
         }
@@ -978,8 +992,114 @@ public final class UpdateService {
     }
 
     /**
+     * Removes what the updates before left: the installers kept for a rollback and the bundles put aside ({@code before-*}), all
+     * but the newest one up to the version in use, and unfinished files. Not while an update is under way ({@link UpdateRun#isBusy}),
+     * and only what this updater names so: anything else in a folder keeps the folder.
+     */
+    private void removeLeftovers() {
+        UpdateTarget here = place.target();
+        if (stopped || here == null || place.mode() != UpdatePlace.Mode.APPLY || runs.isBusy(clock.getAsLong())) {
+            return;
+        }
+        Path installers = folder.resolve(PREVIOUS_FOLDER);
+        removeOlderThanNewest(installers, "", here, v -> installerNames(v, here)); //$NON-NLS-1$
+        removeOlderThanNewest(folder, ASIDE_PREFIX, here, v -> namesIn(folder.resolve(ASIDE_PREFIX + v), APP_SUFFIX));
+        for (String version : versionsIn(folder, "")) { //$NON-NLS-1$
+            removeOldPart(folder.resolve(version).resolve(installerPart(version, here)));
+        }
+        for (String version : versionsIn(installers, "")) { //$NON-NLS-1$
+            removeOldPart(installers.resolve(version).resolve(installerPart(version, here)));
+        }
+        for (String name : namesIn(folder, UpdateHttp.PART)) {
+            if (STATE_PART.matcher(name).matches()) {
+                removeOldPart(folder.resolve(name));
+            }
+        }
+    }
+
+    /**
+     * Of the folders {@code <prefix><version>} up to the version in use, all but the newest.
+     */
+    private static void removeOlderThanNewest(
+        @NotNull Path parent,
+        @NotNull String prefix,
+        @NotNull UpdateTarget here,
+        @NotNull Function<String, List<String>> names
+    ) {
+        String newest = null;
+        List<String> versions = versionsIn(parent, prefix);
+        for (String version : versions) {
+            if (!UpdateVersion.isNewer(version, here.version()) && (newest == null || UpdateVersion.isNewer(version, newest))) {
+                newest = version;
+            }
+        }
+        for (String version : versions) {
+            if (newest != null && UpdateVersion.isNewer(newest, version)) {
+                removeOwn(parent.resolve(prefix + version), names.apply(version));
+            }
+        }
+    }
+
+    /**
+     * The versions of the folders {@code <prefix><version>} in {@code parent}; links are left out.
+     */
+    @NotNull
+    private static List<String> versionsIn(@NotNull Path parent, @NotNull String prefix) {
+        if (!UpdateFiles.isRealFolder(parent)) {
+            return List.of();
+        }
+        return namesIn(parent, "").stream() //$NON-NLS-1$
+            .filter(n -> n.startsWith(prefix) && UpdateVersion.isValid(n.substring(prefix.length())) && UpdateFiles.isRealFolder(parent.resolve(n)))
+            .map(n -> n.substring(prefix.length())).toList();
+    }
+
+    @NotNull
+    private static List<String> namesIn(@NotNull Path parent, @NotNull String suffix) {
+        try (Stream<Path> children = Files.list(parent)) {
+            return children.map(p -> p.getFileName().toString()).filter(n -> n.endsWith(suffix)).toList();
+        } catch (IOException e) {
+            return List.of();
+        }
+    }
+
+    /**
+     * The names of the installer of {@code version} in its folder, whole and while it is received.
+     */
+    @NotNull
+    private static List<String> installerNames(@NotNull String version, @NotNull UpdateTarget here) {
+        return List.of(UpdateFeed.expectedFileName(version, here.arch(), here.kind()), installerPart(version, here));
+    }
+
+    @NotNull
+    private static String installerPart(@NotNull String version, @NotNull UpdateTarget here) {
+        return UpdateFeed.expectedFileName(version, here.arch(), here.kind()) + UpdateHttp.PART;
+    }
+
+    /**
+     * Removes {@code names} in {@code parent}, and {@code parent} when nothing else is in it.
+     */
+    private static void removeOwn(@NotNull Path parent, @NotNull List<String> names) {
+        for (String name : names) {
+            UpdateFiles.deleteTree(parent.resolve(name));
+        }
+        UpdateFiles.delete(parent);
+        log.debug("Removed from the updates folder: " + parent.getFileName()); //$NON-NLS-1$
+    }
+
+    private void removeOldPart(@NotNull Path part) {
+        try {
+            if (Files.isRegularFile(part, LinkOption.NOFOLLOW_LINKS)
+                && clock.getAsLong() - Files.getLastModifiedTime(part).toMillis() > OLD_PART_MS) {
+                UpdateFiles.delete(part);
+            }
+        } catch (IOException ignored) {
+            // (left for the next time)
+        }
+    }
+
+    /**
      * Removes the received files of other versions (a version superseded by a newer one). The installer kept for a
-     * rollback ({@code previous/}) and the bundles put aside ({@code before-*}) stay.
+     * rollback ({@code previous/}) and the bundles put aside ({@code before-*}) stay ({@link #removeLeftovers}).
      */
     private void removeOtherVersions(@NotNull String keep) {
         try (Stream<Path> children = Files.list(folder)) {
