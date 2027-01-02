@@ -36,6 +36,7 @@ import java.util.HexFormat;
  *
  * 변경 이력:
  * - 2026-11-07 최초 작성 (docs/chromite/auto-update.md)
+ * - 2027-01-02 사용자가 고른 파일의 버전({@link #claimedVersion}) (작업 1442, docs/chromite/auto-update.md "파일에서 업데이트")
  */
 public interface UpdateVerifier {
 
@@ -44,6 +45,13 @@ public interface UpdateVerifier {
      */
     @NotNull
     Verdict verify(@NotNull Path file, @NotNull UpdateEntry entry) throws InterruptedException;
+
+    /**
+     * The version a file the user picked names, or null when it is not a file this platform updates from. Read from the
+     * file, whose name can be anything; nothing of it runs. Only a claim until {@link #verify} has passed.
+     */
+    @Nullable
+    String claimedVersion(@NotNull Path file) throws IOException;
 
     /**
      * @param step the check that failed, null when all passed

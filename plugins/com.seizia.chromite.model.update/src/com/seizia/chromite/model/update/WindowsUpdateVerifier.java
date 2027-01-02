@@ -20,11 +20,20 @@ import com.google.gson.JsonElement;
 import com.google.gson.JsonObject;
 import com.google.gson.JsonParser;
 import com.google.gson.JsonPrimitive;
+import com.sun.jna.platform.win32.VerRsrc;
+import com.sun.jna.platform.win32.VersionUtil;
 import org.jkiss.code.NotNull;
 import org.jkiss.code.Nullable;
 
+import java.io.IOException;
+import java.io.InputStream;
+import java.nio.ByteBuffer;
+import java.nio.ByteOrder;
+import java.nio.charset.StandardCharsets;
+import java.nio.file.Files;
 import java.nio.file.Path;
 import java.time.Duration;
+import java.util.Arrays;
 import java.util.List;
 import java.util.Map;
 
@@ -48,6 +57,8 @@ import java.util.Map;
  *
  * 변경 이력:
  * - 2026-11-07 최초 작성 (docs/chromite/auto-update.md)
+ * - 2027-01-02 사용자가 고른 파일이 Chromite 설치 프로그램인지와 그 버전({@link #claimedVersion}), Windows가 신뢰하지 않는 서명을
+ *   {@link UpdateStep#TRUST}로 따로 알림(통과하지 않는 것은 같음) (작업 1442, docs/chromite/auto-update.md "파일에서 업데이트")
  */
 public final class WindowsUpdateVerifier implements UpdateVerifier {
 
@@ -57,9 +68,20 @@ public final class WindowsUpdateVerifier implements UpdateVerifier {
     public static final String PUBLISHER = "CN=Seizia, O=Seizia, L=Cheongju-si, S=North Chungcheong, C=KR"; //$NON-NLS-1$
     public static final String PRODUCT_NAME = "Chromite"; //$NON-NLS-1$
     private static final String STATUS_VALID = "Valid"; //$NON-NLS-1$
+    // Also "the chain ends in a root certificate that is not trusted"
+    private static final String STATUS_UNKNOWN = "UnknownError"; //$NON-NLS-1$
     private static final String FILE_VARIABLE = "CHROMITE_UPDATE_FILE"; //$NON-NLS-1$
     private static final String MARKER = "CHROMITE-SIGNATURE:"; //$NON-NLS-1$
     private static final Duration CHECK_TIME = Duration.ofSeconds(60);
+    // The header of an NSIS program (Source/exehead/fileform.h): int flags, int signature, then the text. The program looks for
+    // its own header the same way, at every 512th byte
+    private static final int HEADER_STEP = 512;
+    private static final int HEADER_SIGNATURE = 0xDEADBEEF;
+    private static final byte[] HEADER_TEXT = "NullsoftInst".getBytes(StandardCharsets.US_ASCII); //$NON-NLS-1$
+    // The flags of other kinds of NSIS programs. The setup has neither (tools/installer/chromite.nsi)
+    private static final int HEADER_FLAGS_OTHER = 1 | 2;
+    // The program part before the header is about 330 KB
+    private static final int MAX_PROGRAM_BYTES = 8 * 1024 * 1024;
     private static final String SCRIPT = String.join("\n", //$NON-NLS-1$
         "$ErrorActionPreference = 'Stop'", //$NON-NLS-1$
         "$ProgressPreference = 'SilentlyContinue'", //$NON-NLS-1$
@@ -115,6 +137,42 @@ public final class WindowsUpdateVerifier implements UpdateVerifier {
         return step == null ? Verdict.OK : Verdict.fail(step);
     }
 
+    @Nullable
+    @Override
+    public String claimedVersion(@NotNull Path file) throws IOException {
+        if (!isSetup(file)) {
+            return null;
+        }
+        try {
+            VerRsrc.VS_FIXEDFILEINFO info = VersionUtil.getFileVersionInfo(file.toAbsolutePath().toString());
+            return info.getProductVersionMajor() + "." + info.getProductVersionMinor() + "." + info.getProductVersionRevision(); //$NON-NLS-1$ //$NON-NLS-2$
+        } catch (RuntimeException | UnsatisfiedLinkError e) {
+            return null;
+        }
+    }
+
+    /**
+     * Whether {@code file} is a setup program as {@code tools/installer/chromite.nsi} builds it.
+     */
+    static boolean isSetup(@NotNull Path file) throws IOException {
+        byte[] program;
+        try (InputStream in = Files.newInputStream(file)) {
+            program = in.readNBytes(MAX_PROGRAM_BYTES);
+        }
+        if (program.length < HEADER_STEP || program[0] != 'M' || program[1] != 'Z') {
+            return false;
+        }
+        ByteBuffer buffer = ByteBuffer.wrap(program).order(ByteOrder.LITTLE_ENDIAN);
+        int textStart = 2 * Integer.BYTES;
+        for (int at = 0; at + textStart + HEADER_TEXT.length <= program.length; at += HEADER_STEP) {
+            if (buffer.getInt(at + Integer.BYTES) == HEADER_SIGNATURE
+                && Arrays.equals(program, at + textStart, at + textStart + HEADER_TEXT.length, HEADER_TEXT, 0, HEADER_TEXT.length)) {
+                return (buffer.getInt(at) & HEADER_FLAGS_OTHER) == 0;
+            }
+        }
+        return false;
+    }
+
     /**
      * The signature checks in their order; null when all pass.
      */
@@ -124,7 +182,7 @@ public final class WindowsUpdateVerifier implements UpdateVerifier {
             return UpdateStep.CHECKER;
         }
         if (!STATUS_VALID.equals(signature.status())) {
-            return UpdateStep.SIGNATURE;
+            return STATUS_UNKNOWN.equals(signature.status()) && publisher.equals(signature.subject()) ? UpdateStep.TRUST : UpdateStep.SIGNATURE;
         }
         if (!publisher.equals(signature.subject())) {
             return UpdateStep.PUBLISHER;

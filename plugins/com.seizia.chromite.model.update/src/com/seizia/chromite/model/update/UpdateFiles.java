@@ -17,11 +17,18 @@
 package com.seizia.chromite.model.update;
 
 import org.jkiss.code.NotNull;
+import org.jkiss.code.Nullable;
 
 import java.io.IOException;
+import java.io.InputStream;
+import java.io.OutputStream;
 import java.nio.file.Files;
 import java.nio.file.Path;
+import java.security.MessageDigest;
+import java.security.NoSuchAlgorithmException;
 import java.util.Comparator;
+import java.util.HexFormat;
+import java.util.function.BooleanSupplier;
 import java.util.stream.Stream;
 
 /**
@@ -32,10 +39,44 @@ import java.util.stream.Stream;
  *
  * 변경 이력:
  * - 2026-11-07 최초 작성 (docs/chromite/auto-update.md)
+ * - 2027-01-02 {@link #copy}: 사용자가 고른 파일을 업데이트 폴더로 복사 (작업 1442, docs/chromite/auto-update.md "파일에서 업데이트")
  */
 final class UpdateFiles {
 
     private UpdateFiles() {
+    }
+
+    /**
+     * Copies the bytes of {@code source} into the new file {@code target}, and nothing else of it (no mark of its origin, as
+     * with a download).
+     *
+     * @param stopped polled between reads; true ends the copy
+     * @return the SHA-256 of the bytes written, or null when stopped
+     */
+    @Nullable
+    static String copy(@NotNull Path source, @NotNull Path target, long maxBytes, @NotNull BooleanSupplier stopped) throws IOException {
+        MessageDigest digest;
+        try {
+            digest = MessageDigest.getInstance("SHA-256"); //$NON-NLS-1$
+        } catch (NoSuchAlgorithmException e) {
+            throw new IOException(e);
+        }
+        long bytes = 0;
+        byte[] buffer = new byte[1 << 16];
+        try (InputStream in = Files.newInputStream(source); OutputStream out = Files.newOutputStream(target)) {
+            for (int n; (n = in.read(buffer)) > 0; ) {
+                if (stopped.getAsBoolean()) {
+                    return null;
+                }
+                bytes += n;
+                if (bytes > maxBytes) {
+                    throw new IOException("The file is larger than " + maxBytes + " bytes"); //$NON-NLS-1$ //$NON-NLS-2$
+                }
+                out.write(buffer, 0, n);
+                digest.update(buffer, 0, n);
+            }
+        }
+        return HexFormat.of().formatHex(digest.digest());
     }
 
     static void deleteTree(@NotNull Path root) {

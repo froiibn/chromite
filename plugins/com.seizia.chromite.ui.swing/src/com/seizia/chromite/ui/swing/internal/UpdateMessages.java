@@ -44,6 +44,7 @@ public class UpdateMessages extends NLS {
 
     public static String update_button_ready;
     public static String update_button_ready_tip;
+    public static String update_button_ready_tip_restart;
     public static String update_button_ready_tip_all_users;
     public static String update_restart_now;
     public static String update_whats_new;
@@ -59,6 +60,7 @@ public class UpdateMessages extends NLS {
     public static String update_step_sha256;
     public static String update_step_checker;
     public static String update_step_signature;
+    public static String update_step_trust;
     public static String update_step_publisher;
     public static String update_step_timestamp;
     public static String update_step_product;
@@ -112,17 +114,35 @@ public class UpdateMessages extends NLS {
     public static String update_options_auto;
     public static String update_options_version;
     public static String update_options_check_now;
+    public static String update_options_file;
+    public static String update_options_file_tip;
     public static String update_options_checking;
     public static String update_options_up_to_date;
     public static String update_options_unreachable;
     public static String update_options_downloading;
     public static String update_options_ready;
+    public static String update_options_ready_restart;
     public static String update_options_ready_all_users;
     public static String update_options_available;
     public static String update_options_failed;
     public static String update_options_off;
     public static String update_options_notify;
     public static String update_options_privacy;
+
+    public static String update_file_title;
+    public static String update_file_open_title;
+    public static String update_file_filter_windows;
+    public static String update_file_filter_mac;
+    public static String update_file_checking;
+    public static String update_file_ready;
+    public static String update_file_other_windows;
+    public static String update_file_other_mac;
+    public static String update_file_same;
+    public static String update_file_older;
+    public static String update_file_below_ready;
+    public static String update_file_refused;
+    public static String update_file_untrusted;
+    public static String update_file_not_read;
 
     public static String exit_txn_title;
     public static String exit_txn_message;
