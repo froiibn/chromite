@@ -528,7 +528,7 @@ viewColumnList: columnNameList;
 levelsClause: (CASCADED|LOCAL);
 
 // schema ddl
-createIndexStatement: CREATE (OR REPLACE)? UNIQUE? indexKind? INDEX indexConcurrently? (IF NOT EXISTS)? (qualifiedName ON tableName|unnamedIndex)
+createIndexStatement: CREATE (OR REPLACE)? UNIQUE? indexKind? INDEX indexConcurrently? (IF NOT EXISTS)? (qualifiedName indexMethod? ON tableName|unnamedIndex)
     indexColumns? indexCondition? ddlStatementTail?;
 createNamedObjectStatement: (CREATE (OR (REPLACE|ALTER))?|RECREATE) routineCreateModifier* createObjectKind (IF NOT EXISTS)? qualifiedName
     (routineDefinition|ddlStatementTail)?;
@@ -895,6 +895,8 @@ indexKind: PRIMARY? Identifier Identifier?;
 indexConcurrently: CONCURRENTLY;
 // CREATE INDEX ON t (a) of PostgreSQL, CREATE FULLTEXT INDEX ON t (a) of SQL Server
 unnamedIndex: ON tableName;
+// CREATE INDEX i USING btree ON t (a) of MySQL and MariaDB
+indexMethod: USING anyWord;
 
 // The heading of a T-SQL trigger. Its first words have tokens of their own, so that the triggers of other databases are read as if this
 // rule weren't there: a predicate is not asked while the parser looks ahead

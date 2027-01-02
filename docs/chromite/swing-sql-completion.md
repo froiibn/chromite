@@ -793,7 +793,7 @@ Oracle이 아닌 DB의 트리거·프로시저·함수 본문에서 자동 완�
 - **`DELETE`의 조건 안.** `DELETE FROM t WHERE (id = |)`처럼 문장 끝이 아닌 자리에도 `t`의 열이 나온다. 전에는 낱말만 나왔다.
 - **`CREATE INDEX … WHERE |`**(PostgreSQL, SQLite, SQL Server). 조건에 `t`의 열과 식에 쓸 낱말이 나온다. 전에는 괄호 뒤를 낱말의 나열로만 읽어 비어 있었다. 괄호와 `WHERE` 사이의 `INCLUDE`, `WITH`, `USING`은 여전히 낱말의 나열이다(`indexOptions`).
   조건에서 읽지 못하는 부분(`~~`, `= ANY (…)`)부터는 전처럼 `ddlStatementTail`이 받으므로 오류가 늘지 않는다. `WHERE`는 받지 않는 DB가 있어 제안하지 않는다.
-- **색인의 종류.** `CREATE NONCLUSTERED INDEX`, `CREATE BITMAP INDEX`, `CREATE INDEX CONCURRENTLY`, 이름 없는 `CREATE INDEX ON t`도 같은 문장으로 읽어 괄호와 `WHERE`에 `t`의 열이 나온다(작업 1415). 그 낱말과 이름 자리의 `ON`은 DB마다 달라 제안하지 않는다.
+- **색인의 종류.** `CREATE NONCLUSTERED INDEX`, `CREATE BITMAP INDEX`, `CREATE INDEX CONCURRENTLY`, 이름 없는 `CREATE INDEX ON t`, MySQL과 MariaDB의 `CREATE INDEX i USING btree ON t`(작업 1423)도 같은 문장으로 읽어 괄호와 `WHERE`에 `t`의 열이 나온다(작업 1415). 그 낱말과 이름 자리의 `ON`은 DB마다 달라 제안하지 않는다.
 - 남은 것: `CREATE INDEX i ON t USING btree (|)`, `CREATE INDEX … WHERE (|)`와 `WHERE t.|`, `(a, b) IN ((1, 2), (|))`, `AS`도 없는 `CAST(|)`, 닫히지 않은 `VALUES (|`.
 
 ### INSERT의 별칭
@@ -930,3 +930,4 @@ PL/SQL과 PL/pgSQL(`$$` 본문)에서 선언한 `r t%ROWTYPE`, `r c%ROWTYPE`와 
 - 2027-01-02 종류가 있는 색인, `CONCURRENTLY`, 이름 없는 색인을 읽음(작업 1415, `chromite/task-1415-index-kinds`, 위 "비어 있는 값과 열 목록"). 영향받을 수 있는 기능: 위 "이 문법을 읽는 곳"의 자동 완성, 이름 이동, DDL 뒤 탐색기 갱신. 회귀 테스트는 실행하지 않았다
 - 2027-01-02 T-SQL 트리거의 머리에 있는 여러 이벤트와 옵션을 읽음(작업 1417, `chromite/task-1417-trigger-heads`, 위 "T-SQL 트리거의 머리"). 영향받을 수 있는 기능: 위 "이 문법을 읽는 곳"의 자동 완성, 이름 이동, DDL 뒤 탐색기 갱신(SQL Server, Sybase). 회귀 테스트는 실행하지 않았다
 - 2027-01-02 모듈 밖의 T-SQL 스크립트에서도 `;` 없이 이어 쓴 문장을 나눠 커서의 문장만 읽음(작업 1421, `chromite/task-1421-plain-script`, 위 "본문 안의 문장"). 영향받을 수 있는 기능: SQL Server·Sybase의 자동 완성, 이름 이동. 회귀 테스트는 실행하지 않았다
+- 2027-01-02 `USING`을 테이블 앞에 쓴 `CREATE INDEX`를 읽음(작업 1423, `chromite/task-1423-index-using`, 위 "비어 있는 값과 열 목록"). 영향받을 수 있는 기능: 위 "이 문법을 읽는 곳"의 자동 완성, 이름 이동, DDL 뒤 탐색기 갱신. 회귀 테스트는 실행하지 않았다
