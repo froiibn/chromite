@@ -1,7 +1,7 @@
 /*
  * DBeaver - Universal Database Manager
  * Copyright (C) 2010-2026 DBeaver Corp and others
- * Modifications Copyright (C) 2026 Chromite contributors
+ * Modifications Copyright (C) 2026-2027 Chromite contributors
  *
  * Licensed under the Apache License, Version 2.0 (the "License");
  * you may not use this file except in compliance with the License.
@@ -29,6 +29,12 @@ import java.util.List;
 
 /**
  * Matches line-isolated delimiters that separate script batches.
+ * <p>
+ * 설계: 스캐너는 글의 모든 자리에서 이 규칙을 묻는다. 그래서 구분자가 그 자리에 있을 때만 줄의 앞부분을 보고, 공백이 아닌 글자에서 멈춘다.
+ * <p>
+ * 변경 이력:
+ * - 2027-01-02 Chromite: 자리마다 줄의 처음으로 돌아가 걸리는 시간이 줄 길이의 제곱으로 늘던 것을 고침
+ *   (작업 1459, docs/chromite/swing-query-commands.md "긴 줄과 배치 구분자")
  */
 public class SQLBatchDelimiterRule extends SQLDelimiterRule {
     private List<TPRule> lineCommentRules = List.of();
@@ -68,15 +74,17 @@ public class SQLBatchDelimiterRule extends SQLDelimiterRule {
     @Override
     @NotNull
     public TPToken evaluate(@NotNull TPCharacterScanner scanner) {
-        if (!hasOnlyWhitespaceBefore(scanner)) {
-            return TPTokenAbstract.UNDEFINED;
-        }
-
         int startOffset = scanner.getOffset();
         TPToken token = super.evaluate(scanner);
         if (token.isUndefined()) {
             return token;
         }
+        int matchEndOffset = scanner.getOffset();
+        restoreOffset(scanner, startOffset);
+        if (!hasOnlyWhitespaceBefore(scanner)) {
+            return TPTokenAbstract.UNDEFINED;
+        }
+        restoreOffset(scanner, matchEndOffset);
 
         consumeSuffix(scanner);
         int delimiterEndOffset = scanner.getOffset();
@@ -111,13 +119,14 @@ public class SQLBatchDelimiterRule extends SQLDelimiterRule {
         } catch (UnsupportedOperationException e) {
             column = 0;
         }
-        for (int i = 0; i < column; i++) {
+        int offset = scanner.getOffset();
+        boolean whitespace = true;
+        for (int i = 0; i < column && whitespace; i++) {
+            scanner.unread();
+            whitespace = Character.isWhitespace(scanner.read());
             scanner.unread();
         }
-        boolean whitespace = true;
-        for (int i = 0; i < column; i++) {
-            whitespace &= Character.isWhitespace(scanner.read());
-        }
+        restoreOffset(scanner, offset);
         return whitespace;
     }
 
