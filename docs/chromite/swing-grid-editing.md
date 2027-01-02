@@ -593,7 +593,7 @@ SQLite는 INSERT가 `ON CONFLICT IGNORE`로 무시되어도 그 전에 넣은 �
 | `t.*`와 하위 쿼리를 조인했을 때 하위 쿼리 쪽 열 | 안쪽 열이 증명되지 않음(`t`의 열은 전처럼 편집됨) |
 
 **증명을 하위 쿼리 안으로 넓히지 않은 이유:** 안쪽 글을 읽어 열은 증명해도 행은 증명되지 않는다. `GROUP BY`, `DISTINCT`, 창 함수, 행을 되풀이하는 조인이 안에 있으면 같은 키의 값이 다른 행의 것이다.
-틀린 거절은 불편이고 틀린 열은 데이터 손실이라 거절하는 쪽을 골랐다. PostgreSQL은 드라이버가 실제 열 이름을 주므로(`getBaseColumnName`) 따로 다룬다(작업 1027).
+틀린 거절은 불편이고 틀린 열은 데이터 손실이라 거절하는 쪽을 골랐다. PostgreSQL은 드라이버가 실제 열 이름을 주므로 따로 다룬다(아래 "PostgreSQL이 알려 주는 열").
 
 **테이블 이름 없는 열을 서버의 거절에 기대지 않는 이유:** 같은 이름이 테이블과 하위 쿼리에 함께 있으면 SQLite, PostgreSQL, MySQL, MariaDB, SQL Server, Oracle은 `JOIN`, `LEFT JOIN`, 쉼표, CTE, 뷰,
 (있는 곳은) `LATERAL`에서 모두 거절한다. 재지 않은 DB가 말없이 한쪽을 고를 수 있어, 거절됐으리라 여기지 않고 하위 쿼리의 열 이름을 읽어 확인한다.
@@ -612,6 +612,35 @@ SQLite는 INSERT가 `ON CONFLICT IGNORE`로 무시되어도 그 전에 넣은 �
 - **ClickHouse의 별칭(`SQLDialect.isAliasBeforeColumn`):** ClickHouse는 선택 목록의 별칭을 같은 이름의 열보다 먼저 읽는다(ClickHouse 문서의 `prefer_column_name_to_alias`). `SELECT u AS id, id AS k FROM t`의 `k`는
   `id`가 아니라 `u`다. 테이블 이름 없이 쓴 이름이 다른 항목의 별칭이면 잇지 않는다. 식의 별칭(`u+1 AS id`)과, 별칭과 이름이 같은 `*`의 열도 같다. `prefer_column_name_to_alias`를 켠 쿼리에서도 잇지 않는다. 서버가 없어 실제 ClickHouse에서는 확인하지 못했다.
 - **한계:** SQL Server의 `SET QUOTED_IDENTIFIER OFF` 세션에서도 `"code"`는 글이지만 열로 잇는다. 드라이버가 테이블 이름을 주지 않아 글로는 가릴 수 없고, 기본(켜짐)에서는 큰따옴표가 열의 이름이라 막지 않았다.
+
+### PostgreSQL이 알려 주는 열 (2027-01-02, 작업 1027)
+
+PostgreSQL은 결과의 열마다 그것이 어느 테이블의 몇 번째 열인지 함께 보낸다. 별칭, 하위 쿼리, CTE, `DISTINCT`, `GROUP BY`, `LATERAL`을 지나도 맞고, 식·집계·`UNION`·재귀 CTE·함수의 열에는 보내지 않는다.
+드라이버의 `getBaseColumnName`이 그 이름이다(`DBCAttributeMetaData.getBaseColumnName`). 그래서 열은 서버가 증명한다. 행은 증명하지 않는다: 하위 쿼리 안의 자기 조인은 한 결과 행에 두 행의 열을 준다.
+
+**규칙:** 쿼리의 글이 증명하지 못한 열도, 그 열의 테이블을 쿼리가 한 번만 읽으면 잇는다(`ResultColumnTables.addBaseColumns`). 한 번만 읽은 테이블의 열은 한 결과 행에서 모두 한 행의 것이다.
+
+- 세는 일은 글이 한다(`SQLResultColumnOrigins.isReadOnce`). 행을 만드는 곳(FROM, 조인, 그 안의 하위 쿼리)만 센다. 조건과 선택 목록의 하위 쿼리는 값만 준다. CTE는 쓰는 곳마다 그 안의 테이블을 센다.
+- 스키마가 달라도 이름이 같으면 같은 테이블로 센다.
+- 데이터를 바꾸는 CTE, `WITH RECURSIVE`, `UNION` 같은 집합 연산이 행을 만드는 곳에 있는 쿼리는 세지 않고 전의 규칙만 쓴다.
+- 글이 증명한 열이 있으면 그 테이블의 열만 더한다. 두 테이블의 열이 이어진 결과는 편집되지 않으므로, 전에 편집되던 조인이 읽기 전용이 되지 않게 한다.
+- 키의 열이 결과에 없으면 전처럼 읽기 전용이다. 바깥 조인이 만든 빈 행은 키가 NULL이라 저장이 실패하고 아무 행도 바뀌지 않는다.
+- PostgreSQL 서버 형식(TimescaleDB, Google Cloud SQL 포함)만 쓴다(`PostgreServerExtension.supportsBaseColumnsInResults`). 다른 계열 서버가 같은 답을 주는지는 확인하지 않았다.
+- 서버에 보내는 질의는 늘지 않는다. 드라이버가 테이블 이름을 읽을 때 함께 읽어 둔 값이다.
+
+| 쿼리(`t`의 키는 `id`) | 26.6.0까지 | 지금 |
+|---|---|---|
+| `SELECT id, i FROM (SELECT id, u AS i FROM t) x` | 읽기 전용 | 편집됨. `i`는 `u`에 쓴다 |
+| `WITH c AS (SELECT id AS k, i FROM t) SELECT k, i FROM c` | 읽기 전용 | 편집됨. 키는 `k`에서 읽는다 |
+| `SELECT id, i FROM (SELECT DISTINCT id, i FROM t) x` | 읽기 전용 | 편집됨 |
+| `SELECT a, b FROM t AS x(a, c, b)` | 읽기 전용 | 편집됨 |
+| `SELECT id, i FROM (SELECT u AS id, i FROM t) x` | 읽기 전용 | 읽기 전용(키가 결과에 없음) |
+| `SELECT id, i FROM (SELECT a.id, b.i FROM t a JOIN t b ON …) x` | 읽기 전용 | 읽기 전용(`t`를 두 번 읽음) |
+| `WITH c AS (SELECT id, i FROM t) SELECT a.id, b.i FROM c a JOIN c b ON …` | 읽기 전용 | 읽기 전용(`c`를 두 번 씀) |
+
+이은 열은 직접 읽은 테이블의 열과 같다: 저장, 삭제, 새 행, SQL 생성이 테이블의 열 이름을 쓰고, 쿼리의 데이터 전송은 새 테이블의 열 형식을 그 열에서 정한다.
+
+데이터를 바꾸는 CTE를 FROM에 쓴 쿼리는 26.6.0까지 글을 읽다가 내부 오류가 나서 다른 테이블의 열도 읽기 전용이었다. 이제 그 CTE의 열만 잇지 않는다.
 
 ### 다른 연결이 만든 테이블의 결과 (2026-12-28, 작업 1011)
 
@@ -1835,3 +1864,6 @@ INSERT가 두 번 들어간다. 같은 글이 롤백이 실패했을 때, 그리
   영향받을 수 있는 기능: 이진 열과 LOB 열의 붙여넣기, 16진수로 편집, 파일에서 불러오기, 실행 취소.
 - 2027-01-02 작업 1418(`chromite/task-1418-array-fractions`): 정수의 배열에 넣은 소수를 저장하지 않고 거절함("정수 열에 넣은 소수"). `model`의 `WholeNumberColumns`. 회귀 테스트는 실행하지 않았다.
   영향받을 수 있는 기능: 수의 배열 열이 있는 결과 표의 저장과 미리 보기.
+- 2027-01-02 작업 1027(`chromite/task-1027-postgresql-column-origin`): PostgreSQL에서 하위 쿼리와 CTE를 지난 열도 서버가 알려 주는 테이블 열에 잇고, 그 테이블을 한 번만 읽는 쿼리만 편집함("PostgreSQL이 알려 주는 열").
+  데이터를 바꾸는 CTE를 쓴 쿼리의 내부 오류도 고침. `model`의 `SQLResultColumnOrigins`·`ResultColumnTables`·`DBCAttributeMetaData`, `ext.postgresql`의 `PostgreColumnMetaData`(새로 만듦)·
+  `PostgreResultSetMetaDataImpl`·`PostgreServerExtension`. 회귀 테스트는 실행하지 않았다. 영향받을 수 있는 기능: PostgreSQL의 쿼리 결과 편집·삭제·새 행, SQL 생성, Copy As SQL INSERT, 쿼리 결과의 데이터 전송(새 테이블의 열 형식)

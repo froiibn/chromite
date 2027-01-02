@@ -54,6 +54,8 @@ import java.util.Map;
  *   docs/chromite/quoted-names.md)
  * - 2027-01-02 Chromite: {@link #supportsUnlimitedNumeric}는 기본 거짓. 자릿수를 정하는 서버 형식이 있고, 거기서는 소수가 말없이 사라진다
  *   (작업 1405, docs/chromite/swing-data-transfer.md "정밀도 없는 수")
+ * - 2027-01-02 Chromite: {@link #supportsBaseColumnsInResults}는 기본 거짓 (작업 1027, docs/chromite/swing-grid-editing.md
+ *   "PostgreSQL이 알려 주는 열")
  */
 public abstract class PostgreServerExtensionBase implements PostgreServerExtension {
 
@@ -422,6 +424,11 @@ public abstract class PostgreServerExtensionBase implements PostgreServerExtensi
 
     @Override
     public boolean supportsEntityMetadataInResults() {
+        return false;
+    }
+
+    @Override
+    public boolean supportsBaseColumnsInResults() {
         return false;
     }
 

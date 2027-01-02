@@ -55,6 +55,8 @@ import java.util.Set;
  * - 2026-12-28 최초 작성 (작업 1021, docs/chromite/swing-grid-editing.md "결과 열이 어느 테이블의 열인지")
  * - 2026-12-29 식의 별칭도 봄. 별칭을 열보다 먼저 읽는 서버의 이름과, 따옴표를 글로 읽을 수 있는 서버의 이름은 열의 증명이 아님: MySQL에서
  *   {@code SELECT "code" AS code}의 글을 키로 써서 다른 행을 고쳤다 (작업 1047, 같은 문서)
+ * - 2027-01-02 {@link #isReadOnce}: 열을 알려 주는 서버(PostgreSQL)에서 행을 증명하는 데 씀. 데이터를 바꾸는 CTE를 읽다가 생기던 내부 오류를 고침
+ *   (작업 1027, 같은 문서 "PostgreSQL이 알려 주는 열")
  */
 public final class SQLResultColumnOrigins {
 
@@ -63,6 +65,9 @@ public final class SQLResultColumnOrigins {
 
     /** Catalog, schema and table */
     private static final int MAX_TABLE_NAME_PARTS = 3;
+
+    /** Queries of the WITH that use each other twice double the sources with each of them */
+    private static final int MAX_ROW_SOURCES = 1000;
 
     /** Clauses after a table name that the parser reads as an alias with column names: {@code t PARTITION (p0)} */
     private static final Set<String> CLAUSES_READ_AS_ALIAS = Set.of("PARTITION", "SUBPARTITION", "OPTION");
@@ -121,6 +126,7 @@ public final class SQLResultColumnOrigins {
     }
 
     private final DBPDataSource dataSource;
+    private final Select query;
     private final List<Source> sources;
     // null for an expression
     private final List<Item> items;
@@ -128,9 +134,13 @@ public final class SQLResultColumnOrigins {
     private final List<String> aliases;
     private final boolean grouped;
     private final boolean hasCommonColumns;
+    // Names without quotes, null before they are read. Empty when a part of the query is not understood
+    private List<String> rowTables;
+    private int rowSourceCount;
 
     private SQLResultColumnOrigins(
         @NotNull DBPDataSource dataSource,
+        @NotNull Select query,
         @NotNull List<Source> sources,
         @NotNull List<Item> items,
         @NotNull List<String> aliases,
@@ -138,6 +148,7 @@ public final class SQLResultColumnOrigins {
         boolean hasCommonColumns
     ) {
         this.dataSource = dataSource;
+        this.query = query;
         this.sources = sources;
         this.items = items;
         this.aliases = aliases;
@@ -152,7 +163,8 @@ public final class SQLResultColumnOrigins {
     public static SQLResultColumnOrigins read(@NotNull DBPDataSource dataSource, @NotNull SQLQuery query) {
         List<WithItem<?>> withItems = new ArrayList<>();
         boolean grouped = false;
-        Select select = query.getStatement() instanceof Select statement ? statement : null;
+        Select statement = query.getStatement() instanceof Select ? (Select) query.getStatement() : null;
+        Select select = statement;
         while (select != null) {
             withItems.addAll(CommonUtils.safeList(select.getWithItemsList()));
             if (select instanceof ParenthesedSelect parentheses) {
@@ -176,7 +188,8 @@ public final class SQLResultColumnOrigins {
                 sources.add(readSource(dataSource, join.getRightItem(), withItems));
                 hasCommonColumns |= join.isNatural() || !CommonUtils.isEmpty(join.getUsingColumns());
             }
-            return new SQLResultColumnOrigins(dataSource, sources, readItems(plain), readAliases(plain), grouped, hasCommonColumns);
+            return new SQLResultColumnOrigins(
+                dataSource, statement, sources, readItems(plain), readAliases(plain), grouped, hasCommonColumns);
         }
         return null;
     }
@@ -222,8 +235,11 @@ public final class SQLResultColumnOrigins {
         boolean isChanged = hasColumnNames || table.getPivot() != null || table.getUnPivot() != null;
         if (!named.isEmpty() || isChanged || name.size() > MAX_TABLE_NAME_PARTS) {
             WithItem<?> query = named.size() == 1 && !isChanged && CommonUtils.isEmpty(named.getFirst().getWithItemList()) ? named.getFirst() : null;
+            // Not getSelect(): it fails for a query of the WITH that changes data
             return new Source(
-                null, alias != null ? alias : table.getName(), query == null ? null : readColumnNames(dataSource, query.getSelect()));
+                null,
+                alias != null ? alias : table.getName(),
+                query != null && query.getParenthesedStatement() instanceof Select select ? readColumnNames(dataSource, select) : null);
         }
         return new Source(name, alias, null);
     }
@@ -295,6 +311,86 @@ public final class SQLResultColumnOrigins {
      */
     public boolean isGrouped() {
         return grouped;
+    }
+
+    /**
+     * Whether the rows of the query are made from the table at one place of the text only: then all columns of the table in
+     * a row of the result are from one row of the table. Also looks into subqueries; a query of the WITH counts at each
+     * use. Tables of the same name in two schemas count as one table.
+     *
+     * @param tableName name of the table as the server has it
+     */
+    public boolean isReadOnce(@NotNull String tableName) {
+        if (rowTables == null) {
+            rowTables = new ArrayList<>();
+            if (!readRowTables(query, List.of())) {
+                rowTables.clear();
+            }
+        }
+        return rowTables.stream().filter(tableName::equalsIgnoreCase).count() == 1;
+    }
+
+    /**
+     * Collects the tables that the rows of the query are made from, each as often as it is read. Tables in conditions and
+     * in the select list only give values.
+     *
+     * @param outerItems queries of the WITH that the query sees
+     * @return false for a query that is not understood
+     */
+    private boolean readRowTables(@Nullable Select select, @NotNull List<WithItem<?>> outerItems) {
+        if (select instanceof Values) {
+            return true;
+        } else if (select == null) {
+            return false;
+        }
+        List<WithItem<?>> withItems = new ArrayList<>(outerItems);
+        for (WithItem<?> withItem : CommonUtils.safeList(select.getWithItemsList())) {
+            // A query that changes data gives its rows as they are after or before the change
+            if (withItem.isRecursive() || !(withItem.getParenthesedStatement() instanceof Select)) {
+                return false;
+            }
+            withItems.add(withItem);
+        }
+        if (select instanceof ParenthesedSelect parentheses) {
+            return readRowTables(parentheses.getSelect(), withItems);
+        }
+        return select instanceof PlainSelect plain && CommonUtils.isEmpty(plain.getLateralViews()) && CommonUtils.isEmpty(plain.getIntoTables())
+            && (plain.getFromItem() == null || readRowTables(plain.getFromItem(), plain.getJoins(), withItems));
+    }
+
+    private boolean readRowTables(@NotNull FromItem first, @Nullable List<Join> joins, @NotNull List<WithItem<?>> withItems) {
+        List<FromItem> fromItems = new ArrayList<>(List.of(first));
+        CommonUtils.safeList(joins).forEach(join -> fromItems.add(join.getRightItem()));
+        for (FromItem item : fromItems) {
+            if (++rowSourceCount > MAX_ROW_SOURCES || item.getPivot() != null || item.getUnPivot() != null) {
+                return false;
+            }
+            boolean isRead = switch (item) {
+                case Table table -> readRowTables(table, withItems);
+                case Select select -> readRowTables(select, withItems);
+                case ParenthesedFromItem parentheses -> readRowTables(parentheses.getFromItem(), parentheses.getJoins(), withItems);
+                // The columns of a function are columns of no table
+                case TableFunction ignored -> true;
+                default -> false;
+            };
+            if (!isRead) {
+                return false;
+            }
+        }
+        return true;
+    }
+
+    private boolean readRowTables(@NotNull Table table, @NotNull List<WithItem<?>> withItems) {
+        if (table.getNameParts().size() == 1) {
+            for (int i = withItems.size() - 1; i >= 0; i--) {
+                if (isSameName(withItems.get(i).getAliasName(), table.getName(), false)) {
+                    // It sees only the queries before it: a table of its own name in it is the table
+                    return readRowTables((Select) withItems.get(i).getParenthesedStatement(), withItems.subList(0, i));
+                }
+            }
+        }
+        rowTables.add(getPlainName(table.getName()));
+        return true;
     }
 
     /**
