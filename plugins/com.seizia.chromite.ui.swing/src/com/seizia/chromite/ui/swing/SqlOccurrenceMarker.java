@@ -22,11 +22,14 @@ import org.fife.ui.rsyntaxtextarea.RSyntaxDocument;
 import org.fife.ui.rsyntaxtextarea.RSyntaxTextArea;
 import org.fife.ui.rsyntaxtextarea.RSyntaxTextAreaHighlighter;
 import org.fife.ui.rsyntaxtextarea.Token;
+import org.fife.ui.rtextarea.DocumentRange;
 import org.fife.ui.rtextarea.SmartHighlightPainter;
 import org.jkiss.code.NotNull;
 import org.jkiss.code.Nullable;
 
 import java.lang.reflect.Method;
+import java.util.ArrayList;
+import java.util.List;
 
 /**
  * Marks the other occurrences of the name at the caret in any letter case.
@@ -37,9 +40,14 @@ import java.lang.reflect.Method;
  * {@code RSyntaxTextAreaHighlighter.addMarkedOccurrenceHighlight}는 라이브러리 패키지 안에서만 부를 수 있어 리플렉션으로 부른다.
  * 그 메서드를 찾지 못하면(라이브러리 버전이 바뀐 경우) 기본 표시기로 돌아간다.
  *
+ * 표시마다 화면의 자리를 줄의 처음부터 재므로 한 줄에 많으면 그 수의 제곱으로 느려진다. 그래서 한 줄에 찾기와 같은 수
+ * ({@link SearchMatches#MAX_MARKS_IN_LINE})를 넘게 있으면 하나도 표시하지 않는다: 일부만 표시하면 나머지가 없는 것으로 보인다. 줄 수는 제한하지
+ * 않는다. 30,000줄에 하나씩이면 0.1초다.
+ *
  * 변경 이력:
  * - 2026-12-15 최초 작성 (작업 412, SWT 대조 B-S35, docs/chromite/swing-sql-editor-ergonomics.md "같은 낱말 강조")
  * - 2026-12-29 20만 자가 넘는 줄과 긴 낱말의 조각은 이름이 아니므로 강조하지 않음 ({@link LongLineTokenMaker}, 작업 1232, docs/chromite/swing-sql-editor-ergonomics.md "아주 긴 줄")
+ * - 2027-01-02 한 줄에 200개를 넘게 있는 이름은 표시하지 않음. 한 줄에 3,000개면 커서를 놓을 때마다 창이 5.8초 멈췄다 (작업 1394, 같은 문서 "같은 이름 강조")
  */
 final class SqlOccurrenceMarker implements OccurrenceMarker {
 
@@ -87,14 +95,22 @@ final class SqlOccurrenceMarker implements OccurrenceMarker {
         String lexeme = token.getLexeme();
         int type = token.getType();
         int lineCount = document.getDefaultRootElement().getElementCount();
-        try {
-            for (int line = 0; line < lineCount; line++) {
-                for (Token t = document.getTokenListForLine(line); t != null && t.isPaintable(); t = t.getNextToken()) {
-                    if (t.getType() == type && t.length() == lexeme.length() && !LongLineTokenMaker.isPart(t)
-                        && t.getLexeme().equalsIgnoreCase(lexeme)) {
-                        addHighlight.invoke(highlighter, t.getOffset(), t.getEndOffset(), painter);
-                    }
+        List<DocumentRange> ranges = new ArrayList<>();
+        for (int line = 0; line < lineCount; line++) {
+            int before = ranges.size();
+            for (Token t = document.getTokenListForLine(line); t != null && t.isPaintable(); t = t.getNextToken()) {
+                if (t.getType() == type && t.length() == lexeme.length() && !LongLineTokenMaker.isPart(t)
+                    && t.getLexeme().equalsIgnoreCase(lexeme)) {
+                    ranges.add(new DocumentRange(t.getOffset(), t.getEndOffset()));
                 }
+            }
+            if (ranges.size() - before > SearchMatches.MAX_MARKS_IN_LINE) {
+                return;
+            }
+        }
+        try {
+            for (DocumentRange range : ranges) {
+                addHighlight.invoke(highlighter, range.getStartOffset(), range.getEndOffset(), painter);
             }
         } catch (ReflectiveOperationException e) {
             log.debug("Can't mark occurrences", e);
