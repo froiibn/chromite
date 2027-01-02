@@ -39,6 +39,7 @@ import com.seizia.chromite.model.exec.jdbc.JDBCTransactionStart;
 import com.seizia.chromite.model.impl.AbstractExecutionContext;
 import com.seizia.chromite.model.impl.jdbc.exec.JDBCSavepointImpl;
 import com.seizia.chromite.model.messages.ModelMessages;
+import com.seizia.chromite.model.qm.QMTransactionState;
 import com.seizia.chromite.model.qm.QMUtils;
 import com.seizia.chromite.model.runtime.AbstractJob;
 import com.seizia.chromite.model.runtime.BlockCanceler;
@@ -236,6 +237,8 @@ import java.util.stream.Stream;
  * - 2027-01-02 {@link #checkContextAlive}: 답이 없으면 살아 있다고 하지 않고 {@link DBCUnansweredCheckException}을 던짐. 드라이버에 시간 제한을 주지
  *   않고 여기서만 그만 기다린다. 제한이 지나면 드라이버가 열린 트랜잭션이 있는 세션도 닫았다. 세션마다 기다리는 확인은 하나다
  *   (작업 1453, docs/chromite/transactions.md "답이 없는 연결 확인")
+ * - 2027-01-02 {@code disconnect}: 옛 연결에서 아직 도는 호출을 잊음. 답이 없는 서버를 기다리는 호출 뒤에서 새 세션의 문장이 기다려 다시 연결이 끝나지
+ *   않았다 (작업 1453, docs/chromite/transactions.md "닫히지 않는 연결")
  */
 public class JDBCExecutionContext extends AbstractExecutionContext<JDBCDataSource, JDBCRemoteInstance>
     implements DBCTransactionManager, DBCTransactionProbe, DBPAdaptable {
@@ -376,8 +379,8 @@ public class JDBCExecutionContext extends AbstractExecutionContext<JDBCDataSourc
     // call that started after the cancel checked its target. Fair, so a call queued behind one cancel starts before a later
     // cancel checks it.
     private final ReentrantLock cancelGate = new ReentrantLock(true);
-    // Tracked driver calls in progress on this connection, of any session
-    private final AtomicInteger driverCallsInProgress = new AtomicInteger();
+    // Tracked driver calls in progress on this connection, of any session: how many of each thread, one inside another
+    private final Map<Thread, Integer> driverCalls = new ConcurrentHashMap<>();
     // Commits, rollbacks and other transaction control calls so far (probeTransaction)
     private final AtomicInteger transactionCallCount = new AtomicInteger();
 
@@ -649,6 +652,8 @@ public class JDBCExecutionContext extends AbstractExecutionContext<JDBCDataSourc
     }
 
     protected void disconnect(boolean removeContext) {
+        // Before the query manager hears of the end
+        boolean transactionPossible = isTransactionPossible();
         notifyTransactionListeners(DBCTransactionListener::transactionContextClosed);
         transactionListeners.clear();
         // Before the connection closes: a statement that waits must not start on it, nor open it again
@@ -657,7 +662,9 @@ public class JDBCExecutionContext extends AbstractExecutionContext<JDBCDataSourc
         // while UI may invoke callbacks to operate with connection
         synchronized (this) {
             // If we cannot determine if connection is in autocommit mode, assume that it is not
-            if (connection != null && !dataSource.closeConnection(connection, purpose, !isAutoCommit(false))) {
+            if (connection != null
+                && !dataSource.closeConnection(connection, purpose, !isAutoCommit(false), !transactionPossible)
+            ) {
                 log.debug("Connection close timeout");
             }
             this.serverSessionId = null;
@@ -668,7 +675,7 @@ public class JDBCExecutionContext extends AbstractExecutionContext<JDBCDataSourc
                 super.closeContext();
                 reopenInQueryManager = true;
             }
-            forgetAliveCheck();
+            forgetCalls();
             this.connection = null;
         }
         forgetOpenResults();
@@ -828,9 +835,10 @@ public class JDBCExecutionContext extends AbstractExecutionContext<JDBCDataSourc
         }
     }
 
-    // Whether the session may hold a transaction: also when that is not known
+    // Whether the session may hold a transaction: also when that is not known, and while a statement runs
     private boolean isTransactionPossible() {
-        return agentWorkStarted || QMUtils.getTransactionState(this).isOpen();
+        QMTransactionState transaction = QMUtils.getTransactionState(this);
+        return agentWorkStarted || transaction.isOpen() || transaction.isExecuting();
     }
 
     private void noteWork() {
@@ -839,15 +847,22 @@ public class JDBCExecutionContext extends AbstractExecutionContext<JDBCDataSourc
         }
     }
 
-    // The session ends: nobody waits for its answer any more, and the next session's statements must not
-    private void forgetAliveCheck() {
+    // The session ends. A call that still waits for its server may do so for as long as the network is silent: the next
+    // session's calls must not wait behind it. Its own end finds nothing to take back here. This thread waits for nothing
+    // and may go on with its work in the next session
+    private void forgetCalls() {
+        Thread current = Thread.currentThread();
         connectionLock.lock();
         try {
-            if (aliveCheck != null) {
-                directCalls.remove(aliveCheck.thread);
-                aliveCheck = null;
-                connectionFree.signalAll();
+            aliveCheck = null;
+            directCalls.removeIf(thread -> thread != current);
+            transactionCalls.removeIf(thread -> thread != current);
+            if (ownRollback != current) {
+                ownRollback = null;
             }
+            executingStatements.removeIf(executing -> executing.thread() != current);
+            driverCalls.keySet().removeIf(thread -> thread != current);
+            connectionFree.signalAll();
         } finally {
             connectionLock.unlock();
         }
@@ -1869,16 +1884,20 @@ public class JDBCExecutionContext extends AbstractExecutionContext<JDBCDataSourc
                 calls = transactionCallCount.get();
                 answer = JDBCTransactionProbe.probe(dataSource, dbCon);
             } while (transactionCallCount.get() != calls && retries-- > 0);
-            noticeReportedMode(reportedBefore);
-            if (serverModeUnread || driverModeBehind && answer != null && answer.kind() == DBCServerTransaction.Kind.NONE
-                || isOtherModeReported()
-            ) {
-                readServerCommitMode(dbCon);
+            if (this.connection == dbCon) {
+                noticeReportedMode(reportedBefore);
+                if (serverModeUnread || driverModeBehind && answer != null && answer.kind() == DBCServerTransaction.Kind.NONE
+                    || isOtherModeReported()
+                ) {
+                    readServerCommitMode(dbCon);
+                }
+                return answer;
             }
-            return answer;
         } finally {
             endDirectCall();
         }
+        // The session ended while it was asked: that answer says nothing about the next one
+        return probeTransaction();
     }
 
     /**
@@ -1973,6 +1992,9 @@ public class JDBCExecutionContext extends AbstractExecutionContext<JDBCDataSourc
         try {
             JDBCTransactionProbe.CommitMode mode = probe.readCommitMode(dataSource, dbCon);
             Boolean driverMode = readDriverMode(dbCon);
+            if (this.connection != dbCon) {
+                return;
+            }
             if (mode == null || driverMode == null) {
                 serverModeUnread = false;
                 return;
@@ -3459,7 +3481,7 @@ public class JDBCExecutionContext extends AbstractExecutionContext<JDBCDataSourc
             startTransactionCall();
         }
         passCancelGate(() -> {
-            driverCallsInProgress.incrementAndGet();
+            driverCalls.merge(Thread.currentThread(), 1, Integer::sum);
             Boolean reported = getReportedMode();
             if (reported != null) {
                 // The first of nested calls: the span of an Agent statement goes on around the calls inside it
@@ -3502,7 +3524,7 @@ public class JDBCExecutionContext extends AbstractExecutionContext<JDBCDataSourc
      */
     public void driverCallEnded() {
         noticeReportedMode(modeBeforeCall.remove(Thread.currentThread()));
-        driverCallsInProgress.decrementAndGet();
+        driverCalls.computeIfPresent(Thread.currentThread(), (thread, count) -> count > 1 ? count - 1 : null);
         if (transactionCalls.contains(Thread.currentThread())) {
             endTransactionCall();
         }
@@ -3520,7 +3542,7 @@ public class JDBCExecutionContext extends AbstractExecutionContext<JDBCDataSourc
      * Whether a tracked driver call of any session runs on this connection.
      */
     public boolean hasDriverCallsInProgress() {
-        return driverCallsInProgress.get() > 0;
+        return !driverCalls.isEmpty();
     }
 
     /**

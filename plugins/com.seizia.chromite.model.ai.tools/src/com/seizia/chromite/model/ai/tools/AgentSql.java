@@ -85,6 +85,7 @@ import java.time.LocalDate;
 import java.time.LocalDateTime;
 import java.time.temporal.Temporal;
 import java.util.ArrayList;
+import java.util.Collection;
 import java.util.Collections;
 import java.util.HashSet;
 import java.util.List;
@@ -318,6 +319,8 @@ import java.util.function.Predicate;
  *   docs/chromite/ai-agent.md "열린 트랜잭션을 커밋할 수 있는 호출")
  * - 2026-12-29 {@link #getCallDatabase}: 호출이 실행될 데이터베이스 (작업 1231,
  *   docs/chromite/ai-agent.md "질문의 데이터베이스")
+ * - 2027-01-02 {@link #getPendingSessions}, {@link #closeSessions}: 연결을 끊기 전 질문이 답이 없는 에이전트 세션을 가려냄
+ *   (작업 1453, docs/chromite/transactions.md "닫히지 않는 연결")
  */
 public final class AgentSql {
 
@@ -1949,6 +1952,37 @@ public final class AgentSql {
     }
 
     /**
+     * The agent's sessions on a connection that hold its open transactions.
+     */
+    @NotNull
+    public static List<DBCExecutionContext> getPendingSessions(@NotNull DBPDataSourceContainer container) {
+        return pools.entrySet().stream()
+            .filter(e -> e.getKey().containerId().equals(container.getId()))
+            .flatMap(e -> snapshot(e.getValue()).stream())
+            .filter(agentContext -> agentContext.pending)
+            .map(agentContext -> agentContext.context)
+            .toList();
+    }
+
+    /**
+     * Closes these sessions of the agent without ending their transactions first: they do not answer, and the user chose to
+     * end them. A session that a call still uses is left to the close of its connection.
+     */
+    public static void closeSessions(@NotNull Collection<DBCExecutionContext> sessions) {
+        for (List<AgentContext> pool : pools.values()) {
+            for (AgentContext agentContext : snapshot(pool)) {
+                if (sessions.contains(agentContext.context) && agentContext.lock.tryLock()) {
+                    try {
+                        discard(agentContext);
+                    } finally {
+                        agentContext.lock.unlock();
+                    }
+                }
+            }
+        }
+    }
+
+    /**
      * Like {@link #getPendingTransactionDatabases(DBPDataSourceContainer)}, but only the transactions that a writing call may
      * run in. More than one only when two calls at once have left one each: the call takes the first, and once that is ended
      * the other.
@@ -1996,7 +2030,19 @@ public final class AgentSql {
         @NotNull DBPDataSourceContainer container,
         boolean commit
     ) throws DBException {
-        return endTransactions(monitor, key -> key.containerId().equals(container.getId()), commit);
+        return endTransaction(monitor, container, commit, List.of());
+    }
+
+    /**
+     * @param except sessions to leave as they are ({@link #getPendingSessions})
+     */
+    public static int endTransaction(
+        @NotNull DBRProgressMonitor monitor,
+        @NotNull DBPDataSourceContainer container,
+        boolean commit,
+        @NotNull Collection<DBCExecutionContext> except
+    ) throws DBException {
+        return endTransactions(monitor, key -> key.containerId().equals(container.getId()), except, commit);
     }
 
     /**
@@ -2010,18 +2056,22 @@ public final class AgentSql {
         @Nullable String schema,
         boolean commit
     ) throws DBException {
-        endTransactions(monitor, findKey(monitor, container, database, schema)::equals, commit);
+        endTransactions(monitor, findKey(monitor, container, database, schema)::equals, List.of(), commit);
     }
 
-    private static int endTransactions(@NotNull DBRProgressMonitor monitor, @NotNull Predicate<ContextKey> asked, boolean commit)
-        throws DBException {
+    private static int endTransactions(
+        @NotNull DBRProgressMonitor monitor,
+        @NotNull Predicate<ContextKey> asked,
+        @NotNull Collection<DBCExecutionContext> except,
+        boolean commit
+    ) throws DBException {
         int count = 0;
         for (Map.Entry<ContextKey, List<AgentContext>> e : List.copyOf(pools.entrySet())) {
             if (!asked.test(e.getKey())) {
                 continue;
             }
             for (AgentContext agentContext : snapshot(e.getValue())) {
-                if (!agentContext.pending) {
+                if (!agentContext.pending || except.contains(agentContext.context)) {
                     continue;
                 }
                 agentContext.lock.lock();

@@ -40,7 +40,7 @@ import java.util.List;
 import java.util.Map;
 import java.util.Set;
 import java.util.WeakHashMap;
-import java.util.concurrent.atomic.AtomicBoolean;
+import java.util.concurrent.atomic.AtomicReference;
 
 /**
  * Keeps the automatic error recovery from ending a transaction the user has: the rollback after PostgreSQL's
@@ -79,6 +79,7 @@ import java.util.concurrent.atomic.AtomicBoolean;
  *   (작업 803, docs/chromite/transactions.md "답이 오지 않은 커밋")
  * - 2027-01-02 {@link #isSessionLost}: 확인이 답이 없다고 해도 살아 있다고 봄. 확인의 제한 시간이 여기보다 짧으면 끊긴 것으로 읽혔다
  *   (작업 1453, docs/chromite/transactions.md "답이 없는 연결 확인")
+ * - 2027-01-02 {@link #checkSession}: 답이 없는 세션을 살아 있는 세션과 구별 (작업 1453, docs/chromite/transactions.md "닫히지 않는 연결")
  */
 public final class TransactionRecoveryGuard {
 
@@ -264,34 +265,56 @@ public final class TransactionRecoveryGuard {
     }
 
     /**
+     * What is known about a context's server session.
+     */
+    public enum SessionState {
+        /** It has answered, or runs a statement. */
+        ALIVE,
+        /** Its connection is closed or broken. */
+        LOST,
+        /** No answer within a short time: it may still be there with its transaction. */
+        UNANSWERED
+    }
+
+    /**
      * Whether the context's server session is gone: it has no connection, or the connection check
      * ({@link DBCExecutionContext#checkContextAlive}) fails within a short time. A check that does not answer in time,
      * or a context that runs a statement, counts as alive: only a session known to be gone may be treated as such.
      * Runs a server round-trip; call in a job.
      */
     public static boolean isSessionLost(@NotNull DBRProgressMonitor monitor, @NotNull DBCExecutionContext context) {
+        return checkSession(monitor, context) == SessionState.LOST;
+    }
+
+    /**
+     * As {@link #isSessionLost}, for a caller that tells a session without an answer from a live one.
+     */
+    @NotNull
+    public static SessionState checkSession(@NotNull DBRProgressMonitor monitor, @NotNull DBCExecutionContext context) {
         if (!context.isConnected()) {
-            return true;
+            return SessionState.LOST;
         }
         if (QMUtils.getTransactionState(context).isExecuting()) {
-            return false;
+            return SessionState.ALIVE;
         }
-        AtomicBoolean lost = new AtomicBoolean();
-        boolean answered = RuntimeUtils.runTask(
+        // Stays so when the check takes longer than the wait here
+        AtomicReference<SessionState> state = new AtomicReference<>(SessionState.UNANSWERED);
+        RuntimeUtils.runTask(
             checkMonitor -> {
                 try {
                     context.checkContextAlive(checkMonitor);
+                    state.set(SessionState.ALIVE);
                 } catch (DBCUnansweredCheckException e) {
                     log.debug("Session " + context.getContextName() + " has not answered");
                 } catch (Exception e) {
                     log.debug("Session " + context.getContextName() + " check failed: " + e.getMessage());
-                    lost.set(true);
+                    state.set(SessionState.LOST);
                 }
             },
             "Check session " + context.getContextName(),
             SESSION_CHECK_TIMEOUT_MS,
             true);
-        return answered && lost.get();
+        return state.get();
     }
 
     /**

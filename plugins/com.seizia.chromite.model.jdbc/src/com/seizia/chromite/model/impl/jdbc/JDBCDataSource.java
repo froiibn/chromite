@@ -1,7 +1,7 @@
 /*
  * DBeaver - Universal Database Manager
  * Copyright (C) 2010-2026 DBeaver Corp and others
- * Modifications Copyright (C) 2026 Chromite contributors
+ * Modifications Copyright (C) 2026-2027 Chromite contributors
  *
  * Licensed under the Apache License, Version 2.0 (the "License");
  * you may not use this file except in compliance with the License.
@@ -99,6 +99,8 @@ import java.util.concurrent.atomic.AtomicBoolean;
  * - 2026-12-29 연결 오류와 디버그 로그에서 URL의 비밀번호를 가림 (작업 1200, docs/chromite/connection-lifecycle.md "URL의 비밀번호 가리기")
  * - 2026-12-29 {@link #getServerText}: 배열과 복합 값의 글을 데이터 원본이 답함 (작업 1199, docs/chromite/swing-data-transfer.md
  *   "글자 열에 넣는 배열과 복합 값")
+ * - 2027-01-02 {@link #closeConnection}: 제때 닫히지 않은 연결에 열린 트랜잭션이 없으면 abort. 답이 없는 서버를 기다리는 닫기의 스레드가 남았다
+ *   (작업 1453, docs/chromite/transactions.md "닫히지 않는 연결")
  */
 public abstract class JDBCDataSource extends AbstractDataSource
     implements
@@ -113,6 +115,7 @@ public abstract class JDBCDataSource extends AbstractDataSource
     private static final Log log = Log.getLog(JDBCDataSource.class);
 
     private static final boolean REFRESH_CREDENTIALS_ON_CONNECT = false;
+    private static final long CONNECTION_ABORT_TIMEOUT_MS = 2000;
 
     @NotNull
     protected volatile DBPDataSourceInfo dataSourceInfo;
@@ -551,6 +554,15 @@ public abstract class JDBCDataSource extends AbstractDataSource
      * @return true on successful connection close
      */
     public boolean closeConnection(final Connection connection, String purpose, boolean doRollback) {
+        return closeConnection(connection, purpose, doRollback, false);
+    }
+
+    /**
+     * @param abortUnanswered whether a connection that did not close in that time is aborted: a close that waits for a server
+     *                        that does not answer keeps its thread, and those of the calls it waits behind, for as long as the
+     *                        network is silent. Only for a connection that is known to have no open transaction.
+     */
+    boolean closeConnection(final Connection connection, String purpose, boolean doRollback, boolean abortUnanswered) {
         if (connection != null) {
             synchronized (closingConnections) {
                 if (closingConnections.contains(connection)) {
@@ -560,7 +572,7 @@ public abstract class JDBCDataSource extends AbstractDataSource
             }
             try {
                 // Close datasource (in async task)
-                return RuntimeUtils.runTask(monitor -> {
+                boolean closed = RuntimeUtils.runTask(monitor -> {
                         if (doRollback) {
                             try {
                                 // If we in transaction - rollback it.
@@ -591,6 +603,10 @@ public abstract class JDBCDataSource extends AbstractDataSource
                         }
                     }, "Close JDBC connection " + getContainer().getName() + " (" + purpose + ")",
                     getContainer().getPreferenceStore().getInt(ModelPreferences.CONNECTION_CLOSE_TIMEOUT));
+                if (!closed && abortUnanswered) {
+                    abortConnection(connection, purpose);
+                }
+                return closed;
             } finally {
                 synchronized (closingConnections) {
                     closingConnections.remove(connection);
@@ -600,6 +616,19 @@ public abstract class JDBCDataSource extends AbstractDataSource
             log.debug("Null connection parameter");
             return true;
         }
+    }
+
+    // The abort may wait too (SQL Server, for the calls on the connection): it gets its own short time
+    private void abortConnection(@NotNull Connection connection, @NotNull String purpose) {
+        boolean aborted = RuntimeUtils.runTask(monitor -> {
+            try {
+                connection.abort(Runnable::run);
+            } catch (Throwable e) {
+                // AbstractMethodError of an old driver too
+                log.debug("Error aborting connection", e);
+            }
+        }, "Abort JDBC connection " + getContainer().getName() + " (" + purpose + ")", CONNECTION_ABORT_TIMEOUT_MS);
+        log.debug("Connection did not close in time, abort " + (aborted ? "returned" : "did not return"));
     }
 
     protected void initializeContextState(
