@@ -1729,6 +1729,9 @@ XLSX로 내보낸 파일을 열어 바로 읽고, 거르고, 인쇄할 수 있�
 - 고침(`DatabaseTransferConsumer.refuseFraction`): 값을 대상 형식으로 바꾸기 전에 확인한다. 한 행씩, 묶음, 여러 행 INSERT, 값을 글로 쓰기, 대량 적재가 모두 이 길을 지난다. 열 변환기가 있으면 그 결과를 확인한다.
 - **정수 열**(`DBStructUtils.isWholeNumberType`): `TINYINT`부터 `BIGINT`까지, 비트 두 개 이상의 비트 열, 그리고 소수 자리가 0 이하인 십진수(`numeric(10,0)`, Oracle `NUMBER(10)`과 `INTEGER`)다. 십진수도 넣은 것은
   Oracle에는 그 밖의 정수 형식이 없고, 다른 서버도 말없이 반올림하기 때문이다.
+- **정수의 배열**(작업 1411, `DatabaseTransferConsumer.findFraction`): 요소에 소수가 있으면 그 행을 같은 글로 거절한다. 배열의 배열도 본다. 26.6.0까지 H2의 `INT ARRAY`, `BIGINT ARRAY`, `NUMERIC(10, 0) ARRAY`와 PostgreSQL `numeric(10,0)[]`에
+  1.5가 말없이 2로 들어갔다. PostgreSQL `int[]`는 서버가 거절했다. 모델에는 요소의 형식이 없어 열의 형식 이름(`INTEGER ARRAY`, `_int4`, `numeric(10)[]`)으로 안다. 정수를 바탕으로 한 도메인의 배열은 알지 못한다.
+  결과 표에서 배열을 고쳐 저장하는 것과 Agent의 도구는 바꾸지 않았다. PostgreSQL `int[]`에 넣는 `1.0`은 전처럼 서버가 거절한다.
 - 그대로 둔 것
   - 참거짓 열(`boolean`, 비트 하나): 0이 아닌 수는 모두 참이다.
   - SQLite의 정수 열은 2.7을 그대로 저장하므로 받는다. 잃는 것이 없다.
@@ -3330,7 +3333,7 @@ SQL Server의 `rowversion`(서버와 드라이버가 부르는 이름은 `timest
 - 남은 것
   - 첫 번호가 1이 아닌 PostgreSQL 배열(`[0:1]={a,b}`)은 H2에 `[a, b]`로 들어간다. H2의 배열에는 첫 번호가 없다.
   - H2의 `JSON`은 공백을 지우므로 PostgreSQL의 `json[]`이 되돌아오면 공백이 없다. `jsonb[]`는 같다.
-  - `numeric[]`을 `INT ARRAY`에 넣으면 H2가 반올림한다(1.5는 2). `timetz[]`를 `TIME ARRAY`에 넣으면 H2가 세션의 시간대로 옮긴다. 둘 다 전과 같다.
+  - 정수의 배열(`INT ARRAY`, `numeric(10)[]`)에 넣는 소수는 거절한다(위 "정수 열로 옮기는 소수"). `timetz[]`를 `TIME ARRAY`에 넣으면 적힌 시각이 오프셋 없이 들어간다([exact-times.md](exact-times.md) "오프셋이 있는 시각"). 둘 다 작업 1411.
   - Agent의 `copyTable`도 이 처리기를 쓴다. 다른 점은 [ai-agent.md](ai-agent.md) "copyTable이 옮기는 배열"에 있다.
 - 확인: H2 2.2.220과 PostgreSQL 17에서 배열 열 26개(NULL, NULL 요소, 빈 배열, 배열의 배열 포함)를 양쪽으로 옮기고 PostgreSQL → H2 → PostgreSQL로 되돌려 서버의 글을 맞췄다. 위의 첫 번호와 `json[]`의 공백만 달랐다.
   배열이 있는 다른 DB(DuckDB, HSQLDB, Trino 등)에서 PostgreSQL로 옮기는 것도 이제 받아들이지만 그 DB로는 확인하지 못했다.
@@ -4267,3 +4270,5 @@ MySQL, MariaDB, Oracle은 사용자가 `INVISIBLE`로 선언한 열을 `SELECT *
   집계, 내보내기, SQL 생성, 데이터 전송.
 - 2027-01-02 H2와 PostgreSQL 사이에서 배열을 옮김. H2의 배열은 모두 거절되었고, PostgreSQL의 옛 날짜와 마이크로초, JSON은 H2에 다른 값으로 들어갔다(작업 1215, `chromite/task-1215-h2-postgresql-arrays`), 위 "H2와 PostgreSQL 사이의 배열".
   회귀 테스트는 실행하지 않았다. 영향받을 수 있는 기능: 배열 열로 옮기는 데이터 전송, 다른 DB에서 복사한 배열 칸의 붙여넣기.
+- 2027-01-02 정수의 배열에 넣는 소수를 거절하고, `timetz[]`를 H2 `TIME ARRAY`에 적힌 시각으로 넣음(작업 1411, `chromite/task-1411-h2-written-values`), 위 "정수 열로 옮기는 소수"의 "정수의 배열"과 "H2와 PostgreSQL 사이의 배열".
+  회귀 테스트는 실행하지 않았다. 영향받을 수 있는 기능: 정수의 배열 열로 옮기는 데이터 전송과 저장한 작업(소수가 있으면 이제 그 행에서 멈춘다).
