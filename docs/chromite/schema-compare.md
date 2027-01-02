@@ -935,7 +935,7 @@ DROP INDEX ucx_drop ON dbo.v_drop
   정의 다음에 설명 문장을 쓴다.
 - **쓰지 못하는 곳은 주석.** 관리자가 설명을 바꾸지 못하는 개체(SQL Server 인덱스·트리거·키, PostgreSQL 인덱스)는
   `-- <개체>: the driver can't change the description here. Change it by hand if needed.`.
-  스크립트가 지우고 다시 만드는 개체(키·인덱스의 다른 변경, 지우고 다시 만드는 뷰·루틴)는 원본의 설명이 있으면
+  스크립트가 지우고 다시 만드는 뷰·루틴(키·CHECK·외래 키·인덱스는 아래 "다시 만드는 개체의 설명")은 원본의 설명이 있으면
   `-- <개체>: it is made without the source's description, which the script doesn't set here. Set it by hand if needed.`.
 - **선택.** 테이블의 설명은 테이블 자신의 차이다. 테이블의 확인란은 전처럼 자신과 아래 항목을 모두 켜고 끄며, 체크 표시는 자신이나 아래 항목 하나라도
   골라져 있으면 켜진다(`SchemaCompareItem.isOwnSelected`, `isSelected`). 테이블을 끈 뒤 열만 켜면 열만 바뀌고 테이블의 설명은 바뀌지 않는다.
@@ -2052,11 +2052,23 @@ SQL Server의 보안 정책(`CREATE SECURITY POLICY`)과 Oracle의 VPD 정책(`D
 - 증상(26.4.4까지): 원본에만 있는 테이블과 열을 만드는 스크립트가 설명을 말없이 빠뜨렸다. 다시 비교해야 차이로 나왔다.
 - 고침(같은 종류의 DB): 새 테이블과 새 열에 원본의 설명을 쓴다. 문장은 있는 개체의 설명을 바꿀 때와 같고(`SchemaScriptGenerator.describeNew`) 스크립트의 맨 끝에 온다.
   MySQL과 MariaDB의 열은 `CREATE TABLE`과 `ADD` 안에 `COMMENT`로 쓴다.
-- 새 키, 외래 키, 인덱스, 뷰, 트리거, 루틴은 스크립트가 문장만 만들고 대상의 개체가 없어서 설명을 쓰지 못한다. 원본에 설명이 있으면 개체마다
+- 새 키, 외래 키, 인덱스, 뷰, 트리거, 루틴은 스크립트가 문장만 만들고 대상의 개체가 없어서 설명을 쓰지 못한다(MySQL과 MariaDB의 키와 인덱스는 아래 "다시 만드는 개체의 설명"). 원본에 설명이 있으면 개체마다
   `-- <개체>: it is made without the source's description, …` 주석을 쓴다. MySQL 루틴처럼 정의에 설명이 들어 있으면 쓰지 않는다.
 - 다른 종류의 DB로는 전처럼 설명을 옮기지 않는다. 새 개체의 원본에 설명이 하나라도 있으면 스크립트 끝에 주석을 한 줄만 쓴다.
 - 확인: PostgreSQL 17, SQL Server 2022, MariaDB 11.8, MySQL 8.4에서 스크립트를 실행하고 다시 비교했다. 새 테이블과 새 열의 설명은 차이로 나오지 않았다.
   따옴표, 줄바꿈, `--`, `;`, `\`가 든 설명도 그대로 옮겨졌고, 스크립트가 문장으로 바르게 나뉘었다. Oracle은 확인하지 않았다.
+
+### 다시 만드는 개체의 설명 (2027-01-02, 작업 1484)
+
+- 증상(26.6.0까지): 스크립트가 지우고 다시 만드는 키, CHECK, 외래 키, 인덱스가 설명을 잃었다. 양쪽의 설명이 다르면 주석이 나왔지만, 같으면 아무 말이 없었다.
+- 고침(같은 종류의 DB): 다시 만든 뒤 원본의 설명을 쓴다(`SchemaScriptGenerator.describeRemade`). 문장은 지운 개체의 드라이버가 준다(`DBSDescriptionStatement`: PostgreSQL `COMMENT ON CONSTRAINT|INDEX`,
+  SQL Server `sp_addextendedproperty`). 새 개체는 아직 모델에 없어서 속성을 고치는 길로는 쓸 수 없다.
+- MySQL과 MariaDB는 설명이 선언의 절이라 `CREATE INDEX`와 `ADD PRIMARY KEY|UNIQUE` 안에 `COMMENT`로 쓴다. 새 인덱스와 새 키도 같다. 키의 설명은 같은 이름의 인덱스에 있다.
+- PostgreSQL과 SQL Server는 키와 그 인덱스의 설명이 따로이므로 둘 다 쓴다.
+- 항목이 아니라 다른 변경 때문에 다시 만드는 것도 제 설명을 지킨다: 바뀌는 키를 가리키는 외래 키, 클러스터형 인덱스가 바뀌는 뷰의 다른 인덱스.
+- 다른 종류의 DB에서는 설명을 비교하지 않으므로 대상의 설명을 지킨다. 원본의 설명은 쓰지 않으므로 대상이 받는 길이(MySQL 인덱스 1024자)를 넘지 않는다.
+- 드라이버에 문장이 없거나 새 이름을 서버가 지으면 `-- <개체>: it is made without the source's description, …` 주석을 쓴다. 대상의 설명을 잃을 때는
+  `-- <개체>: it is made again without its description. …`이다.
 
 ### MySQL과 MariaDB의 INVISIBLE 열 (2026-12-29, 작업 1145)
 
@@ -2724,3 +2736,5 @@ SQL Server 2022(`chr_schema_compare` DB의 `cmp_ms` 스키마). 화면 문구는
   회귀 테스트는 실행하지 않았다. 영향받을 수 있는 기능: 대상이 H2, SQLite와 공통 드라이버인 스키마 비교의 스크립트
 - 2027-01-02 MySQL·MariaDB의 바뀐 뷰를 지우지 않고 그 자리에서 바꿈. 정의자와 보안 방식만 다른 뷰도 다르다고 함(작업 1452, `chromite/task-1452-view-definer`,
   위 "뷰 바꾸기", [table-ddl-read-errors.md](table-ddl-read-errors.md) "MySQL·MariaDB 뷰의 정의자와 보안 방식"). 회귀 테스트는 실행하지 않았다.
+- 2027-01-02 작업 1484(`chromite/task-1484b-compare-comments`): 지우고 다시 만드는 키, CHECK, 외래 키, 인덱스에 설명을 씀("다시 만드는 개체의 설명"). 회귀 테스트는 실행하지 않았다.
+  영향받을 수 있는 기능: 스키마 비교의 스크립트, PostgreSQL 제약 조건과 인덱스의 설명 문장.

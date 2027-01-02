@@ -1,7 +1,7 @@
 /*
  * DBeaver - Universal Database Manager
  * Copyright (C) 2010-2026 DBeaver Corp and others
- * Modifications Copyright (C) 2026 Chromite contributors
+ * Modifications Copyright (C) 2026-2027 Chromite contributors
  *
  * Licensed under the Apache License, Version 2.0 (the "License");
  * you may not use this file except in compliance with the License.
@@ -36,6 +36,7 @@ import com.seizia.chromite.model.meta.Property;
 import com.seizia.chromite.model.meta.PropertyLength;
 import com.seizia.chromite.model.runtime.DBRProgressMonitor;
 import com.seizia.chromite.model.sql.SQLUtils;
+import com.seizia.chromite.model.struct.DBSDescriptionStatement;
 import com.seizia.chromite.model.struct.DBSObjectWithScript;
 import com.seizia.chromite.model.struct.rdb.DBSIndexType;
 import com.seizia.chromite.model.struct.rdb.DBSTableConstraint;
@@ -96,9 +97,11 @@ import java.util.function.Consumer;
  *   {@code CREATE INDEX}가 나왔고 해시 인덱스는 보통 인덱스가 되었다 (작업 1270, docs/chromite/mssql-schema-ddl.md "메모리 최적화 테이블")
  * - 2026-12-30 Chromite: 비활성 클러스터형 인덱스의 주석은 이름의 줄마다 주석 기호를 붙임 (작업 1324,
  *   docs/chromite/script-comments.md)
+ * - 2027-01-02 Chromite: 다시 만든 것에 설명을 쓰는 문장을 내놓음({@link #getDescriptionStatement}). 스키마 비교가 씀 (작업 1484,
+ *   docs/chromite/schema-compare.md "다시 만드는 개체의 설명")
  */
 public class SQLServerTableIndex extends JDBCTableIndex<SQLServerSchema, SQLServerTableBase>
-    implements SQLServerObject, DBSTableConstraint, DBPNamedObject2, DBSObjectWithScript
+    implements SQLServerObject, DBSTableConstraint, DBPNamedObject2, DBSObjectWithScript, DBSDescriptionStatement
 {
     private boolean unique;
     private boolean primary;
@@ -444,13 +447,22 @@ public class SQLServerTableIndex extends JDBCTableIndex<SQLServerSchema, SQLServ
     }
 
     /**
-     * The statement that adds the index's description: an index is at level 2 under its table or view.
+     * The statement that adds the index's description.
      */
     @NotNull
     public String getDescriptionStatement() {
+        return getDescriptionStatement(getName(), indexComment);
+    }
+
+    /**
+     * An index is at level 2 under its table or view.
+     */
+    @NotNull
+    @Override
+    public String getDescriptionStatement(@NotNull String name, @NotNull String description) {
         SQLServerTableBase table = getTable();
-        return SQLServerUtils.getLevelCommentStatement(getDatabase(), indexComment, false,
-            "schema", table.getSchema().getName(), table.isView() ? "view" : "table", table.getName(), "index", getName());
+        return SQLServerUtils.getLevelCommentStatement(getDatabase(), description, false,
+            "schema", table.getSchema().getName(), table.isView() ? "view" : "table", table.getName(), "index", name);
     }
 
     /**

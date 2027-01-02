@@ -63,6 +63,8 @@ import org.eclipse.osgi.util.NLS;
  *   "SQL Server의 숨은 기본값과 식")
  * - 2027-01-02 {@code script_row_security_not_copied}, {@code script_polic*} (작업 1399, 같은 문서 "PostgreSQL의 행 보안")
  * - 2027-01-02 {@code script_security_policies_*} (작업 1400, 같은 문서 "SQL Server와 Oracle의 보안 정책")
+ * - 2027-01-02 {@code script_own_description_lost}: 다시 만드는 객체가 대상에서 제 설명을 잃는다는 주석 (작업 1484, 같은 문서
+ *   "다시 만드는 개체의 설명")
  */
 public class SchemaCompareMessages extends NLS {
     private static final String BUNDLE_NAME = "com.seizia.chromite.tools.compare.schema.SchemaCompareMessages"; //$NON-NLS-1$
@@ -141,6 +143,7 @@ public class SchemaCompareMessages extends NLS {
     public static String script_view_index_needs_clustered;
     public static String script_cannot_change_description;
     public static String script_description_not_set;
+    public static String script_own_description_lost;
     public static String script_descriptions_not_copied;
     public static String script_foreign_key_not_remade;
     public static String script_foreign_key_rule_lost;

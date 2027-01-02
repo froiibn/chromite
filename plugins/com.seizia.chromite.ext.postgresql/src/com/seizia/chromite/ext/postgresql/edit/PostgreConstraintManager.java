@@ -38,7 +38,6 @@ import com.seizia.chromite.model.impl.jdbc.cache.JDBCCompositeCache;
 import com.seizia.chromite.model.impl.sql.edit.struct.SQLConstraintManager;
 import com.seizia.chromite.model.messages.ModelMessages;
 import com.seizia.chromite.model.runtime.DBRProgressMonitor;
-import com.seizia.chromite.model.sql.SQLUtils;
 import com.seizia.chromite.model.struct.DBSEntityConstraintType;
 import com.seizia.chromite.model.struct.DBSObject;
 import com.seizia.chromite.model.struct.cache.DBSObjectCache;
@@ -155,8 +154,7 @@ public class PostgreConstraintManager extends SQLConstraintManager<PostgreTableC
     static void addConstraintCommentAction(List<DBEPersistAction> actionList, PostgreTableConstraintBase<?> constr) {
         actionList.add(new SQLDatabasePersistAction(
             "Comment sequence",
-            "COMMENT ON CONSTRAINT " + DBUtils.getQuotedIdentifier(constr) + " ON " + constr.getTable().getFullyQualifiedName(DBPEvaluationContext.DDL) +
-                " IS " + SQLUtils.quoteString(constr, CommonUtils.notEmpty(constr.getDescription()))));
+            constr.getDescriptionStatement(constr.getName(), CommonUtils.notEmpty(constr.getDescription()))));
     }
 
     @Override

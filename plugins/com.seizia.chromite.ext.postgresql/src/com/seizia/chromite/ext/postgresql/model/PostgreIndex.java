@@ -1,7 +1,7 @@
 /*
  * DBeaver - Universal Database Manager
  * Copyright (C) 2010-2026 DBeaver Corp and others
- * Modifications Copyright (C) 2026 Chromite contributors
+ * Modifications Copyright (C) 2026-2027 Chromite contributors
  *
  * Licensed under the Apache License, Version 2.0 (the "License");
  * you may not use this file except in compliance with the License.
@@ -34,6 +34,8 @@ import com.seizia.chromite.model.impl.jdbc.struct.JDBCTableIndex;
 import com.seizia.chromite.model.meta.Property;
 import com.seizia.chromite.model.meta.PropertyLength;
 import com.seizia.chromite.model.runtime.DBRProgressMonitor;
+import com.seizia.chromite.model.sql.SQLUtils;
+import com.seizia.chromite.model.struct.DBSDescriptionStatement;
 import com.seizia.chromite.model.struct.rdb.DBSIndexType;
 import org.jkiss.utils.ByteNumberFormat;
 import org.jkiss.utils.CommonUtils;
@@ -65,9 +67,11 @@ import java.util.Map;
  *   tab was empty and the materialized view's DDL wrote "null" for it (defect 503, docs/chromite/postgresql-ddl-after-rename.md).
  * - 2026-12-27 Chromite: tells a key that can match several rows ({@link #canMatchSeveralRows}; task 828,
  *   docs/chromite/swing-grid-editing.md).
+ * - 2027-01-02 Chromite: gives the statement that describes an index made again ({@link #getDescriptionStatement}) to Schema
+ *   Compare (task 1484, docs/chromite/schema-compare.md "다시 만드는 개체의 설명").
  */
 public class PostgreIndex extends JDBCTableIndex<PostgreSchema, PostgreTableBase>
-        implements PostgreObject, PostgreScriptObject, DBPHiddenObject, DBPNamedObject2 {
+        implements PostgreObject, PostgreScriptObject, DBPHiddenObject, DBPNamedObject2, DBSDescriptionStatement {
     private long indexId;
     private boolean isUnique;
     private boolean isPrimary; // Primary index - implicit
@@ -254,6 +258,13 @@ public class PostgreIndex extends JDBCTableIndex<PostgreSchema, PostgreTableBase
     @Property(viewable = true, length = PropertyLength.MULTILINE, order = 100)
     public String getDescription() {
         return description;
+    }
+
+    @NotNull
+    @Override
+    public String getDescriptionStatement(@NotNull String name, @NotNull String description) {
+        return "COMMENT ON INDEX " + DBUtils.getQuotedIdentifier(getTable().getContainer()) + "." +
+            getDataSource().getSQLDialect().getQuotedObjectName(name) + " IS " + SQLUtils.quoteString(this, description);
     }
 
     @Nullable

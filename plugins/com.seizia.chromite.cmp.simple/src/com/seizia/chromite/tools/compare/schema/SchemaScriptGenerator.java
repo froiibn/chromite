@@ -59,6 +59,7 @@ import com.seizia.chromite.model.struct.DBSAttributeCollation;
 import com.seizia.chromite.model.struct.DBSAttributeGenerated;
 import com.seizia.chromite.model.struct.DBSCollationProvider;
 import com.seizia.chromite.model.struct.DBSDataType;
+import com.seizia.chromite.model.struct.DBSDescriptionStatement;
 import com.seizia.chromite.model.struct.DBSEntity;
 import com.seizia.chromite.model.struct.DBSEntityAssociation;
 import com.seizia.chromite.model.struct.DBSEntityAttribute;
@@ -380,6 +381,8 @@ import java.util.regex.Pattern;
  *   (작업 1441, 같은 문서 "Oracle의 기본 키와 NOT NULL")
  * - 2027-01-02 드라이버가 바꾸지 못하는 NOT NULL과 기본값을 H2에서는 문장으로, 다른 대상에서는 주석으로 씀({@link #changeClause})
  *   (작업 1465, 같은 문서 "드라이버가 바꾸지 못하는 NOT NULL과 기본값")
+ * - 2027-01-02 지우고 다시 만드는 키, CHECK, 외래 키, 인덱스에 설명을 씀({@link #describeRemade}). 양쪽의 설명이 같으면 말없이 없어졌다
+ *   (작업 1484, 같은 문서 "다시 만드는 개체의 설명")
  */
 public final class SchemaScriptGenerator {
 
@@ -1042,9 +1045,9 @@ public final class SchemaScriptGenerator {
             case TRIGGER -> createFromDefinition(source, createCode);
             case COLUMN -> addColumn(getTargetTable(item), (DBSEntityAttribute) source);
             case PRIMARY_KEY -> addNew(source, getKeyPhase((DBSEntityConstraint) source),
-                addKey(getTargetTableName(item), getSourceTable(item), (DBSEntityConstraint) source, CLAUSE_PRIMARY_KEY));
+                addKey(getTargetTableName(item), getSourceTable(item), (DBSEntityConstraint) source, null, CLAUSE_PRIMARY_KEY));
             case UNIQUE_KEY -> addNew(source, getKeyPhase((DBSEntityConstraint) source),
-                addKey(getTargetTableName(item), getSourceTable(item), (DBSEntityConstraint) source, CLAUSE_UNIQUE));
+                addKey(getTargetTableName(item), getSourceTable(item), (DBSEntityConstraint) source, null, CLAUSE_UNIQUE));
             case FOREIGN_KEY -> addNew(source, addForeignKeys,
                 addForeignKey(getTargetTableName(item), getSourceTable(item), (DBSEntityAssociation) source));
             case CHECK -> addCheck(getTargetTableName(item), getTargetTable(item), getSourceTable(item),
@@ -1120,7 +1123,8 @@ public final class SchemaScriptGenerator {
                 drop(item.getKind(), target);
                 restoreNotNull(getSourceTable(item));
                 changeDescription(item, recreated(getKeyPhase((DBSEntityConstraint) source),
-                    addKey(getTargetTableName(item), getSourceTable(item), (DBSEntityConstraint) source, CLAUSE_PRIMARY_KEY)));
+                    addKey(getTargetTableName(item), getSourceTable(item), (DBSEntityConstraint) source,
+                        findKeyIndex(getTargetTable(item), (DBSEntityConstraint) target), CLAUSE_PRIMARY_KEY)));
             }
             case UNIQUE_KEY -> {
                 if (keepTargetKey(item, noteKeyNotIndexable(getSourceTable(item), (DBSEntityConstraint) source, CLAUSE_UNIQUE, true), addKeys)) {
@@ -1128,7 +1132,8 @@ public final class SchemaScriptGenerator {
                 }
                 drop(item.getKind(), target);
                 changeDescription(item, recreated(getKeyPhase((DBSEntityConstraint) source),
-                    addKey(getTargetTableName(item), getSourceTable(item), (DBSEntityConstraint) source, CLAUSE_UNIQUE)));
+                    addKey(getTargetTableName(item), getSourceTable(item), (DBSEntityConstraint) source,
+                        findKeyIndex(getTargetTable(item), (DBSEntityConstraint) target), CLAUSE_UNIQUE)));
             }
             case FOREIGN_KEY -> {
                 if (keepTargetKey(item, noteForeignKeyNotIndexable(getSourceTable(item), (DBSEntityAssociation) source, true), addForeignKeys)) {
@@ -1334,25 +1339,32 @@ public final class SchemaScriptGenerator {
      * screen does: it writes the database's own statement (SQL Server {@code sp_add/update/dropextendedproperty},
      * PostgreSQL and Oracle {@code COMMENT ON}, MySQL {@code ALTER TABLE … COMMENT}, {@code MODIFY COLUMN … COMMENT}).
      * Not when the statement that replaces the object writes the description already (Oracle view DDL, MySQL routine
-     * COMMENT); a note when the object is made again without it, or when the driver can't change it.
+     * COMMENT); a note when the driver can't change it. One that is dropped and made again: {@link #describeRemade}.
      */
     private void changeDescription(@NotNull SchemaCompareItem item, @Nullable Replacement replacement) throws DBException {
+        if (replacement != null && replacement.dropped()) {
+            // Also one that both sides have: it goes with the target's object
+            DBSObject source = requireSource(item);
+            DBSObject target = requireTarget(item);
+            describeRemade(source, target, replacement.text());
+            if (item.getKind() == SchemaCompareItem.Kind.PRIMARY_KEY || item.getKind() == SchemaCompareItem.Kind.UNIQUE_KEY) {
+                // PostgreSQL and SQL Server describe the key and its index apart, MySQL only the index
+                DBSTableIndex sourceIndex = findKeyIndex(getSourceTable(item), (DBSEntityConstraint) source);
+                DBSTableIndex targetIndex = findKeyIndex(getTargetTable(item), (DBSEntityConstraint) target);
+                if (sourceIndex != null && targetIndex != null) {
+                    describeRemade(sourceIndex, targetIndex, replacement.text());
+                }
+            }
+            return;
+        }
         SchemaCompareItem.Difference difference = getDescriptionDifference(item);
         if (difference == null || !item.isOwnSelected()) {
             return;
         }
         DBSObject target = requireTarget(item);
         String description = difference.sourceValue();
-        if (replacement != null) {
-            if (description != null && replacement.text().contains(SQLUtils.quoteString(target, description))) {
-                return;
-            }
-            if (replacement.dropped()) {
-                if (description != null) {
-                    descriptions.add(comment(NLS.bind(SchemaCompareMessages.script_description_not_set, getFullName(target))));
-                }
-                return;
-            }
+        if (replacement != null && description != null && replacement.text().contains(SQLUtils.quoteString(target, description))) {
+            return;
         }
         DBECommandContext context = newContext();
         if (!setDescription(new PropertySourceEditable(context, target, target), target, description)) {
@@ -1360,6 +1372,70 @@ public final class SchemaScriptGenerator {
             return;
         }
         render(context, new HashMap<>(), descriptions);
+    }
+
+    /**
+     * Describes an object that the script drops and makes again: a description goes with the dropped one. It is the source's, and
+     * the target's own where descriptions aren't compared (another product). A note when the driver has no statement for it, or
+     * when the server names the new object.
+     *
+     * @param target the dropped object
+     * @param statement the one that makes it again
+     */
+    private void describeRemade(@NotNull DBSObject source, @NotNull DBSObject target, @NotNull String statement) throws DBException {
+        if (isTriggerHeader(target)) {
+            return;
+        }
+        String description = readNewDescription(source);
+        DBSObject described = source;
+        if (!result.isSameDialect()) {
+            descriptionsLost |= source != target && description != null;
+            description = readNewDescription(target);
+            described = target;
+        }
+        if (description == null || statement.contains(SQLUtils.quoteString(target, description))) {
+            return;
+        }
+        DBSObject named = isNamedAs(statement, described) ? described : isNamedAs(statement, target) ? target : null;
+        if (named != null && target instanceof DBSDescriptionStatement describable) {
+            descriptions.add(new SQLDatabasePersistAction("Describe " + named.getName(), //$NON-NLS-1$
+                describable.getDescriptionStatement(named.getName(), description)));
+        } else {
+            descriptions.add(comment(NLS.bind(described == target ? SchemaCompareMessages.script_own_description_lost
+                : SchemaCompareMessages.script_description_not_set, getFullName(target))));
+        }
+    }
+
+    /**
+     * Whether the statement makes a constraint or an index with the object's name, and doesn't leave the name to the server.
+     */
+    private static boolean isNamedAs(@NotNull String statement, @NotNull DBSObject object) {
+        String quoted = DBUtils.getQuotedIdentifier(object);
+        for (String word : List.of("CONSTRAINT ", "INDEX ")) { //$NON-NLS-1$ //$NON-NLS-2$
+            int start = statement.indexOf(word);
+            if (start >= 0) {
+                String rest = statement.substring(start + word.length());
+                if (rest.startsWith(quoted + " ") || rest.startsWith(object.getName() + " ")) { //$NON-NLS-1$ //$NON-NLS-2$
+                    return true;
+                }
+            }
+        }
+        return false;
+    }
+
+    /**
+     * The index that the database keeps for a key under the key's name.
+     */
+    @Nullable
+    private DBSTableIndex findKeyIndex(@NotNull DBSEntity entity, @NotNull DBSEntityConstraint key) throws DBException {
+        return entity instanceof DBSTable table ? DBUtils.findObject(table.getIndexes(monitor), key.getName()) : null;
+    }
+
+    /**
+     * The model's description of an Oracle trigger is the header of its definition.
+     */
+    private static boolean isTriggerHeader(@NotNull DBSObject object) {
+        return object instanceof DBSTrigger && DIALECT_ORACLE.equals(object.getDataSource().getSQLDialect().getDialectId());
     }
 
     @Nullable
@@ -1460,9 +1536,7 @@ public final class SchemaScriptGenerator {
      * object of the target to describe. Not when the text has the description (MySQL routines).
      */
     private void noteDescription(@NotNull DBSObject source, @NotNull DBEPersistAction action) throws DBException {
-        if (action.getType() == DBEPersistAction.ActionType.COMMENT
-            // The header of the trigger, not a description
-            || source instanceof DBSTrigger && DIALECT_ORACLE.equals(source.getDataSource().getSQLDialect().getDialectId())) {
+        if (action.getType() == DBEPersistAction.ActionType.COMMENT || isTriggerHeader(source)) {
             return;
         }
         String description = readNewDescription(source);
@@ -1840,10 +1914,10 @@ public final class SchemaScriptGenerator {
 
         DBSEntityConstraint primaryKey = SchemaComparer.getPrimaryKey(monitor, sourceTable);
         if (primaryKey != null) {
-            addNew(primaryKey, getKeyPhase(primaryKey), addKey(qualifiedName, sourceTable, primaryKey, CLAUSE_PRIMARY_KEY));
+            addNew(primaryKey, getKeyPhase(primaryKey), addKey(qualifiedName, sourceTable, primaryKey, null, CLAUSE_PRIMARY_KEY));
         }
         for (DBSEntityConstraint uniqueKey : SchemaComparer.getUniqueKeys(monitor, sourceTable)) {
-            addNew(uniqueKey, getKeyPhase(uniqueKey), addKey(qualifiedName, sourceTable, uniqueKey, CLAUSE_UNIQUE));
+            addNew(uniqueKey, getKeyPhase(uniqueKey), addKey(qualifiedName, sourceTable, uniqueKey, null, CLAUSE_UNIQUE));
         }
         if (checksScripted) {
             for (SchemaComparer.Check check : SchemaComparer.getWritableChecks(monitor, sourceTable)) {
@@ -4586,12 +4660,15 @@ public final class SchemaScriptGenerator {
     /**
      * {@code ALTER TABLE … ADD [CONSTRAINT <name>] PRIMARY KEY|UNIQUE (…)}; in the same database type a key with its own
      * index ({@link SchemaComparer#getKeyIndex}: SQL Server) as the source driver declares it ({@link #getKeyDeclaration}).
+     *
+     * @param replaced the index of the target's key that this one replaces
      */
     @NotNull
     private DBEPersistAction addKey(
         @NotNull String tableName,
         @NotNull DBSEntity sourceTable,
         @NotNull DBSEntityConstraint key,
+        @Nullable DBSTableIndex replaced,
         @NotNull String clause
     ) throws DBException {
         DBEPersistAction note = noteKeyNotIndexable(sourceTable, key, clause, false);
@@ -4605,7 +4682,22 @@ public final class SchemaScriptGenerator {
         StringBuilder sql = new StringBuilder("ALTER TABLE ").append(tableName).append(" ADD "); //$NON-NLS-1$ //$NON-NLS-2$
         appendConstraintName(sql, sourceTable, key);
         sql.append(clause).append(" (").append(getTargetColumnList(sourceTable, SchemaComparer.getColumnNames(monitor, key))).append(")"); //$NON-NLS-1$ //$NON-NLS-2$
+        sql.append(getIndexCommentClause(findKeyIndex(sourceTable, key), replaced));
         return new SQLDatabasePersistAction("Add " + clause, sql.toString()); //$NON-NLS-1$
+    }
+
+    /**
+     * MySQL has the description of an index in its declaration, and no statement that changes it alone. The source's, or from
+     * another product the one that the target's index has ({@link #describeRemade}).
+     */
+    @NotNull
+    private String getIndexCommentClause(@Nullable DBSTableIndex index, @Nullable DBSTableIndex replaced) throws DBException {
+        DBSTableIndex described = result.isSameDialect() ? index : replaced;
+        if (described == null || !DIALECT_MYSQL.equals(targetDataSource.getSQLDialect().getDialectId())) {
+            return ""; //$NON-NLS-1$
+        }
+        String description = readNewDescription(described);
+        return description == null ? "" : " COMMENT " + SQLUtils.quoteString(described, description); //$NON-NLS-1$ //$NON-NLS-2$
     }
 
     /**
@@ -4907,7 +4999,11 @@ public final class SchemaScriptGenerator {
             addKeys.add(new SQLDatabasePersistAction("Add CHECK", alter + getAddCheckClause(temporaryName, check))); //$NON-NLS-1$
             addDisabling(table, temporaryName, check);
             addKeys.add(new SQLDatabasePersistAction("Drop CHECK", alter + drop)); //$NON-NLS-1$
-            if (temporaryName != null) {
+            if (temporaryName == null) {
+                // The server names the new one: there is nothing to describe it by
+                changeDescription(item, new Replacement(getAddCheckClause(null, check), true));
+                return;
+            } else {
                 addKeys.add(new SQLDatabasePersistAction("Rename CHECK", DIALECT_SQLSERVER.equals(dialect) //$NON-NLS-1$
                     // Of the target's database, as the names of the tables: the script can run in another one
                     ? "EXEC " + DBUtils.getQuotedIdentifier(Objects.requireNonNull(result.getTarget().getParentObject())) + ".sys.sp_rename " //$NON-NLS-1$ //$NON-NLS-2$
@@ -5327,6 +5423,7 @@ public final class SchemaScriptGenerator {
             drop(SchemaCompareItem.Kind.FOREIGN_KEY, key);
             if (action != null) {
                 addForeignKeys.add(action);
+                describeRemade(key, key, action.getScript());
             }
         }
     }
@@ -5536,6 +5633,7 @@ public final class SchemaScriptGenerator {
         if (!included.isEmpty() && SchemaComparer.hasIncludedColumns(targetDataSource)) {
             sql += " INCLUDE (" + String.join(", ", included) + ")"; //$NON-NLS-1$ //$NON-NLS-2$ //$NON-NLS-3$
         }
+        sql += getIndexCommentClause(index, replaced);
         return new SQLDatabasePersistAction("Create index", sql); //$NON-NLS-1$
     }
 
@@ -5611,6 +5709,7 @@ public final class SchemaScriptGenerator {
             } else if (definition != null && definition.regionMatches(true, 0, "CREATE", 0, 6)) { //$NON-NLS-1$
                 // The target's own index: no source names to map
                 recreateActions.add(new SQLDatabasePersistAction("Create index", definition)); //$NON-NLS-1$
+                describeRemade(index, index, definition);
             } else {
                 recreateActions.add(comment(NLS.bind(SchemaCompareMessages.script_cannot_create, getFullName(index))));
             }
@@ -5631,9 +5730,15 @@ public final class SchemaScriptGenerator {
         }
         for (SchemaCompareItem child : created) {
             DBSTableIndex index = (DBSTableIndex) requireSource(child);
-            addIndexes.add(hasClustered || SchemaComparer.isClustered(index)
+            DBEPersistAction action = hasClustered || SchemaComparer.isClustered(index)
                 ? createIndex(getTargetTableName(child), getSourceTable(child), index, null)
-                : comment(NLS.bind(SchemaCompareMessages.script_view_index_needs_clustered, viewName, index.getName())));
+                : comment(NLS.bind(SchemaCompareMessages.script_view_index_needs_clustered, viewName, index.getName()));
+            addIndexes.add(action);
+            if (child.getTarget() != null && action.getType() != DBEPersistAction.ActionType.COMMENT) {
+                describeRemade(index, child.getTarget(), action.getScript());
+            } else {
+                noteDescription(index, action);
+            }
         }
         addIndexes.addAll(recreateActions);
         for (SchemaCompareItem child : changedInPlace) {

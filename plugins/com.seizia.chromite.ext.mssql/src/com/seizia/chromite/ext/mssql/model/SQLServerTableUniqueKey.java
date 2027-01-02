@@ -1,7 +1,7 @@
 /*
  * DBeaver - Universal Database Manager
  * Copyright (C) 2010-2026 DBeaver Corp and others
- * Modifications Copyright (C) 2026 Chromite contributors
+ * Modifications Copyright (C) 2026-2027 Chromite contributors
  *
  * Licensed under the Apache License, Version 2.0 (the "License");
  * you may not use this file except in compliance with the License.
@@ -20,12 +20,14 @@ package com.seizia.chromite.ext.mssql.model;
 import org.jkiss.code.NotNull;
 import org.jkiss.code.Nullable;
 import org.jkiss.dbeaver.DBException;
+import com.seizia.chromite.ext.mssql.SQLServerUtils;
 import com.seizia.chromite.model.DBPEvaluationContext;
 import com.seizia.chromite.model.DBUtils;
 import com.seizia.chromite.model.impl.jdbc.struct.JDBCTableConstraint;
 import com.seizia.chromite.model.meta.Property;
 import com.seizia.chromite.model.meta.PropertyLength;
 import com.seizia.chromite.model.runtime.DBRProgressMonitor;
+import com.seizia.chromite.model.struct.DBSDescriptionStatement;
 import com.seizia.chromite.model.struct.DBSEntityAttributeRef;
 import com.seizia.chromite.model.struct.DBSEntityConstraint;
 import com.seizia.chromite.model.struct.DBSEntityConstraintType;
@@ -53,8 +55,11 @@ import java.util.List;
  *   ({@code sys.key_constraints.is_enforced})는 켜진 채다 (작업 828, docs/chromite/swing-grid-editing.md "키가 한 행을 가리키지 않을 때")
  * - 2026-12-28 Chromite: {@code NOT ENFORCED} 키(Fabric, Synapse)도 그렇다고 답함. 그 값은 인덱스가 아니라 키의 카탈로그에 있다
  *   (작업 849, 같은 문서)
+ * - 2027-01-02 Chromite: 다시 만든 것에 설명을 쓰는 문장을 내놓음({@link #getDescriptionStatement}). 스키마 비교가 씀 (작업 1484,
+ *   docs/chromite/schema-compare.md "다시 만드는 개체의 설명")
  */
-public class SQLServerTableUniqueKey extends JDBCTableConstraint<SQLServerTableBase, DBSTableConstraintColumn> {
+public class SQLServerTableUniqueKey extends JDBCTableConstraint<SQLServerTableBase, DBSTableConstraintColumn>
+    implements DBSDescriptionStatement {
     private final SQLServerTableIndex index;
     private final boolean enforced;
     private final List<SQLServerTableUniqueKeyColumn> columns = new ArrayList<>();
@@ -110,6 +115,14 @@ public class SQLServerTableUniqueKey extends JDBCTableConstraint<SQLServerTableB
     @Property(viewable = true, length = PropertyLength.MULTILINE, order = 100)
     public String getDescription() {
         return super.getDescription();
+    }
+
+    @NotNull
+    @Override
+    public String getDescriptionStatement(@NotNull String name, @NotNull String description) {
+        SQLServerTableBase table = getParentObject();
+        return SQLServerUtils.getLevelCommentStatement(table.getDatabase(), description, false,
+            "schema", table.getSchema().getName(), "table", table.getName(), "constraint", name);
     }
 
     @Nullable
