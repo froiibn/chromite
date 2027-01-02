@@ -5404,7 +5404,28 @@ SQL Server와 PostgreSQL의 문장은 스키마까지만 말한다. 26.5.1까지
 - SQL Server의 `renameColumn`: `sp_rename`은 새 이름을 따옴표까지 이름으로 받으므로 도구가 따옴표를 벗겨 준다. 바꿀 열은 테이블과 함께 따옴표로 싸서 주어, 점이나 대괄호가 든
   이름의 테이블에서도 된다.
 
+## 문장에 들어가는 이름과 글 (작업 1447, 2027-01-02)
+
+도구의 인자는 문장에서 제 자리만 차지한다. 그렇지 않은 인자는 사용자에게 묻기 전에 거절한다.
+
+- **이름**(열, 인덱스, 새 이름, 키와 포함 열): 언제나 식별자 하나다(`AgentNames.identifier`). 그 DB의 따옴표로 싼 글은 서버가 읽는 대로 읽고, 다른 글은 그 글 전체가 이름이다.
+  빈 이름과, 따옴표로 시작하고 끝나지만 안에서 따옴표가 먼저 닫히는 글은 거절한다. 테이블, 뷰, 스키마 이름의 부분도 같다(`AgentNames.normalize`).
+  - 따옴표로 바르게 싼 이름은 받은 글 그대로 쓴다. MySQL·MariaDB의 `"…"`와 SQLite에서 `]`가 든 `[…]`만 그 DB의 첫 따옴표로 다시 싼다: 앞의 것은 세션 설정에 따라 문자열이고, 뒤의 것은
+    SQLite에 적는 법이 없다.
+  - 글자, 숫자, `_ $ # @`가 아닌 글자가 든 이름은 방언이 괜찮다고 해도 싼다. 따옴표가 없는 DB에서는 그런 이름을 거절한다.
+  - 서버가 알려 준 열 이름은 `AgentNames.quoteColumn`이 적는다. 이름을 따옴표째로 주는지 확인하지 못한 드라이버("이름이 따옴표째인 열")에서만 바르게 싼 글을 그대로 쓴다.
+- **형식**(`ColumnClauses.checkType`): 형식 이름 하나, 길이나 정밀도, 형식에 속하는 낱말(`VARYING`, `UNSIGNED`, `WITH TIME ZONE`, `CHARACTER SET x`, `COLLATE x` 등)과 끝의 `NULL`·`NOT NULL`만 받는다.
+  형식 이름 자체의 목록은 두지 않는다: DB마다 다르고 사용자가 만든 형식도 있다. 키, 식별 열, 기본값, 참조는 형식이 아니라 다른 인자나 `runSql`의 일이다.
+- **기본값**(`ColumnClauses.checkDefault`): 값 하나 또는 식 하나다. 괄호 밖에서 값과 연산자가 번갈아 나오는지 보고, 괄호 안은 짝만 본다: 서버도 거기서는 식만 읽는다. 괄호 없이 적을 수 없는 식은 괄호로
+  싸면 된다. 기본값에 속하는 `ON UPDATE CURRENT_TIMESTAMP`(MySQL·MariaDB), `WITH VALUES`(SQL Server), `ON NULL`(Oracle)은 받는다.
+  - 문자열이 어디서 끝나는지가 세션 설정이나 DB에 따라 다르면 `SqlReadings`의 모든 읽기에서 값 하나여야 한다. 따옴표가 닫히지 않거나(`SqlReadings.open`) 주석이 끝까지 이어지는 읽기가
+    하나라도 있으면 거절한다: 기본값 뒤에는 문장의 나머지가 온다. 그래서 따옴표 바로 앞의 역슬래시는 대개 거절되고, 문자열 안의 따옴표는 두 번 쓰면 된다.
+- `alterColumnType`은 따옴표로 싼 열 이름도 받는다: 서버의 열을 벗긴 이름으로 찾는다.
+- 등급은 그대로다. `changeSchema`의 등급은 작업이 정하므로, 이름·형식·기본값이 다른 절이나 문장이 될 수 없어야 등급과 실행하는 문장이 맞는다.
+
 ## 변경 이력
+- 2027-01-02 작업 1447(`chromite/task-1447-agent-identifiers`): 이름 인자는 식별자 하나, 열의 형식과 기본값은 하나만 받고 나머지는 묻기 전에 거절함(위 "문장에 들어가는 이름과 글"). `ColumnClauses`(새로), `AgentNames`, `DdlTools`, `ColumnTypeChange`, `DataTools`, `TransferTools`, `AgentValues`, `WrittenNumbers`, `SqlReadings`. 회귀 테스트는 실행하지 않았다.
+  영향받을 수 있는 기능: `changeSchema`, `previewDdl`, 그리고 테이블이나 열 이름을 SQL에 쓰는 모든 Agent 도구.
 - 2027-01-02 작업 1439(`chromite/task-1439-agent-quoted-names`): 따옴표로 싼 이름 안의 두 번 쓴 따옴표를 한 글자로 읽고, SQL Server의 `renameColumn`이 따옴표로 싼 새 이름을 벗겨 씀(위 "따옴표가 든 이름"). `AgentNames`, `DdlTools`. 회귀 테스트는 실행하지 않았다.
   영향받을 수 있는 기능: 테이블, 뷰, 스키마 이름을 받는 모든 Agent 도구와 그 확인 요청.
 - 2027-01-02 작업 1438(`chromite/task-1438-failed-copy-table`): 열린 트랜잭션에서 실패한 `copyTable`이 만든 테이블이 어떻게 되었는지와 행 수를 답함(위 "배치의 부분 실패"). `CreatedTable`(새로), `TransferTools`. 회귀 테스트는 실행하지 않았다.

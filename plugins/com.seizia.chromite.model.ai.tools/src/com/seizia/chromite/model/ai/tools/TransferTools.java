@@ -692,7 +692,7 @@ public class TransferTools extends AgentTool
         }
         StringBuilder sql = new StringBuilder("INSERT INTO ").append(table.quoted(dataSource)).append(" (");
         for (int i = 0; i < targetColumns.size(); i++) {
-            sql.append(i > 0 ? ", " : "").append(dataSource.getSQLDialect().getQuotedObjectName(targetColumns.get(i)));
+            sql.append(i > 0 ? ", " : "").append(AgentNames.quoteColumn(dataSource, targetColumns.get(i)));
         }
         sql.append(") VALUES ");
         // The server rounds a decimal, and cuts the padding of a source column, with a note
@@ -1012,7 +1012,7 @@ public class TransferTools extends AgentTool
                     && PostgreConstants.SERIAL_TYPES.containsKey(createType)) {
                     countedColumns.add(column.name());
                 }
-                createColumns.add(targetDs.getSQLDialect().getQuotedObjectName(column.name()) + " " + createType +
+                createColumns.add(AgentNames.quoteColumn(targetDs, column.name()) + " " + createType +
                     (column.required() ? " NOT NULL" : ""));
             }
             for (Map.Entry<Integer, String> e : geometryTypes.entrySet()) {

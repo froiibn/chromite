@@ -20,7 +20,6 @@ import org.jkiss.code.NotNull;
 import org.jkiss.code.Nullable;
 import com.seizia.chromite.ext.mysql.model.MySQLNarrowedColumn;
 import com.seizia.chromite.model.DBPDataSource;
-import com.seizia.chromite.model.DBUtils;
 import com.seizia.chromite.model.ai.agent.AIToolArgumentException;
 import com.seizia.chromite.model.impl.jdbc.JDBCUtils;
 import org.jkiss.utils.CommonUtils;
@@ -52,6 +51,7 @@ import java.util.regex.Pattern;
  * - 2026-12-28 새로 만듦 (작업 1077, docs/chromite/ai-agent.md "열 형식 바꾸기")
  * - 2026-12-28 MySQL과 MariaDB가 값을 바꿔 저장할 행이 있으면 거절함({@link #checkRows}): 서버는 경고만 하고 도구는 성공이라고 답했다 (작업 1104,
  *   docs/chromite/mysql-narrowed-columns.md)
+ * - 2027-01-02 열 이름을 {@link AgentNames#getName}으로 읽어 따옴표로 싼 이름도 받음 (작업 1447, docs/chromite/ai-agent.md "문장에 들어가는 이름과 글")
  */
 final class ColumnTypeChange {
 
@@ -88,11 +88,11 @@ final class ColumnTypeChange {
         @NotNull String column,
         @NotNull String type,
         @Nullable Boolean nullable
-    ) {
+    ) throws AIToolArgumentException {
         this.connection = connection;
         this.dataSource = dataSource;
         this.table = table;
-        this.column = column;
+        this.column = AgentNames.getName(dataSource, column);
         Matcher nullability = NULLABILITY.matcher(type);
         boolean named = nullability.find();
         this.type = named ? type.substring(0, nullability.start()).strip() : type;
@@ -116,7 +116,7 @@ final class ColumnTypeChange {
         @Nullable Boolean nullable
     ) throws SQLException, AIToolArgumentException {
         ColumnTypeChange change = new ColumnTypeChange(connection, dataSource, table, column, type, nullable);
-        String quotedColumn = DBUtils.getQuotedIdentifier(dataSource, column);
+        String quotedColumn = AgentNames.identifier(dataSource, column);
         return "ALTER TABLE " + table.quoted(dataSource) + switch (family) {
             case SQLSERVER -> " ALTER COLUMN " + quotedColumn + " " + change.getSQLServerDefinition();
             case MYSQL, MARIADB -> " MODIFY COLUMN " + quotedColumn + " " + change.getMySQLDefinition(family == DbFamily.MARIADB);

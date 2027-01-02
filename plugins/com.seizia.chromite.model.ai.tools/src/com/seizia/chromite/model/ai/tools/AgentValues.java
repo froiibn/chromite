@@ -391,7 +391,7 @@ final class AgentValues {
         @NotNull Connection connection,
         @NotNull DBPDataSource dataSource,
         @NotNull AgentNames.QName table
-    ) throws SQLException {
+    ) throws SQLException, AIToolArgumentException {
         Map<String, ColumnType> types = new LinkedHashMap<>();
         String quotedTable = table.quoted(dataSource);
         boolean sqlite = dataSource instanceof SQLiteDataSource;
@@ -417,7 +417,7 @@ final class AgentValues {
                     mysql ? meta.getColumnTypeName(i) : null,
                     sqliteType,
                     sqliteType != null && isSQLiteDate(meta.getColumnType(i), sqliteType) && SQLiteUtils.isDateLeftToDriver(
-                        dataSource, connection, quotedTable, dataSource.getSQLDialect().getQuotedObjectName(meta.getColumnName(i))),
+                        dataSource, connection, quotedTable, AgentNames.quoteColumn(dataSource, meta.getColumnName(i))),
                     false,
                     oracle,
                     postgresql,
@@ -480,13 +480,13 @@ final class AgentValues {
         @NotNull String quotedTable,
         @NotNull String column,
         @NotNull String type
-    ) throws SQLException {
+    ) throws SQLException, AIToolArgumentException {
         if (!List.of(SQLiteGeometryValueHandler.GEOMETRY_TYPES).contains(type.toUpperCase(Locale.ROOT))) {
             return null;
         }
         try {
             return new GeometryForm(SQLiteGeometryValueHandler.getGeoPackageSRID(
-                connection, table.name(), column, quotedTable, dataSource.getSQLDialect().getQuotedObjectName(column)));
+                connection, table.name(), column, quotedTable, AgentNames.quoteColumn(dataSource, column)));
         } catch (DBCException e) {
             throw new SQLException(e.getMessage(), e);
         }

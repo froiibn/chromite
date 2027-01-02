@@ -22,6 +22,7 @@ import com.seizia.chromite.Log;
 import com.seizia.chromite.model.DBPDataSource;
 import com.seizia.chromite.model.DBPDataSourceContainer;
 import com.seizia.chromite.model.DBUtils;
+import com.seizia.chromite.model.ai.agent.AIToolArgumentException;
 import com.seizia.chromite.model.ai.agent.AIToolExecutor;
 import com.seizia.chromite.model.exec.DBCExecutionContext;
 import com.seizia.chromite.model.runtime.DBRProgressMonitor;
@@ -119,7 +120,7 @@ final class WrittenNumbers {
         @NotNull AgentNames.QName table,
         @NotNull List<String> countedColumns,
         @NotNull JsonObject result
-    ) {
+    ) throws AIToolArgumentException {
         List<String> behind = new ArrayList<>();
         for (String column : countedColumns) {
             Range range = ranges.get(column);
