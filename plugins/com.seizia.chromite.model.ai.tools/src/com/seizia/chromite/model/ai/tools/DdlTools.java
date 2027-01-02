@@ -57,7 +57,7 @@ import java.util.Map;
  *     <li>뷰의 SELECT는 읽기라고 증명되어야 한다(뷰를 만들며 다른 문장을 끼워 넣지 못하게).</li>
  *     <li>MySQL/MariaDB·Oracle에서 DDL은 열린 트랜잭션을 암묵적으로 커밋하므로 에이전트 트랜잭션이 열려 있으면 실행기가 Commit / Roll back / Cancel을 묻는다.</li>
  *     <li>26.1.0에서 작업마다 하나였던 도구 7개를 {@code changeSchema(operation)} 하나로 합쳤다(옛 ID는 26.1.x까지 별칭으로 그 작업을 골랐다). 분류는 호출마다
- *     작업으로 정한다({@link #classify}): 지우기(dropTable, dropView, dropIndex)는 DANGEROUS, 나머지는 WRITE. 정적 분류(WRITE)보다 낮아지지 않고, 모르는 작업은 DANGEROUS로 본다.
+ *     작업으로 정한다({@link #classify}): 지우기(dropTable, dropView, dropIndex, alterTable의 dropColumn)는 DANGEROUS, 나머지는 WRITE. 정적 분류(WRITE)보다 낮아지지 않고, 모르는 작업은 DANGEROUS로 본다.
  *     미리 보기는 따로 둔 READ 도구 {@code previewDdl}이다. 합친 도구 안의 미리 보기 모드로 두면 운영·읽기 전용 연결에서 WRITE로 막히거나, 분류를
  *     호출마다 낮춰야 해서(분류기는 올리기만 한다) 나눴다.</li>
  * </ul>
@@ -84,6 +84,8 @@ import java.util.Map;
  *   docs/chromite/ai-agent.md "따옴표가 든 이름")
  * - 2027-01-02 열, 인덱스, 새 이름은 식별자 하나로({@link AgentNames#identifier}), 형식과 기본값은 하나로({@link ColumnClauses}) 적히거나 거절됨
  *   (작업 1447, docs/chromite/ai-agent.md "문장에 들어가는 이름과 글")
+ * - 2027-01-02 {@code dropColumn}이 WRITE에서 DANGEROUS로: 열의 값은 돌아오지 않고, runSql은 모든 DROP을 그렇게 본다({@link #classify}) (작업 1470,
+ *   docs/chromite/ai-agent.md "DDL")
  */
 public class DdlTools extends AgentTool implements AIToolAccessClassifier, AIToolPreviewProvider, AIToolTransactionGuard {
 
@@ -366,8 +368,8 @@ public class DdlTools extends AgentTool implements AIToolAccessClassifier, AIToo
     // ------------------------------------------------------------------ policy hooks
 
     /**
-     * changeSchema: a drop is DANGEROUS (data or an object is gone; dropIndex too since 26.1.0, as runSql classifies every
-     * DROP), the other operations WRITE; an operation this class does not know is DANGEROUS until the generator refuses it.
+     * changeSchema: a drop is DANGEROUS (data or an object is gone; dropIndex and dropColumn too, as runSql classifies every
+     * DROP), the other operations WRITE; an operation or action this class does not know is DANGEROUS until the generator refuses it.
      * previewDdl only builds text: READ.
      */
     @NotNull
@@ -388,7 +390,13 @@ public class DdlTools extends AgentTool implements AIToolAccessClassifier, AIToo
         if (verb != null && container != null) {
             SharedSessionRules.refuse(context.getMonitor(), container, AgentArgs.getString(arguments, "database"), List.of(verb));
         }
-        return "CREATE".equals(verb) || "ALTER".equals(verb) ? AIToolAccess.WRITE : AIToolAccess.DANGEROUS;
+        if ("ALTER".equals(verb)) {
+            return switch (CommonUtils.notEmpty(AgentArgs.getString(arguments, "action"))) {
+                case "addColumn", "renameColumn", "alterColumnType" -> AIToolAccess.WRITE;
+                default -> AIToolAccess.DANGEROUS;
+            };
+        }
+        return "CREATE".equals(verb) ? AIToolAccess.WRITE : AIToolAccess.DANGEROUS;
     }
 
     @NotNull

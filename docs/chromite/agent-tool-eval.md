@@ -125,7 +125,7 @@ ai-agent.md "도구 선택 점검"에 적는다.
 ## 부록: 도구 목록 (2026-11-15)
 
 `plugins/com.seizia.chromite.model.ai.tools/plugin.xml`에서 뽑았다(도구 정리 뒤 87개 + `findTools`). 분류 R = READ, W = WRITE, D = DANGEROUS(괄호는 `writes`).
-`changeSchema`는 정적 분류 W이고 호출마다 작업으로 정한다(dropTable·dropView·dropIndex는 D). 인수 칸은 거의 모든 도구가 받는 `connection`, `database`를
+`changeSchema`는 정적 분류 W이고 호출마다 작업으로 정한다(dropTable·dropView·dropIndex와 alterTable의 dropColumn은 D). 인수 칸은 거의 모든 도구가 받는 `connection`, `database`를
 뺐다(백업·복원은 둠). 옛 ID 칸은 26.1.x까지 받던 별칭이다(26.2.0에서 지움). 설명 전문과 DB별 지원은 plugin.xml이 원본이다.
 
 | ID | 분야 | 분류 | 하는 일(설명 첫 문장) | 인수 (\* 필수) | 옛 ID |
