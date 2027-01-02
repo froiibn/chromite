@@ -1,7 +1,7 @@
 /*
  * DBeaver - Universal Database Manager
  * Copyright (C) 2010-2025 DBeaver Corp and others
- * Modifications Copyright (C) 2026 Chromite contributors
+ * Modifications Copyright (C) 2026-2027 Chromite contributors
  *
  * Licensed under the Apache License, Version 2.0 (the "License");
  * you may not use this file except in compliance with the License.
@@ -29,13 +29,25 @@ import com.seizia.chromite.model.sql.semantics.model.SQLQueryNodeModel;
 import com.seizia.chromite.model.sql.semantics.model.SQLQueryNodeModelVisitor;
 import com.seizia.chromite.model.stm.STMTreeNode;
 
+import java.util.ArrayList;
+import java.util.List;
+
 /**
- * Describes cross join clause
+ * Describes cross join clause, and the APPLY of SQL Server and Oracle
+ * <p>
+ * 설계: {@code APPLY}의 오른쪽은 {@code LATERAL}처럼 왼쪽 테이블의 열을 본다. {@code a CROSS JOIN b CROSS APPLY c}는 트리에서 {@code b CROSS APPLY c}가
+ * {@code CROSS JOIN}의 오른쪽에 들어가지만 {@code c}는 {@code a}의 열도 본다. 그런 앞 테이블을 {@link #addTablesBefore}로 받는다.
+ * <p>
+ * 변경 이력:
+ * - 2027-01-02 Chromite: {@code CROSS JOIN}의 오른쪽에 든 {@code APPLY}와 {@code LATERAL}이 그 앞 테이블의 열도 봄 (작업 1426,
+ *   docs/chromite/swing-sql-completion.md "CROSS APPLY와 OUTER APPLY")
  */
 public class SQLQueryRowsCrossJoinModel extends SQLQueryRowsSetOperationModel
     implements SQLQueryNodeModel.NodeSubtreeTraverseControl<SQLQueryRowsSourceModel, SQLQueryRowsDataContext> {
 
     private final boolean isLateral;
+    @NotNull
+    private final List<SQLQueryRowsSourceModel> tablesBefore = new ArrayList<>(0);
 
     @Nullable
     private final SQLQueryLexicalScope rightSourceScope;
@@ -57,14 +69,32 @@ public class SQLQueryRowsCrossJoinModel extends SQLQueryRowsSetOperationModel
         }
     }
 
+    public boolean isLateral() {
+        return this.isLateral;
+    }
+
+    /**
+     * Adds the left side of a join that has this lateral join in its right side.
+     */
+    public void addTablesBefore(@NotNull SQLQueryRowsSourceModel tables) {
+        this.tablesBefore.add(tables);
+    }
+
     @Override
     protected SQLQueryRowsSourceContext resolveRowSourcesImpl(
         @NotNull SQLQueryRowsSourceContext context,
         @NotNull SQLQueryRecognitionContext statistics
     ) {
         SQLQueryRowsSourceContext left = this.left.resolveRowSources(context, statistics);
+        SQLQueryRowsSourceContext visible = context;
+        if (this.isLateral) {
+            visible = left;
+            for (SQLQueryRowsSourceModel tables : this.tablesBefore) {
+                visible = tables.getRowsSources().combine(visible);
+            }
+        }
         SQLQueryRowsSourceContext right = this.right != null
-            ? this.right.resolveRowSources(this.isLateral ? left : context, statistics)
+            ? this.right.resolveRowSources(visible, statistics)
             : context.resetAsUnresolved();
         SQLQueryRowsSourceContext combined = left.combine(right);
         return combined;
@@ -81,7 +111,14 @@ public class SQLQueryRowsCrossJoinModel extends SQLQueryRowsSetOperationModel
         @NotNull SQLQueryRowsSourceModel child,
         @Nullable SQLQueryRowsDataContext defaultContext
     ) {
-        return this.isLateral && child == this.right ? this.left.getRowsDataContext() : defaultContext;
+        if (!this.isLateral || child != this.right) {
+            return defaultContext;
+        }
+        SQLQueryRowsDataContext visible = this.left.getRowsDataContext();
+        for (SQLQueryRowsSourceModel tables : this.tablesBefore) {
+            visible = tables.getRowsDataContext().combine(visible);
+        }
+        return visible;
     }
 
     @Override

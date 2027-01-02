@@ -37,6 +37,7 @@ import com.seizia.chromite.model.lsm.sql.impl.syntax.SQLStandardParser;
  * - 2026-12-30 {@link #indexColumns}, {@link #insertAlias}, {@link #insertRowAlias}: CREATE INDEX의 열과 INSERT의 별칭 (작업 1363, docs/chromite/swing-sql-completion.md)
  * - 2026-12-30 {@link #mergeStatement}와 그 부분 (작업 1277, docs/chromite/swing-sql-completion.md "MERGE 문장")
  * - 2027-01-02 {@link #indexCondition}: CREATE INDEX의 WHERE (작업 1388, docs/chromite/swing-sql-completion.md)
+ * - 2027-01-02 {@link #applyWords}: {@code CROSS APPLY}와 {@code OUTER APPLY} (작업 1426, 같은 문서)
  * - 2027-01-02 {@link #unnamedIndex}: 이름 없는 색인의 테이블 (작업 1415, 같은 문서)
  */
 public class STMKnownRuleNames {
@@ -393,6 +394,7 @@ public class STMKnownRuleNames {
     public static final String indexColumn = SQLStandardParser.ruleNames[SQLStandardParser.RULE_indexColumn];
     public static final String indexCondition = SQLStandardParser.ruleNames[SQLStandardParser.RULE_indexCondition];
     public static final String unnamedIndex = SQLStandardParser.ruleNames[SQLStandardParser.RULE_unnamedIndex];
+    public static final String applyWords = SQLStandardParser.ruleNames[SQLStandardParser.RULE_applyWords];
     public static final String insertAlias = SQLStandardParser.ruleNames[SQLStandardParser.RULE_insertAlias];
     public static final String insertRowAlias = SQLStandardParser.ruleNames[SQLStandardParser.RULE_insertRowAlias];
     public static final String insertBracketQuery = SQLStandardParser.ruleNames[SQLStandardParser.RULE_insertBracketQuery];

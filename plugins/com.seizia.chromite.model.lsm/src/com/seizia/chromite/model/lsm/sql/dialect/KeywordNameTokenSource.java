@@ -38,7 +38,8 @@ import java.util.Set;
  * And the other way round: the words of a {@code MERGE} statement that the lexer reads as names ({@code MERGE},
  * {@code MATCHED}, {@code OUTPUT}) as keywords there. The {@code ON} of {@code ON CONFLICT} and the one of
  * {@code ON DUPLICATE KEY} get tokens of their own, and so do the {@code RETURNING} of a statement that changes rows and
- * the bracket of {@code VALUES ()}. Some words in the heading of a T-SQL trigger have tokens of their own as well.
+ * the bracket of {@code VALUES ()}. Some words in the heading of a T-SQL trigger have tokens of their own as well, and so has the
+ * {@code CROSS} or {@code OUTER} before {@code APPLY}.
  * The parser does not see the colon of {@code :new.a} in an Oracle trigger, so that it reads the row like the one of other databases.
  * <p>
  * 설계: 문법은 {@code ;} 없이 이어진 문장을 {@code END}, {@code INSERT}, {@code SELECT} 같은 낱말에서 끊는다. 이 낱말은 이름이기도 한데 문법은
@@ -49,6 +50,7 @@ import java.util.Set;
  * 이름인 문장은 전과 같이 읽혀야 하고, 조인 힌트({@code INNER MERGE JOIN})로도 쓰이기 때문이다.
  * <p>
  * 변경 이력:
+ * - 2027-01-02 {@code CROSS APPLY}와 {@code OUTER APPLY} (작업 1426, docs/chromite/swing-sql-completion.md "CROSS APPLY와 OUTER APPLY")
  * - 2027-01-02 T-SQL 트리거의 머리 (작업 1417, docs/chromite/swing-sql-completion.md "T-SQL 트리거의 머리")
  * - 2026-12-30 첫 값이 비어 있는 {@code VALUES}의 괄호 (작업 1363, docs/chromite/swing-sql-completion.md "비어 있는 값과 열 목록")
  * - 2026-12-30 Oracle 트리거의 {@code :new}와 {@code :old} (작업 1363, docs/chromite/swing-sql-completion.md "트리거의 NEW와 OLD")
@@ -142,6 +144,15 @@ class KeywordNameTokenSource implements TokenSource {
         SQLStandardLexer.Asterisk, SQLStandardLexer.LeftParen,
         SQLStandardLexer.UnsignedInteger, SQLStandardLexer.CASE, SQLStandardLexer.CAST, SQLStandardLexer.COALESCE,
         SQLStandardLexer.COUNT, SQLStandardLexer.NULL
+    );
+
+    private static final String APPLY_WORD = "APPLY";
+
+    // The table, function or subquery behind APPLY, or what comes next before it is written
+    private static final Set<Integer> AFTER_APPLY = Set.of(
+        Token.EOF, SQLStandardLexer.Semicolon, SQLStandardLexer.LeftParen, SQLStandardLexer.Identifier,
+        SQLStandardLexer.DelimitedIdentifier, SQLStandardLexer.Quotted, SQLStandardLexer.BatchVariableName,
+        SQLStandardLexer.WHERE, SQLStandardLexer.GROUP, SQLStandardLexer.ORDER, SQLStandardLexer.RightParen
     );
 
     // What a trigger calls the row before and after the change, or the names that REFERENCING gives them
@@ -242,6 +253,11 @@ class KeywordNameTokenSource implements TokenSource {
                     this.openCases++;
                 }
             }
+            case SQLStandardLexer.CROSS, SQLStandardLexer.OUTER -> {
+                if (!afterPeriod && isApply()) {
+                    ((WritableToken) token).setType(SQLStandardLexer.APPLY_JOIN);
+                }
+            }
             case SQLStandardLexer.TRIGGER -> {
                 this.inTrigger = true;
                 this.inBatchTriggerHead = this.batchTriggers && this.previous != null
@@ -310,6 +326,17 @@ class KeywordNameTokenSource implements TokenSource {
             default -> {
             }
         }
+    }
+
+    /**
+     * Whether the CROSS or OUTER that is read now joins with APPLY. It stands behind a table and before the next one, so it is
+     * no table or alias of a database without APPLY.
+     */
+    private boolean isApply() {
+        Token word = peek();
+        return word.getType() == SQLStandardLexer.Identifier && word.getText().equalsIgnoreCase(APPLY_WORD)
+            && this.previous != null && !BEFORE_NAME.contains(this.previous.getType()) && !BEFORE_TABLE.contains(this.previous.getType())
+            && AFTER_APPLY.contains(peek(1).getType());
     }
 
     private void readConflict(@NotNull Token on) {
