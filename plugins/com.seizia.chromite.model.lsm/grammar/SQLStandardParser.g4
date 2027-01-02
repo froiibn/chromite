@@ -297,9 +297,9 @@ referentialAction: CASCADE|SET NULL|SET DEFAULT|NO ACTION;
 deleteRule: ON DELETE referentialAction;
 
 // search conditions
-searchCondition: booleanTerm (OR booleanTerm)* anyUnexpected??;
-booleanTerm: booleanFactor (AND booleanFactor)*;
-booleanFactor: (NOT)? booleanTest;
+searchCondition: booleanTerm (OR (booleanTerm|unfinishedPart))* anyUnexpected??;
+booleanTerm: booleanFactor (AND (booleanFactor|unfinishedPart))*;
+booleanFactor: NOT (booleanTest|unfinishedPart) | booleanTest;
 booleanTest: booleanPrimary (IS (NOT)? truthValue)?;
 booleanPrimary: (predicate|LeftParen searchCondition RightParen|truthValue);
 predicate: (existsPredicate|likePredicate|rowValuePredicate);
@@ -408,7 +408,7 @@ correspondingColumnList: columnNameList;
 caseExpression: (caseAbbreviation|simpleCase|searchedCase);
 caseAbbreviation: (NULLIF LeftParen valueExpression Comma valueExpression RightParen|COALESCE LeftParen valueExpression (Comma valueExpression)+ RightParen);
 simpleCase: CASE (valueExpression|searchCondition)? simpleWhenClause+ (elseClause)? END;
-simpleWhenClause: WHEN (valueExpression|searchCondition)? THEN result?;
+simpleWhenClause: WHEN (valueExpression|searchCondition)? (THEN result?|unfinishedPart);
 result: valueExpression|searchCondition;
 elseClause: ELSE result?;
 searchedCase: CASE (searchedWhenClause)* (elseClause)? END;
@@ -886,10 +886,12 @@ insertRowAlias: AS (identifier (LeftParen columnNameList RightParen)?)?;
 unfinishedCast: AS;
 
 // CREATE INDEX … WHERE …: an index of some of the rows. A rule of its own, because not every database takes it
-indexCondition: indexOptions?? WHERE (searchCondition unfinishedCondition?)?;
+indexCondition: indexOptions?? WHERE searchCondition?;
 indexOptions: (~(WHERE|Semicolon))+;
-// WHERE a = 1 AND: without it ddlStatementTail takes the AND. The factor behind it is never there: it says what can be written at this place
-unfinishedCondition: (AND|OR) booleanFactor?;
+// Nothing is written yet behind AND, OR or NOT, or behind the condition of a WHEN. Without it the word falls to the rules for unknown
+// text: anyUnexpected, and ddlStatementTail in a CREATE INDEX … WHERE. A rule of its own, so that what stands behind the condition is
+// not proposed there
+unfinishedPart: ;
 
 // CREATE CLUSTERED COLUMNSTORE INDEX, CREATE PRIMARY XML INDEX, CREATE BITMAP INDEX: each database has other kinds. Rules of their own,
 // so that their words are not proposed where the database doesn't take them
