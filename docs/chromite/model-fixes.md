@@ -3858,6 +3858,14 @@ SQL Server 세션의 문맥(`SQLServerExecutionContext`)은 현재 데이터베�
 - 저장된 정책의 역할은 Chromite에서 고칠 수 없다. 조건을 고치는 `ALTER POLICY`는 `TO`를 쓰지 않아 서버의 역할을 그대로 둔다(`PostgreTablePolicyManager`).
 - 역할을 쓰는 곳은 이 셋뿐이다(검색으로 확인). Agent의 도구는 테이블 DDL을 쓴다.
 
+## 테이블 DDL의 FORCE ROW LEVEL SECURITY (2027-01-02, 작업 1399)
+
+- PostgreSQL에서 행 보안은 테이블의 소유자에게 적용되지 않는다. `FORCE ROW LEVEL SECURITY`는 소유자에게도 적용하게 하는 설정이다(`pg_class.relforcerowsecurity`). 행 보안 사용(`relrowsecurity`)과 따로 저장된다.
+- 테이블과 스키마의 DDL은 이 설정이 있으면 `ALTER TABLE … FORCE ROW LEVEL SECURITY`를 쓴다. 자리는 `ENABLE ROW LEVEL SECURITY` 바로 뒤, 정책 앞이다(`PostgreTableManagerBase.addObjectExtraActions`).
+- 행 보안을 끈 테이블에 이 설정만 남아 있어도 쓴다. 나중에 켰을 때 원본과 같아야 하기 때문이다.
+- 값은 테이블 목록을 읽는 질의에 이미 있어 문장을 더 보내지 않는다(`PostgreTable.isForceRowLevelSecurity`). 행 보안을 지원하는 서버(`supportsRowLevelSecurity`)에서만 읽는다.
+- 속성 화면에는 보이지 않는다.
+
 ## 읽지 못한 권한 행의 로그 (2026-12-30, 작업 1377)
 
 - `MySQLUser.getGrants`가 읽지 못한 `SHOW GRANTS`의 행과 모르는 권한의 이름을 26.6.0까지 로그에 그대로 썼다. 행에는 권한 말고 다른 것도 들 수 있으므로 이제 읽지 못했다는 것만 쓴다.
@@ -4772,3 +4780,5 @@ Hive에는 열 하나를 지우는 문장이 없어 `HiveTableColumnManager`가 
   영향받을 수 있는 기능: PostgreSQL 계열 정책의 이름 바꾸기.
 - 2027-01-02 "행 보안 정책의 역할"(작업 1396, `chromite/task-1396-policy-roles`): 서버가 준 역할 이름을 쓰고, 고칠 때는 역할을 쓰지 않음. 회귀 테스트는 실행하지 않았다.
   영향받을 수 있는 기능: PostgreSQL 계열 정책의 속성과 DDL, 테이블과 스키마의 DDL, 정책의 조건 고치기.
+- 2027-01-02 "테이블 DDL의 FORCE ROW LEVEL SECURITY"(작업 1399, `chromite/task-1399a-force-rls`): 테이블과 스키마의 DDL에 씀. `ext.postgresql`. 회귀 테스트는 실행하지 않았다.
+  영향받을 수 있는 기능: PostgreSQL 계열의 테이블과 스키마의 DDL, 그 DDL을 쓰는 Agent 도구와 스크립트 내보내기.

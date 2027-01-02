@@ -80,6 +80,8 @@ import java.util.Map;
  *   docs/chromite/postgresql-schema-ddl.md).
  * - 2027-01-02 Chromite: a policy without a definition is a read error comment, the other policies are still written (task 1396,
  *   docs/chromite/model-fixes.md "행 보안 정책의 역할").
+ * - 2027-01-02 Chromite: {@code FORCE ROW LEVEL SECURITY} is part of the table's DDL (task 1399, docs/chromite/model-fixes.md
+ *   "테이블 DDL의 FORCE ROW LEVEL SECURITY").
  */
 public abstract class PostgreTableManagerBase extends SQLTableManager<PostgreTableBase, PostgreSchema> {
 
@@ -250,6 +252,13 @@ public abstract class PostgreTableManagerBase extends SQLTableManager<PostgreTab
                     "Enable row level security",
                     "ALTER TABLE " + table.getFullyQualifiedName(DBPEvaluationContext.DDL)
                         + " ENABLE ROW LEVEL SECURITY"
+                ));
+            }
+            if (table instanceof PostgreTable pgTable && pgTable.isForceRowLevelSecurity()) {
+                actions.add(new SQLDatabasePersistAction(
+                    "Force row level security",
+                    "ALTER TABLE " + table.getFullyQualifiedName(DBPEvaluationContext.DDL)
+                        + " FORCE ROW LEVEL SECURITY"
                 ));
             }
 
