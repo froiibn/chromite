@@ -102,6 +102,8 @@ import java.util.regex.Pattern;
  *   which refused the values, or varchar(100) (task 1355, docs/chromite/swing-data-transfer.md "다른 DB의 기하를 옮길 새 열").
  * - 2027-01-02 Chromite: {@link #getDecimalLimits}: how many digits a new column can have (task 1407,
  *   docs/chromite/swing-data-transfer.md "대상보다 긴 십진수")
+ * - 2027-01-02 Chromite: {@link #convertExternalDataType}: BFILE of Oracle is varbinary(max) like BLOB. It was varbinary(530) (task 1477,
+ *   docs/chromite/swing-data-transfer.md "Oracle의 큰 값과 길이")
  */
 public class SQLServerDialectMssql extends SQLServerDialectBase implements JDBCTransactionProbe, JDBCServerSessionIdReader {
 
@@ -424,7 +426,8 @@ public class SQLServerDialectMssql extends SQLServerDialectBase implements JDBCT
                 // JSON text and character LOBs are CONTENT, which the generic search maps to varbinary
                 return SQLServerConstants.TYPE_NVARCHAR + MAX_LENGTH_MODIFIER;
             case "blob":
-                // Oracle reports the LOB locator length (4000) as the BLOB length
+            case "bfile":
+                // By the name: the driver of Oracle has a type number of its own for BFILE, and varbinary without a length holds one byte
                 return SQLServerConstants.TYPE_VARBINARY + MAX_LENGTH_MODIFIER;
             case "xmltype":
             case "sys.xmltype":

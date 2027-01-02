@@ -29,6 +29,7 @@ import com.seizia.chromite.model.exec.DBCSession;
 import com.seizia.chromite.model.exec.jdbc.JDBCPreparedStatement;
 import com.seizia.chromite.model.exec.jdbc.JDBCResultSet;
 import com.seizia.chromite.model.exec.jdbc.JDBCSession;
+import com.seizia.chromite.model.impl.DBDummyNumberTransformer;
 import com.seizia.chromite.model.impl.jdbc.JDBCUtils;
 import com.seizia.chromite.model.impl.jdbc.struct.JDBCColumnKeyType;
 import com.seizia.chromite.model.impl.jdbc.struct.JDBCTableColumn;
@@ -124,6 +125,9 @@ import java.util.regex.Pattern;
  *   (작업 1469, 같은 문서 "Oracle의 기본 키와 NOT NULL")
  * - 2027-01-02 Chromite: 형식이 받지 않는 길이·정밀도·소수 자릿수 칸은 편집할 수 없음({@link DBSTypeNumbers}). 적은 숫자가 말없이 없어졌다
  *   (작업 1474, docs/chromite/swing-table-designer.md "형식이 받지 않는 숫자")
+ * - 2027-01-02 Chromite: a LOB, BFILE, JSON or XMLTYPE column has no length. What the row holds of it, 4000 for a BLOB, became the
+ *   length of the new column in other databases, which refused longer values (task 1477, docs/chromite/swing-data-transfer.md
+ *   "Oracle의 큰 값과 길이")
  */
 public class OracleTableColumn extends JDBCTableColumn<OracleTableBase> implements
     DBSTableColumn, DBSTypedObjectEx, DBSTypedObjectExt3, DBPHiddenObject, DBPNamedObject2, DBSTypedObjectExt4<OracleDataType>, DBPObjectWithLazyDescription, DBSDescriptionEditable,
@@ -133,6 +137,8 @@ public class OracleTableColumn extends JDBCTableColumn<OracleTableBase> implemen
 
     // Length qualifier of VARCHAR2(n CHAR) and CHAR(n CHAR)
     public static final String CHAR_LENGTH_SEMANTICS = "CHAR";
+    // No limit, as the columns without a length of other databases tell it
+    static final long CONTENT_MAX_LENGTH = -1;
     private static final String COUNTER_QUERY =
         "SELECT s.LAST_NUMBER, s.INCREMENT_BY FROM ALL_TAB_IDENTITY_COLS i " +
         "JOIN ALL_SEQUENCES s ON s.SEQUENCE_OWNER = i.OWNER AND s.SEQUENCE_NAME = i.SEQUENCE_NAME " +
@@ -217,7 +223,9 @@ public class OracleTableColumn extends JDBCTableColumn<OracleTableBase> implemen
         }
         String charUsed = JDBCUtils.safeGetString(dbResult, "CHAR_USED");
         this.charLengthSemantics = "C".equals(charUsed);
-        setMaxLength(JDBCUtils.safeGetLong(dbResult, charLengthSemantics ? "CHAR_LENGTH" : "DATA_LENGTH"));
+        // DATA_LENGTH of a large value is what the row itself holds of it at most (4000 for a BLOB, 530 for a BFILE, 8200 for JSON)
+        setMaxLength(getDataKind() == DBPDataKind.CONTENT ? CONTENT_MAX_LENGTH
+            : JDBCUtils.safeGetLong(dbResult, charLengthSemantics ? "CHAR_LENGTH" : "DATA_LENGTH"));
         setRequired(!OracleConstants.RESULT_YES_VALUE.equals(JDBCUtils.safeGetString(dbResult, "NULLABLE")));
         Integer scale = JDBCUtils.safeGetInteger(dbResult, "DATA_SCALE");
         if (scale == null) {
@@ -408,6 +416,10 @@ public class OracleTableColumn extends JDBCTableColumn<OracleTableBase> implemen
         this.typedDigits = null;
         // The generic code knows the built-in types only
         this.type = getDataSource().resolveDataType(new VoidProgressMonitor(), typeName);
+        if (getMaxLength() == CONTENT_MAX_LENGTH && type != null && type.getDataKind() == DBPDataKind.STRING) {
+            // A LOB column that becomes VARCHAR2 in the designer: Oracle takes no VARCHAR2 without a length
+            setMaxLength(OracleSQLDialect.MAX_VARCHAR2_LENGTH_STANDARD);
+        }
     }
 
     @Nullable
@@ -438,7 +450,8 @@ public class OracleTableColumn extends JDBCTableColumn<OracleTableBase> implemen
         return super.getTypeName();
     }
 
-    @Property(viewable = false, editableExpr = "!object.table.view && object.lengthTaken", updatableExpr = "!object.table.view && object.lengthTaken", order = 40)
+    @Property(viewable = false, editableExpr = "!object.table.view && object.lengthTaken", updatableExpr = "!object.table.view && object.lengthTaken", order = 40,
+        valueRenderer = DBDummyNumberTransformer.class)
     @Override
     public long getMaxLength()
     {

@@ -3261,6 +3261,19 @@ SQL Server의 `rowversion`(서버와 드라이버가 부르는 이름은 `timest
 - `NUMBER(5,-2)`처럼 소수 자릿수가 음수인 열은 SQL Server, MySQL, MariaDB, H2에 `numeric(7,0)`이 된다(작업 1422, [postgresql-negative-scale.md](postgresql-negative-scale.md)).
   PostgreSQL은 15부터 그대로 받고, 그보다 낮은 서버는 거절한다. YashanDB는 드라이버가 무엇을 말하는지 확인하지 못해서 전과 같다.
 
+### Oracle의 큰 값과 길이
+
+- 증상(2027-01-02, 작업 1477, 26.6.0까지): Oracle의 `BLOB` 열을 H2의 새 테이블로 옮기면 열이 `BINARY LARGE OBJECT(4000)`이 되어 4,000바이트보다 긴 값이 거절되었다(22001). `BFILE` 열은 H2에서
+  `BINARY LARGE OBJECT(530)`, SQL Server에서 `varbinary(530)`이 되었다. 테이블과 쿼리 결과가 같다.
+- 원인: 카탈로그의 `DATA_LENGTH`와 드라이버가 말하는 결과 열의 크기는 큰 값에서 행 안에 두는 만큼(`BLOB`과 `CLOB` 4000, `BFILE` 530, `JSON` 8200)이다. 값의 한도가 아닌데 모델이 열의 길이로 읽었다.
+  형식 이름에 `LOB`이 있으면 길이를 쓰지 않아서 대부분의 대상에서는 드러나지 않았다. H2의 이름은 `BINARY LARGE OBJECT`다.
+- 고침: 대상이 아니라 원본의 모델을 고친다. Oracle의 `BLOB`, `CLOB`, `NCLOB`, `BFILE`, `JSON`, `XMLTYPE` 열과 결과 열은 길이가 없다(-1, `OracleTableColumn`, `OracleColumnMetaData`). PostgreSQL의 `text`처럼 길이 없는 열이
+  쓰는 값이다. SQL Server는 `BFILE`을 모르므로 길이가 없으면 매핑 화면의 형식이 1바이트를 뜻하는 `varbinary`가 된다(만드는 열은 원본의 길이도 옮겨 `varbinary(MAX)`다). 보이는 형식도 같도록 `BLOB`처럼 `varbinary(MAX)`로 정한다(`SQLServerDialectMssql`). 이진 내용 전체가 아니라 이름으로 고른다. 글인 내용(`xml` 등)이 이진 열이 되지
+  않게 하기 위해서다.
+- 상세 창의 길이 칸은 이런 열에서 비어 있다. 전에는 4000이 보였다. `LONG`과 `LONG RAW`의 0도 보이지 않는다. 디자이너에서 LOB 열의 형식을 길이 없이 `VARCHAR2`로 적으면 전처럼 `VARCHAR2(4000)`이다.
+- 열의 길이를 읽는 곳은 새 열의 형식과 스키마 비교의 형식 매핑이다. 스키마 비교의 차이, DDL, Oracle에서 Oracle로의 복사는 형식의 글을 쓰고 그 글에는 전에도 길이가 없었다. 결과 표와 내보내기는 이 길이를 쓰지 않는다.
+- 전에 만든 H2 테이블의 `BINARY LARGE OBJECT(4000)` 열은 그대로다. 스키마 비교가 이제 차이로 보인다.
+
 ### MySQL 쿼리 결과의 소수 초
 
 - 증상(2026-12-29, 작업 1160): MySQL과 MariaDB의 쿼리 결과를 새 테이블로 복사하면 식(`NOW(6)`, `d6 + INTERVAL 1 DAY`, `CAST(… AS TIME(6))`, `IFNULL(s6, s6)`)의 열이
@@ -3782,6 +3795,8 @@ MariaDB `items`·`tags`, SQL Server `dbo.customers`에 지울 행 2개). 한국�
 
 ## 변경 이력
 
+- 2027-01-02 작업 1477(`chromite/task-1477-lob-length`): Oracle의 `BLOB` 같은 큰 값의 열에 길이를 두지 않음("Oracle의 큰 값과 길이"). `ext.oracle`의 `OracleTableColumn`, `OracleColumnMetaData`, `OracleSQLDialect`, `ext.mssql`의 `SQLServerDialectMssql`, `ext.h2`는 주석만. 새 회귀 테스트는 쓰지 않았고
+  기존 테스트는 전체를 실행했다. 영향받을 수 있는 기능: Oracle의 큰 값 열과 쿼리 결과를 다른 DB의 새 테이블로 옮기는 데이터 전송과 스키마 비교, Oracle 열의 상세 창
 - 2027-01-02 작업 1457(`chromite/task-1457-csv-line-break-text`): CSV 내보내기가 줄 바꿈을 대신하는 글의 `$`와 역슬래시를 그대로 씀("CSV의 줄 바꿈을 대신하는 글"). `data.transfer`의 `DataExporterCSV`. 새 회귀 테스트는 쓰지 않았고
   기존 테스트는 전체를 실행했다. 영향받을 수 있는 기능: "줄 바꿈 문자"를 정한 CSV 내보내기와 저장된 작업
 - 2027-01-02 작업 1456(`chromite/task-1456-expression-source-row`): 열 값의 식과 가상 열이 원본 행을 이름으로 읽음("식이 읽는 원본 행"). `data.transfer`의 `DatabaseTransferConsumer`, `IDataTransferAttributeTransformer`, `DataTransferTransformerExpression`,
