@@ -151,6 +151,8 @@ import java.util.regex.Pattern;
  * - 2027-01-02 Chromite: {@link #getUnlimitedDecimalType}: DECIMAL without precision of SQLite is NUMBER instead of DOUBLE PRECISION
  *   (task 1404, docs/chromite/swing-data-transfer.md "정밀도 없는 수").
  * - 2027-01-02 Chromite: {@link #takesAnyScale} (task 1422, docs/chromite/postgresql-negative-scale.md).
+ * - 2027-01-02 Chromite: {@link #getDecimalLimits}: how many digits a new column can have (task 1407,
+ *   docs/chromite/swing-data-transfer.md "대상보다 긴 십진수")
  */
 public class OracleSQLDialect extends JDBCSQLDialect
     implements SQLDataTypeConverter, SQLDialectDDLExtension, SQLDialectSchemaController, JDBCTransactionProbe,
@@ -834,6 +836,12 @@ public class OracleSQLDialect extends JDBCSQLDialect
     @Override
     public boolean takesAnyScale() {
         return true;
+    }
+
+    @NotNull
+    @Override
+    public DecimalLimits getDecimalLimits() {
+        return new DecimalLimits(38, 127, 127);
     }
 
     @Override

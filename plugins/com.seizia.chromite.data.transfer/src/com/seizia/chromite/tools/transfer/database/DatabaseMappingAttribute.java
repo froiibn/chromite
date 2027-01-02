@@ -63,6 +63,8 @@ import java.util.stream.Collectors;
  *   docs/chromite/swing-data-transfer.md "rowversion의 복사")
  * - 2027-01-02 Chromite: 다른 DB의 기하를 옮길 새 열의 형식을 앱이 골랐는지 앎({@link #isChosenGeometryType}) (작업 1355, 같은 문서
  *   "다른 DB의 기하를 옮길 새 열")
+ * - 2027-01-02 Chromite: 원본의 자릿수가 대상의 한도보다 많아 앱이 형식을 고른 열도 담지 못하는 수를 거절함({@link #isChosenDecimalType}) (작업 1407,
+ *   docs/chromite/swing-data-transfer.md "대상보다 긴 십진수")
  */
 public class DatabaseMappingAttribute implements DatabaseMappingObject {
 
@@ -498,8 +500,12 @@ public class DatabaseMappingAttribute implements DatabaseMappingObject {
             && source instanceof DBSObject sourceObject
             && sourceObject.getDataSource() != null
             && sourceObject.getDataSource().getClass() != targetDataSource.getClass();
-        chosenDecimalType = chosenType && DBStructUtils.isDecimalWithoutPrecision(
-            sourceColumn == null ? source : DBStructUtils.resolveDomain(sourceColumn, targetDataSource));
+        if (chosenType) {
+            DBSTypedObject sourceType = sourceColumn == null ? source : DBStructUtils.resolveDomain(sourceColumn, targetDataSource);
+            chosenDecimalType = DBStructUtils.isDecimalWithoutPrecision(sourceType) || DBStructUtils.isDecimalTooWide(sourceType, targetDataSource);
+        } else {
+            chosenDecimalType = false;
+        }
         chosenGeometryType = chosenType && GISGeometryLimits.isGeometryColumn(source);
     }
 
@@ -511,7 +517,8 @@ public class DatabaseMappingAttribute implements DatabaseMappingObject {
     }
 
     /**
-     * Whether this transfer chose the type of the new column for numbers whose type fixes no number of decimals. Not between two
+     * Whether this transfer chose the type of the new column for numbers whose type fixes no number of decimals, or has more digits
+     * than the target keeps. Not between two
      * databases of the same product, which have the type of the source. A type that the user chose rounds as the user wants.
      */
     boolean isChosenDecimalType() {

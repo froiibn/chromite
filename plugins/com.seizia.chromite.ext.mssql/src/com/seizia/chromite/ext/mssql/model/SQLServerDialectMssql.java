@@ -100,6 +100,8 @@ import java.util.regex.Pattern;
  *   docs/chromite/swing-data-transfer.md "rowversion의 복사").
  * - 2027-01-02 Chromite: {@link #convertExternalDataType}: the geometries of other databases become geometry. They were varbinary(max),
  *   which refused the values, or varchar(100) (task 1355, docs/chromite/swing-data-transfer.md "다른 DB의 기하를 옮길 새 열").
+ * - 2027-01-02 Chromite: {@link #getDecimalLimits}: how many digits a new column can have (task 1407,
+ *   docs/chromite/swing-data-transfer.md "대상보다 긴 십진수")
  */
 public class SQLServerDialectMssql extends SQLServerDialectBase implements JDBCTransactionProbe, JDBCServerSessionIdReader {
 
@@ -377,6 +379,12 @@ public class SQLServerDialectMssql extends SQLServerDialectBase implements JDBCT
     public String getUnlimitedDecimalType() {
         // 38 digits is the most the type has: 20 before the decimal point and 18 after it
         return SQLServerConstants.TYPE_DECIMAL + "(38,18)";
+    }
+
+    @NotNull
+    @Override
+    public DecimalLimits getDecimalLimits() {
+        return new DecimalLimits(38, 38, 18);
     }
 
     @Nullable

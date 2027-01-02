@@ -30,8 +30,18 @@ import com.seizia.chromite.model.struct.DBSTypedObject;
  * - 2026-12-29 Chromite: {@link #getUnlimitedDecimalType} (작업 914, docs/chromite/swing-data-transfer.md "정밀도 없는 수")
  * - 2027-01-02 Chromite: {@link #getCopiedType} (작업 1355, docs/chromite/swing-data-transfer.md "rowversion의 복사")
  * - 2027-01-02 Chromite: {@link #takesAnyScale} (작업 1422, docs/chromite/postgresql-negative-scale.md)
+ * - 2027-01-02 Chromite: {@link #getDecimalLimits} (작업 1407, docs/chromite/swing-data-transfer.md "대상보다 긴 십진수")
  */
 public interface SQLDataTypeConverter {
+
+    /**
+     * How many digits a decimal type keeps. The drivers tell it wrongly: 308 for the scale of MySQL.
+     *
+     * @param scale       the most digits after the decimal point
+     * @param commonScale the scale that a source with too many digits gets at least. The digits left are for those before the point
+     */
+    record DecimalLimits(int precision, int scale, int commonScale) {
+    }
 
     String convertExternalDataType(
         @NotNull SQLDialect sourceDialect,
@@ -56,6 +66,14 @@ public interface SQLDataTypeConverter {
      */
     @Nullable
     default String getCopiedType(@NotNull DBSTypedObject type) {
+        return null;
+    }
+
+    /**
+     * @return null if the dialect doesn't know, or nothing needs to be cut
+     */
+    @Nullable
+    default DecimalLimits getDecimalLimits() {
         return null;
     }
 
