@@ -77,7 +77,7 @@ import java.util.regex.Pattern;
  *     미리 보기는 견본 SQL을 저장하지 않은 서식 설정으로 서식해 보인다(설정 저장소 위의 기록용 층, {@link OptionsSaving.StagingStore}).
  *     General 탭의 Query History: 쿼리 기록 보관 일수({@link QueryHistory}). Templates 탭: SQL 템플릿({@link SqlTemplatesPage}).</li>
  *     <li>Query Library 기록 보존(실행 수, 일수): {@link QueryLibraryHistory}의 설정. 다음 기록을 덧붙일 때 줄인다.
- *     폴더 확인 간격: {@link QueryLibraryWatcher}의 설정. 지금 기다리는 확인이 끝난 뒤부터 적용된다.</li>
+ *     폴더 확인 간격: {@link QueryLibraryWatcher}의 설정. 지금 기다리는 확인이 끝난 뒤부터 적용된다. Git 새 커밋 확인 간격: {@link QueryLibraryFetcher}의 설정.</li>
  *     <li>Updates 탭: 자동 업데이트 확인 켜기·끄기(업데이트 모델이 설치 단위로 저장), 현재 버전, 지금 확인({@link UpdateOptionsPage}).</li>
  *     <li>연결별 값을 둘 수 있는 모델 키 페이지({@link SettingsPage}): Query Execution({@link SqlExecutionOptionsPage}), Query Results
  *     ({@link ResultSetOptionsPage}: Maximum rows, 가져오기 크기, 이진 값, 숫자·날짜 형식, 저장 전 스크립트), Data Formats({@link DataFormatOptionsPage}),
@@ -157,6 +157,7 @@ import java.util.regex.Pattern;
  * - 2026-12-26 회사 정책이 Chromite Agent를 끄면 그 페이지를 넣지 않음 (작업 739, docs/chromite/company-policy.md)
  * - 2026-12-27 테마 단추 셋은 아이콘 단추의 둥글기로, 그 묶음의 바탕은 컨트롤의 둥글기로 (작업 778, docs/chromite/design-spec.md "모서리 토큰")
  * - 2026-12-29 설정 검색이 태그를 지우는 글을 앱의 HTML({@link UiHtml#isOwn})로 한정 (작업 1157, docs/chromite/outside-text.md)
+ * - 2027-01-02 Query Library에 Git 새 커밋 확인 간격 (작업 1448, docs/chromite/swing-query-library.md "새 커밋 확인")
  */
 final class OptionsDialog extends JDialog {
 
@@ -255,6 +256,7 @@ final class OptionsDialog extends JDialog {
     private final JSpinner libraryHistoryRunsSpinner;
     private final JSpinner libraryHistoryDaysSpinner;
     private final JSpinner libraryRefreshSpinner;
+    private final JSpinner libraryFetchSpinner;
     // General tab: Object Explorer
     private final JComboBox<ExplorerPreferences.ObjectDoubleClick> objectDoubleClickCombo = new JComboBox<>(ExplorerPreferences.ObjectDoubleClick.values());
     private final JComboBox<ExplorerPreferences.ConnectionDoubleClick> connectionDoubleClickCombo =
@@ -309,6 +311,7 @@ final class OptionsDialog extends JDialog {
         libraryHistoryRunsSpinner = new JSpinner(new SpinnerNumberModel(QueryLibraryHistory.getMaxRuns(), 1, 100000, 10));
         libraryHistoryDaysSpinner = new JSpinner(new SpinnerNumberModel(QueryLibraryHistory.getMaxDays(), 1, 3650, 1));
         libraryRefreshSpinner = new JSpinner(new SpinnerNumberModel(QueryLibraryWatcher.getInterval(), 0, QueryLibraryWatcher.MAX_INTERVAL_SECONDS, 5));
+        libraryFetchSpinner = new JSpinner(new SpinnerNumberModel(QueryLibraryFetcher.getInterval(), 0, QueryLibraryFetcher.MAX_INTERVAL_MINUTES, 5));
 
         JPanel form = new JPanel(new GridBagLayout());
         int row = 0;
@@ -341,6 +344,7 @@ final class OptionsDialog extends JDialog {
         row = addRow(form, row, CoreMessages.options_keep_runs, libraryHistoryRunsSpinner, CoreMessages.options_keep_runs_hint);
         row = addRow(form, row, CoreMessages.options_keep_days, libraryHistoryDaysSpinner, CoreMessages.options_keep_days_hint);
         row = addRow(form, row, CoreMessages.options_library_refresh, libraryRefreshSpinner, CoreMessages.options_library_refresh_hint);
+        row = addRow(form, row, CoreMessages.options_library_fetch, libraryFetchSpinner, CoreMessages.options_library_fetch_hint);
         row = addSection(form, row, CoreMessages.options_confirmations);
         confirmExitBox.setSelected(ConfirmationAnswers.isAsking(ConfirmationAnswers.EXIT));
         row = addRow(form, row, null, confirmExitBox, null);
@@ -1019,12 +1023,14 @@ final class OptionsDialog extends JDialog {
         state.add(OptionsSaving.part(CoreMessages.options_query_library,
             () -> OptionsSaving.differs(libraryHistoryRunsSpinner.getValue(), QueryLibraryHistory.getMaxRuns())
                 + OptionsSaving.differs(libraryHistoryDaysSpinner.getValue(), QueryLibraryHistory.getMaxDays())
-                + OptionsSaving.differs(libraryRefreshSpinner.getValue(), QueryLibraryWatcher.getInterval()),
+                + OptionsSaving.differs(libraryRefreshSpinner.getValue(), QueryLibraryWatcher.getInterval())
+                + OptionsSaving.differs(libraryFetchSpinner.getValue(), QueryLibraryFetcher.getInterval()),
             this::applyLibrarySettings,
             () -> {
                 libraryHistoryRunsSpinner.setValue(QueryLibraryHistory.getMaxRuns());
                 libraryHistoryDaysSpinner.setValue(QueryLibraryHistory.getMaxDays());
                 libraryRefreshSpinner.setValue(QueryLibraryWatcher.getInterval());
+                libraryFetchSpinner.setValue(QueryLibraryFetcher.getInterval());
             }));
         addToggle(state, autoCompleteBox, CoreMessages.options_auto_complete, SqlCompletionPopup::setAutoActivateOnLetters);
         addToggle(state, showProceduresBox, CoreMessages.options_show_procedures, SqlCompletionPopup::setShowProcedures);
@@ -1356,6 +1362,10 @@ final class OptionsDialog extends JDialog {
         int libraryRefresh = ((Number) libraryRefreshSpinner.getValue()).intValue();
         if (libraryRefresh != QueryLibraryWatcher.getInterval()) {
             QueryLibraryWatcher.setInterval(libraryRefresh);
+        }
+        int libraryFetch = ((Number) libraryFetchSpinner.getValue()).intValue();
+        if (libraryFetch != QueryLibraryFetcher.getInterval()) {
+            QueryLibraryFetcher.setInterval(libraryFetch);
         }
     }
 

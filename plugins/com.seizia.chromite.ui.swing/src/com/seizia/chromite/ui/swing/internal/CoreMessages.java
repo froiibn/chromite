@@ -247,6 +247,8 @@ public class CoreMessages extends NLS {
     public static String options_keep_days_hint;
     public static String options_library_refresh;
     public static String options_library_refresh_hint;
+    public static String options_library_fetch;
+    public static String options_library_fetch_hint;
     public static String options_confirmations;
     public static String options_confirm_exit;
     public static String options_confirm_driver_download;

@@ -70,6 +70,7 @@ import java.util.concurrent.CopyOnWriteArrayList;
  * - 2026-11-12 {@link #renameQuery}가 바뀐 파일을 돌려줌: 문서 탭 메뉴에서 이름을 바꾼 쿼리 창이 새 파일을 따라감(앱 변경 #42)
  *   (docs/chromite/swing-frontend.md "문서 탭 메뉴")
  * - 2027-01-02 루트에서 끝나지 않은 병합({@link Folder#merging}) (작업 1448, docs/chromite/swing-query-library.md "Git 루트")
+ * - 2027-01-02 루트의 원격을 마지막으로 확인한 결과({@link Folder#remote}) (작업 1448, docs/chromite/swing-query-library.md "새 커밋 확인")
  */
 final class QueryLibrary {
 
@@ -110,6 +111,9 @@ final class QueryLibrary {
         QueryLibraryGit.Status git;
         // Whether a merge in the working copy is not finished
         boolean merging;
+        // What is known about the remote of the working copy, or null without one
+        @Nullable
+        QueryLibraryFetcher.State remote;
 
         Folder(@NotNull Root root, @NotNull Path path) {
             this.root = root;

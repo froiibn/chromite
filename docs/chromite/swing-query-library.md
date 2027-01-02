@@ -38,6 +38,7 @@ DBA가 자주 쓰는 상태 확인 쿼리(세션 수, 대기, 디스크 사용�
 | `QueryLibraryHistory` | ③ 실행 기록(작업 공간 메타데이터의 쿼리별 TSV 파일, 보존 기간·개수) |
 | `QueryScheduleDialog`, `QueryScheduledDialog`, `QueryRunHistoryDialog` | ③ Schedule…, Scheduled Queries…, History… 화면 (`QueryRunHistoryDialog`는 SQL 편집기 확장의 쿼리 창 기록 `QueryHistoryDialog`와 이름이 겹쳐 바꾼 이름) |
 | `QueryLibraryWatcher` | ④ 자동 새로 고침: `WatchService` + 주기 확인, 폴더 목록·파일 크기·수정 시각 지문 비교 |
+| `QueryLibraryFetcher` | ④ Git 루트의 새 커밋을 원격에서 주기적으로 확인(`git fetch`), 쉬는 시간과 마지막 결과 |
 | `QueryLibraryGit` | ④ Git 작업 사본 루트: 시스템 `git`으로 상태(브랜치, 앞섬/뒤처짐, 충돌 파일), Pull, Commit & Push |
 | `QueryLibraryArchive` | ④ `.chromite-queries` 내보내기·가져오기(검사, 크기·개수 제한, ID 충돌 선택) |
 
@@ -680,14 +681,26 @@ Next run(남은 시간), Last run, Last status. Run Now(바로 한 번), History
   Git이 없으면 두 명령을 끄고 도구 설명에 이유("Git was not found. Install Git and make sure git is on the PATH.")를 보인다. 있는지는 처음 한 번 작업 스레드에서 `git --version`으로 본다.
 - **자격 증명을 저장하지 않는다.** 사용자의 Git 설정(이름·메일, 자격 증명 도우미, SSH 키, 프록시)을 그대로 쓴다. `GIT_TERMINAL_PROMPT=0`이라 Git이 보이지 않는 터미널에서
   비밀번호를 기다리며 멈추지 않는다(자격 증명 도우미의 창은 뜬다). 원격 명령은 5분, 로컬 명령은 30초가 지나면 끝낸다.
-- 루트 이름 뒤 보조 글자: `main ↑1 ↓2 · 1 conflicts`(브랜치, 올리지 않은 커밋, 받지 않은 커밋, 충돌 수). 뒤처짐은 마지막 fetch(Pull) 기준이다(자동 fetch는 하지 않음: 네트워크·자격 증명).
+- 루트 이름 뒤 보조 글자: `main ↑1 ↓2 · 1 conflicts`(브랜치, 올리지 않은 커밋, 받지 않은 커밋, 충돌 수). 뒤처짐은 마지막으로 받은 때 기준이고, 저절로도 확인한다(아래 "새 커밋 확인").
   상태는 트리를 읽을 때 `git --no-optional-locks status --porcelain=v2 --branch -z --untracked-files=all -- .`로 읽는다(기계용 형식, 색인 파일을 다시 쓰지 않음).
-- **Pull:** `git fetch`로 받은 뒤 `git merge --no-edit FETCH_HEAD`로 합친다(`git pull --no-rebase`가 하는 일과 같다). 둘로 나눈 것은 양쪽에 커밋이 있으면 병합 커밋이 생기므로 그 전에
+- **Pull:** `git fetch`로 받은 뒤 받은 커밋을 `git merge`로 합친다(`git pull --no-rebase`가 하는 일과 같다). 둘로 나눈 것은 양쪽에 커밋이 있으면 병합 커밋이 생기므로 그 전에
   "받을 커밋이 2개, 올리지 않은 내 커밋이 1개 있습니다. 병합하시겠습니까?"라고 물으려는 것이다. 취소하면 받지 않은 커밋 수만 새로 보인다. 내 커밋이 없으면 묻지 않고 앞으로 옮긴다.
+  **물어본 것만 병합한다:** 묻는 동안 다른 프로그램이 `FETCH_HEAD`, 브랜치, 내 커밋을 바꿀 수 있다. 그래서 받은 커밋을 ID로 기억해 그 커밋을 세고 병합하며(`QueryLibraryGit.Incoming`),
+  답했을 때 하나라도 달라졌으면 병합하지 않고 다시 받아 "그사이 저장소가 바뀌었습니다."와 새 수로 다시 묻는다. 커밋 메시지는 `git pull`과 똑같이 `git fmt-merge-msg`가 만든다.
   올라갈 브랜치가 없거나 원격에서 없어져 합칠 것이 없으면 `git pull`을 실행해 Git이 말하는 이유를 그대로 보인다. 끝나지 않은 병합이 있으면 받지 않고 알린다.
   겹치지 않는 변경은 Git이 합친다. 같은 줄을 고친 충돌은 **Chromite가 합치지 않는다**: Git이 충돌 표시를 남긴 채 멈추고,
   Chromite는 충돌 파일을 트리에 노란 점과 "conflict"로 표시하고 파일 목록과 Git 출력을 보인다. Git의 사람용 출력은 언어 설정에 따라 바뀌므로 해석하지 않고,
   성공은 종료 코드, 충돌은 다시 읽은 상태로 정한다.
+- **새 커밋 확인(`QueryLibraryFetcher`):** 원격에 새 커밋이 있는지 기본 **10분**마다 저절로 확인해 `↓` 수를 맞춘다. Tools > Options > Query Library의 "Git 새 커밋 확인 간격"
+  (`queryLibrary.fetchMinutes`, 0 = 확인 안 함, 최대 1440). 기본으로 켠 것은 사용자 결정이다(2027-01-02): 많은 사용자의 Git 서버가 같은 내부망에 있어 닿는다. 대신 닿지 않는 서버가 부담을 주지 않게 했다.
+  - Query Library가 보일 때만, 창이 뜨고 60초 뒤부터 확인한다. 현재 브랜치의 원격 하나에만 연결한다. Git 루트가 아니거나 올라갈 브랜치가 없으면 git을 실행하지 않는다.
+  - 작업 폴더, 색인, 로컬 브랜치, `FETCH_HEAD`를 바꾸지 않는다. 원격 추적 브랜치만 앞으로 간다. 태그와 하위 모듈은 받지 않고, 저장소 정리(`gc`, `maintenance`)를 시작하지 않는다.
+  - **아무것도 묻지 않는다:** 자격 증명 도우미는 저장된 것만 쓰고(`GCM_INTERACTIVE=never`, `credential.interactive=false`, askpass 없음), ssh는 `BatchMode`(PuTTY plink는 `-batch`)로 실행한다.
+    사용자의 ssh 명령(`GIT_SSH_COMMAND`, `core.sshCommand`, `GIT_SSH`)은 그대로 쓰고 이 옵션만 붙인다. 로그인이나 호스트 키 확인이 필요하면 실패하고, 사용자가 누른 Pull에서 묻는다.
+  - 60초가 지나면 git과 그것이 띄운 프로세스(`git-remote-http`, `ssh`)를 끝낸다. 작업 사본 하나에 한 번씩, 차례로 확인하므로 쌓이지 않는다. 실패하면 다음 확인까지의 시간을 두 배씩 늘린다
+    (10분 → 20분 → 40분 …, 최대 120분). 성공하면 원래 간격으로 돌아온다.
+  - Pull, 병합 취소, Commit & Push가 먼저다: 확인하는 중이면 2초까지 기다렸다가 끝내고 시작한다. 그 명령이 돌거나 대화상자가 열려 있는 동안에는 확인을 시작하지 않는다. 창을 닫으면 바로 끝낸다.
+  - 실패는 대화상자로 알리지 않는다. 루트 이름 뒤에 "가져오기 실패"를 붙이고, 도구 설명에 수를 마지막으로 확인한 시각과 실패한 이유를 보인다. 지난번 수가 새로 확인한 수로 보이면 안 되기 때문이다.
 - **병합 취소:** 끝나지 않은 병합이 있으면 루트 이름 뒤에 충돌 수(충돌을 모두 해결했으면 "병합 중")가 보이고 메뉴에 "병합 취소"가 생긴다. 충돌을 해결한 내용이 사라지므로 묻고 `git merge --abort`를 실행한다.
   이 명령은 색인에 든 파일을 모두 되돌리므로, Commit & Push가 `git add` 뒤에 실패했으면 병합과 상관없는 내 변경(새 파일 포함)도 지운다. 그래서 상대가 고치지 않은 파일은 먼저 색인에서 뺀다
   (`QueryLibraryGit.abortMerge`). Git이 저절로 합친 파일을 병합 뒤에 고쳤으면 Git이 취소를 거절하며, 아무것도 바뀌지 않고 그 이유를 보인다.
@@ -751,7 +764,7 @@ Next run(남은 시간), Last run, Last status. Run Now(바로 한 번), History
 
 - Chromite Agent의 Query Library 도구는 자기 바인딩(`LibraryTools.bind`)을 쓴다(모델 번들이라 `QueryParameterBinder`를 쓸 수 없음). 찾기는 같은 파서지만 값의 형식 변환이 두 벌이다. PostgreSQL의
   형식 맞추기(`PostgreParameterTypes`, `ext.postgresql`의 `model.jdbc`)는 함께 쓴다.
-- ④ Git: 자동 fetch(뒤처짐을 Pull 전에 보이기), 브랜치 바꾸기, 충돌을 나란히 보여 주는 해결 화면은 없다. 머리말 항목의 충돌은 텍스트 편집기·Git 도구로 고친다.
+- ④ Git: 브랜치 바꾸기, 충돌을 나란히 보여 주는 해결 화면은 없다. 머리말 항목의 충돌은 텍스트 편집기·Git 도구로 고친다.
 - ④ 주기 확인만으로 바뀐 것을 알아채는 경우(감시 이벤트가 오지 않는 네트워크 폴더)는 따로 확인하지 못했다. 로컬 폴더에서는 감시 이벤트가 먼저 와서 같은 비교 경로로 반영되었다.
 - 트리 안에서 바로 이름 바꾸기(지금은 이름 입력 대화상자).
 - 예약 실행: 한 쿼리의 여러 서버를 차례로 실행한다(병렬 아님). 예약 실행마다 연결을 새로 열고 닫는다(자주 도는 예약이 많으면 연결 풀이 필요할 수 있음).
@@ -834,6 +847,28 @@ Schedule…·History…·Scheduled Queries… 대화상자, Save to Query Librar
 | 병합 커밋을 올리지 못한 뒤 다시 | 실행하지 않음 | push 거절 → Pull → Commit & Push로 올라감 |
 
 회귀 테스트는 더하지 않았다(요청 없음).
+
+## 확인 (2027-01-02, 새 커밋 확인, 작업 1448)
+
+로컬 bare 저장소와 127.0.0.1의 시험용 서버로 확인했다(시험용 Git 설정). EDT가 확인을 시작하는 데 든 시간은 모든 경우에 1ms 안팎이다.
+
+| 경우 | 결과 |
+|---|---|
+| 원격에 새 커밋 | 0.6초, `↓2` → `↓3`. `HEAD`, `FETCH_HEAD`, `git status`는 그대로 |
+| 새 커밋 없음 | 0.4초 |
+| 닫힌 포트 | 3~6초에 실패, "가져오기 실패" |
+| 연결은 받고 답하지 않는 서버 | 58초에 끝남, 남은 프로세스 없음(그 전에는 git 4개). 그동안 다시 시작하지 않음 |
+| 그 서버를 기다리는 중에 Pull | 확인을 끝내고 Pull이 됨 |
+| 그 서버를 기다리는 중에 창 닫기 | 40ms, 남은 프로세스 없음 |
+| 로그인을 요구하는 HTTP 서버 | 창 없이 실패. 자격 증명 도우미는 `GCM_INTERACTIVE=never`로 불림, askpass는 불리지 않음 |
+| 호스트 키를 모르는 ssh(가짜 ssh 명령) | 창 없이 실패, `-o BatchMode=yes`로 불림 |
+| 올라갈 브랜치 없음, 브랜치 없음, 라이브러리가 보이지 않음, 간격 0 | 실행하지 않음 |
+| 실패한 뒤 | 1번: 20분, 2번: 40분 뒤에 다시 |
+| `git fetch`를 아무 때나 강제로 끝내기 25번 | 남은 잠금 파일 없음, 다음 fetch가 됨 |
+| Pull이 묻는 동안 다른 브랜치를 fetch / 새 커밋을 fetch / 커밋 | 병합하지 않고 다시 물음. 다시 병합을 고르면 원래 브랜치의 커밋이 병합됨 |
+| Pull이 묻는 동안 브랜치를 바꿈 | 병합하지 않음. 새 브랜치에 맞게 처리(올라갈 브랜치가 없다고 알림) |
+
+실제 자격 증명 도우미의 창과 실제 ssh 서버로는 확인하지 못했다. 회귀 테스트는 더하지 않았다(요청 없음).
 
 ## 확인 (2027-01-02, Pull과 병합, 작업 1448)
 
@@ -1014,3 +1049,5 @@ DB는 공유 테스트 컨테이너(PostgreSQL 17, SQL Server 2022, MariaDB 11, 
   커밋하기 전에 멈춤. 회귀 테스트는 더하지 않고 `QueryLibraryGitTest`만 바뀐 메서드에 맞췄다. 영향받을 수 있는 기능: Query Library의 Pull, Commit & Push, 루트 이름 뒤의 충돌 수와 쿼리의 충돌 표시.
 - 2027-01-02 Commit & Push가 저장하지 않은 쿼리 창을 묻고, Pull이 병합 커밋을 만들기 전에 묻고, 병합을 취소할 수 있음(작업 1448, `chromite/task-1448a-pull-question`), "Git 루트". 회귀 테스트는 실행하지 않았다.
   영향받을 수 있는 기능: Query Library의 Pull, Commit & Push, 루트 이름 뒤의 글자와 오른쪽 클릭 메뉴.
+- 2027-01-02 Git 루트의 새 커밋을 10분마다 저절로 확인(작업 1448, `chromite/task-1448b-background-fetch`), "Git 루트"의 "새 커밋 확인". Pull은 물어본 커밋만 병합하고, 그사이 저장소가 바뀌었으면 다시 물음.
+  26.6.0에서 올라온 설치에서도 켜진다. 회귀 테스트는 실행하지 않았다. 영향받을 수 있는 기능: Query Library의 Pull과 Commit & Push, 루트 이름 뒤의 글자와 도구 설명, 옵션의 일반 페이지.

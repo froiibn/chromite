@@ -18,6 +18,7 @@ package com.seizia.chromite.ui.swing;
 
 import org.jkiss.code.NotNull;
 import org.jkiss.code.Nullable;
+import org.jkiss.utils.CommonUtils;
 import com.seizia.chromite.Log;
 
 import java.io.ByteArrayOutputStream;
@@ -33,9 +34,11 @@ import java.util.Collections;
 import java.util.LinkedHashMap;
 import java.util.LinkedHashSet;
 import java.util.List;
+import java.util.Locale;
 import java.util.Map;
 import java.util.Set;
 import java.util.concurrent.TimeUnit;
+import java.util.function.Consumer;
 import java.util.regex.Matcher;
 import java.util.regex.Pattern;
 
@@ -48,6 +51,7 @@ import java.util.regex.Pattern;
  *     사용자의 Git 설정(이름·메일, 자격 증명 도우미, SSH 키, 프록시)을 그대로 쓰므로 Chromite는 자격 증명을 저장하지 않는다.
  *     {@code GIT_TERMINAL_PROMPT=0}이라 Git이 터미널에서 비밀번호를 묻느라 멈추지 않는다(자격 증명 도우미의 창은 그대로 뜬다).
  *     원격 명령은 제한 시간(5분)이 지나면 끝낸다.</li>
+ *     <li>새 커밋의 자동 확인({@link #fetchInBackground})은 아무것도 묻지 않고 작업 폴더, 색인, 로컬 브랜치를 바꾸지 않는다({@link QueryLibraryFetcher}).</li>
  *     <li>Git이 없으면({@link #isAvailable}) 명령을 끄고 이유를 도구 설명으로 보인다. 확인은 처음 한 번 작업 스레드에서 한다.</li>
  *     <li>작업 사본인지는 루트 폴더부터 위로 {@code .git}을 찾아 정한다(프로세스를 띄우지 않음). 루트가 저장소의 하위 폴더여도 된다.
  *     다만 하위 폴더는 Git이 추적하는 파일이 있을 때만 그 저장소의 것으로 본다({@link #isTracked}). 무시된 폴더나 추적하지 않는 폴더
@@ -55,8 +59,9 @@ import java.util.regex.Pattern;
  *     당기거나 그 폴더를 바깥 저장소에 커밋해 올린다.
  *     상태는 {@code git status --porcelain=v2 --branch -z}(사람용 문구가 아니라 기계용 형식, 경로는 저장소 최상위 기준)를 읽는다.
  *     {@code --no-optional-locks}로 상태를 읽는 동안 색인 파일을 다시 쓰지 않는다.</li>
- *     <li>Pull은 {@code git fetch}({@link #fetch})와 {@code git merge --no-edit FETCH_HEAD}({@link #mergeFetched})이다. {@code git pull}이 하는 일과 같지만,
- *     양쪽에 커밋이 있으면 병합 커밋을 만들기 전에 물으려고 나눴다. 겹치지 않는 변경은 Git이 합치고, 같은 줄을 고친 충돌은 Git이 충돌 표시를 남긴 채 멈춘다.
+ *     <li>Pull은 {@code git fetch}({@link #fetch})와 받은 커밋의 {@code git merge}({@link #merge})이다. {@code git pull}이 하는 일과 같지만,
+ *     양쪽에 커밋이 있으면 병합 커밋을 만들기 전에 물으려고 나눴다. 묻는 동안 다른 프로그램이 {@code FETCH_HEAD}나 브랜치를 바꿀 수 있으므로,
+ *     받은 커밋을 이름이 아니라 ID로 기억해({@link Incoming}) 물어본 것만 병합한다. 커밋 메시지는 {@code git pull}처럼 {@code git fmt-merge-msg}가 만든다. 겹치지 않는 변경은 Git이 합치고, 같은 줄을 고친 충돌은 Git이 충돌 표시를 남긴 채 멈춘다.
  *     Chromite는 충돌을 합치지 않는다: 충돌 파일을 트리에 표시하고 알린다.</li>
  *     <li>충돌 파일은 파일의 글자가 아니라 Git의 색인에서 읽는다({@link #conflicts}, 저장소 전체). Git은 바이너리로 보는 파일(UTF-16)과 한쪽이 지우거나
  *     이름을 바꾼 파일에 충돌 표시를 쓰지 않고 한쪽 것만 폴더에 남기므로, 표시가 없다고 해결된 것이 아니다. 그런 파일은 사용자가 고른 것({@link Choice})으로만
@@ -75,6 +80,8 @@ import java.util.regex.Pattern;
  * - 2027-01-02 충돌을 Git의 색인에서 읽고 표시가 없는 충돌은 사용자가 고름: UTF-16 파일과 한쪽이 지운 파일의 충돌에서 다른 사람의 변경이 말없이 사라지고,
  *   UTF-8이 아닌 파일의 충돌 표시가 그대로 올라가던 문제 (작업 1449, docs/chromite/swing-query-library.md "충돌 해결")
  * - 2027-01-02 Pull을 받기와 병합으로 나누고 병합 취소({@link #abortMerge})를 더함 (작업 1448, docs/chromite/swing-query-library.md "Git 루트")
+ * - 2027-01-02 새 커밋의 자동 확인({@link #fetchInBackground}), 끝내는 명령은 그것이 띄운 프로세스도 끝냄({@link #kill}), Pull은 물어본 커밋만
+ *   병합함({@link Incoming}) (작업 1448, docs/chromite/swing-query-library.md "새 커밋 확인", "Git 루트")
  */
 final class QueryLibraryGit {
 
@@ -83,6 +90,9 @@ final class QueryLibraryGit {
     private static final String GIT = "git"; //$NON-NLS-1$
     private static final long LOCAL_TIMEOUT_SECONDS = 30;
     private static final long REMOTE_TIMEOUT_SECONDS = 300;
+    private static final long BACKGROUND_TIMEOUT_SECONDS = 60;
+    // Exit code of a command that was ended after its time limit
+    static final int TIMED_OUT = -1;
     private static final String CONFLICT_MARKER = "<<<<<<< "; //$NON-NLS-1$
     private static final String CONFLICT_END_MARKER = ">>>>>>> "; //$NON-NLS-1$
     // An entry of "git ls-files -u -z": mode, blob, stage (1 base, 2 mine, 3 theirs) and path
@@ -101,7 +111,7 @@ final class QueryLibraryGit {
      * @param branch      current branch, or null when detached
      * @param upstream    whether the branch has an upstream (ahead and behind are known)
      * @param ahead       local commits not pushed
-     * @param behind      remote commits not pulled, as of the last fetch (Pull)
+     * @param behind      remote commits not pulled, as of the last fetch
      * @param conflicts   files with merge conflicts, in the whole repository: one outside the root stops a commit too
      * @param changes     changed, new and deleted files under the root
      */
@@ -113,6 +123,41 @@ final class QueryLibraryGit {
         @NotNull Set<Path> conflicts,
         @NotNull List<Path> changes
     ) {
+        @NotNull
+        Status withDistance(@NotNull Distance distance) {
+            return new Status(branch, upstream, distance.ahead(), distance.behind(), conflicts, changes);
+        }
+    }
+
+    /**
+     * How far a branch and its upstream are apart.
+     *
+     * @param ahead  local commits not pushed
+     * @param behind remote commits not pulled, as of the last fetch
+     */
+    record Distance(int ahead, int behind) {
+    }
+
+    /**
+     * What {@link #fetch} got for the current branch. Two equal ones are the same merge.
+     *
+     * @param branch   the current branch, or null when detached
+     * @param head     the current commit, or null if there is none yet
+     * @param fetched  the entries of FETCH_HEAD to merge: commit, tab, tab, where it comes from
+     * @param distance how far the current commit and the ones to merge are apart
+     */
+    record Incoming(@Nullable String branch, @Nullable String head, @NotNull List<String> fetched, @NotNull Distance distance) {
+        /**
+         * Whether both sides have commits, so that a merge commit is needed.
+         */
+        boolean isDiverged() {
+            return distance.ahead() > 0 && distance.behind() > 0;
+        }
+
+        @NotNull
+        private List<String> commits() {
+            return fetched.stream().map(line -> line.substring(0, line.indexOf('\t'))).toList();
+        }
     }
 
     /**
@@ -289,37 +334,161 @@ final class QueryLibraryGit {
     }
 
     /**
-     * {@code git fetch}: gets the commits of the branch's upstream without changing a file. {@link #mergeFetched} merges them.
+     * {@code git fetch}: gets the commits of the branch's upstream without changing a file. {@link #readIncoming} tells which, and
+     * {@link #merge} merges them.
      */
     @NotNull
     static Result fetch(@NotNull Path root) throws IOException {
         Result fetched = run(root, REMOTE_TIMEOUT_SECONDS, null, "fetch"); //$NON-NLS-1$
         // Nothing to merge: no branch, no upstream, or its branch is gone from the remote. git fetch doesn't mind, git pull says why
-        return !fetched.ok() || hasFetchedBranch(root) ? fetched
+        return !fetched.ok() || !readFetched(root).isEmpty() ? fetched
             : run(root, REMOTE_TIMEOUT_SECONDS, null, "pull", "--no-rebase", "--no-edit"); //$NON-NLS-1$ //$NON-NLS-2$ //$NON-NLS-3$
     }
 
     /**
-     * Whether the last fetch got the branch that the current one is merged with: Git marks all others in FETCH_HEAD.
+     * Gets the commits of the upstream of a branch without anybody waiting for it: nothing is asked, and only the remote-tracking
+     * branch changes. Only the remote of the branch is contacted, also if Git is set to fetch from all. It fails where the user has
+     * to sign in or to accept a host key; {@link #fetch} asks for that.
      */
-    private static boolean hasFetchedBranch(@NotNull Path root) throws IOException {
-        Result path = run(root, LOCAL_TIMEOUT_SECONDS, null, "rev-parse", "--git-path", FETCH_HEAD); //$NON-NLS-1$ //$NON-NLS-2$
-        Path file = root.resolve(path.output().strip());
-        if (!path.ok() || !Files.exists(file)) {
-            return false;
+    @NotNull
+    static Result fetchInBackground(@NotNull Path root, @NotNull String branch) throws IOException {
+        String remote = getConfig(root, "branch." + branch + ".remote"); //$NON-NLS-1$ //$NON-NLS-2$
+        String remoteBranch = getConfig(root, "branch." + branch + ".merge"); //$NON-NLS-1$ //$NON-NLS-2$
+        if (remote == null || remote.equals(".") || remoteBranch == null) { //$NON-NLS-1$
+            // The upstream is a branch of this repository
+            return new Result(0, ""); //$NON-NLS-1$
         }
-        // The address of a remote may have any character set
-        return Files.readAllLines(file, StandardCharsets.ISO_8859_1).stream().anyMatch(line -> !line.contains("\tnot-for-merge\t")); //$NON-NLS-1$
+        String ssh = getSshCommand(root);
+        return run(root, BACKGROUND_TIMEOUT_SECONDS, null, environment -> {
+                environment.remove("GIT_ASKPASS"); //$NON-NLS-1$
+                environment.remove("SSH_ASKPASS"); //$NON-NLS-1$
+                // Git Credential Manager uses what it has stored and shows no window
+                environment.put("GCM_INTERACTIVE", "never"); //$NON-NLS-1$ //$NON-NLS-2$
+                environment.put("GIT_SSH_COMMAND", ssh); //$NON-NLS-1$
+            },
+            "-c", "core.askPass=", "-c", "credential.interactive=false", //$NON-NLS-1$ //$NON-NLS-2$ //$NON-NLS-3$ //$NON-NLS-4$
+            // No clean-up of the repository, which could hold up a command of the user
+            "-c", "maintenance.auto=false", "-c", "gc.auto=0", "-c", "fetch.writeCommitGraph=false", //$NON-NLS-1$ //$NON-NLS-2$ //$NON-NLS-3$ //$NON-NLS-4$ //$NON-NLS-5$ //$NON-NLS-6$
+            // If Chromite itself is ended by force, a server that never answers does not keep git running
+            "-c", "http.lowSpeedLimit=1", "-c", "http.lowSpeedTime=" + BACKGROUND_TIMEOUT_SECONDS, //$NON-NLS-1$ //$NON-NLS-2$ //$NON-NLS-3$ //$NON-NLS-4$
+            // FETCH_HEAD belongs to the user's own git fetch
+            "fetch", "-q", "--no-tags", "--no-recurse-submodules", "--no-write-fetch-head", "--", remote, remoteBranch); //$NON-NLS-1$ //$NON-NLS-2$ //$NON-NLS-3$ //$NON-NLS-4$ //$NON-NLS-5$ //$NON-NLS-6$
     }
 
     /**
-     * Merges what {@link #fetch} got, as {@code git pull} does: forward to it if there are no own commits, else with a merge
+     * The user's ssh command (in Git's order of precedence) with the option that makes it fail instead of asking.
+     */
+    @NotNull
+    private static String getSshCommand(@NotNull Path root) throws IOException {
+        String command = System.getenv("GIT_SSH_COMMAND"); //$NON-NLS-1$
+        if (CommonUtils.isEmptyTrimmed(command)) {
+            command = getConfig(root, "core.sshCommand"); //$NON-NLS-1$
+        }
+        if (command == null) {
+            String program = System.getenv("GIT_SSH"); //$NON-NLS-1$
+            // Git gives the command to a shell
+            command = CommonUtils.isEmptyTrimmed(program) ? "ssh" : "'" + program.replace("'", "'\\''") + "'"; //$NON-NLS-1$ //$NON-NLS-2$ //$NON-NLS-3$ //$NON-NLS-4$ //$NON-NLS-5$
+        }
+        // PuTTY's plink and TortoisePlink have another option than OpenSSH
+        return command + (command.toLowerCase(Locale.ROOT).contains("plink") ? " -batch" : " -o BatchMode=yes"); //$NON-NLS-1$ //$NON-NLS-2$ //$NON-NLS-3$
+    }
+
+    @Nullable
+    private static String getConfig(@NotNull Path root, @NotNull String key) throws IOException {
+        Result result = run(root, LOCAL_TIMEOUT_SECONDS, null, "config", "--get", key); //$NON-NLS-1$ //$NON-NLS-2$
+        return result.ok() && !result.output().isBlank() ? result.output().strip() : null;
+    }
+
+    /**
+     * Counts the commits between a branch and its upstream, without reading the files as {@link #status} does.
+     */
+    @NotNull
+    static Distance readDistance(@NotNull Path root, @NotNull String branch) throws IOException {
+        Result result = run(root, LOCAL_TIMEOUT_SECONDS, null, "rev-list", "--count", "--left-right", //$NON-NLS-1$ //$NON-NLS-2$ //$NON-NLS-3$
+            branch + "@{upstream}...refs/heads/" + branch); //$NON-NLS-1$
+        String[] counts = result.output().strip().split("\\s+"); //$NON-NLS-1$
+        if (!result.ok() || counts.length != 2) {
+            throw new IOException(result.output().strip());
+        }
+        return new Distance(parseCount(counts[1]), parseCount(counts[0]));
+    }
+
+    /**
+     * The entries of FETCH_HEAD for the branch that the current one is merged with: Git marks all others.
+     */
+    @NotNull
+    private static List<String> readFetched(@NotNull Path root) throws IOException {
+        Result path = run(root, LOCAL_TIMEOUT_SECONDS, null, "rev-parse", "--git-path", FETCH_HEAD); //$NON-NLS-1$ //$NON-NLS-2$
+        Path file = root.resolve(path.output().strip());
+        if (!path.ok() || !Files.exists(file)) {
+            return List.of();
+        }
+        // Not readAllLines: the address of a remote may have another character set, which must not stop a Pull
+        return new String(Files.readAllBytes(file), StandardCharsets.UTF_8).lines().filter(line -> line.contains("\t\t")).toList(); //$NON-NLS-1$
+    }
+
+    /**
+     * Reads what a merge after {@link #fetch} takes. The commits are counted by their IDs: FETCH_HEAD and the remote-tracking branch
+     * can change at any time, also by another program.
+     */
+    @NotNull
+    static Incoming readIncoming(@NotNull Path root) throws IOException {
+        List<String> fetched = readFetched(root);
+        Result branch = run(root, LOCAL_TIMEOUT_SECONDS, null, "symbolic-ref", "-q", "HEAD"); //$NON-NLS-1$ //$NON-NLS-2$ //$NON-NLS-3$
+        Result head = run(root, LOCAL_TIMEOUT_SECONDS, null, "rev-parse", "-q", "--verify", "HEAD"); //$NON-NLS-1$ //$NON-NLS-2$ //$NON-NLS-3$ //$NON-NLS-4$
+        Incoming incoming = new Incoming(branch.ok() ? branch.output().strip() : null, head.ok() ? head.output().strip() : null, fetched,
+            new Distance(0, 0));
+        List<String> mine = incoming.head() != null ? List.of(incoming.head()) : List.of();
+        List<String> theirs = incoming.commits();
+        return new Incoming(incoming.branch(), incoming.head(), fetched, new Distance(countCommits(root, mine, theirs), countCommits(root, theirs, mine)));
+    }
+
+    /**
+     * Counts the commits that are in some of the first ones and in none of the second ones.
+     */
+    private static int countCommits(@NotNull Path root, @NotNull List<String> in, @NotNull List<String> notIn) throws IOException {
+        if (in.isEmpty()) {
+            return 0;
+        }
+        List<String> args = new ArrayList<>(List.of("rev-list", "--count")); //$NON-NLS-1$ //$NON-NLS-2$
+        args.addAll(in);
+        args.add("--not"); //$NON-NLS-1$
+        args.addAll(notIn);
+        Result result = run(root, LOCAL_TIMEOUT_SECONDS, null, args.toArray(String[]::new));
+        if (!result.ok()) {
+            throw new IOException(result.output().strip());
+        }
+        return parseCount(result.output().strip());
+    }
+
+    /**
+     * Merges what {@link #readIncoming} read, as {@code git pull} does: forward to it if there are no own commits, else with a merge
      * commit. Conflicts stop the merge; read them with {@link #status}.
      */
     @NotNull
-    static Result mergeFetched(@NotNull Path root) throws IOException {
-        // A large file may be downloaded only now (Git LFS)
-        return run(root, REMOTE_TIMEOUT_SECONDS, null, "merge", "--no-edit", FETCH_HEAD); //$NON-NLS-1$ //$NON-NLS-2$
+    static Result merge(@NotNull Path root, @NotNull Incoming incoming) throws IOException {
+        if (incoming.fetched().isEmpty()) {
+            // Without a commit, git merge would take the remote-tracking branch
+            return new Result(0, ""); //$NON-NLS-1$
+        }
+        // Merging by commit ID would make Git write only that ID into the message. The first commit of a branch is taken as it is
+        Result message = incoming.head() == null ? new Result(0, "") //$NON-NLS-1$
+            : run(root, LOCAL_TIMEOUT_SECONDS, String.join("\n", incoming.fetched()) + "\n", "fmt-merge-msg"); //$NON-NLS-1$ //$NON-NLS-2$ //$NON-NLS-3$
+        if (!message.ok()) {
+            return message;
+        }
+        // git merge reads no message from the standard input
+        Path file = Files.createTempFile("chromite-merge", ".txt"); //$NON-NLS-1$ //$NON-NLS-2$
+        try {
+            Files.writeString(file, message.output());
+            // --no-log: with merge.log set, the message already lists the commits
+            List<String> args = new ArrayList<>(List.of("merge", "--no-edit", "--no-log", "-F", file.toString())); //$NON-NLS-1$ //$NON-NLS-2$ //$NON-NLS-3$ //$NON-NLS-4$
+            args.addAll(incoming.commits());
+            // A large file may be downloaded only now (Git LFS)
+            return run(root, REMOTE_TIMEOUT_SECONDS, null, args.toArray(String[]::new));
+        } finally {
+            Files.deleteIfExists(file);
+        }
     }
 
     /**
@@ -527,6 +696,18 @@ final class QueryLibraryGit {
      */
     @NotNull
     private static Result run(@NotNull Path dir, long timeoutSeconds, @Nullable String input, @NotNull String... args) throws IOException {
+        return run(dir, timeoutSeconds, input, environment -> {
+        }, args);
+    }
+
+    @NotNull
+    private static Result run(
+        @NotNull Path dir,
+        long timeoutSeconds,
+        @Nullable String input,
+        @NotNull Consumer<Map<String, String>> environment,
+        @NotNull String... args
+    ) throws IOException {
         List<String> command = new ArrayList<>();
         command.add(GIT);
         // File names as they are (not octal escapes) in the human output
@@ -538,6 +719,7 @@ final class QueryLibraryGit {
         builder.redirectErrorStream(true);
         // Never wait for a password typed into a terminal nobody sees; credential helpers still work
         builder.environment().put("GIT_TERMINAL_PROMPT", "0"); //$NON-NLS-1$ //$NON-NLS-2$
+        environment.accept(builder.environment());
         Process process = builder.start();
         ByteArrayOutputStream bytes = new ByteArrayOutputStream();
         Thread reader = new Thread(() -> {
@@ -556,17 +738,27 @@ final class QueryLibraryGit {
         }
         try {
             if (!process.waitFor(timeoutSeconds, TimeUnit.SECONDS)) {
-                process.destroyForcibly();
+                kill(process);
                 reader.join(1000);
-                return new Result(-1, bytes.toString(StandardCharsets.UTF_8) + "\ngit " + String.join(" ", args) //$NON-NLS-1$ //$NON-NLS-2$
+                return new Result(TIMED_OUT, bytes.toString(StandardCharsets.UTF_8) + "\ngit " + String.join(" ", args) //$NON-NLS-1$ //$NON-NLS-2$
                     + ": timed out after " + timeoutSeconds + " s"); //$NON-NLS-1$ //$NON-NLS-2$
             }
             reader.join(5000);
         } catch (InterruptedException e) {
-            process.destroyForcibly();
+            kill(process);
             Thread.currentThread().interrupt();
             throw new IOException("Interrupted", e);
         }
         return new Result(process.exitValue(), bytes.toString(StandardCharsets.UTF_8));
+    }
+
+    /**
+     * Ends a command and what it started: git leaves the contact with a server to another process (git-remote-https, ssh), which
+     * would go on waiting.
+     */
+    private static void kill(@NotNull Process process) {
+        List<ProcessHandle> started = process.descendants().toList();
+        process.destroyForcibly();
+        started.forEach(ProcessHandle::destroyForcibly);
     }
 }
