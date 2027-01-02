@@ -51,6 +51,7 @@ import com.seizia.chromite.runtime.DBInterruptedException;
 import com.seizia.chromite.runtime.DBWorkbench;
 import com.seizia.chromite.tools.transfer.DataTransferPipe;
 import com.seizia.chromite.tools.transfer.DataTransferSettings;
+import com.seizia.chromite.tools.transfer.database.CopiedRowSecurity;
 import com.seizia.chromite.tools.transfer.database.DatabaseConsumerSettings;
 import com.seizia.chromite.tools.transfer.database.DatabaseMappingAttribute;
 import com.seizia.chromite.tools.transfer.database.DatabaseMappingContainer;
@@ -148,6 +149,8 @@ import java.util.function.Supplier;
  * - 2026-12-29 연 작업이 옮기던 열이 원본에 없으면 매핑 화면에 이름을 적음 (작업 1304, 같은 문서 "원본에서 사라진 열")
  * - 2026-12-30 Chromite: 대상을 비운다는 주석은 이름에 줄바꿈이 있어도 한 줄 (작업 1324,
  *   docs/chromite/script-comments.md)
+ * - 2027-01-02 요약이 행 보안 없이 만들 새 테이블과, 행 보안이 행을 숨길 수 있는 원본을 말함. 넣기 설정을 떠날 때 읽음 (작업 1399,
+ *   docs/chromite/swing-data-transfer.md "행 보안이 있는 테이블의 복사")
  */
 final class DatabaseCopyPages {
 
@@ -175,6 +178,8 @@ final class DatabaseCopyPages {
     private DBSObjectContainer mappedContainer;
     private final List<DatabaseMappingContainer> mappings = new ArrayList<>();
     private final List<String> mappingErrors = new ArrayList<>();
+    // Read before the summary, for the mappings as they are then
+    private List<CopiedRowSecurity> rowSecurity = List.of();
     /**
      * All pipes of the settings, skipped tables too: {@link #prepareTransfer} leaves the skipped ones out of the settings,
      * and the pages may be used again after a Save as Task.
@@ -602,6 +607,9 @@ final class DatabaseCopyPages {
         List<String> recreated = getRecreatedTables();
         if (!recreated.isEmpty()) {
             summary.append(NLS.bind(TransferOptionsMessages.summary_recreate, String.join(", ", recreated))).append('\n'); //$NON-NLS-1$
+        }
+        for (String line : CopiedRowSecurity.describe(rowSecurity)) {
+            summary.append(line).append('\n');
         }
         summary.append(transactionsCheck.isSelected() ? NLS.bind(DbCopyMessages.summary_commit, commitSpinner.getValue())
             : DbCopyMessages.summary_no_transactions).append('\n');
@@ -1957,6 +1965,21 @@ final class DatabaseCopyPages {
             showMultiRowSupport(DataTransferObjects.acceptsMultiRowInsert(dataSource));
             loadInsertMethods(dataSource);
             updateEnablement();
+        }
+
+        @Nullable
+        @Override
+        public String leave() {
+            List<DatabaseMappingContainer> current = List.copyOf(mappings);
+            try {
+                rowSecurity = ProgressDialog.runTask(DbCopyMessages.progress_map, monitor -> CopiedRowSecurity.read(monitor, current));
+            } catch (DBInterruptedException e) {
+                return DbCopyMessages.error_canceled;
+            } catch (DBException e) {
+                log.debug("Can't read the row security of the sources", e);
+                rowSecurity = List.of();
+            }
+            return null;
         }
     }
 }

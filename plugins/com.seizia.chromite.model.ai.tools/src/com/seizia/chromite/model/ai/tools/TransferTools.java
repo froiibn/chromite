@@ -55,6 +55,7 @@ import com.seizia.chromite.model.exec.jdbc.JDBCPreparedStatement;
 import com.seizia.chromite.model.exec.jdbc.JDBCSession;
 import com.seizia.chromite.model.impl.SimpleTypedObject;
 import com.seizia.chromite.model.sql.SQLDataTypeConverter;
+import com.seizia.chromite.model.sql.exec.SQLRowSecurity;
 import com.seizia.chromite.model.struct.DBStructUtils;
 import com.seizia.chromite.tools.transfer.stream.ExportFile;
 import org.jkiss.utils.CommonUtils;
@@ -189,6 +190,7 @@ import java.util.StringJoiner;
  *   docs/chromite/exact-times.md "글자 열로 복사하는 순간")
  * - 2027-01-02 copyTable이 SQL Server {@code rowversion}의 값을 {@code binary(8)} 열에 옮김: 서버가 같은 형식의 열에는 받지 않는다 (작업 1355,
  *   docs/chromite/swing-data-transfer.md "rowversion의 복사")
+ * - 2027-01-02 copyTable의 답이 원본의 행 보안을 말함({@link #describeRowSecurity}) (작업 1399, docs/chromite/ai-agent.md "copyTable과 행 보안")
  */
 public class TransferTools extends AgentTool
     implements AIToolAccessClassifier, AIToolOtherConnections, AIToolPreviewProvider, AIToolTransactionGuard,
@@ -908,11 +910,14 @@ public class TransferTools extends AgentTool
         // The columns whose texts are bits: only the source tells them from digits
         Set<Integer> bitColumns = new HashSet<>();
         boolean[] truncated = new boolean[1];
+        SQLRowSecurity[] rowSecurity = new SQLRowSecurity[1];
         AgentSql.run(context.getMonitor(), source, AgentArgs.getString(args, "sourceDatabase"), AgentSql.Mode.READ_ONLY, (connection, runner) -> {
             AgentNames.QName sourceQName = AgentNames.resolve(connection, sourceFamily, sourceTable);
             // Between SQLite databases the declared types: the driver's name of a type depends on the first row
             Map<String, String> declaredTypes = sourceDs instanceof SQLiteDataSource && targetDs instanceof SQLiteDataSource
                 ? AgentValues.readSQLiteTypes(connection, sourceQName) : Map.of();
+            rowSecurity[0] = SQLRowSecurity.read(
+                connection, sourceDs.getSQLDialect().getDialectId(), sourceQName.catalog(), sourceQName.schema(), sourceQName.name());
             String sql = "SELECT * FROM " + sourceQName.quoted(sourceDs);
             try (Statement statement = connection.createStatement()) {
                 statement.setMaxRows(maxRows + 1);
@@ -1038,12 +1043,32 @@ public class TransferTools extends AgentTool
         if (!changes.isEmpty()) {
             json.addProperty("note", "The new table does not hold every value as it was: " + String.join("; ", changes) + ". Tell the user.");
         }
+        String rowSecurityNote = describeRowSecurity(rowSecurity[0], createTarget);
+        if (rowSecurityNote != null) {
+            json.addProperty("rowSecurityNote", rowSecurityNote);
+        }
         if (!createTarget) {
             // The columns of a table made here have no counter
             numbers.addNote(context.getMonitor(), target, AgentArgs.getString(args, "database"), targetName[0], json);
         }
         QueryTools.addTransactionState(context.getMonitor(), target, AgentArgs.getString(args, "database"), json);
         return json;
+    }
+
+    /**
+     * @return null when there is nothing to say
+     */
+    @Nullable
+    private static String describeRowSecurity(@NotNull SQLRowSecurity security, boolean createTarget) {
+        StringJoiner notes = new StringJoiner(" ", "", " Tell the user.");
+        notes.setEmptyValue("");
+        if (createTarget && security.enabled()) {
+            notes.add("The new table has no row security; the source table has.");
+        }
+        if (security.hiding() == SQLRowSecurity.Hiding.POSSIBLE) {
+            notes.add("Row security may hide rows of the source table from this login, so rows can be missing in the copy.");
+        }
+        return notes.length() == 0 ? null : notes.toString();
     }
 
     /**

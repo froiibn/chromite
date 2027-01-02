@@ -1,7 +1,7 @@
 /*
  * DBeaver - Universal Database Manager
  * Copyright (C) 2010-2026 DBeaver Corp and others
- * Modifications Copyright (C) 2026 Chromite contributors
+ * Modifications Copyright (C) 2026-2027 Chromite contributors
  *
  * Licensed under the Apache License, Version 2.0 (the "License");
  * you may not use this file except in compliance with the License.
@@ -20,17 +20,25 @@ package com.seizia.chromite.tools.transfer;
 import org.jkiss.code.NotNull;
 import org.jkiss.code.Nullable;
 import org.jkiss.dbeaver.DBException;
+import com.seizia.chromite.tools.transfer.database.CopiedRowSecurity;
 import com.seizia.chromite.tools.transfer.registry.DataTransferProcessorDescriptor;
 
 import java.util.Date;
+import java.util.List;
 
 /**
  * Data transfer pipe is tuple of produces and consumer
+ *
+ * 변경 이력(Chromite):
+ * - 2027-01-02 복사하는 테이블의 행 보안({@link #getRowSecurity}): 원본과 대상을 함께 알아야 해서 여기에 둠 (작업 1399,
+ *   docs/chromite/swing-data-transfer.md "행 보안이 있는 테이블의 복사")
  */
 public class DataTransferPipe {
 
     private IDataTransferProducer<?> producer;
     private IDataTransferConsumer consumer;
+    // Read before the target is prepared, empty when there is nothing to say
+    private List<CopiedRowSecurity> rowSecurity = List.of();
 
     public DataTransferPipe(@Nullable IDataTransferProducer<?> producer, @Nullable IDataTransferConsumer consumer) {
         this.producer = producer;
@@ -53,6 +61,15 @@ public class DataTransferPipe {
 
     public void setConsumer(@Nullable IDataTransferConsumer<?, ?> consumer) {
         this.consumer = consumer;
+    }
+
+    @NotNull
+    public List<CopiedRowSecurity> getRowSecurity() {
+        return rowSecurity;
+    }
+
+    public void setRowSecurity(@NotNull List<CopiedRowSecurity> rowSecurity) {
+        this.rowSecurity = rowSecurity;
     }
 
     public void initPipe(@NotNull DataTransferSettings settings, int pipeIndex, int totalPipes) throws DBException {

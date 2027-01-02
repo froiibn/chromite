@@ -3596,8 +3596,28 @@ MariaDB `items`·`tags`, SQL Server `dbo.customers`에 지울 행 2개). 한국�
 - 원본이 테이블이나 뷰인 작업은 전과 같다: 이름을 DB까지 붙여 읽는다. 넣는 쪽도 대상의 이름을 DB까지 붙인다.
 - 쿼리 창의 결과는 여기 들지 않는다. 창의 세션에서 읽고 `SQLQueryDataContainer.checkResultPlace`가 본다(위 "고급 옵션").
 
+## 행 보안이 있는 테이블의 복사 (2027-01-02, 작업 1399)
+
+행 보안이 있는 테이블에서 서버는 로그인이 볼 수 없는 행을 오류 없이 뺀다. 데이터 전송은 행과 열, 키를 옮기고 행 보안은 옮기지 않는다. 그래서 테이블 복사는 두 가지를 말한다.
+
+| 글 | 말하는 때 |
+|---|---|
+| 행 보안 없이 만드는 새 테이블: … | 새로 만들거나 다시 만드는 대상이고, 원본이나 다시 만들려고 지우는 테이블에 켜진 행 보안이 있을 때 |
+| 행 보안이 이 로그인에게 행을 숨길 수 있음: … | 원본의 행 보안이 이 로그인에게 적용될 때 |
+
+- **자리:** 마법사의 요약(복사하기 전), 진행 페이지의 테이블마다의 결과, 저장한 작업의 로그와 결과. 글은 `CopiedRowSecurity`가 만든다.
+- **PostgreSQL 계열:** `pg_class.relrowsecurity`와 `row_security_active`. 슈퍼유저, `BYPASSRLS` 역할, `FORCE`가 없는 테이블의 소유자에게는 행 보안이 적용되지 않아 둘째 글이 없다. 이 함수가 없는 서버에는 묻지 않는다.
+- **SQL Server:** 켜진 보안 정책의 조건자. 둘째 글은 필터 조건자가 있을 때다. 정책의 함수가 행을 정하므로 관리자에게도 말한다. 정책은 `VIEW DEFINITION`이나 `ALTER ANY SECURITY POLICY` 권한이 있어야 보인다.
+  **이 권한이 없는 로그인에게는 두 글이 나오지 않는다.** 행이 숨겨졌는지 알 수 없다는 글을 전송마다 로그에 한 번만 쓴다. 보통 로그인은 대개 이 권한이 없어, 화면에 쓰면 복사할 때마다 보이는 줄이 된다.
+- **Oracle:** `ALL_POLICIES`의 켜진 정책(VPD). 둘째 글은 `SELECT`에 적용되는 정책이 있을 때다.
+- **비용:** 원본 테이블마다 작은 조회 한두 번이다. 다른 DB에는 아무것도 보내지 않는다. 요약에 쓸 값은 넣기 설정 단계를 떠날 때, 결과에 쓸 값은 대상을 준비하기 전에 읽는다(다시 만드는 대상은 그 뒤에 없다).
+- **구조:** 카탈로그를 읽는 `SQLRowSecurity`는 `model.sql`에 둔다. Agent의 `copyTable`도 쓴다([ai-agent.md](ai-agent.md) "copyTable과 행 보안").
+- **한계:** 원본이 쿼리이거나 뷰이면 그 안의 테이블은 보지 않는다. 쿼리 창에서 `SET ROLE`로 바꾼 역할은 그 창의 세션에만 있어 여기에는 쓰이지 않는다. 파일로 내보내기는 이 글을 적지 않는다.
+
 ## 변경 이력
 
+- 2027-01-02 행 보안이 있는 테이블의 복사(작업 1399, `chromite/task-1399b-copy-notes`): 요약과 결과가 행 보안 없이 만드는 새 테이블과, 행이 숨겨질 수 있는 원본을 말함(위 "행 보안이 있는 테이블의 복사").
+  `model.sql`, `data.transfer`, `model.ai.tools`, `ui.swing`. 회귀 테스트는 실행하지 않았다. 영향받을 수 있는 기능: 테이블 복사 마법사, 저장한 복사 작업, Agent의 `copyTable`.
 - 2027-01-02 작업 1355(`chromite/task-1355c-rowversion`): `rowversion` 열이 있는 테이블을 SQL Server의 새 테이블로 옮김("rowversion의 복사"). `SQLDataTypeConverter`, `DatabaseMappingAttribute`, `SQLServerDialectMssql`, `SQLServerTableBase`, `TransferTools`.
   새 회귀 테스트는 쓰지 않았고 기존 테스트는 전체를 실행했다. 영향받을 수 있는 기능: 계산 열, `rowversion`, identity 열이 있는 SQL Server 테이블로 가는 데이터 전송과 저장된 작업, SQL Server 사이의 `copyTable`.
 - 2027-01-02 작업 1356·1380(`chromite/task-1356b-local-zone-target`): 원본 열의 형식이 있어야 아는 순간과 비트를 대상의 처리기가 정함(`DBDCopiedValueHandler`, 위 "원본 열의 형식을 아는 값"). `model`, `data.transfer`, `ext.oracle`, `ext.mssql`, `model.ai.tools`.
