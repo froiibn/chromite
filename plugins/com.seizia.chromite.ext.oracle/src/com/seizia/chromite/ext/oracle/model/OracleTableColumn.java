@@ -109,6 +109,8 @@ import java.util.regex.Pattern;
  *   docs/chromite/swing-data-transfer.md "번호를 매기는 카운터")
  * - 2027-01-02 Chromite: {@link #getDefaultOnNull}: DEFAULT ON NULL을 기본값과 따로 읽음. 모델이 몰라서 새 열과 바꾼 열이 보통 기본값이 되었다
  *   (작업 1385, docs/chromite/schema-compare.md "Oracle의 DEFAULT ON NULL")
+ * - 2027-01-02 Chromite: {@link #setDefaultOnNull}: 서버의 버전이 모르는 것은 두지 않음. 23ai 이전의 서버가 거절하는 문장이 나왔다
+ *   (작업 1398, 같은 문서)
  */
 public class OracleTableColumn extends JDBCTableColumn<OracleTableBase> implements
     DBSTableColumn, DBSTypedObjectEx, DBSTypedObjectExt3, DBPHiddenObject, DBPNamedObject2, DBSTypedObjectExt4<OracleDataType>, DBPObjectWithLazyDescription, DBSDescriptionEditable,
@@ -226,9 +228,9 @@ public class OracleTableColumn extends JDBCTableColumn<OracleTableBase> implemen
                 JDBCUtils.safeGetBoolean(dbResult, "DEFAULT_ON_NULL", OracleConstants.YES));
             // The nextval of the system sequence belongs to the identity clause (see the class comment)
             setDefaultValue(null);
-        } else if (getDataSource().isServerVersionAtLeast(12, 1)
+        } else if (isDefaultOnNullSupported()
             && JDBCUtils.safeGetBoolean(dbResult, "DEFAULT_ON_NULL", OracleConstants.YES)) {
-            this.defaultOnNull = getDataSource().isServerVersionAtLeast(23, 0)
+            this.defaultOnNull = isDefaultOnNullForUpdateSupported()
                 && JDBCUtils.safeGetBoolean(dbResult, "DEFAULT_ON_NULL_UPD", OracleConstants.YES) ?
                 OracleConstants.DEFAULT_ON_NULL_INSERT_UPDATE : OracleConstants.DEFAULT_ON_NULL;
         }
@@ -488,8 +490,26 @@ public class OracleTableColumn extends JDBCTableColumn<OracleTableBase> implemen
         return isRequired() ? defaultOnNull : null;
     }
 
+    /**
+     * Keeps what the server's version knows of it: the value may come from a newer server.
+     */
     public void setDefaultOnNull(@Nullable String defaultOnNull) {
-        this.defaultOnNull = defaultOnNull;
+        if (defaultOnNull == null || !isDefaultOnNullSupported()) {
+            this.defaultOnNull = null;
+        } else {
+            this.defaultOnNull = isDefaultOnNullForUpdateSupported() ? defaultOnNull : OracleConstants.DEFAULT_ON_NULL;
+        }
+    }
+
+    private boolean isDefaultOnNullSupported() {
+        return getDataSource().isServerVersionAtLeast(12, 1);
+    }
+
+    /**
+     * Whether the server knows {@link OracleConstants#DEFAULT_ON_NULL_INSERT_UPDATE} and {@link OracleConstants#DEFAULT_ON_NULL_INSERT}.
+     */
+    public boolean isDefaultOnNullForUpdateSupported() {
+        return getDataSource().isServerVersionAtLeast(23, 0);
     }
 
     /**

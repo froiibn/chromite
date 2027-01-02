@@ -138,7 +138,7 @@ public class OracleTableColumnManager extends SQLTableColumnManager<OracleTableC
             String onNull = column.getDefaultOnNull();
             if (onNull != null && sql.length() > start) {
                 if (onNull.equals(OracleConstants.DEFAULT_ON_NULL) && isChanged(column, command, PROP_DEFAULT_ON_NULL)
-                    && column.getDataSource().isServerVersionAtLeast(23, 0)) {
+                    && column.isDefaultOnNullForUpdateSupported()) {
                     // ON NULL alone keeps the one for updates
                     onNull = OracleConstants.DEFAULT_ON_NULL_INSERT;
                 }
