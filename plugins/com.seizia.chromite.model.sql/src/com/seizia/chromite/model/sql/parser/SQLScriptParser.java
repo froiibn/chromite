@@ -1,7 +1,7 @@
 /*
  * DBeaver - Universal Database Manager
  * Copyright (C) 2010-2026 DBeaver Corp and others
- * Modifications Copyright (C) 2026 Chromite contributors
+ * Modifications Copyright (C) 2026-2027 Chromite contributors
  *
  * Licensed under the Apache License, Version 2.0 (the "License");
  * you may not use this file except in compliance with the License.
@@ -137,6 +137,9 @@ import java.util.regex.Pattern;
  *   {@code AS begin}) 블록을 열지 않음({@link #isNoBlockWord}). 전에는 그 문장부터 스크립트 끝까지가 한 문장이 되었다. 확실하지 않으면 전처럼
  *   연다: 본문이 {@code ;}마다 나뉘면 그 문장이 조건 없이 따로 실행된다
  *   (작업 1156, docs/chromite/swing-query-commands.md "이름이나 절인 블록 낱말")
+ * - 2027-01-02 Chromite: {@code PACKAGE}는 패키지를 만드는 문장에서만 선언부의 머리임({@link #isPackageDefinition}). 전에는
+ *   {@code DROP PACKAGE p;} 뒤의 문장이 모두 그 문장에 붙어 서버가 거절했다
+ *   (작업 1472, docs/chromite/swing-query-commands.md "PACKAGE를 쓰는 다른 문장")
  */
 public class SQLScriptParser {
 
@@ -172,6 +175,10 @@ public class SQLScriptParser {
     private static final Set<String> AFTER_LAST_ALIAS = Set.of("FROM", "INTO", END_OF_STATEMENT);
     private static final Set<String> STATEMENTS_WITH_ALIAS = Set.of("SELECT", "INSERT", "UPDATE", "DELETE");
     private static final Set<String> AFTER_FOR_OF_LOOP = Set.of("SELECT", "WITH", "VALUES", "(");
+    // The header word of a package, and the words before it in the statement that creates one
+    private static final String KEYWORD_PACKAGE = "PACKAGE";
+    private static final Set<String> WORDS_BEFORE_PACKAGE = Set.of(
+        KEYWORD_CREATE, KEYWORD_REPLACE, "EDITIONABLE", "NONEDITIONABLE");
     // The header word of an anonymous block of SAP HANA, and the word before the body of WHILE and FOR
     private static final String KEYWORD_DO = "DO";
 
@@ -358,6 +365,9 @@ public class SQLScriptParser {
                         && !isWord(document, tokenOffset, tokenLength, SQLConstants.KEYWORD_CASE)
                         && isNoBlockWord(ruleScanner, document, tokenOffset, tokenLength, endPos, firstToken, lastToken)) {
                         isIfWithoutBlock |= isWord(document, tokenOffset, tokenLength, KEYWORD_IF);
+                        tokenType = SQLTokenType.T_KEYWORD;
+                    } else if (tokenType == SQLTokenType.T_BLOCK_HEADER && isWord(document, tokenOffset, tokenLength, KEYWORD_PACKAGE)
+                        && !isPackageDefinition(ruleScanner, document, tokenEnd, endPos, lastToken)) {
                         tokenType = SQLTokenType.T_KEYWORD;
                     }
                     if (tokenType != SQLTokenType.T_COMMENT) {
@@ -1244,6 +1254,35 @@ public class SQLScriptParser {
             b = b.parent;
         }
         return b;
+    }
+
+    /**
+     * Whether PACKAGE belongs to the statement that creates one, whose declarations follow. Elsewhere (DROP, ALTER, GRANT,
+     * COMMENT, AUDIT, a column of that name) nothing is open. Only the words right before it are read, not the start of the
+     * statement: a forgotten delimiter may be between it and the CREATE, and a package split at its delimiters would run in
+     * parts.
+     *
+     * @param lastToken the token before the word in upper case, without comments
+     */
+    private static boolean isPackageDefinition(
+        @NotNull TPRuleBasedScanner scanner,
+        @NotNull IDocument document,
+        int end,
+        int endPos,
+        @NotNull String lastToken
+    ) throws BadLocationException {
+        if (!WORDS_BEFORE_PACKAGE.contains(lastToken)) {
+            return false;
+        }
+        scanner.setRange(document, end, endPos - end);
+        // CREATE AUDIT POLICY a ACTIONS CREATE PACKAGE, CREATE PACKAGE BODY
+        String next = nextWord(scanner, document);
+        if (next.equals("BODY")) {
+            next = nextWord(scanner, document);
+        }
+        boolean isAction = next.equals(END_OF_STATEMENT) || AFTER_PERMISSION.contains(next);
+        scanner.setRange(document, end, endPos - end);
+        return !isAction;
     }
 
     /**

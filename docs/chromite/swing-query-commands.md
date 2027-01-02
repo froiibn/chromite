@@ -868,6 +868,25 @@ Outline과 코드 접기는 연결 없이도 되는 자기 나누기(`SqlFoldPar
 - SAP HANA와 BigQuery 연결에 그 DB의 문법이 아닌 글을 쓰면 더 나뉜다: PL/SQL의 `DECLARE CURSOR c IS SELECT … FOR UPDATE; … BEGIN … END;`는 선언부가 나뉘고(`FOR UPDATE`가 없으면 전에도 그랬다. `BEGIN … END`는 한 조각),
   SAP HANA에서 `… FOR UPDATE` 뒤에 구분자 없이 쓴 단독 `LOOP … END LOOP`는 `;`마다 나뉜다.
 
+### PACKAGE를 쓰는 다른 문장 (2027-01-02)
+
+**결함(작업 1472, 26.6.0까지):** Oracle, Altibase, YashanDB 방언은 `PACKAGE`를 선언부의 머리로 세는데, 패키지를 만드는 문장인지는 보지 않았다. `DROP PACKAGE k;`에서 열린 머리를 닫을 것이 없어 스크립트의 나머지가 이 문장에 붙었고,
+서버가 글 전체를 거절했다. `DROP PACKAGE`는 개체를 지우는 작업으로 읽히지도 않았다.
+
+| 글 | 전 | 지금 |
+|---|---|---|
+| `DROP PACKAGE [BODY] k;`, `ALTER PACKAGE k COMPILE;`, `GRANT`·`REVOKE … ON PACKAGE k …;`, `COMMENT ON PACKAGE …;`, `AUDIT`·`NOAUDIT … PACKAGE …;`, `CREATE AUDIT POLICY … ACTIONS CREATE PACKAGE, …;` | 뒤의 문장까지 한 글 | 그 문장만 |
+| 이름이 `package`인 열, 테이블, 색인, 동의어(`SELECT package FROM t;`) | 뒤의 문장까지 한 글 | 그 문장만 |
+| `CREATE [OR REPLACE] [EDITIONABLE\|NONEDITIONABLE] PACKAGE [IF NOT EXISTS] [BODY] k AS …`, 낱말 사이의 주석과 힌트, 앞의 주석 | 한 글 | 같음 |
+
+- **고친 것(`SQLScriptParser.isPackageDefinition`):** 바로 앞 낱말이 `CREATE`, `REPLACE`, `EDITIONABLE`, `NONEDITIONABLE`이고 뒤에 이름이 오는 `PACKAGE`만 머리다.
+- **문장의 첫 낱말로 판단하지 않는 까닭:** `CREATE TABLE t (package …)`도 `CREATE`로 시작한다. 또 앞 문장의 `;`를 빠뜨리면 `CREATE PACKAGE`가 문장 가운데에 오는데, 이때 머리로 세지 않으면 패키지가 `;`마다 나뉘어 일부가 따로 실행될 수 있다.
+- **다른 개체 종류:** `PROCEDURE`, `FUNCTION`, `TRIGGER`, `TYPE`은 방언의 조건이 `CREATE`부터 맞추므로 `DROP`, `ALTER`, `GRANT`, `COMMENT`, `AUDIT`에서 전에도 바르게 나뉘었다.
+
+**확인:** 글 3,827개를 방언 44개로 나누어 전후를 비교했다. 달라진 것은 위 세 방언에서 `PACKAGE`가 든 글뿐이다. 실제 Oracle 연결에서 읽기 전용 판단은 더 느슨해진 것이 없고, 뒤에 붙어 있던 `DROP PACKAGE`와 `DELETE`를 이제 알아본다. Altibase와 YashanDB는 서버가 없어 나누기만 비교했다.
+
+**남은 것:** 앞 문장의 `;`를 빠뜨린 패키지 본문은 서브프로그램에 선언이 있으면 나뉜다. 방언의 조건이 문장 앞의 `CREATE`부터 맞추기 때문이다.
+
 ### SQLite 스크립트 나누기: 트리거 본문 (2026-12-27)
 
 **결함(작업 862):** SQLite의 `CREATE TRIGGER … BEGIN …; …; END`가 본문의 `;`마다 나뉘었다. 첫 조각은 `incomplete input`으로 실패하지만 나머지는 따로
@@ -1137,3 +1156,4 @@ MySQL·MariaDB·Oracle은 실행해 보지 않았다(인식 결과만 확인).
   쓰는 쿼리 창, SQL 스크립트 작업, 예약 실행.
 - 2027-01-02 종류가 있는 색인, `CONCURRENTLY`, 이름 없는 색인을 만든 뒤에도 탐색기를 다시 읽음(작업 1415, `chromite/task-1415-index-kinds`, 위 "DDL 뒤 탐색기 갱신"). 영향받을 수 있는 기능: 쿼리 창의 DDL 뒤 탐색기 갱신, `CREATE INDEX`의 자동 완성. 회귀 테스트는 실행하지 않았다
 - 2027-01-02 `USING`을 테이블 앞에 쓴 색인을 만든 뒤에도 탐색기를 다시 읽음(작업 1423, `chromite/task-1423-index-using`, 위 "DDL 뒤 탐색기 갱신"). 영향받을 수 있는 기능: 쿼리 창의 DDL 뒤 탐색기 갱신, `CREATE INDEX`의 자동 완성. 회귀 테스트는 실행하지 않았다
+- 2027-01-02 `DROP PACKAGE` 등 패키지를 만들지 않는 문장이 뒤의 문장을 삼키지 않음(작업 1472, `chromite/task-1472-package-header`, 위 "PACKAGE를 쓰는 다른 문장"). 영향받을 수 있는 기능: Oracle, Altibase, YashanDB의 스크립트 실행, 현재 문장, 위험한 문 질문, 읽기 전용 판단, SQL 스크립트 작업, Agent. 회귀 테스트는 실행하지 않았다
