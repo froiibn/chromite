@@ -140,6 +140,8 @@ import java.util.regex.Pattern;
  * - 2027-01-02 Chromite: {@code PACKAGE}는 패키지를 만드는 문장에서만 선언부의 머리임({@link #isPackageDefinition}). 전에는
  *   {@code DROP PACKAGE p;} 뒤의 문장이 모두 그 문장에 붙어 서버가 거절했다
  *   (작업 1472, docs/chromite/swing-query-commands.md "PACKAGE를 쓰는 다른 문장")
+ * - 2027-01-02 Chromite: 선언부의 {@code CASE … END}는 머리를 닫지 않음. 전에는 커서나 초깃값에 {@code CASE}가 있는 PL/SQL 블록이 다음 {@code ;}에서
+ *   나뉘었다 (작업 1458, docs/chromite/swing-query-commands.md "선언부의 CASE")
  */
 public class SQLScriptParser {
 
@@ -507,8 +509,11 @@ public class SQLScriptParser {
                     // Drop header block if it is followed by a regular block and
                     // that block is not preceded by the prefix e.g 'AS', because in many dialects
                     // there's no direct header block terminators
-                    // like 'BEGIN ... END' but 'DECLARE ... BEGIN ... END'
-                    if (curBlock != null && curBlock.isHeader) {
+                    // like 'BEGIN ... END' but 'DECLARE ... BEGIN ... END'.
+                    // A CASE there is an expression of a declaration (an initial value, the query of a cursor): the BEGIN is still
+                    // to come
+                    if (curBlock != null && curBlock.isHeader
+                        && !isWord(document, tokenOffset, tokenLength, SQLConstants.KEYWORD_CASE)) {
                         if (curBlock.isPredicateHeaderBlock || !ArrayUtils.containsIgnoreCase(
                             dialect.getInnerBlockPrefixes(),
                             lastKeyword

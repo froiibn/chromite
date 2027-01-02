@@ -887,6 +887,21 @@ Outline과 코드 접기는 연결 없이도 되는 자기 나누기(`SqlFoldPar
 
 **남은 것:** 앞 문장의 `;`를 빠뜨린 패키지 본문은 서브프로그램에 선언이 있으면 나뉜다. 방언의 조건이 문장 앞의 `CREATE`부터 맞추기 때문이다.
 
+### 선언부의 CASE (2027-01-02)
+
+**결함(작업 1458, 26.6.0까지):** 선언부의 커서나 초깃값에 `CASE … END`가 있으면 PL/SQL 블록이 바로 다음 `;`에서 나뉘었다. 잘린 조각이 문장으로 서버에 갔고, 선언이 빠진 `BEGIN … END`가 따로 실행될 수 있었다.
+
+| 글 | 전 | 지금 |
+|---|---|---|
+| `DECLARE v NUMBER := CASE … END; BEGIN … END;`, `DECLARE CURSOR c IS SELECT CASE … END …; BEGIN … END;` | 2~3조각 | 한 문장 |
+| 루틴, 패키지, 패키지 본문, 트리거의 `DECLARE`, 선언부의 루틴에 있는 같은 선언 | 2~4조각 | 한 문장 |
+| 본문의 `CASE` 문과 식, 매개변수 기본값의 `CASE` | 한 문장 | 같음 |
+
+- **원인:** `SQLScriptParser`는 선언부의 머리 뒤에 블록을 여는 낱말이 오면 선언부가 끝난 것으로 본다. `BEGIN`에는 맞지만, `CASE`도 그런 낱말인 방언에서는 선언의 식이 머리를 닫았다.
+- **고친 것:** `CASE`는 머리를 닫지 않는다. `END`가 그 `CASE`만 닫고, 선언부는 `BEGIN`까지 이어진다.
+
+**확인:** 글 3,827개를 방언 44개로 나누어 전후를 비교했다. 전보다 더 잘게 나뉜 글은 없고, 달라진 글은 모두 선언부에 `CASE`가 있다. 달라진 방언은 Oracle, Altibase, YashanDB, Vertica, SAP HANA이고 PostgreSQL, MySQL, MariaDB, SQL Server는 같다. 실제 Oracle 연결에서는 온전한 글이 모두 한 문장이 되었고 읽기 전용 판단이 같다. 나머지 네 DB는 서버가 없어 나누기만 비교했다. 뒤에 `BEGIN`이 없는 `DECLARE`는 `CASE`가 없을 때와 같이 뒤의 문장을 한 글로 읽는다.
+
 ### SQLite 스크립트 나누기: 트리거 본문 (2026-12-27)
 
 **결함(작업 862):** SQLite의 `CREATE TRIGGER … BEGIN …; …; END`가 본문의 `;`마다 나뉘었다. 첫 조각은 `incomplete input`으로 실패하지만 나머지는 따로
@@ -1157,3 +1172,4 @@ MySQL·MariaDB·Oracle은 실행해 보지 않았다(인식 결과만 확인).
 - 2027-01-02 종류가 있는 색인, `CONCURRENTLY`, 이름 없는 색인을 만든 뒤에도 탐색기를 다시 읽음(작업 1415, `chromite/task-1415-index-kinds`, 위 "DDL 뒤 탐색기 갱신"). 영향받을 수 있는 기능: 쿼리 창의 DDL 뒤 탐색기 갱신, `CREATE INDEX`의 자동 완성. 회귀 테스트는 실행하지 않았다
 - 2027-01-02 `USING`을 테이블 앞에 쓴 색인을 만든 뒤에도 탐색기를 다시 읽음(작업 1423, `chromite/task-1423-index-using`, 위 "DDL 뒤 탐색기 갱신"). 영향받을 수 있는 기능: 쿼리 창의 DDL 뒤 탐색기 갱신, `CREATE INDEX`의 자동 완성. 회귀 테스트는 실행하지 않았다
 - 2027-01-02 `DROP PACKAGE` 등 패키지를 만들지 않는 문장이 뒤의 문장을 삼키지 않음(작업 1472, `chromite/task-1472-package-header`, 위 "PACKAGE를 쓰는 다른 문장"). 영향받을 수 있는 기능: Oracle, Altibase, YashanDB의 스크립트 실행, 현재 문장, 위험한 문 질문, 읽기 전용 판단, SQL 스크립트 작업, Agent. 회귀 테스트는 실행하지 않았다
+- 2027-01-02 선언부의 `CASE … END`가 PL/SQL 블록을 나누지 않음(작업 1458, `chromite/task-1458-case-in-declarations`, 위 "선언부의 CASE"). 영향받을 수 있는 기능: Oracle, Altibase, YashanDB, Vertica, SAP HANA의 스크립트 실행, 현재 문장, 위험한 문 질문, 읽기 전용 판단, SQL 스크립트 작업, Agent. 회귀 테스트는 실행하지 않았다
