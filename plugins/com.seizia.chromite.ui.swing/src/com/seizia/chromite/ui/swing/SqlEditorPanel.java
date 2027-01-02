@@ -135,13 +135,16 @@ import java.io.Reader;
 import java.io.Writer;
 import java.lang.reflect.InvocationTargetException;
 import java.nio.charset.StandardCharsets;
+import java.nio.file.AccessDeniedException;
 import java.nio.file.Files;
+import java.nio.file.NoSuchFileException;
 import java.nio.file.Path;
 import java.sql.SQLException;
 import java.time.LocalTime;
 import java.time.OffsetDateTime;
 import java.time.format.DateTimeFormatter;
 import java.util.ArrayList;
+import java.util.Arrays;
 import java.util.Collection;
 import java.util.Comparator;
 import java.util.IdentityHashMap;
@@ -532,6 +535,8 @@ import java.util.regex.Pattern;
  * - 2026-12-30 {@code @include} 파일의 오류 자리도 편집기처럼 홀로 있는 CR을 줄 끝으로 셈: 그 파일을 열어 보이는 자리다 (작업 1325)
  * - 2027-01-02 파일을 쿼리 라이브러리의 Git 명령이 바꾸면 새로 읽거나 알림({@link #fileChanged}) (작업 1448,
  *   docs/chromite/swing-query-library.md "바뀐 SQL 파일의 창")
+ * - 2027-01-02 저장하기 전에 디스크의 파일을 마지막으로 읽거나 쓴 것과 비교({@link #isFileChanged}) (작업 1488,
+ *   docs/chromite/swing-sql-editor-plus.md "저장할 때 디스크의 파일과 비교")
  */
 final class SqlEditorPanel extends JPanel {
 
@@ -659,11 +664,10 @@ final class SqlEditorPanel extends JPanel {
     @Nullable
     private Path file;
     /**
-     * Format (charset, BOM, line separator) of the file; its text is not kept up to date.
+     * Format (charset, BOM, line separator) of the file, and the hash of the bytes that were read or written last; its text is
+     * not kept up to date.
      */
     private SqlFileContent fileFormat;
-    // The file differs on disk, and the window keeps its text: Save asks
-    private boolean fileChanged;
     @Nullable
     private DiskNotice diskNotice;
     private boolean dirty;
@@ -1090,7 +1094,7 @@ final class SqlEditorPanel extends JPanel {
         textArea.setCaretPosition(0);
         textArea.discardAllEdits();
         fileFormat = content;
-        clearFileChange();
+        hideDiskNotice();
         if (file != null) {
             this.file = file;
             this.fileName = file.getFileName().toString();
@@ -1109,7 +1113,7 @@ final class SqlEditorPanel extends JPanel {
         this.fileName = file.getFileName().toString();
         // A new query's lines have the platform's line breaks in the file now, and in the runs that follow
         this.fileFormat = content.written();
-        clearFileChange();
+        hideDiskNotice();
         textArea.setLineSeparator(fileFormat.lineSeparator());
         boolean wasDirty = dirty;
         dirty = false;
@@ -1125,14 +1129,14 @@ final class SqlEditorPanel extends JPanel {
      */
     void fileChanged(@Nullable SqlFileContent onDisk) {
         if (onDisk != null && onDisk.text().equals(getContent().text())) {
-            clearFileChange();
+            fileFormat = onDisk;
+            hideDiskNotice();
             return;
         }
         boolean reload = onDisk != null && !dirty;
         if (reload) {
             setContent(onDisk, file);
         }
-        fileChanged = !reload;
         if (diskNotice == null) {
             diskNotice = new DiskNotice(this::reloadFile, () -> { });
             add(diskNotice, BorderLayout.NORTH);
@@ -1143,14 +1147,34 @@ final class SqlEditorPanel extends JPanel {
     }
 
     /**
-     * Whether the file is not the one the window's text comes from any more: writing it would undo somebody's change.
+     * Whether the file is no longer the one that the window read or wrote last, so that writing it would undo somebody's change. It
+     * is not if the file already is what would be written.
+     *
+     * @param content what the window is about to write
+     * @throws IOException the file can't be reached, or the content can't be written
      */
-    boolean isFileChanged() {
-        return fileChanged;
+    boolean isFileChanged(@NotNull SqlFileContent content) throws IOException {
+        byte[] onDisk;
+        try {
+            onDisk = Files.readAllBytes(file);
+        } catch (NoSuchFileException e) {
+            // Without the folder writing fails anyway
+            return fileFormat.fileHash() != null && Files.isDirectory(file.getParent());
+        } catch (AccessDeniedException e) {
+            return true;
+        }
+        return !SqlFileContent.hash(onDisk).equals(fileFormat.fileHash()) && !Arrays.equals(onDisk, content.encode());
     }
 
-    private void clearFileChange() {
-        fileChanged = false;
+    /**
+     * Hash of the file that the window read or wrote last ({@link SqlFileContent#fileHash}), or null.
+     */
+    @Nullable
+    String getFileHash() {
+        return fileFormat.fileHash();
+    }
+
+    private void hideDiskNotice() {
         if (diskNotice != null) {
             diskNotice.setVisible(false);
         }

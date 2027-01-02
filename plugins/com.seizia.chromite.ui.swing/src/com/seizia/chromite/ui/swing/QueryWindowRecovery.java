@@ -79,6 +79,8 @@ import java.util.concurrent.Executors;
  *   docs/chromite/swing-query-window-recovery.md "실행 기준")
  * - 2026-12-30 글을 들어온 줄바꿈 그대로, 새 줄의 줄바꿈({@link Window#lineSeparator}, 없는 옛 파일은 파일의 것)과 함께 저장·복원 (작업 1325,
  *   docs/chromite/swing-query-window-recovery.md "줄바꿈")
+ * - 2027-01-02 고친 글이 시작한 파일의 해시({@link Window#fileHash}, 없는 옛 파일은 지금 파일의 것)를 저장·복원 (작업 1488,
+ *   docs/chromite/swing-query-window-recovery.md "바뀐 파일")
  */
 final class QueryWindowRecovery {
 
@@ -131,6 +133,8 @@ final class QueryWindowRecovery {
      * @param runPlace   where the window's runs go ({@link SqlEditorPanel#getRunPlace}); null without one and in files written before
      * @param lineSeparator the line break of new lines ({@link SqlFileContent#lineSeparator}); null without a text, for a query
      *                   that has none yet, and in files written before, whose text has only {@code \n}
+     * @param fileHash   hash of the file that the modified text started from ({@link SqlFileContent#fileHash}), so that Save notices
+     *                   a change made while the app was closed; null without one and in files written before
      */
     record Window(
         @NotNull String name,
@@ -144,7 +148,8 @@ final class QueryWindowRecovery {
         int caret,
         boolean pinned,
         @Nullable SqlEditorPanel.RunPlace runPlace,
-        @Nullable String lineSeparator
+        @Nullable String lineSeparator,
+        @Nullable String fileHash
     ) {
     }
 
@@ -298,7 +303,8 @@ final class QueryWindowRecovery {
             editor.getTextArea().getCaretPosition(),
             DocumentTabMenu.isPinned(editor),
             editor.getRunPlace(),
-            content != null ? content.lineSeparator() : null);
+            content != null ? content.lineSeparator() : null,
+            modified ? editor.getFileHash() : null);
     }
 
     /**
@@ -353,7 +359,8 @@ final class QueryWindowRecovery {
                 // Written before the text had its line breaks: those of the file
                 text = SqlFileContent.toEditorText(text).replace("\n", lineSeparator); //$NON-NLS-1$
             }
-            content = new SqlFileContent(text, content.charset(), content.bom(), lineSeparator);
+            content = new SqlFileContent(text, content.charset(), content.bom(), lineSeparator,
+                window.fileHash() != null ? window.fileHash() : content.fileHash());
         }
         SqlEditorPanel editor = host.openQueryWindow(findConnection(window), file != null ? file.getFileName().toString() : window.name());
         editor.setContent(content, file);

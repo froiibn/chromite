@@ -67,6 +67,9 @@ Swing은 열린 쿼리 창을 작업 공간의 복원 파일에 저장하고, �
   저장한다. `lineSeparator`가 없으면 아직 줄바꿈을 정하지 않은 새 창이거나 옛 파일(글이 `\n`뿐)이고, 창의 파일이 있으면 그 파일의 줄바꿈을 쓴다(`version` 그대로 1).
   되돌리기 기록은 저장하지 않는다. 규칙은 [swing-sql-editor-plus.md](swing-sql-editor-plus.md) "줄바꿈".
 
+- **바뀐 파일**(작업 1488): 고친 글이 있는 파일 창은 글이 시작한 파일의 해시(`fileHash`)를 함께 저장한다. 앱을 끝낸 동안 파일이 바뀌었으면 복원한 창을 저장할 때 덮어쓸지 묻는다
+  ([swing-sql-editor-plus.md](swing-sql-editor-plus.md) "저장할 때 디스크의 파일과 비교"). 칸이 없는 옛 파일은 복원할 때의 파일을 기준으로 하므로, 그 앞에 바뀐 것은 알 수 없다.
+
 ## 구조
 
 | 위치 | 역할 |
@@ -199,3 +202,4 @@ MY W1과 B 트리거의 수정(고침), ORA W1과 B 프로시저의 수정(고�
 - 2026-12-26 작업 735(`chromite/task-735-history-database`): 쿼리 기록·Query Manager에서 열고 아직 돌리지 않은 창의 DB/스키마를 `runPlace.recordedPlace`로 저장·복원
   ([swing-sql-editor-plus.md](swing-sql-editor-plus.md) "기록의 DB에서 다시 실행"). 칸이 없는 옛 파일은 없음으로 읽는다. 회귀 테스트는 실행하지 않았다.
 - 2026-12-30 글을 들어온 줄바꿈 그대로 저장하고 복원함(작업 1325, `chromite/task-1325-line-ends`), 위 "줄바꿈". 회귀 테스트는 실행하지 않았다. 영향받을 수 있는 기능: 창 복원, 닫은 탭 다시 열기.
+- 2027-01-02 고친 글이 시작한 파일의 해시를 저장·복원함(작업 1488, `chromite/task-1488-changed-file`), 위 "바뀐 파일". 회귀 테스트는 실행하지 않았다.
