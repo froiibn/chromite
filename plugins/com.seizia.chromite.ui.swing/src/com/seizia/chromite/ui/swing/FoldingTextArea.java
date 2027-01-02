@@ -28,10 +28,12 @@ import java.util.BitSet;
 import java.util.List;
 import javax.swing.event.DocumentEvent;
 import javax.swing.event.DocumentListener;
+import javax.swing.text.BadLocationException;
+import javax.swing.text.DefaultCaret;
 import javax.swing.text.Document;
 
 /**
- * A text area with folds that stays usable with a long text.
+ * A text area with folds and Undo that stays usable with a long text.
  * <p>
  * 설계: with line wrapping on, RSyntaxTextArea asks for every line whether it is hidden each time it lays the text out, and
  * its own fold manager looks for the line in all folds: lines times folds, minutes for a long JSON. {@link LineFoldManager}
@@ -42,9 +44,15 @@ import javax.swing.text.Document;
  * itself), new folds ({@link FoldManager#PROPERTY_FOLDS_UPDATED}, also folding switched on or off) and another document or
  * syntax style, which drops the folds without that event. A view may ask while a change is still being reported: the length of
  * the text tells that, because every insertion and removal changes it.
+ * <p>
+ * Undo and Redo repeat every change of a step. The caret goes to each of them, and each time the text is laid out to find its
+ * place: all lines if they wrap. Only the place of the last change is seen in the end, so the caret waits for it
+ * ({@link #followLastChange}).
  *
  * 변경 이력:
  * - 2026-12-29 최초 작성 (작업 1276, docs/chromite/swing-sql-editor-ergonomics.md "긴 글의 접기")
+ * - 2027-01-02 실행 취소와 다시 실행에서 캐럿을 한 번만 옮김: 여러 줄을 한 번에 바꾼 뒤 취소하면 바꾼 곳마다 화면을 다시 재서 창이 몇 초씩 멈췄다
+ *   (작업 1397, 같은 문서 "많은 줄의 실행 취소")
  */
 class FoldingTextArea extends RSyntaxTextArea {
 
@@ -66,6 +74,91 @@ class FoldingTextArea extends RSyntaxTextArea {
             foldManager.foldsChanged();
         }
         super.foldToggled(fold);
+    }
+
+    @Override
+    public void undoLastAction() {
+        followLastChange(super::undoLastAction);
+    }
+
+    @Override
+    public void redoLastAction() {
+        followLastChange(super::redoLastAction);
+    }
+
+    /**
+     * Runs Undo or Redo and moves the caret to where the caret itself goes for the last of its changes. It follows the first
+     * change as always, so a step of one change is as it would be without this.
+     */
+    private void followLastChange(@NotNull Runnable action) {
+        DefaultCaret caret = (DefaultCaret) getCaret();
+        int updatePolicy = caret.getUpdatePolicy();
+        int[] changes = {0};
+        int[] place = {0};
+        DocumentListener listener = new DocumentListener() {
+            @Override
+            public void insertUpdate(DocumentEvent e) {
+                changed(e.getOffset() + e.getLength());
+            }
+
+            @Override
+            public void removeUpdate(DocumentEvent e) {
+                changed(e.getOffset());
+            }
+
+            @Override
+            public void changedUpdate(DocumentEvent e) {
+                // Attributes only
+            }
+
+            private void changed(int offset) {
+                changes[0]++;
+                if (changes[0] == 2) {
+                    place[0] = caret.getDot();
+                    // A place that stays in the text. The move to the last change then always tells the listeners
+                    caret.setDot(0);
+                    caret.setUpdatePolicy(DefaultCaret.NEVER_UPDATE);
+                }
+                if (changes[0] > 1) {
+                    place[0] = getVisiblePlace(place[0], offset);
+                }
+            }
+        };
+        Document document = getDocument();
+        document.addDocumentListener(listener);
+        try {
+            action.run();
+        } finally {
+            document.removeDocumentListener(listener);
+            caret.setUpdatePolicy(updatePolicy);
+            if (changes[0] > 1) {
+                caret.setDot(place[0]);
+            }
+        }
+    }
+
+    /**
+     * Where the library's caret goes instead of a place in a closed fold: to the line behind the fold on the way down, to the
+     * line before it on the way up.
+     */
+    private int getVisiblePlace(int from, int to) {
+        try {
+            FoldManager folds = getFoldManager();
+            int line = getLineOfOffset(to);
+            if (from == to || !folds.isLineHidden(line)) {
+                return to;
+            }
+            int step = to > from ? 1 : -1;
+            do {
+                line += step;
+            } while (line >= 0 && line < getLineCount() && folds.isLineHidden(line));
+            if (line == getLineCount()) {
+                return from;
+            }
+            return line < 0 ? to : to > from ? getLineStartOffset(line) : getLineEndOffset(line) - 1;
+        } catch (BadLocationException e) {
+            return to;
+        }
     }
 
     /**
