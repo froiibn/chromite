@@ -1800,7 +1800,11 @@ aborted it at the error"라고 적어, 커밋할 수 있는 트랜잭션을 롤�
 - 답의 `note`가 카운터가 뒤처진 열마다 다음 번호, 넣은 번호, 고치는 문장을 알린다(`WrittenNumbers`). 카운터는 옮기지 않는다. 모델에는 사용자에게 알리고 문장을 실행하기 전에 물으라고 한다.
 - 카운터를 읽는 코드와 고치는 문장은 데이터 전송과 같다(`DBSAttributeCounter`, [swing-data-transfer.md](swing-data-transfer.md) "번호를 매기는 카운터"). Oracle에서는 서버가 미리 받아 둔 번호 안의 값을 알아채지 못한다는 한계도 같다.
 - 행이 들어간 뒤에 따로 읽는다(`AgentSql.Mode.METADATA`). 트랜잭션을 남기지 않고, 에이전트의 열린 트랜잭션 안에서는 세이브포인트로 되돌린다. 읽지 못하면 로그에만 남기고 도구는 성공으로 답한다.
-- 카운터가 따라가는 서버(MySQL, MariaDB, SQL Server, SQLite)와 `copyTable`이 만든 새 테이블은 읽지 않는다. 고치는 문장은 Oracle에서 DDL이라 실행하면 열린 트랜잭션이 커밋된다.
+- **`copyTable`이 만든 테이블**(2027-01-02, 작업 1434): `createTarget`은 PostgreSQL의 `serial`과 `identity` 열로 `serial` 열을 만들고 그 열은 1부터 센다. 키는 만들지 않으므로 번호 없이 넣는 행은 오류 없이 복사한 번호를 다시 받는다.
+  26.6.0까지 답에 그 말이 없었다. 이제 1 이상의 번호를 넣었으면 같은 `note`로 알리고 `setval` 문장을 준다(`WrittenNumbers.addNewTableNote`). 카운터를 옮기지 않는 것은 데이터 전송과 같다: 전송도 스스로 만든 테이블의 카운터를 알리기만 한다.
+  - 카운터가 1이라는 것을 이미 알므로 서버나 모델에서 읽지 않는다. 에이전트의 열린 트랜잭션에서 만든 테이블은 모델의 세션에 보이지 않는다.
+  - 다른 대상(MySQL, MariaDB, SQL Server, Oracle, H2, SQLite)에서는 `createTarget`이 번호를 매기는 열을 만들지 않아 알릴 것이 없다. 실패한 복사는 오류로 답하고 카운터를 말하지 않는다.
+- 카운터가 따라가는 서버(MySQL, MariaDB, SQL Server, SQLite)는 읽지 않는다. 고치는 문장은 Oracle에서 DDL이라 실행하면 열린 트랜잭션이 커밋된다.
 - 넣은 번호는 준 값으로 센다. 트리거가 번호를 바꾼 행은 준 번호로 판단한다. `updateRows`로 바꾼 번호는 알리지 않는다.
 
 ### 한 열을 뜻하는 두 이름 (2026-12-29, 작업 1282)
@@ -5385,6 +5389,8 @@ SQL Server와 PostgreSQL의 문장은 스키마까지만 말한다. 26.5.1까지
   이제 보낼 글을 다시 읽어 확인한다(`AgentValues.toSessionTime`). `insertRows`, `updateRows`, `importCsv`에 오프셋이 있는 글을 줄 때도 이 확인을 쓴다.
 
 ## 변경 이력
+- 2027-01-02 작업 1434(`chromite/task-1434-copied-counter`): `copyTable`이 만든 PostgreSQL 테이블의 `serial` 열이 복사한 번호보다 뒤처진 것을 답이 알림(위 "넣은 번호와 카운터"). `WrittenNumbers`, `TransferTools`. 회귀 테스트는 실행하지 않았다.
+  영향받을 수 있는 기능: `createTarget`을 준 `copyTable`의 답, `insertRows`·`importCsv`·`copyTable`의 카운터 알림의 글.
 - 2027-01-02 작업 1422(`chromite/task-1422-negative-scale`): `insertRows`·`updateRows`·`importCsv`·`copyTable`이 PostgreSQL `numeric(10,-1)`과 그 배열에 넣는 소수를 거절하고, `describeTable`과 `createTarget`이 그 소수 자리를 바로 읽음([postgresql-negative-scale.md](postgresql-negative-scale.md)). 회귀 테스트는 실행하지 않았다.
   영향받을 수 있는 기능: PostgreSQL의 수 열을 읽고 쓰는 도구.
 - 2027-01-02 작업 1420(`chromite/task-1420-copied-values`): 행을 쓰는 네 도구가 `NaN`과 무한대를 PostgreSQL `numeric`과 H2 `DECFLOAT`에 넣음(위 "NaN과 무한대"). 읽기 도구와 `exportData`가 H2의 기하를 SRID, Z, M과 함께 보임(위 "H2의 JSON과 ROW"). `copyTable`이 `timetz`를 `TIME` 열에 적힌 그대로 넣음([exact-times.md](exact-times.md) "오프셋이 있는 시각"). `model.ai.tools`와 `ext.h2`. 회귀 테스트는 실행하지 않았다.

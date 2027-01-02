@@ -31,6 +31,7 @@ import com.seizia.chromite.ext.mysql.MySQLConstants;
 import com.seizia.chromite.ext.oracle.model.OracleConstants;
 import com.seizia.chromite.ext.oracle.model.OracleTableColumn;
 import com.seizia.chromite.ext.postgresql.PostgreConstants;
+import com.seizia.chromite.ext.postgresql.model.PostgreDataSource;
 import com.seizia.chromite.ext.sqlite.model.SQLiteDataSource;
 import com.seizia.chromite.model.DBPDataSource;
 import com.seizia.chromite.model.DBPDataSourceContainer;
@@ -200,6 +201,7 @@ import java.util.StringJoiner;
  * - 2027-01-02 {@code exportData}가 H2의 {@code JSON}과 {@code ROW}를 글로 씀({@link AgentJson#readShownObject}) (작업 1414, docs/chromite/ai-agent.md
  *   "H2의 JSON과 ROW")
  * - 2027-01-02 {@code copyTable}이 PostgreSQL의 음수인 소수 자리를 바로 읽음({@link AgentValues#getScale}) (작업 1422, docs/chromite/postgresql-negative-scale.md)
+ * - 2027-01-02 {@code copyTable}이 만든 PostgreSQL 테이블의 serial 열이 1부터 센다는 것을 알림 (작업 1434, docs/chromite/ai-agent.md "넣은 번호와 카운터")
  */
 public class TransferTools extends AgentTool
     implements AIToolAccessClassifier, AIToolOtherConnections, AIToolPreviewProvider, AIToolTransactionGuard,
@@ -909,6 +911,8 @@ public class TransferTools extends AgentTool
         List<String> columnNames = new ArrayList<>();
         List<SourceColumn> sourceColumns = new ArrayList<>();
         List<String> createColumns = new ArrayList<>();
+        // The columns of a new table that number its rows from 1
+        List<String> countedColumns = new ArrayList<>();
         // The types of the new columns that another product has to hold: of decimals, of times and of geometries
         Map<Integer, String> decimalTypes = new LinkedHashMap<>();
         Map<Integer, String> timeTypes = new LinkedHashMap<>();
@@ -1002,6 +1006,10 @@ public class TransferTools extends AgentTool
                         timeTypes.put(i, createType);
                     }
                 }
+                if (targetDs instanceof PostgreDataSource postgre && postgre.getServerType().supportsSerialSequenceCatalog()
+                    && PostgreConstants.SERIAL_TYPES.containsKey(createType)) {
+                    countedColumns.add(column.name());
+                }
                 createColumns.add(targetDs.getSQLDialect().getQuotedObjectName(column.name()) + " " + createType +
                     (column.required() ? " NOT NULL" : ""));
             }
@@ -1084,8 +1092,9 @@ public class TransferTools extends AgentTool
         if (rowSecurityNote != null) {
             json.addProperty("rowSecurityNote", rowSecurityNote);
         }
-        if (!createTarget) {
-            // The columns of a table made here have no counter
+        if (createTarget) {
+            numbers.addNewTableNote(targetDs, targetName[0], countedColumns, json);
+        } else {
             numbers.addNote(context.getMonitor(), target, AgentArgs.getString(args, "database"), targetName[0], json);
         }
         QueryTools.addTransactionState(context.getMonitor(), target, AgentArgs.getString(args, "database"), json);

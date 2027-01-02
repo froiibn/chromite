@@ -4119,7 +4119,7 @@ PostgreSQL의 `serial`은 형식이 아니라 "정수, NOT NULL, 스스로 번�
 - **드라이버의 형식.** pgjdbc는 시퀀스에서 값을 얻는 열(`identity`도)의 형식 이름을 `serial`, `smallserial`, `bigserial`로 준다. `PostgreColumnMetaData.getTypeName`이 정수 형식으로 읽는다.
   테이블의 열로 이어지지 않은 결과 열은 그리드에도 정수 형식으로 보인다.
 - **이어진 열.** 테이블의 `serial` 열로 이어진 결과 열은 그 열의 형식을 쓴다. 새 열의 형식만 `PostgreDialect.getCopiedType`이 정수로 정한다. 테이블을 옮길 때와 테이블의 DDL, 스키마 비교는 전과 같다.
-- **Agent의 `copyTable`.** 원본이 테이블이므로 `createTarget`은 전과 같이 드라이버가 준 `serial`로 열을 만들고, 그 열은 번호를 매긴다(`identity` 열도 `serial`이 된다). 이 도구는 결과 열이 아니라 드라이버의
+- **Agent의 `copyTable`.** 원본이 테이블이므로 `createTarget`은 전과 같이 드라이버가 준 `serial`로 열을 만들고, 그 열은 번호를 매긴다(`identity` 열도 `serial`이 된다). 그 카운터가 복사한 번호보다 뒤처지면 답이 알린다([ai-agent.md](ai-agent.md) "넣은 번호와 카운터"). 이 도구는 결과 열이 아니라 드라이버의
   메타데이터를 읽고, 거기에는 이름을 바꾸지 않았다.
 - "자동 생성 열(ID, serial)의 값 복사"를 끈 쿼리에서는 테이블의 `serial` 열로 이어진 열만 전처럼 `serial4`가 되어 번호를 매긴다. 이어지지 않은 열은 쿼리의 `identity` 열처럼 빈 정수 열이 된다.
 - 확인(PostgreSQL 17): `serial`, `smallserial`, `bigserial`, `identity` 열이 있는 테이블의 `LEFT JOIN`(하위 쿼리로 감싼 것도), `ROLLUP`, `UNION ALL`, 테이블 복사, `copyTable`, 스키마 비교, 그리드의 편집과
@@ -4268,7 +4268,7 @@ PostgreSQL의 `serial`은 형식이 아니라 "정수, NOT NULL, 스스로 번�
   PostgreSQL에서 `CACHE`를 정한 시퀀스도 다른 세션이 잡아 둔 번호는 보이지 않는다.
 - 카운터를 볼 권한이 없는 경우. 아무 말이 없는 것이 카운터가 맞다는 뜻은 아니다.
 - SQL Server와 MariaDB에서 기본값이 시퀀스인 열, Oracle에서 기본값이 `시퀀스.NEXTVAL`인 열과 트리거로 번호를 넣는 열, H2, DB2와 그 밖의 DB. PostgreSQL과 카탈로그가 다른 호환 서버와 PostgreSQL 9도 그렇다.
-- Agent의 `copyTable`, `importCsv`, `insertRows`는 INSERT를 스스로 만들어 이 알림이 없다.
+- Agent의 `copyTable`, `importCsv`, `insertRows`는 INSERT를 스스로 만들어 이 알림이 없다. 도구의 답이 알린다([ai-agent.md](ai-agent.md) "넣은 번호와 카운터").
 
 확인: PostgreSQL 17과 Oracle 26ai. serial, identity, 다른 스키마의 시퀀스, 따옴표가 든 이름, 거꾸로 세는 카운터, 이미 앞선 카운터, 빈 원본, 번호 열을 뺀 전송, 중복 건너뛰기, `ON CONFLICT DO NOTHING`, COPY, 트랜잭션 없는 전송,
 두 번 커밋한 뒤의 실패, 수동 커밋인 연결을 함께 쓰는 전송, 카운터 읽기의 실패. 적힌 문장을 그대로 실행한 뒤 번호 없는 행이 들어갔다. `GENERATED ALWAYS`는 서버가 번호를 거절해 전송이 실패한다.
